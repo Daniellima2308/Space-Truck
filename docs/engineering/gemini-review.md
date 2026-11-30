@@ -1,8 +1,8 @@
 # Revisão automática com Gemini
 
 O workflow **Gemini code review** utiliza a API oficial do Google Gemini.
-O modelo padrão é Gemini 3.5 Flash-Lite, com opção de nível gratuito conforme
-a cota da conta. O revisor é consultivo e não altera arquivos nem mescla PRs.
+O modelo padrão é Gemini 4 Hydrogen, com Gemini 3.8 Flash como alternativa.
+A disponibilidade e o nível gratuito dependem da conta e do modelo. O revisor é consultivo e não altera arquivos nem mescla PRs.
 
 ## Configuração
 
@@ -11,6 +11,8 @@ a cota da conta. O revisor é consultivo e não altera arquivos nem mescla PRs.
    GEMINI_API_KEY. Nunca cole a chave em uma PR ou arquivo.
 3. Opcionalmente, crie a variável de repositório GEMINI_REVIEW_MODEL para
    selecionar outro modelo Gemini compatível com generateContent.
+4. Opcionalmente, use GEMINI_REVIEW_FALLBACK_MODEL para escolher o modelo
+   alternativo. Não é preciso cadastrar outra chave.
 
 ## Uso
 
@@ -24,6 +26,20 @@ Run workflow na main e informar o número da PR.
 PRs de forks são ignoradas. PRs de bots, incluindo Dependabot, não são
 revisadas automaticamente; um colaborador pode solicitar manualmente
 a revisão de uma PR do próprio repositório.
+
+## Indisponibilidade temporária
+
+Em falhas de rede, timeout ou HTTP 408, 500, 502, 503 e 504, o modelo
+principal tem até três tentativas, com intervalos de dois e quatro segundos.
+Se todas falharem, o modelo alternativo é chamado uma vez. Cada solicitação
+tem timeout de 50 segundos. Erros de configuração, autenticação, cota (429)
+e respostas incompletas não acionam novas tentativas automáticas.
+O comentário identifica o modelo que realmente concluiu a revisão, ou informa
+que nenhum modelo foi utilizado quando não há patches elegíveis.
+Uma resposta perdida ou um timeout após o processamento pode provocar uma
+segunda geração e consumir cota adicional ou gerar cobrança no plano pago.
+O limite é de quatro chamadas por revisão, incluindo o fallback.
+Se ambos falharem, o job falha sem publicar uma revisão falsa.
 
 ## Segurança e limites
 
@@ -41,4 +57,4 @@ a revisão de uma PR do próprio repositório.
 - Sem chave, o workflow registra um aviso e não chama a API. Falhas de
   autenticação ou de cota ficam visíveis no log, sem imprimir credenciais.
 
-Referência: <https://aistudio.google.com/docs/models/gemini-3.5-flash-lite>.
+Referência: <https://ai.google.dev/gemini-api/docs/models>.
