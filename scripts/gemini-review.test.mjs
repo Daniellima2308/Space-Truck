@@ -108,3 +108,25 @@ test("não duplica o modelo se principal e alternativo forem iguais", async () =
   await assert.rejects(m.run, /modelos indisponíveis/);
   assert.equal(m.calls.length, 3);
 });
+
+test("repete timeout durante a leitura do corpo após HTTP 200", async () => {
+  const m = mockRequests([
+    { ok: true, json: async () => { throw new DOMException("dado privado", "TimeoutError"); } },
+    success()
+  ]);
+  assert.equal((await m.run()).usedFallback, false);
+  assert.deepEqual(m.calls, Array(2).fill("gemini-4-hydrogen"));
+  assert.deepEqual(m.delays, [2000]);
+});
+
+test("não repete JSON inválido nem revisão incompleta", async () => {
+  for (const response of [
+    new Response("not-json", { status: 200 }),
+    new Response(JSON.stringify({ candidates: [{ finishReason: "MAX_TOKENS", content: { parts: [{ text: "incompleta" }] } }] }), { status: 200 })
+  ]) {
+    const m = mockRequests([response]);
+    await assert.rejects(m.run);
+    assert.equal(m.calls.length, 1);
+    assert.equal(m.delays.length, 0);
+  }
+});

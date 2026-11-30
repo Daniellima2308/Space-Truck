@@ -25,6 +25,7 @@ export async function requestGeminiReview({
     const attempts = index === 0 ? 3 : 1;
     for (let attempt = 1; attempt <= attempts; attempt++) {
       let response;
+      let data;
       try {
         response = await fetchImpl(
           "https://generativelanguage.googleapis.com/v1beta/models/" + current + ":generateContent",
@@ -35,14 +36,15 @@ export async function requestGeminiReview({
             signal: AbortSignal.timeout(50_000)
           }
         );
+        if (response.ok) data = await response.json();
       } catch (error) {
         if (!(error instanceof TypeError) && !["TimeoutError", "AbortError"].includes(error?.name)) {
           throw new Error("Gemini API: falha interna na solicitação.");
         }
+        response = undefined;
         lastFailure = "falha de rede ou timeout";
       }
       if (response?.ok) {
-        const data = await response.json();
         const candidate = data.candidates?.[0];
         const review = candidate?.content?.parts?.filter(part => !part.thought && typeof part.text === "string")
           .map(part => part.text).join("\n").trim();
