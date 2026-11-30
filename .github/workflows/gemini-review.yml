@@ -36,7 +36,7 @@ jobs:
       group: gemini-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       # O SHA do evento pull_request_target pertence à base, nunca ao head da PR.
       - name: Checkout trusted base
@@ -54,4 +54,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_REVIEW_MODEL }}
+          GEMINI_FALLBACK_MODEL: ${{ vars.GEMINI_REVIEW_FALLBACK_MODEL }}
           PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
