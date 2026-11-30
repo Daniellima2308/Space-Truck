@@ -119,7 +119,7 @@ export function formatComment({ sha, model, scope, review, usedFallback = false 
   return [
     MARKER,
     "## Gemini — revisão automatizada",
-    "Modelo: **" + model + "** · Commit: " + sha.slice(0, 12),
+    "Modelo: **" + (model ?? "não utilizado") + "** · Commit: " + sha.slice(0, 12),
     ...(usedFallback ? ["Modelo alternativo utilizado após indisponibilidade do principal."] : []),
     "Escopo: " + scope.included.length + " arquivos enviados; " +
       (scope.omitted.length + scope.unlisted) + " não enviados. Patches podem estar truncados pelo GitHub.",
@@ -176,7 +176,7 @@ async function run() {
   const files = await github("/pulls/" + number + "/files?per_page=" + MAX_FILES);
   const scope = buildReviewInput(files, pr.changed_files);
   const rules = (await fs.readFile(new URL("../AGENTS.md", import.meta.url), "utf8")).slice(0, 12_000);
-  let actualModel = model;
+  let actualModel = null;
   let usedFallback = false;
   let review = "Nenhum patch elegível para revisão. Confira o escopo e as verificações de CI.";
   if (scope.included.length) {

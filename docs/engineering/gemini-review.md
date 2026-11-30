@@ -34,7 +34,11 @@ principal tem até três tentativas, com intervalos de dois e quatro segundos.
 Se todas falharem, o modelo alternativo é chamado uma vez. Cada solicitação
 tem timeout de 50 segundos. Erros de configuração, autenticação, cota (429)
 e respostas incompletas não acionam novas tentativas automáticas.
-O comentário identifica o modelo que realmente concluiu a revisão.
+O comentário identifica o modelo que realmente concluiu a revisão, ou informa
+que nenhum modelo foi utilizado quando não há patches elegíveis.
+Uma resposta perdida ou um timeout após o processamento pode provocar uma
+segunda geração e consumir cota adicional ou gerar cobrança no plano pago.
+O limite é de quatro chamadas por revisão, incluindo o fallback.
 Se ambos falharem, o job falha sem publicar uma revisão falsa.
 
 ## Segurança e limites

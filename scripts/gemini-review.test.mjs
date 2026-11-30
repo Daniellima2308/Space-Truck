@@ -130,3 +130,8 @@ test("não repete JSON inválido nem revisão incompleta", async () => {
     assert.equal(m.delays.length, 0);
   }
 });
+
+test("não atribui revisão a um modelo quando nenhum patch foi enviado", () => {
+  const comment = formatComment({ sha: "abc123", model: null, scope: { included: [], omitted: [], unlisted: 0 }, review: "Nenhum patch elegível." });
+  assert.ok(comment.includes("Modelo: **não utilizado**"));
+});
