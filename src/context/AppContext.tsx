@@ -231,8 +231,13 @@ const AccountAppProvider: React.FC<{
   useEffect(() => {
     let cancelled = false;
     let syncPending = false;
+    let syncRequested = false;
     const syncQueue = async () => {
-      if (cancelled || !userId || syncPending || !isOnline()) return;
+      if (cancelled || !userId || !isOnline()) return;
+      if (syncPending) {
+        syncRequested = true;
+        return;
+      }
       syncPending = true;
       try {
         await runOfflineSyncExclusive(userId, async () => {
@@ -602,6 +607,10 @@ const AccountAppProvider: React.FC<{
         }
       } finally {
         syncPending = false;
+        if (syncRequested) {
+          syncRequested = false;
+          if (!cancelled && isOnline()) void syncQueue();
+        }
       }
     };
 
