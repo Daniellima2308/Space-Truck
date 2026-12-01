@@ -1,8 +1,9 @@
 import React from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/context/AppContext";
 import { useApp } from "@/context/app-context";
+import { getOfflineRecalculations, saveOfflineRecalculation } from "@/lib/offlineRecalculations";
 
 const offlineState = vi.hoisted(() => ({
   queue: [] as Array<{
@@ -11,6 +12,8 @@ const offlineState = vi.hoisted(() => ({
     payload: Record<string, unknown>;
   }>,
   online: true,
+  failExpenseInsert: false,
+  expenseInsertAttempts: 0,
 }));
 
 const sharedMocks = vi.hoisted(() => ({
@@ -221,6 +224,12 @@ function makeBuilder(table: TableName) {
   const builder = {
     select: vi.fn(() => builder),
     insert: vi.fn(async (values: Row | Row[]) => {
+      if (table === "expenses") {
+        offlineState.expenseInsertAttempts++;
+        if (offlineState.failExpenseInsert) {
+          return { data: null, error: { message: "Falha simulada de persistência" } };
+        }
+      }
       const rows = (Array.isArray(values) ? values : [values]).map(
         (value, index) => ({
           id:
@@ -327,6 +336,9 @@ describe("AppContext route cache flows", () => {
     seedDb();
     offlineState.queue = [];
     offlineState.online = true;
+    offlineState.failExpenseInsert = false;
+    offlineState.expenseInsertAttempts = 0;
+    localStorage.clear();
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockReset();
     sharedMocks.refreshRouteDistanceCacheMock.mockReset();
     sharedMocks.fromMock.mockClear();
@@ -336,6 +348,45 @@ describe("AppContext route cache flows", () => {
   afterEach(() => {
     vi.clearAllMocks();
     cleanup();
+  });
+
+  it("preserva despesa rejeitada e não executa duas sincronizações simultâneas", async () => {
+    offlineState.online = false;
+    offlineState.failExpenseInsert = true;
+    offlineState.queue = [{
+      id: "expense-pending",
+      type: "addExpense",
+      payload: { trip_id: "trip-1", value: 50 },
+    }];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.expenseInsertAttempts).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(dbState.expenses).toHaveLength(0);
+
+    await act(async () => {
+      offlineState.failExpenseInsert = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.expenseInsertAttempts).toBe(2);
+    expect(dbState.expenses).toHaveLength(1);
+    expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
+  it("retoma recálculo persistido mesmo sem operações na fila", async () => {
+    saveOfflineRecalculation("user-1", "recalc-pending", "trip-1");
+    const { unmount } = await renderApp();
+    await waitFor(() => {
+      expect(dbState.trips[0].estimated_distance).toBe(500);
+      expect(getOfflineRecalculations("user-1")).toHaveLength(0);
+    });
+    unmount();
   });
 
   it("força nova tentativa de rota na revisão mesmo sem mudar origem e destino", async () => {
