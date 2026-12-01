@@ -71,9 +71,10 @@ const AccountAppProvider: React.FC<{
   children: React.ReactNode;
   user: ReturnType<typeof useAuth>["user"];
 }> = ({ children, user }) => {
+  const userId = user?.id;
   const [data, setData] = useState<AppData>(
     () =>
-      getCachedData<AppData>(user?.id) || {
+      getCachedData<AppData>(userId) || {
         vehicles: [],
         trips: [],
         maintenanceServices: [],
@@ -85,14 +86,14 @@ const AccountAppProvider: React.FC<{
 
   const fetchData = useCallback(
     async (options?: { throwOnError?: boolean }) => {
-      if (!user) {
+      if (!userId) {
         setData({ vehicles: [], trips: [], maintenanceServices: [] });
         setLoading(false);
         return;
       }
 
       if (!isOnline()) {
-        const cached = getCachedData<AppData>(user?.id);
+        const cached = getCachedData<AppData>(userId);
         if (cached) setData(cached);
         setLoading(false);
         return;
@@ -112,42 +113,42 @@ const AccountAppProvider: React.FC<{
           supabase
             .from("vehicles")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: false }),
           supabase
             .from("trips")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: false }),
           supabase
             .from("freights")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("fuelings")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("expenses")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("maintenance_services")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("personal_expenses")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("profiles")
             .select("personal_expenses_enabled")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .single(),
         ]);
 
@@ -191,10 +192,10 @@ const AccountAppProvider: React.FC<{
 
         const appData = { vehicles, trips, maintenanceServices };
         setData(appData);
-        setCachedData(appData, user.id);
+        setCachedData(appData, userId);
       } catch (err) {
         console.error("Error fetching data:", err);
-        const cached = getCachedData<AppData>(user?.id);
+        const cached = getCachedData<AppData>(userId);
         if (cached) setData(cached);
         if (options?.throwOnError) {
           throw err instanceof Error
@@ -205,7 +206,7 @@ const AccountAppProvider: React.FC<{
         setLoading(false);
       }
     },
-    [user],
+    [userId],
   );
 
   useEffect(() => {
@@ -217,8 +218,8 @@ const AccountAppProvider: React.FC<{
     let cancelled = false;
     const syncQueue = async () => {
       if (cancelled) return;
-      const queue = getOfflineQueue(user?.id);
-      if (queue.length === 0 || !user) return;
+      const queue = getOfflineQueue(userId);
+      if (queue.length === 0 || !userId) return;
 
       let syncErrors = 0;
       const affectedTripIds = new Set<string>();
@@ -231,11 +232,11 @@ const AccountAppProvider: React.FC<{
             case "addExpense":
               await supabase
                 .from("expenses")
-                .insert({ ...action.payload, user_id: user.id });
+                .insert({ ...action.payload, user_id: userId });
               break;
             case "addFueling":
               await persistFuelingAdd({
-                userId: user.id,
+                userId: userId,
                 tripId: action.payload.trip_id,
                 fuelingId: action.payload.id,
                 fueling: {
@@ -251,7 +252,7 @@ const AccountAppProvider: React.FC<{
               break;
             case "updateFueling":
               await persistFuelingUpdate({
-                userId: user.id,
+                userId: userId,
                 tripId: action.payload.trip_id,
                 fuelingId: action.payload.id,
                 fueling: {
@@ -268,12 +269,12 @@ const AccountAppProvider: React.FC<{
             case "addPersonalExpense":
               await supabase
                 .from("personal_expenses")
-                .insert({ ...action.payload, user_id: user.id });
+                .insert({ ...action.payload, user_id: userId });
               break;
             case "addFreight": {
               const { estimatedDistance, diagnostic } =
                 await resolveFreightEstimatedDistance({
-                  userId: user.id,
+                  userId: userId,
                   origin: action.payload.origin,
                   destination: action.payload.destination,
                 });
@@ -281,7 +282,7 @@ const AccountAppProvider: React.FC<{
               await supabase.from("freights").insert(
                 withReceivableDefaults({
                   ...action.payload,
-                  user_id: user.id,
+                  user_id: userId,
                   estimated_distance: estimatedDistance,
                 }),
               );
@@ -381,7 +382,7 @@ const AccountAppProvider: React.FC<{
                   await refreshFreightEstimatedDistance({
                     origin: action.payload.origin,
                     destination: action.payload.destination,
-                    userId: user.id,
+                    userId: userId,
                   });
 
                 if (distanceDiagnostic.distanceKm === null) {
@@ -434,7 +435,7 @@ const AccountAppProvider: React.FC<{
             }
             case "deleteFueling":
               await persistFuelingDelete({
-                userId: user.id,
+                userId: userId,
                 tripId: action.payload.trip_id,
                 fuelingId: action.payload.id,
               });
@@ -497,7 +498,7 @@ const AccountAppProvider: React.FC<{
               }
               break;
           }
-          removeFromQueue(action.id, user.id);
+          removeFromQueue(action.id, userId);
         } catch (err) {
           console.error("Failed to sync action:", action, err);
           syncErrors++;
@@ -570,7 +571,7 @@ const AccountAppProvider: React.FC<{
       cancelled = true;
       window.removeEventListener("online", handleOnline);
     };
-  }, [user, fetchData]);
+  }, [userId, fetchData]);
 
   const setPersonalExpensesEnabled = useCallback(
     async (val: boolean) => {
