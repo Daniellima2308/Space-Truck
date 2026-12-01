@@ -32,6 +32,7 @@ describe("armazenamento offline por conta", () => {
     expect(getOfflineQueue("user-a")).toEqual([actionA]);
     expect(getOfflineQueue("user-b")).toEqual([actionB]);
     clearOfflineQueue("user-b");
+    expect(getOfflineQueue("user-b")).toEqual([]);
     expect(getOfflineQueue("user-a")).toEqual([actionA]);
     removeFromQueue(actionA.id, "user-a");
     expect(getOfflineQueue("user-a")).toEqual([]);

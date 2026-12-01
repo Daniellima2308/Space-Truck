@@ -1,5 +1,5 @@
-// Legacy unscoped keys are intentionally left intact: their owner cannot be
-// inferred safely. Only account-scoped v2 data is read or replayed.
+// As chaves legadas são preservadas: não é possível identificar seu proprietário.
+// Apenas os dados v2 vinculados à conta são carregados ou sincronizados.
 const QUEUE_KEY = "copiloto-offline-queue:v2:";
 const CACHE_KEY = "copiloto-data-cache:v2:";
 
@@ -40,7 +40,7 @@ export function addToOfflineQueue(
   userId: Owner,
 ): void {
   const key = requireKey(QUEUE_KEY, userId);
-  // Do not overwrite a corrupted queue with an empty array.
+  // Não sobrescrever uma fila corrompida com uma lista vazia.
   const raw = localStorage.getItem(key);
   const queue: OfflineAction[] = raw ? JSON.parse(raw) : [];
   if (!Array.isArray(queue)) throw new Error("Fila offline inválida.");

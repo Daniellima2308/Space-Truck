@@ -1,15 +1,19 @@
 # Isolamento do armazenamento offline
 
-O cache e a fila offline passam a usar chaves v2 específicas do identificador da conta autenticada. O provider é remontado quando a conta muda, evitando reutilizar o estado em memória da conta anterior. O indicador de conexão conta apenas as operações da conta ativa.
+O cache e a fila offline usam chaves v2 específicas da conta autenticada. O provider é remontado na troca de conta. O indicador de conexão mostra apenas as operações da conta ativa.
 
 ## Dados legados
 
-As chaves globais `copiloto-offline-queue` e `copiloto-data-cache` não identificam seu proprietário. São preservadas sem alterações, mas não são lidas nem sincronizadas automaticamente. Atribuí-las à próxima sessão poderia misturar dados entre contas. Operações legadas pendentes exigem um fluxo de recuperação explícito com identificação da conta correta, que não faz parte desta PR. Usuários com ações pendentes devem sincronizá-las na versão anterior antes da atualização, quando possível.
+As chaves globais `copiloto-offline-queue` e `copiloto-data-cache` não identificam seu proprietário. São preservadas, mas não são lidas nem sincronizadas automaticamente. A aplicação alerta sobre uma fila antiga ou ilegível, sem exibir seu conteúdo. Não limpe os dados do navegador. A recuperação da fila antiga exige identificar o proprietário de cada registro. Não existe migração automática segura. O cache anterior pode ser reconstruído ao conectar a conta correta.
+
+## Sincronização
+
+Uma trava por conta evita sincronizações simultâneas na mesma instância da aplicação. Respostas de erro das consultas diretas não são tratadas como sucesso. Recálculos de frete são registrados por conta antes de confirmar a operação e podem ser retomados após remontagem.
 
 ## Limites
 
-Esta etapa não altera regras de negócio, Supabase, migrations ou autenticação. Não resolve ainda falhas de persistência silenciosas, idempotência, concorrência entre abas, sincronizações em andamento durante troca de sessão ou atualização otimista do cache. Essas situações exigem testes e correções próprias. A separação de chaves não criptografa o armazenamento do navegador.
+Não há garantia de idempotência entre abas, de atomicidade entre a gravação remota e a confirmação local, nem de cancelamento de uma requisição já enviada. Operações compostas de abastecimento ou finalização de viagem ainda podem ter sucesso parcial. Uma fila ilegível permanece preservada e bloqueia novos registros até recuperação. A separação de chaves não criptografa os dados. A recuperação de registros legados e a validação das falhas parciais continuam sendo condições para decidir o merge.
 
 ## Validação
 
-Testes de isolamento da fila/cache, logout e troca de contas offline. O CI deve executar npm ci, build, lint e a suíte completa antes do merge.
+Testes de isolamento de cache/fila, logout e troca de conta offline, detecção de dados legados e persistência de recálculos. Executar npm ci, build, lint e a suíte completa antes de mesclar.

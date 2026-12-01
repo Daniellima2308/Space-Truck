@@ -1,14 +1,12 @@
 import { useState, useEffect } from "react";
-import { getOfflineQueue } from "@/lib/offlineQueue";
+import { usePendingOfflineCount } from "@/hooks/usePendingOfflineCount";
 import { useAuth } from "@/context/auth-context";
 import { FontAwesomeIcon, iconCloudOff, iconRefreshCw } from "@/lib/icons";
 
 export function ConnectionIndicator() {
   const [online, setOnline] = useState(navigator.onLine);
   const { user } = useAuth();
-  const userId = user?.id;
-  const [pending, setPending] = useState<{ userId: string | undefined; count: number }>({ userId, count: 0 });
-  const pendingCount = pending.userId === userId ? pending.count : 0;
+  const { count: pendingCount, legacy, unreadable } = usePendingOfflineCount(user?.id);
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -21,13 +19,15 @@ export function ConnectionIndicator() {
     };
   }, []);
 
-  // Poll offline queue count every 2s
-  useEffect(() => {
-    const check = () => setPending({ userId, count: getOfflineQueue(userId).length });
-    check();
-    const interval = setInterval(check, 2000);
-    return () => clearInterval(interval);
-  }, [userId]);
+  if (legacy || unreadable) {
+    return (
+      <div role="status" className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-warning/15 text-warning text-[10px] font-semibold">
+        <FontAwesomeIcon icon={iconCloudOff} className="w-3.5 h-3.5" />
+        <span>{unreadable ? "Fila offline ilegível. Não limpe os dados do aplicativo." : "Registros offline antigos preservados. Recuperação necessária."}</span>
+        {pendingCount > 0 && <span>({pendingCount} pendentes na conta)</span>}
+      </div>
+    );
+  }
 
   if (online && pendingCount === 0) return null;
 
