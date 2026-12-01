@@ -1,10 +1,14 @@
 import { useState, useEffect } from "react";
 import { getOfflineQueue } from "@/lib/offlineQueue";
+import { useAuth } from "@/context/auth-context";
 import { FontAwesomeIcon, iconCloudOff, iconRefreshCw } from "@/lib/icons";
 
 export function ConnectionIndicator() {
   const [online, setOnline] = useState(navigator.onLine);
-  const [pendingCount, setPendingCount] = useState(0);
+  const { user } = useAuth();
+  const userId = user?.id;
+  const [pending, setPending] = useState<{ userId: string | undefined; count: number }>({ userId, count: 0 });
+  const pendingCount = pending.userId === userId ? pending.count : 0;
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -19,11 +23,11 @@ export function ConnectionIndicator() {
 
   // Poll offline queue count every 2s
   useEffect(() => {
-    const check = () => setPendingCount(getOfflineQueue().length);
+    const check = () => setPending({ userId, count: getOfflineQueue(userId).length });
     check();
     const interval = setInterval(check, 2000);
     return () => clearInterval(interval);
-  }, []);
+  }, [userId]);
 
   if (online && pendingCount === 0) return null;
 

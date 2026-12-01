@@ -352,7 +352,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             estimated_distance: 0,
             ...buildReceivablePayload(receivable),
           },
-        });
+        }, user?.id);
         if (freightFeedback.variant === "notice") {
           showActionNotice(freightFeedback.title, freightFeedback.description);
         } else {
@@ -445,7 +445,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         addToOfflineQueue({
           type: "deleteFreight",
           payload: { id: freightId },
-        });
+        }, user?.id);
         showOfflineSaved("Frete excluído");
         return;
       }
@@ -478,7 +478,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         "A viagem ficou sem trecho ativo até você iniciar outro frete.",
       );
     },
-    [data.trips, fetchData],
+    [data.trips, fetchData, user],
   );
 
   const startFreight = useCallback(
@@ -504,7 +504,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             tripId: tripId,
             freightId: freightId,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Frete iniciado");
         return { status: "started" };
       }
@@ -520,7 +520,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       );
       return { status: "started" };
     },
-    [data.trips, fetchData],
+    [data.trips, fetchData, user],
   );
 
   const completeFreight = useCallback(
@@ -539,7 +539,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             freightId: freightId,
             option: option,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Frete concluído");
         return { promotedFreightId: null };
       }
@@ -573,7 +573,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       await fetchData();
       return { promotedFreightId };
     },
-    [fetchData],
+    [fetchData, user],
   );
 
   const updateFreight = useCallback(
@@ -689,7 +689,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             ...buildReceivablePayload(receivable),
             forceRouteRefresh: options?.forceRouteRefresh || false,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Frete atualizado");
         return {
           status: "updated",

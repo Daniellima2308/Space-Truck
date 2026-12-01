@@ -201,7 +201,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
                 ? Math.max(arrivalKm - tripStartKm, 0)
                 : trip.estimatedDistance,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Viagem finalizada");
         return {
           autoCompletedFreightId: activeFreight?.id ?? null,
@@ -246,7 +246,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         pendingPlannedFreights: pendingPlannedFreights.length,
       };
     },
-    [data.trips, data.vehicles, fetchData, updateVehicleKm],
+    [data.trips, data.vehicles, fetchData, updateVehicleKm, user],
   );
 
   const deleteTrip = useCallback(

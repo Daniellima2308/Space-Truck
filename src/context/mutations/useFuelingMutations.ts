@@ -77,7 +77,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             date: f.date,
             receipt_url: f.receiptUrl || null,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Abastecimento salvo");
         return;
       }
@@ -197,7 +197,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             date: f.date,
             receipt_url: f.receiptUrl || null,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Abastecimento atualizado");
         return;
       }
@@ -239,7 +239,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
         addToOfflineQueue({
           type: "deleteFueling",
           payload: { id: fuelingId, trip_id: tripId },
-        });
+        }, user?.id);
         showOfflineSaved("Abastecimento excluído");
         return;
       }

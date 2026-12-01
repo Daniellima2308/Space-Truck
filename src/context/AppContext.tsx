@@ -58,13 +58,22 @@ function withReceivableDefaults<T extends Record<string, unknown>>(payload: T): 
   };
 }
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
+  return (
+    <AccountAppProvider key={user ? `account:${user.id}` : "anonymous"} user={user}>
+      {children}
+    </AccountAppProvider>
+  );
+};
+
+const AccountAppProvider: React.FC<{
+  children: React.ReactNode;
+  user: ReturnType<typeof useAuth>["user"];
+}> = ({ children, user }) => {
   const [data, setData] = useState<AppData>(
     () =>
-      getCachedData<AppData>() || {
+      getCachedData<AppData>(user?.id) || {
         vehicles: [],
         trips: [],
         maintenanceServices: [],
@@ -83,7 +92,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       }
 
       if (!isOnline()) {
-        const cached = getCachedData<AppData>();
+        const cached = getCachedData<AppData>(user?.id);
         if (cached) setData(cached);
         setLoading(false);
         return;
@@ -182,10 +191,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
         const appData = { vehicles, trips, maintenanceServices };
         setData(appData);
-        setCachedData(appData);
+        setCachedData(appData, user.id);
       } catch (err) {
         console.error("Error fetching data:", err);
-        const cached = getCachedData<AppData>();
+        const cached = getCachedData<AppData>(user?.id);
         if (cached) setData(cached);
         if (options?.throwOnError) {
           throw err instanceof Error
@@ -205,8 +214,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
   // Sync offline queue when coming back online
   useEffect(() => {
+    let cancelled = false;
     const syncQueue = async () => {
-      const queue = getOfflineQueue();
+      if (cancelled) return;
+      const queue = getOfflineQueue(user?.id);
       if (queue.length === 0 || !user) return;
 
       let syncErrors = 0;
@@ -214,6 +225,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       const routeSyncFailures: string[] = [];
 
       for (const action of queue) {
+        if (cancelled) return;
         try {
           switch (action.type) {
             case "addExpense":
@@ -485,13 +497,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
               }
               break;
           }
-          removeFromQueue(action.id);
+          removeFromQueue(action.id, user.id);
         } catch (err) {
           console.error("Failed to sync action:", action, err);
           syncErrors++;
         }
       }
 
+      if (cancelled) return;
       if (affectedTripIds.size > 0) {
         const tripIds = Array.from(affectedTripIds);
         const { data: tripsForKm } = await supabase
@@ -504,6 +517,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         );
 
         for (const tripId of tripIds) {
+          if (cancelled) return;
           try {
             await updateTripEstimatedDistanceBySum(tripId);
           } catch (error) {
@@ -516,6 +530,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
 
         for (const vehicleId of affectedVehicleIds) {
+          if (cancelled) return;
           try {
             await recalculateVehicleKm(vehicleId);
           } catch (error) {
@@ -528,6 +543,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
+      if (cancelled) return;
       const routeSyncToast = buildOfflineSyncRouteToast(routeSyncFailures);
       if (routeSyncToast) {
         showActionNotice(routeSyncToast.title, routeSyncToast.description);
@@ -550,7 +566,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
     const handleOnline = () => syncQueue();
     window.addEventListener("online", handleOnline);
     if (isOnline()) syncQueue();
-    return () => window.removeEventListener("online", handleOnline);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", handleOnline);
+    };
   }, [user, fetchData]);
 
   const setPersonalExpensesEnabled = useCallback(

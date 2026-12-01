@@ -33,9 +33,10 @@ async function handleExpenseDelete(
   table: "expenses" | "personal_expenses",
   id: string,
   fetchData: () => Promise<void>,
+  userId: string | undefined,
 ) {
   if (!isOnline()) {
-    addToOfflineQueue({ type, payload });
+    addToOfflineQueue({ type, payload }, userId);
     showOfflineSaved(offlineTitle);
     return;
   }
@@ -68,7 +69,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
             date: e.date,
             receipt_url: e.receiptUrl || null,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Despesa salva");
         return;
       }
@@ -97,9 +98,10 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         "expenses",
         expenseId,
         fetchData,
+        user?.id,
       );
     },
-    [fetchData],
+    [fetchData, user],
   );
 
   const updateExpense = useCallback(
@@ -122,7 +124,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
             date: e.date,
             receipt_url: e.receiptUrl || null,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Despesa atualizada");
         return;
       }
@@ -147,7 +149,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       await fetchData();
       showActionSuccess("Despesa atualizada");
     },
-    [fetchData],
+    [fetchData, user],
   );
 
   const addPersonalExpense = useCallback(
@@ -167,7 +169,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
             value: e.value,
             date: e.date,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Gasto pessoal salvo");
         return;
       }
@@ -195,9 +197,10 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         "personal_expenses",
         id,
         fetchData,
+        user?.id,
       );
     },
-    [fetchData],
+    [fetchData, user],
   );
 
   const updatePersonalExpense = useCallback(
@@ -219,7 +222,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
             value: e.value,
             date: e.date,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Gasto pessoal atualizado");
         return;
       }
@@ -242,7 +245,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       }
       await fetchData();
     },
-    [fetchData],
+    [fetchData, user],
   );
 
   const clearHistory = useCallback(async () => {
