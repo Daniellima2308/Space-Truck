@@ -8,11 +8,11 @@ As chaves globais `copiloto-offline-queue` e `copiloto-data-cache` não identifi
 
 ## Sincronização
 
-Uma trava por conta evita sincronizações simultâneas na mesma instância da aplicação. Respostas de erro das consultas diretas não são tratadas como sucesso. Recálculos de frete são registrados por conta antes de confirmar a operação e podem ser retomados após remontagem.
+Uma trava por conta serializa as tentativas e, quando disponível, usa Web Locks para coordenar abas da mesma origem. Sem Web Locks, a fila de espera é local à instância. Respostas de erro das consultas diretas não são tratadas como sucesso. Recálculos de frete são registrados por conta antes de confirmar a operação, agrupados por viagem e veículo e retomados após remontagem. A ausência da viagem em uma consulta bem-sucedida da própria conta encerra somente sua pendência de recálculo. Uma edição de frete que não pode ser localizada continua preservada para resolução de conflito.
 
 ## Limites
 
-Não há garantia de idempotência entre abas, de atomicidade entre a gravação remota e a confirmação local, nem de cancelamento de uma requisição já enviada. Operações compostas de abastecimento ou finalização de viagem ainda podem ter sucesso parcial. Uma fila ilegível permanece preservada e bloqueia novos registros até recuperação. A separação de chaves não criptografa os dados. A recuperação de registros legados e a validação das falhas parciais continuam sendo condições para decidir o merge.
+A gravação da fila ainda utiliza leitura e escrita de uma lista em localStorage, que pode sofrer concorrência entre abas. Não há garantia de idempotência entre abas, de atomicidade entre a gravação remota e a confirmação local, nem de cancelamento de uma requisição já enviada. Operações compostas de abastecimento ou finalização de viagem ainda podem ter sucesso parcial. Uma fila ilegível permanece preservada e bloqueia novos registros até recuperação. A separação de chaves não criptografa os dados. A recuperação de registros legados e a validação das falhas parciais continuam sendo condições para decidir o merge.
 
 ## Validação
 

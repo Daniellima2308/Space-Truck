@@ -381,11 +381,23 @@ describe("AppContext route cache flows", () => {
 
   it("retoma recálculo persistido mesmo sem operações na fila", async () => {
     saveOfflineRecalculation("user-1", "recalc-pending", "trip-1");
+    saveOfflineRecalculation("user-1", "recalc-pending-2", "trip-1");
     const { unmount } = await renderApp();
     await waitFor(() => {
       expect(dbState.trips[0].estimated_distance).toBe(500);
       expect(getOfflineRecalculations("user-1")).toHaveLength(0);
     });
+    expect(operations.updates.filter(entry => entry.table === "trips" && "estimated_distance" in entry.values)).toHaveLength(1);
+    unmount();
+  });
+
+  it("remove apenas a pendência de recálculo de viagem inexistente", async () => {
+    saveOfflineRecalculation("user-1", "deleted-trip", "trip-deleted");
+    const { unmount } = await renderApp();
+    await waitFor(() => {
+      expect(getOfflineRecalculations("user-1")).toHaveLength(0);
+    });
+    expect(operations.updates.filter(entry => entry.table === "trips")).toHaveLength(0);
     unmount();
   });
 
