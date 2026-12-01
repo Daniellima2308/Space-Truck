@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { getOfflineQueue } from "@/lib/offlineQueue";
-import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
+import { hasLegacyOfflineWork, readOfflineQueueStatus } from "@/lib/offlineStorageStatus";
 
 export function usePendingOfflineCount(userId: string | undefined) {
   const [state, setState] = useState({
@@ -10,12 +9,18 @@ export function usePendingOfflineCount(userId: string | undefined) {
     unreadable: false,
   });
   useEffect(() => {
-    const check = () => setState({
-      userId,
-      count: getOfflineQueue(userId).length,
-      legacy: !!userId && hasLegacyOfflineWork(),
-      unreadable: hasUnreadableOfflineQueue(userId),
-    });
+    const check = () => {
+      const { count, unreadable } = readOfflineQueueStatus(userId);
+      const legacy = !!userId && hasLegacyOfflineWork();
+      setState(previous =>
+        previous.userId === userId &&
+        previous.count === count &&
+        previous.legacy === legacy &&
+        previous.unreadable === unreadable
+          ? previous
+          : { userId, count, legacy, unreadable },
+      );
+    };
     check();
     const interval = setInterval(check, 2000);
     window.addEventListener("storage", check);

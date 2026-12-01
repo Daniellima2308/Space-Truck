@@ -11,13 +11,20 @@ export function hasLegacyOfflineWork(): boolean {
   }
 }
 
-export function hasUnreadableOfflineQueue(userId: Owner): boolean {
-  if (!userId) return false;
+export function readOfflineQueueStatus(userId: Owner): { count: number; unreadable: boolean } {
+  if (!userId) return { count: 0, unreadable: false };
   try {
     const raw = localStorage.getItem("copiloto-offline-queue:v2:" + encodeURIComponent(userId));
-    if (raw === null) return false;
-    return !Array.isArray(JSON.parse(raw));
+    if (raw === null) return { count: 0, unreadable: false };
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? { count: parsed.length, unreadable: false }
+      : { count: 0, unreadable: true };
   } catch {
-    return true;
+    return { count: 0, unreadable: true };
   }
+}
+
+export function hasUnreadableOfflineQueue(userId: Owner): boolean {
+  return readOfflineQueueStatus(userId).unreadable;
 }
