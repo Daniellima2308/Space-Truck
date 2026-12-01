@@ -69,7 +69,7 @@ vi.mock("@/lib/freightStatus", () => ({
 
 vi.mock("@/lib/offlineQueue", () => ({
   isOnline: () => offlineState.online,
-  getOfflineQueue: () => offlineState.queue,
+  getOfflineQueue: () => [...offlineState.queue],
   addToOfflineQueue: (action: {
     type: string;
     payload: Record<string, unknown>;
@@ -365,7 +365,7 @@ describe("AppContext route cache flows", () => {
       window.dispatchEvent(new Event("online"));
       window.dispatchEvent(new Event("online"));
     });
-    expect(offlineState.expenseInsertAttempts).toBe(1);
+    expect(offlineState.expenseInsertAttempts).toBe(2);
     expect(offlineState.queue).toHaveLength(1);
     expect(dbState.expenses).toHaveLength(0);
 
@@ -373,9 +373,43 @@ describe("AppContext route cache flows", () => {
       offlineState.failExpenseInsert = false;
       window.dispatchEvent(new Event("online"));
     });
-    expect(offlineState.expenseInsertAttempts).toBe(2);
+    expect(offlineState.expenseInsertAttempts).toBe(3);
     expect(dbState.expenses).toHaveLength(1);
     expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
+  it("retoma operações enfileiradas durante uma reconexão em sincronização ativa", async () => {
+    offlineState.online = false;
+    offlineState.queue = [{
+      id: "first",
+      type: "addFreight",
+      payload: { trip_id: "trip-1", origin: "A", destination: "B" },
+    }];
+    let release!: (value: { distanceKm: number; reason: null; source: string }) => void;
+    sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockReturnValueOnce(
+      new Promise(resolve => { release = resolve; }),
+    );
+    const { unmount } = await renderApp();
+    offlineState.online = true;
+    window.dispatchEvent(new Event("online"));
+    await waitFor(() => expect(sharedMocks.getRouteDistanceDiagnosticWithCacheMock).toHaveBeenCalled());
+    offlineState.online = false;
+    offlineState.queue.push({
+      id: "second",
+      type: "addExpense",
+      payload: { trip_id: "trip-1", value: 50 },
+    });
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+      window.dispatchEvent(new Event("online"));
+      expect(offlineState.expenseInsertAttempts).toBe(0);
+      release({ distanceKm: 100, reason: null, source: "provider" });
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(offlineState.expenseInsertAttempts).toBe(1);
+    expect(dbState.expenses).toHaveLength(1);
     unmount();
   });
 
