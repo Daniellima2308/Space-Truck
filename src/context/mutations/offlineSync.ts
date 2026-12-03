@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
+import { ensureOfflineRecordId, getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
 import {
   getOfflineRecalculations,
   removeOfflineRecalculation,
@@ -7,6 +7,7 @@ import {
 } from "@/lib/offlineRecalculations";
 import {
   buildRouteFailureDetails,
+  ensureReplayInsert,
   persistFuelingAdd,
   persistFuelingDelete,
   persistFuelingUpdate,
@@ -110,13 +111,19 @@ async function addOfflineFreight(action: OfflineAction, context: SyncContext) {
       destination: action.payload.destination,
     });
 
-  await checked(() => supabase.from("freights").insert(
-    withReceivableDefaults({
+  const id = await ensureOfflineRecordId(action, userId);
+  if (context.isCancelled()) throw new Error("Sincronização interrompida.");
+  await ensureReplayInsert(
+    supabase.from("freights").insert(withReceivableDefaults({
       ...action.payload,
+      id,
       user_id: userId,
       estimated_distance: estimatedDistance,
-    }),
-  ));
+    })),
+    () => checked(() => supabase.from("freights").select("id")
+      .eq("id", id).eq("user_id", userId).eq("trip_id", action.payload.trip_id).maybeSingle()),
+    "Falha ao sincronizar inclusão de frete.",
+  );
 
   saveOfflineRecalculation(userId, action.id, action.payload.trip_id);
 
@@ -260,6 +267,21 @@ async function saveOfflineFueling(action: OfflineAction, userId: string) {
   });
 }
 
+async function addOfflineExpense(
+  action: OfflineAction,
+  { userId, checked, isCancelled }: SyncContext,
+  table: "expenses" | "personal_expenses",
+) {
+  const id = await ensureOfflineRecordId(action, userId);
+  if (isCancelled()) throw new Error("Sincronização interrompida.");
+  await ensureReplayInsert(
+    supabase.from(table).insert({ ...action.payload, id, user_id: userId }),
+    () => checked(() => supabase.from(table).select("id")
+      .eq("id", id).eq("user_id", userId).maybeSingle()),
+    "Falha ao sincronizar inclusão de despesa.",
+  );
+}
+
 function applyOfflineAction(action: OfflineAction, context: SyncContext): Promise<unknown> {
   const { checked, userId } = context;
   const { payload } = action;
@@ -267,7 +289,7 @@ function applyOfflineAction(action: OfflineAction, context: SyncContext): Promis
     case "addExpense":
     case "addPersonalExpense": {
       const table = action.type === "addExpense" ? "expenses" : "personal_expenses";
-      return checked(() => supabase.from(table).insert({ ...payload, user_id: userId }));
+      return addOfflineExpense(action, context, table);
     }
     case "updateExpense":
     case "updatePersonalExpense": {
@@ -325,6 +347,7 @@ async function replayQueue(queue: OfflineAction[], context: SyncContext) {
 
     try {
       await applyOfflineAction(action, context);
+      if (context.isCancelled()) return;
       await removeFromQueue(action.id, context.userId);
     } catch (error) {
       // Preserva a ordem do registro sem impedir o avanço dos demais.

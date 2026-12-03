@@ -220,6 +220,23 @@ export async function ensureMutation<T extends { message?: string } | null>(
   return result;
 }
 
+// Somente uma colisão de chave primária confirmada na mesma conta/viagem
+// representa uma inclusão já persistida. Outros erros continuam pendentes.
+export async function ensureReplayInsert(
+  insert: PromiseLike<{ error: { message?: string; code?: string } | null }>,
+  findExisting: () => PromiseLike<{ data: { id: string } | null; error: { message?: string } | null }>,
+  fallbackMessage: string,
+) {
+  const result = await insert;
+  if (!result.error) return;
+  if (result.error.code === "23505") {
+    const existing = await findExisting();
+    if (existing.error) throw new Error(existing.error.message || fallbackMessage);
+    if (existing.data) return;
+  }
+  throw new Error(result.error.message || fallbackMessage);
+}
+
 export interface VehicleFuelingSnapshot {
   trips: Trip[];
   tripIds: string[];
@@ -541,7 +558,7 @@ export async function persistFuelingAdd(params: {
   const originalTotalValue = round2(params.fueling.totalValue);
   const vehicleId = await getTripVehicleId(params.tripId);
 
-  await ensureMutation(
+  await ensureReplayInsert(
     supabase.from("fuelings").insert({
       id: params.fuelingId,
       trip_id: params.tripId,
@@ -561,6 +578,9 @@ export async function persistFuelingAdd(params: {
       allocated_value: null,
       original_total_value: null,
     }),
+    () => supabase.from("fuelings").select("id")
+      .eq("id", params.fuelingId).eq("user_id", params.userId)
+      .eq("trip_id", params.tripId).maybeSingle(),
     "Falha ao salvar o abastecimento.",
   );
 

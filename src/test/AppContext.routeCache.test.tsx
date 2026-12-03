@@ -75,6 +75,12 @@ vi.mock("@/lib/freightStatus", () => ({
 vi.mock("@/lib/offlineQueue", () => ({
   isOnline: () => offlineState.online,
   getOfflineQueue: () => [...offlineState.queue],
+  ensureOfflineRecordId: async (action: { id: string; payload: Record<string, unknown> }) => {
+    const stored = offlineState.queue.find((entry) => entry.id === action.id);
+    if (!stored) throw new Error("Inclusão não encontrada");
+    stored.payload.id ??= crypto.randomUUID();
+    return stored.payload.id;
+  },
   addToOfflineQueue: (action: {
     type: string;
     payload: Record<string, unknown>;
@@ -259,6 +265,9 @@ function makeBuilder(table: TableName) {
           ...value,
         }),
       );
+      if (rows.some((row) => dbState[table].some((existing) => existing.id === row.id))) {
+        return { data: null, error: { code: "23505", message: "Chave duplicada" } };
+      }
       dbState[table].push(...rows);
       operations.inserts.push({ table, values });
       return { data: rows, error: null };
@@ -868,6 +877,55 @@ describe("AppContext route cache flows", () => {
     expect(offlineState.queue).toHaveLength(0);
     unmount();
   }, 15000);
+
+  it("não duplica frete quando o marcador de recálculo falha após a inclusão", async () => {
+    offlineState.online = false;
+    offlineState.queue = [{
+      id: "retry-freight", type: "addFreight",
+      payload: { trip_id: "trip-1", origin: "A", destination: "B", status: "planned" },
+    }];
+    sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockResolvedValue({
+      distanceKm: 200, reason: null, source: "provider",
+    });
+    const { unmount } = await renderApp();
+    const originalSetItem = Storage.prototype.setItem;
+    const storage = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === "copiloto-offline-recalc:v2:user-1:retry-freight") throw new Error("Armazenamento indisponível");
+      originalSetItem.call(this, key, value);
+    });
+    try {
+      await act(async () => {
+        offlineState.online = true;
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(offlineState.queue).toHaveLength(1);
+      expect(dbState.freights.filter(row => row.origin === "A")).toHaveLength(1);
+    } finally {
+      storage.mockRestore();
+    }
+    await act(async () => window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(dbState.freights.filter(row => row.origin === "A")).toHaveLength(1);
+    expect(dbState.trips[0].estimated_distance).toBe(700);
+    unmount();
+  });
+
+  it("reconhece uma despesa já inserida sem criar uma segunda linha", async () => {
+    offlineState.online = false;
+    dbState.expenses = [{ id: "expense-stable", user_id: "user-1", trip_id: "trip-1", value: 50 }];
+    offlineState.queue = [{
+      id: "retry-expense", type: "addExpense",
+      payload: { id: "expense-stable", trip_id: "trip-1", value: 50 },
+    }];
+    const { unmount } = await renderApp();
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(dbState.expenses).toHaveLength(1);
+    unmount();
+  });
 
   it("cria frete com rota repetida usando o resultado vindo do cache sem refresh desnecessário", async () => {
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockResolvedValue({
