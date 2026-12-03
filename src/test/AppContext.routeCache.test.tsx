@@ -722,7 +722,7 @@ describe("AppContext route cache flows", () => {
     expect(getOfflineRecalculations("user-1")).toHaveLength(0);
   });
 
-  it("reduz o odômetro após sincronizar correção offline do KM do frete", async () => {
+  it("corrige KM do frete sem substituir leitura superior já registrada no veículo", async () => {
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1300 }];
     dbState.freights[0].status = "in_progress";
     offlineState.queue = [{
@@ -744,10 +744,10 @@ describe("AppContext route cache flows", () => {
 
     expect(result?.errors).toBe(0);
     expect(dbState.freights[0].km_initial).toBe(80);
-    expect(dbState.vehicles[0].current_km).toBe(80);
+    expect(dbState.vehicles[0].current_km).toBe(1300);
     expect(getOfflineRecalculations("user-1")).toHaveLength(0);
     const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
-    expect(odometerUpdate?.filters).not.toContainEqual({
+    expect(odometerUpdate?.filters).toContainEqual({
       column: "current_km",
       value: 80,
       type: "lte",
@@ -832,7 +832,7 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
-  it("reproduz início e conclusão de frete antes de finalizar a viagem com odômetro zero", async () => {
+  it("finaliza a viagem sem zerar a leitura do odômetro já registrada", async () => {
     offlineState.online = false;
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 105 }];
     dbState.freights.push({
@@ -863,7 +863,7 @@ describe("AppContext route cache flows", () => {
     expect(operations.updates.filter(({ table }) => table === "freights")
       .map(({ values }) => values.status)).toEqual(["in_progress", "completed", "in_progress", "completed"]);
     expect(dbState.trips[0]).toMatchObject({ status: "finished", estimated_distance: 400 });
-    expect(dbState.vehicles[0].current_km).toBe(0);
+    expect(dbState.vehicles[0].current_km).toBe(105);
     expect(offlineState.queue).toHaveLength(0);
     unmount();
   });
@@ -962,6 +962,29 @@ describe("AppContext route cache flows", () => {
     expect(operations.updates.filter(({ table }) => table === "freights")
       .map(({ values }) => values.status)).toEqual(["completed"]);
     unmount();
+  });
+
+  it("não reduz uma leitura mais recente ao repetir encerramento offline antigo", async () => {
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1500 }];
+    offlineState.queue = [{
+      id: "finish-old", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+    }];
+    const result = await syncOfflineQueue("user-1", () => false);
+    expect(result?.errors).toBe(0);
+    expect(dbState.vehicles[0].current_km).toBe(1500);
+    expect(offlineState.queue).toHaveLength(0);
+  });
+
+  it("preserva encerramento pendente se não puder confirmar o veículo", async () => {
+    dbState.vehicles = [];
+    offlineState.queue = [{
+      id: "finish-missing", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+    }];
+    const result = await syncOfflineQueue("user-1", () => false);
+    expect(result?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
   });
 
   it("mantém o instante original do encerramento após falha de odômetro", async () => {
