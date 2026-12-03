@@ -35,9 +35,10 @@ function getOfflineOrderKeys(action: OfflineAction): string[] {
     typeof id === "string" && id.length > 0 ? [`${kind}:${id}`] : [];
 
   switch (action.type) {
+    case "updateFreight":
+      return key("freight", action.payload?.freightId);
     case "startFreight":
     case "completeFreight":
-    case "updateFreight":
       return [
         ...key("trip", action.payload?.tripId),
         ...key("freight", action.payload?.freightId),
@@ -257,7 +258,10 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
 
   const { data: next } = await checked(() => supabase.from("freights")
     .select("id,status").eq("id", target).eq("trip_id", tripId).eq("user_id", userId).maybeSingle());
-  if (!next) throw new Error("Frete escolhido para promoção não encontrado.");
+  if (!next) {
+    // A conclusão já foi aplicada; não escolha outro destino para promoção.
+    return;
+  }
   if (next.status === "in_progress" || next.status === "completed") return;
   if (next.status !== "planned") throw new Error("Estado inválido do frete escolhido.");
 

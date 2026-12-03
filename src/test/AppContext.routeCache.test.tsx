@@ -444,9 +444,10 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
-  it("mantém a ordem das edições do mesmo frete sem bloquear uma despesa independente", async () => {
+  it("mantém a ordem das edições do mesmo frete sem bloquear outros registros da viagem", async () => {
     offlineState.online = false;
     offlineState.failOlderFreightEdit = true;
+    dbState.freights.push({ ...dbState.freights[0], id: "freight-2", status: "planned" });
     const edit = (amount: number) => ({
       id: `edit-${amount}`,
       type: "updateFreight",
@@ -462,6 +463,7 @@ describe("AppContext route cache flows", () => {
       edit(100),
       edit(200),
       { id: "expense", type: "addExpense", payload: { trip_id: "trip-1", value: 50 } },
+      { id: "start-other-freight", type: "startFreight", payload: { tripId: "trip-1", freightId: "freight-2" } },
     ];
     const { unmount } = await renderApp();
 
@@ -470,8 +472,10 @@ describe("AppContext route cache flows", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(dbState.expenses).toHaveLength(1);
+    expect(dbState.freights[1].status).toBe("in_progress");
     expect(offlineState.queue.map((action) => action.id)).toEqual(["edit-100", "edit-200"]);
-    expect(operations.updates.some(({ table }) => table === "freights")).toBe(false);
+    expect(operations.updates.filter(({ table }) => table === "freights")
+      .map(({ values }) => values.status)).toEqual(["in_progress"]);
 
     await act(async () => {
       offlineState.failOlderFreightEdit = false;
@@ -479,7 +483,7 @@ describe("AppContext route cache flows", () => {
     });
     expect(offlineState.queue).toHaveLength(0);
     expect(dbState.freights[0].amount_received).toBe(200);
-    expect(operations.updates.filter(({ table }) => table === "freights")
+    expect(operations.updates.filter(({ table, values }) => table === "freights" && "amount_received" in values)
       .map(({ values }) => values.amount_received)).toEqual([100, 200]);
     unmount();
   });
@@ -796,6 +800,39 @@ describe("AppContext route cache flows", () => {
     });
     await waitFor(() => expect(offlineState.queue).toHaveLength(0));
     expect(dbState.freights.map(row => row.status)).toEqual(["completed", "in_progress", "planned"]);
+    unmount();
+  });
+
+  it("conclui o frete sem trocar o destino fixo removido e libera a fila da viagem", async () => {
+    offlineState.online = false;
+    dbState.freights[0].status = "in_progress";
+    dbState.freights.push({ ...dbState.freights[0], id: "freight-3", status: "planned" });
+    offlineState.queue = [
+      {
+        id: "complete-first",
+        type: "completeFreight",
+        payload: {
+          freightId: "freight-1",
+          tripId: "trip-1",
+          option: "start_next_if_planned",
+          promotionTargetId: "freight-2",
+        },
+      },
+      { id: "delete-next", type: "deleteFreight", payload: { id: "freight-3", tripId: "trip-1" } },
+    ];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+
+    expect(offlineState.queue).toHaveLength(0);
+    expect(dbState.freights.map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: "freight-1", status: "completed" },
+    ]);
+    expect(operations.updates.filter(({ table }) => table === "freights")
+      .map(({ values }) => values.status)).toEqual(["completed"]);
     unmount();
   });
 
