@@ -5,6 +5,7 @@ import {
   getOfflineRecalculations,
   removeOfflineRecalculation,
   saveOfflineRecalculation,
+  type OfflineRecalculation,
 } from "@/lib/offlineRecalculations";
 import {
   buildRouteFailureDetails,
@@ -148,7 +149,7 @@ async function updateOfflineFreight(action: OfflineAction, context: SyncContext)
   const { checked, userId, routeSyncFailures } = context;
   const { data: currentFreight } = await checked(() => supabase
     .from("freights")
-    .select("origin, destination, estimated_distance, trip_id")
+    .select("origin, destination, estimated_distance, trip_id, km_initial")
     .eq("id", action.payload.freightId)
     .maybeSingle());
 
@@ -194,19 +195,29 @@ async function updateOfflineFreight(action: OfflineAction, context: SyncContext)
     }))
     .eq("id", action.payload.freightId).eq("user_id", userId).select("id"), true));
 
-  saveOfflineRecalculation(userId, action.id, currentFreight.trip_id);
+  saveOfflineRecalculation(
+    userId,
+    action.id,
+    currentFreight.trip_id,
+    currentFreight.km_initial > action.payload.km_initial,
+  );
 }
 
 async function deleteOfflineFreight(action: OfflineAction, { checked, userId }: SyncContext) {
   const { data: freight } = await checked(() => supabase
     .from("freights")
-    .select("trip_id")
+    .select("trip_id, status")
     .eq("id", action.payload.id).eq("user_id", userId)
     .maybeSingle());
 
   // Guarde a viagem enquanto o frete ainda pode ser consultado numa nova tentativa.
   if (freight?.trip_id) {
-    saveOfflineRecalculation(userId, action.id, freight.trip_id);
+    saveOfflineRecalculation(
+      userId,
+      action.id,
+      freight.trip_id,
+      freight.status === "in_progress" || freight.status === "completed",
+    );
   }
   await checked(() => supabase.from("freights").delete().eq("id", action.payload.id).eq("user_id", userId), true);
 }
@@ -341,7 +352,7 @@ async function addOfflineExpense(
 
 async function replayDerivedCalculation(action: OfflineAction, context: SyncContext) {
   const { checked, userId } = context;
-  const { vehicleId, tripId, reprocessFuelings } = action.payload;
+  const { vehicleId, tripId, reprocessFuelings, allowKmDecrease } = action.payload;
   const { data: vehicle } = await checked(() => supabase.from("vehicles")
     .select("id").eq("id", vehicleId).eq("user_id", userId).maybeSingle());
   // Sem veículo ou viagem na conta, não há dados derivados a recalcular.
@@ -357,7 +368,8 @@ async function replayDerivedCalculation(action: OfflineAction, context: SyncCont
     }
   }
   await recalculateAfterConfirmedWrite({
-    userId, vehicleId, tripId, reprocessFuelings: reprocessFuelings === true, offlineReplay: true,
+    userId, vehicleId, tripId, reprocessFuelings: reprocessFuelings === true,
+    offlineReplay: true, allowKmDecrease: allowKmDecrease === true,
   });
 }
 
@@ -444,12 +456,12 @@ async function replayQueue(queue: OfflineAction[], context: SyncContext) {
 }
 
 async function recalculatePendingTrips(
-  pendingByTrip: Map<string, string[]>,
+  pendingByTrip: Map<string, OfflineRecalculation[]>,
   { userId, isCancelled, checked }: SyncContext,
 ) {
-  const pendingByVehicle = new Map<string, string[]>();
+  const pendingByVehicle = new Map<string, OfflineRecalculation[]>();
   let errors = 0;
-  await inOrder(pendingByTrip, async ([tripId, keys]) => {
+  await inOrder(pendingByTrip, async ([tripId, recalculations]) => {
     if (isCancelled()) return;
     try {
       const { data: trip } = await checked(() => supabase
@@ -461,20 +473,20 @@ async function recalculatePendingTrips(
       if (isCancelled()) return;
       if (!trip) {
         // Não há dados derivados a recalcular para uma viagem que não existe na conta.
-        keys.forEach((key) => removeOfflineRecalculation(userId, key));
+        recalculations.forEach(({ key }) => removeOfflineRecalculation(userId, key));
         return;
       }
 
       // Uma viagem encerrada já possui distância e odômetro finais definidos.
       // Recálculos de fretes anteriores não devem substituir esses valores.
       if (trip.status === "finished") {
-        keys.forEach((key) => removeOfflineRecalculation(userId, key));
+        recalculations.forEach(({ key }) => removeOfflineRecalculation(userId, key));
         return;
       }
       await updateTripEstimatedDistanceBySum(tripId, true);
       if (isCancelled()) return;
-      const vehicleKeys = pendingByVehicle.get(trip.vehicle_id) ?? [];
-      pendingByVehicle.set(trip.vehicle_id, [...vehicleKeys, ...keys]);
+      const vehicleRecalculations = pendingByVehicle.get(trip.vehicle_id) ?? [];
+      pendingByVehicle.set(trip.vehicle_id, [...vehicleRecalculations, ...recalculations]);
     } catch (error) {
       console.error("Falha no recálculo da viagem após sincronização offline", error);
       errors++;
@@ -484,16 +496,17 @@ async function recalculatePendingTrips(
 }
 
 async function recalculatePendingVehicles(
-  pendingByVehicle: Map<string, string[]>,
+  pendingByVehicle: Map<string, OfflineRecalculation[]>,
   { userId, isCancelled }: SyncContext,
 ) {
   let errors = 0;
-  await inOrder(pendingByVehicle, async ([vehicleId, keys]) => {
+  await inOrder(pendingByVehicle, async ([vehicleId, recalculations]) => {
     if (isCancelled()) return;
     try {
-      await recalculateVehicleKm(vehicleId, true);
+      const preserveRecordedKm = !recalculations.some(({ allowKmDecrease }) => allowKmDecrease);
+      await recalculateVehicleKm(vehicleId, preserveRecordedKm);
       if (isCancelled()) return;
-      keys.forEach((key) => removeOfflineRecalculation(userId, key));
+      recalculations.forEach(({ key }) => removeOfflineRecalculation(userId, key));
     } catch (error) {
       console.error("Falha no recálculo do veículo após sincronização offline", error);
       errors++;
@@ -530,11 +543,11 @@ export async function syncOfflineQueue(userId: string, isCancelled: () => boolea
   const replayErrors = await replayQueue(queue, context);
   if (isCancelled()) return;
 
-  const pendingByTrip = new Map<string, string[]>();
-  for (const { key, tripId } of getOfflineRecalculations(userId)) {
-    const keys = pendingByTrip.get(tripId) ?? [];
-    keys.push(key);
-    pendingByTrip.set(tripId, keys);
+  const pendingByTrip = new Map<string, OfflineRecalculation[]>();
+  for (const recalculation of getOfflineRecalculations(userId)) {
+    const recalculations = pendingByTrip.get(recalculation.tripId) ?? [];
+    recalculations.push(recalculation);
+    pendingByTrip.set(recalculation.tripId, recalculations);
   }
 
   const { pendingByVehicle, errors: tripErrors } = await recalculatePendingTrips(pendingByTrip, context);

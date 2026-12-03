@@ -722,6 +722,38 @@ describe("AppContext route cache flows", () => {
     expect(getOfflineRecalculations("user-1")).toHaveLength(0);
   });
 
+  it("reduz o odômetro após sincronizar correção offline do KM do frete", async () => {
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1300 }];
+    dbState.freights[0].status = "in_progress";
+    offlineState.queue = [{
+      id: "freight-km-correction",
+      type: "updateFreight",
+      payload: {
+        freightId: "freight-1",
+        tripId: "trip-1",
+        origin: "Origem antiga",
+        destination: "Destino antigo",
+        km_initial: 80,
+        gross_value: 1500,
+        commission_percent: 10,
+        commission_value: 150,
+      },
+    }];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(0);
+    expect(dbState.freights[0].km_initial).toBe(80);
+    expect(dbState.vehicles[0].current_km).toBe(80);
+    expect(getOfflineRecalculations("user-1")).toHaveLength(0);
+    const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
+    expect(odometerUpdate?.filters).not.toContainEqual({
+      column: "current_km",
+      value: 80,
+      type: "lte",
+    });
+  });
+
   it("não anuncia sincronização de fila ilegível nem remove recálculos", async () => {
     localStorage.setItem("copiloto-offline-queue:v2:user-1", "invalid");
     saveOfflineRecalculation("user-1", "old-marker", "trip-1");
