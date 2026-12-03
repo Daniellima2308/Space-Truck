@@ -5,6 +5,7 @@ import {
   clearOfflineQueue,
   getCachedData,
   getOfflineQueue,
+  ensureOfflineRecordId,
   removeFromQueue,
   setCachedData,
 } from "@/lib/offlineQueue";
@@ -40,6 +41,21 @@ describe("armazenamento offline por conta", () => {
     expect(getOfflineQueue("user-a")).toEqual([actionA]);
     await removeFromQueue(actionA.id, "user-a");
     expect(getOfflineQueue("user-a")).toEqual([]);
+  });
+
+  it("mantém o identificador da inclusão persistido antes da sincronização", async () => {
+    await addToOfflineQueue({ type: "addExpense", payload: { value: 10 } }, "user-a");
+    const [action] = getOfflineQueue("user-a");
+    expect(action.payload.id).toBe(action.id);
+    expect(await ensureOfflineRecordId(action, "user-a")).toBe(action.id);
+
+    const key = "copiloto-offline-queue:v2:user-a";
+    localStorage.setItem(key, JSON.stringify([{ id: "old", type: "addFreight",
+      payload: { trip_id: "trip-1" }, createdAt: "2026-12-03" }]));
+    const [legacy] = getOfflineQueue("user-a");
+    const id = await ensureOfflineRecordId(legacy, "user-a");
+    expect(getOfflineQueue("user-a")[0].payload.id).toBe(id);
+    expect(await ensureOfflineRecordId(legacy, "user-a")).toBe(id);
   });
 
   it("aguarda a trava compartilhada antes de ler ou modificar a fila da conta", async () => {
