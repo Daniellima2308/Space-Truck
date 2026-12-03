@@ -210,6 +210,7 @@ const AccountAppProvider: React.FC<{
     let cancelled = false;
     let syncPending = false;
     let syncRequested = false;
+    let lockWarningShown = false;
     const syncQueue = async () => {
       if (cancelled || !userId || !isOnline()) return;
       if (syncPending) {
@@ -218,8 +219,18 @@ const AccountAppProvider: React.FC<{
       }
       syncPending = true;
       try {
-        if (!navigator.locks && getOfflineQueue(userId).length === 0 &&
-            getOfflineRecalculations(userId).length === 0 && !hasUnreadableOfflineQueue(userId)) return;
+        if (!navigator.locks) {
+          const hasPendingWork = getOfflineQueue(userId).length > 0 ||
+            getOfflineRecalculations(userId).length > 0 || hasUnreadableOfflineQueue(userId);
+          if (hasPendingWork && !lockWarningShown) {
+            lockWarningShown = true;
+            showActionNotice(
+              "Sincronização indisponível neste navegador",
+              "Os registros estão preservados. Atualize o navegador no mesmo perfil, sem limpar os dados do aplicativo, ou procure suporte.",
+            );
+          }
+          return;
+        }
         await runOfflineSyncExclusive(userId, async () => {
           if (cancelled || !isOnline()) return;
           const result = await syncOfflineQueue(userId, () => cancelled);
