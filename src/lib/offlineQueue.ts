@@ -40,14 +40,35 @@ export async function addToOfflineQueue(
   await runOfflineQueueWriteExclusive(key, () => {
     // Não sobrescrever uma fila corrompida com uma lista vazia.
     const queue = parseOfflineQueue(localStorage.getItem(key));
+    const id = crypto.randomUUID();
+    const needsRecordId = ["addFreight", "addExpense", "addPersonalExpense"].includes(action.type);
     queue.push({
       ...action,
-      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      payload: needsRecordId && !action.payload.id
+        ? { ...action.payload, id }
+        : action.payload,
+      id,
       createdAt: new Date().toISOString(),
     });
     localStorage.setItem(key, JSON.stringify(queue));
   });
   window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_ENQUEUED_EVENT, { detail: userId }));
+}
+
+// Atribui e persiste o ID antes do primeiro envio de uma inclusão v2 antiga.
+export async function ensureOfflineRecordId(action: OfflineAction, userId: string): Promise<string> {
+  if (typeof action.payload.id === "string" && action.payload.id) return action.payload.id;
+  const key = requireKey(OFFLINE_QUEUE_KEY, userId);
+  let recordId = "";
+  await runOfflineQueueWriteExclusive(key, () => {
+    const queue = parseOfflineQueue(localStorage.getItem(key));
+    const stored = queue.find((entry) => entry.id === action.id);
+    if (!stored) throw new Error("Inclusão offline não encontrada na fila.");
+    recordId = stored.payload.id || crypto.randomUUID();
+    stored.payload = { ...stored.payload, id: recordId };
+    localStorage.setItem(key, JSON.stringify(queue));
+  });
+  return recordId;
 }
 
 export async function clearOfflineQueue(userId: Owner): Promise<void> {
