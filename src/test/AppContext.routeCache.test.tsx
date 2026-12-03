@@ -3,6 +3,7 @@ import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/context/AppContext";
 import { useApp } from "@/context/app-context";
+import { syncOfflineQueue } from "@/context/mutations/offlineSync";
 import { getOfflineRecalculations, saveOfflineRecalculation } from "@/lib/offlineRecalculations";
 
 const offlineState = vi.hoisted(() => ({
@@ -17,6 +18,8 @@ const offlineState = vi.hoisted(() => ({
   failOlderExpenseEdit: false,
   failFuelingInsert: false,
   failFreightDelete: false,
+  cancelAfterMutation: false,
+  cancelled: false,
   failQueueRemovalId: null as string | null,
   expenseInsertAttempts: 0,
   failOdometerUpdate: false,
@@ -253,6 +256,7 @@ function makeBuilder(table: TableName) {
       dbState[table] = dbState[table].filter((row) => !rows.includes(row));
     }
 
+    if (offlineState.cancelAfterMutation) offlineState.cancelled = true;
     return { data: rows, error: null };
   };
 
@@ -382,6 +386,8 @@ describe("AppContext route cache flows", () => {
     offlineState.failOlderExpenseEdit = false;
     offlineState.failFuelingInsert = false;
     offlineState.failFreightDelete = false;
+    offlineState.cancelAfterMutation = false;
+    offlineState.cancelled = false;
     offlineState.failQueueRemovalId = null;
     offlineState.expenseInsertAttempts = 0;
     offlineState.failOdometerUpdate = false;
@@ -396,6 +402,20 @@ describe("AppContext route cache flows", () => {
   afterEach(() => {
     vi.clearAllMocks();
     cleanup();
+  });
+
+  it("confirma alteração persistida na conta original após desmontagem", async () => {
+    dbState.expenses = [{ id: "expense-1", user_id: "user-1", trip_id: "trip-1", value: 10 }];
+    offlineState.queue = [
+      { id: "first", type: "updateExpense", payload: { id: "expense-1", value: 20 } },
+      { id: "second", type: "updateExpense", payload: { id: "expense-1", value: 30 } },
+    ];
+    offlineState.cancelAfterMutation = true;
+
+    await syncOfflineQueue("user-1", () => offlineState.cancelled);
+
+    expect(dbState.expenses[0].value).toBe(20);
+    expect(offlineState.queue.map(action => action.id)).toEqual(["second"]);
   });
 
   it("preserva despesa rejeitada e não executa duas sincronizações simultâneas", async () => {
