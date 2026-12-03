@@ -81,7 +81,7 @@ describe("AppProvider: isolamento entre contas", () => {
     });
 
     await waitFor(() => expect(getOfflineQueue("user-a")).toEqual([]));
-    expect(insert.mock.calls).toEqual([[{ value: 10, user_id: "user-a" }]]);
+    expect(insert.mock.calls).toEqual([[{ value: 10, user_id: "user-a", id: expect.any(String) }]]);
     expect(getOfflineQueue("user-b")).toHaveLength(1);
   });
 });
