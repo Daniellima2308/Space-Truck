@@ -363,17 +363,18 @@ export function getVehicleCurrentKmFromSources(params: {
 }
 
 export async function recalculateVehicleKm(vehicleId: string) {
-  const { data: vehicleTrips } = await supabase
+  const { data: vehicleTrips, error: tripsError } = await supabase
     .from("trips")
     .select("id")
     .eq("vehicle_id", vehicleId);
+  if (tripsError) throw new Error(tripsError.message || "Falha ao consultar viagens do veículo.");
   const tripIds = (vehicleTrips || []).map((t) => t.id);
 
   if (tripIds.length === 0) {
     return;
   }
 
-  const [{ data: fuelings }, { data: freights }] = await Promise.all([
+  const [{ data: fuelings, error: fuelingsError }, { data: freights, error: freightsError }] = await Promise.all([
     supabase.from("fuelings").select("km_current").in("trip_id", tripIds),
     supabase
       .from("freights")
@@ -382,16 +383,19 @@ export async function recalculateVehicleKm(vehicleId: string) {
       .in("status", ["in_progress", "completed"]),
   ]);
 
+  if (fuelingsError) throw new Error(fuelingsError.message || "Falha ao consultar abastecimentos.");
+  if (freightsError) throw new Error(freightsError.message || "Falha ao consultar fretes.");
+
   const { maxKm, hasKmRecords } = getVehicleCurrentKmFromSources({
     fuelingKms: (fuelings || []).map((fueling) => fueling.km_current),
     freightKms: (freights || []).map((freight) => freight.km_initial),
   });
 
   if (hasKmRecords) {
-    await supabase
-      .from("vehicles")
-      .update({ current_km: maxKm })
-      .eq("id", vehicleId);
+    await ensureMutation(
+      supabase.from("vehicles").update({ current_km: maxKm }).eq("id", vehicleId),
+      "Falha ao atualizar odômetro do veículo.",
+    );
   }
 }
 
