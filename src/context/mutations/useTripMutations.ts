@@ -189,7 +189,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       }
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "finishTrip",
           payload: {
             tripId: id,

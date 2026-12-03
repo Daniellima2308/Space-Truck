@@ -36,7 +36,7 @@ async function handleExpenseDelete(
   userId: string | undefined,
 ) {
   if (!isOnline()) {
-    addToOfflineQueue({ type, payload }, userId);
+    await addToOfflineQueue({ type, payload }, userId);
     showOfflineSaved(offlineTitle);
     return;
   }
@@ -59,7 +59,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "addExpense",
           payload: {
             trip_id: tripId,
@@ -114,7 +114,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "updateExpense",
           payload: {
             id: expenseId,
@@ -160,7 +160,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "addPersonalExpense",
           payload: {
             trip_id: tripId,
@@ -213,7 +213,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "updatePersonalExpense",
           payload: {
             id: id,

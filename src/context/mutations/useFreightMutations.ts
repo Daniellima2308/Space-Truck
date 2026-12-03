@@ -337,7 +337,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       const freightFeedback = getFreightCreationFeedback(freightStatus);
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "addFreight",
           payload: {
             trip_id: tripId,
@@ -442,7 +442,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         trip?.freights.find((freight) => freight.id === freightId) ?? null;
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "deleteFreight",
           payload: { id: freightId },
         }, user?.id);
@@ -498,7 +498,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       }
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "startFreight",
           payload: {
             tripId: tripId,
@@ -532,7 +532,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         | "start_next_if_planned" = "start_next_if_planned",
     ): Promise<{ promotedFreightId?: string | null }> => {
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "completeFreight",
           payload: {
             tripId: tripId,
@@ -675,7 +675,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       const commissionValue = f.grossValue * (f.commissionPercent / 100);
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "updateFreight",
           payload: {
             tripId: tripId,

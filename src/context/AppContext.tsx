@@ -253,9 +253,14 @@ const AccountAppProvider: React.FC<{
 
           let syncErrors = 0;
           const routeSyncFailures: string[] = [];
+          const blockedFreights = new Set<string>();
 
           for (const action of queue) {
             if (cancelled) return;
+            const freightId = action?.type === "deleteFreight" ? action.payload?.id
+              : action?.type === "finishTrip" ? action.payload?.activeFreightId
+                : action?.payload?.freightId;
+            if (typeof freightId === "string" && blockedFreights.has(freightId)) continue;
             try {
               switch (action.type) {
                 case "addExpense":
@@ -529,8 +534,10 @@ const AccountAppProvider: React.FC<{
                 default:
                   throw new Error("Tipo de operação offline desconhecido.");
               }
-              removeFromQueue(action.id, userId);
+              await removeFromQueue(action.id, userId);
             } catch (err) {
+              // Uma edição antiga não deve ultrapassar outra do mesmo frete.
+              if (typeof freightId === "string") blockedFreights.add(freightId);
               console.error("Failed to sync action:", action, err);
               syncErrors++;
             }

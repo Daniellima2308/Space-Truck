@@ -13,6 +13,7 @@ const offlineState = vi.hoisted(() => ({
   }>,
   online: true,
   failExpenseInsert: false,
+  failOlderFreightEdit: false,
   expenseInsertAttempts: 0,
   failOdometerUpdate: false,
   odometerUpdateAttempts: 0,
@@ -208,6 +209,9 @@ function makeBuilder(table: TableName) {
     const rows = applyFilters(dbState[table], state.filters);
 
     if (state.mode === "update" && state.updateValues) {
+      if (table === "freights" && state.updateValues.amount_received === 100 && offlineState.failOlderFreightEdit) {
+        return { data: [], error: { message: "Falha transitória na edição do frete" } };
+      }
       if (table === "vehicles" && "current_km" in state.updateValues) {
         offlineState.odometerUpdateAttempts++;
         if (offlineState.failOdometerUpdate) {
@@ -345,6 +349,7 @@ describe("AppContext route cache flows", () => {
     offlineState.queue = [];
     offlineState.online = true;
     offlineState.failExpenseInsert = false;
+    offlineState.failOlderFreightEdit = false;
     offlineState.expenseInsertAttempts = 0;
     offlineState.failOdometerUpdate = false;
     offlineState.odometerUpdateAttempts = 0;
@@ -386,6 +391,46 @@ describe("AppContext route cache flows", () => {
     expect(offlineState.expenseInsertAttempts).toBe(3);
     expect(dbState.expenses).toHaveLength(1);
     expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
+  it("mantém a ordem das edições do mesmo frete sem bloquear uma despesa independente", async () => {
+    offlineState.online = false;
+    offlineState.failOlderFreightEdit = true;
+    const edit = (amount: number) => ({
+      id: `edit-${amount}`,
+      type: "updateFreight",
+      payload: {
+        freightId: "freight-1",
+        tripId: "trip-1",
+        origin: "Origem antiga",
+        destination: "Destino antigo",
+        amount_received: amount,
+      },
+    });
+    offlineState.queue = [
+      edit(100),
+      edit(200),
+      { id: "expense", type: "addExpense", payload: { trip_id: "trip-1", value: 50 } },
+    ];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(dbState.expenses).toHaveLength(1);
+    expect(offlineState.queue.map((action) => action.id)).toEqual(["edit-100", "edit-200"]);
+    expect(operations.updates.some(({ table }) => table === "freights")).toBe(false);
+
+    await act(async () => {
+      offlineState.failOlderFreightEdit = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.queue).toHaveLength(0);
+    expect(dbState.freights[0].amount_received).toBe(200);
+    expect(operations.updates.filter(({ table }) => table === "freights")
+      .map(({ values }) => values.amount_received)).toEqual([100, 200]);
     unmount();
   });
 

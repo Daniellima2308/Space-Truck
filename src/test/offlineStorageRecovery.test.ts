@@ -1,3 +1,4 @@
+import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";
 import { beforeEach, describe, expect, it } from "vitest";
 import { hasLegacyOfflineWork, hasUnreadableOfflineQueue, readOfflineQueueStatus } from "@/lib/offlineStorageStatus";
 import { getOfflineRecalculations, saveOfflineRecalculation, removeOfflineRecalculation } from "@/lib/offlineRecalculations";
@@ -5,7 +6,10 @@ import { getOfflineRecalculations, saveOfflineRecalculation, removeOfflineRecalc
 import { addToOfflineQueue, removeFromQueue, getOfflineQueue } from "@/lib/offlineQueue";
 
 describe("diagnóstico e recuperação de pendências offline", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    mockOfflineQueueWebLocks();
+  });
 
   it("detecta fila legada sem modificar ou expor seus dados", () => {
     expect(hasLegacyOfflineWork()).toBe(false);
@@ -25,14 +29,14 @@ describe("diagnóstico e recuperação de pendências offline", () => {
     expect(hasUnreadableOfflineQueue(null)).toBe(false);
   });
 
-  it("mantém a leitura do indicador consistente com a fila para identificadores codificados", () => {
+  it("mantém a leitura do indicador consistente com a fila para identificadores codificados", async () => {
     const owner = "conta/a+b%";
-    addToOfflineQueue({ type: "addExpense", payload: {} }, owner);
+    await addToOfflineQueue({ type: "addExpense", payload: {} }, owner);
     expect(localStorage.getItem("copiloto-offline-queue:v2:conta%2Fa%2Bb%25")).not.toBeNull();
     expect(readOfflineQueueStatus(owner)).toEqual({ count: 1, unreadable: false });
     expect(readOfflineQueueStatus("conta/a b%")).toEqual({ count: 0, unreadable: false });
     const [entry] = getOfflineQueue(owner);
-    removeFromQueue(entry.id, owner);
+    await removeFromQueue(entry.id, owner);
     expect(readOfflineQueueStatus(owner)).toEqual({ count: 0, unreadable: false });
   });
 

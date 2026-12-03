@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   addToOfflineQueue,
   clearOfflineQueue,
@@ -9,7 +10,10 @@ import {
 } from "@/lib/offlineQueue";
 
 describe("armazenamento offline por conta", () => {
-  beforeEach(() => localStorage.clear());
+  beforeEach(() => {
+    localStorage.clear();
+    mockOfflineQueueWebLocks();
+  });
 
   it("separa o cache e não o lê sem uma conta", () => {
     setCachedData({ trips: ["A"] }, "user-a");
@@ -20,46 +24,74 @@ describe("armazenamento offline por conta", () => {
     expect(getCachedData(null)).toBeNull();
   });
 
-  it("mantém operações da conta anterior para quando ela retornar", () => {
-    addToOfflineQueue({ type: "addExpense", payload: { value: 25 } }, "user-a");
-    addToOfflineQueue({ type: "addExpense", payload: { value: 50 } }, "user-b");
+  it("mantém operações da conta anterior para quando ela retornar", async () => {
+    await addToOfflineQueue({ type: "addExpense", payload: { value: 25 } }, "user-a");
+    await addToOfflineQueue({ type: "addExpense", payload: { value: 50 } }, "user-b");
     const [actionA] = getOfflineQueue("user-a");
     const [actionB] = getOfflineQueue("user-b");
     expect(actionA.payload.value).toBe(25);
     expect(actionB.payload.value).toBe(50);
     expect(getOfflineQueue(null)).toEqual([]);
-    removeFromQueue(actionA.id, "user-b");
+    await removeFromQueue(actionA.id, "user-b");
     expect(getOfflineQueue("user-a")).toEqual([actionA]);
     expect(getOfflineQueue("user-b")).toEqual([actionB]);
-    clearOfflineQueue("user-b");
+    await clearOfflineQueue("user-b");
     expect(getOfflineQueue("user-b")).toEqual([]);
     expect(getOfflineQueue("user-a")).toEqual([actionA]);
-    removeFromQueue(actionA.id, "user-a");
+    await removeFromQueue(actionA.id, "user-a");
     expect(getOfflineQueue("user-a")).toEqual([]);
   });
 
-  it("não atribui dados antigos sem proprietário a uma conta", () => {
+  it("aguarda a trava compartilhada antes de ler ou modificar a fila da conta", async () => {
+    let unblock!: () => void;
+    const gate = new Promise<void>((resolve) => { unblock = resolve; });
+    let tail: Promise<unknown> = gate;
+    const request = vi.fn((_name: string, work: () => void) => {
+      const next = tail.then(work);
+      tail = next;
+      return next;
+    });
+    const lock = Object.getOwnPropertyDescriptor(navigator, "locks");
+    Object.defineProperty(navigator, "locks", { configurable: true, value: { request } });
+
+    try {
+      const first = addToOfflineQueue({ type: "addExpense", payload: { value: 10 } }, "user-a");
+      const second = addToOfflineQueue({ type: "addExpense", payload: { value: 20 } }, "user-a");
+      expect(getOfflineQueue("user-a")).toEqual([]);
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request.mock.calls[0][0]).toBe(request.mock.calls[1][0]);
+      unblock();
+      await Promise.all([first, second]);
+      expect(getOfflineQueue("user-a").map(({ payload }) => payload.value)).toEqual([10, 20]);
+    } finally {
+      unblock();
+      if (lock) Object.defineProperty(navigator, "locks", lock);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
+  });
+
+  it("não atribui dados antigos sem proprietário a uma conta", async () => {
     localStorage.setItem("copiloto-offline-queue", '[{"id":"legacy"}]');
     localStorage.setItem("copiloto-data-cache", '{"trips":["legacy"]}');
     expect(getOfflineQueue("user-a")).toEqual([]);
     expect(getCachedData("user-a")).toBeNull();
-    addToOfflineQueue({ type: "addExpense", payload: {} }, "user-a");
+    await addToOfflineQueue({ type: "addExpense", payload: {} }, "user-a");
     expect(localStorage.getItem("copiloto-offline-queue")).toBe('[{"id":"legacy"}]');
     expect(localStorage.getItem("copiloto-data-cache")).toBe('{"trips":["legacy"]}');
   });
 
-  it("rejeita gravações sem conta", () => {
-    expect(() => addToOfflineQueue({ type: "addExpense", payload: {} }, null)).toThrow();
+  it("rejeita gravações sem conta", async () => {
+    await expect(addToOfflineQueue({ type: "addExpense", payload: {} }, null)).rejects.toThrow();
     expect(() => setCachedData({}, undefined)).toThrow();
-    expect(() => clearOfflineQueue(null)).toThrow();
-    expect(() => removeFromQueue("id", null)).toThrow();
+    await expect(clearOfflineQueue(null)).rejects.toThrow();
+    await expect(removeFromQueue("id", null)).rejects.toThrow();
     expect(localStorage.length).toBe(0);
   });
 
-  it("não sobrescreve fila corrompida", () => {
+  it("não sobrescreve fila corrompida", async () => {
     const key = "copiloto-offline-queue:v2:user-a";
     localStorage.setItem(key, "invalid");
-    expect(() => addToOfflineQueue({ type: "addExpense", payload: {} }, "user-a")).toThrow();
+    await expect(addToOfflineQueue({ type: "addExpense", payload: {} }, "user-a")).rejects.toThrow();
     expect(localStorage.getItem(key)).toBe("invalid");
   });
 });

@@ -62,7 +62,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       const pricePerLiter = calculateFuelingPricePerLiter(f.totalValue, f.liters);
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "addFueling",
           payload: {
             id: fuelingId,
@@ -182,7 +182,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       );
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "updateFueling",
           payload: {
             id: fuelingId,
@@ -236,7 +236,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
     async (tripId: string, fuelingId: string) => {
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "deleteFueling",
           payload: { id: fuelingId, trip_id: tripId },
         }, user?.id);
