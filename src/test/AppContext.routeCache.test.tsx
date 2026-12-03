@@ -660,6 +660,38 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("mantém a ordem dos encerramentos da mesma viagem sem frete ativo", async () => {
+    offlineState.online = false;
+    offlineState.failOdometerUpdate = true;
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 100 }];
+    offlineState.queue = [1200, 1300].map((arrivalKm) => ({
+      id: `finish-${arrivalKm}`,
+      type: "finishTrip",
+      payload: {
+        tripId: "trip-1", vehicleId: "vehicle-1",
+        arrivalKm, finalTripDistance: arrivalKm - 100,
+      },
+    }));
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.odometerUpdateAttempts).toBe(1);
+    expect(offlineState.queue.map(({ id }) => id)).toEqual(["finish-1200", "finish-1300"]);
+    expect(dbState.trips[0].estimated_distance).toBe(1100);
+
+    await act(async () => {
+      offlineState.failOdometerUpdate = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(dbState.trips[0].estimated_distance).toBe(1200);
+    expect(dbState.vehicles[0].current_km).toBe(1300);
+    unmount();
+  });
+
   it("preserva uma operação desconhecida e continua o replay das despesas válidas", async () => {
     offlineState.online = false;
     dbState.expenses = [{ id: "expense-1", user_id: "user-1", trip_id: "trip-1", value: 15 }];
