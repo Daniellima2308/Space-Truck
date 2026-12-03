@@ -162,7 +162,7 @@ export async function refreshFreightEstimatedDistance(params: {
   };
 }
 
-export async function updateTripEstimatedDistanceBySum(tripId: string): Promise<void> {
+export async function updateTripEstimatedDistanceBySum(tripId: string, onlyOpen = false): Promise<void> {
   const { data: dbFreights, error: freightsError } = await supabase
     .from("freights")
     .select("estimated_distance")
@@ -180,10 +180,8 @@ export async function updateTripEstimatedDistanceBySum(tripId: string): Promise<
     0,
   );
 
-  const { error: tripUpdateError } = await supabase
-    .from("trips")
-    .update({ estimated_distance: totalEstimated })
-    .eq("id", tripId);
+  const update = supabase.from("trips").update({ estimated_distance: totalEstimated }).eq("id", tripId);
+  const { error: tripUpdateError } = await (onlyOpen ? update.eq("status", "open") : update);
 
   if (tripUpdateError) {
     throw new Error(
@@ -593,12 +591,12 @@ export async function persistFuelingUpdate(params: {
   tripId: string;
   fuelingId: string;
   fueling: FuelingInputData;
+  offlineReplay?: boolean;
 }) {
   const vehicleId = await getTripVehicleId(params.tripId);
   const originalTotalValue = round2(params.fueling.totalValue);
 
-  await ensureMutation(
-    supabase
+  const update = supabase
       .from("fuelings")
       .update({
         station: params.fueling.stationName,
@@ -616,9 +614,16 @@ export async function persistFuelingUpdate(params: {
         allocated_value: null,
         original_total_value: null,
       })
-      .eq("id", params.fuelingId),
+      .eq("id", params.fuelingId);
+  const result = await ensureMutation(
+    params.offlineReplay
+      ? update.eq("user_id", params.userId).eq("trip_id", params.tripId).select("id")
+      : update,
     "Falha ao atualizar o abastecimento.",
   );
+  if (params.offlineReplay && (!Array.isArray(result.data) || result.data.length === 0)) {
+    throw new Error("Abastecimento não encontrado ou inacessível; alteração offline preservada.");
+  }
 
   await reprocessVehicleFuelings({ userId: params.userId, vehicleId });
   await recalculateVehicleKm(vehicleId);
