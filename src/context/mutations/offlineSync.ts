@@ -242,6 +242,9 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
       .order("created_at", { ascending: true })
       .limit(1)
       .maybeSingle());
+    if (nextPlanned?.id && (nextPlanned.id === freightId || blockedRecords.has(`freight:${nextPlanned.id}`))) {
+      throw new Error("A promoção depende de uma alteração de frete ainda pendente.");
+    }
     target = await ensureOfflinePromotionTarget(action, userId, nextPlanned?.id ?? null);
   }
 
@@ -292,13 +295,10 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
 
 async function saveOfflineFueling(action: OfflineAction, userId: string) {
   const payload = action.payload;
-  const persist = action.type === "addFueling" ? persistFuelingAdd : persistFuelingUpdate;
-
-  await persist({
+  const params = {
     userId,
     tripId: payload.trip_id,
     fuelingId: payload.id,
-    offlineReplay: true,
     fueling: {
       stationName: payload.station,
       totalValue: payload.total_value,
@@ -308,7 +308,12 @@ async function saveOfflineFueling(action: OfflineAction, userId: string) {
       fullTank: payload.full_tank ?? true,
       receiptUrl: payload.receipt_url || undefined,
     },
-  });
+  };
+  if (action.type === "addFueling") {
+    await persistFuelingAdd(params);
+  } else {
+    await persistFuelingUpdate({ ...params, offlineReplay: true });
+  }
 }
 
 async function addOfflineExpense(
