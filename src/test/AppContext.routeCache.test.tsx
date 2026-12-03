@@ -16,6 +16,8 @@ const offlineState = vi.hoisted(() => ({
   failOlderFreightEdit: false,
   failOlderExpenseEdit: false,
   failFuelingInsert: false,
+  failFreightDelete: false,
+  failQueueRemovalId: null as string | null,
   expenseInsertAttempts: 0,
   failOdometerUpdate: false,
   odometerUpdateAttempts: 0,
@@ -81,6 +83,12 @@ vi.mock("@/lib/offlineQueue", () => ({
     stored.payload.id ??= crypto.randomUUID();
     return stored.payload.id;
   },
+  ensureOfflinePromotionTarget: async (action: { id: string }, _userId: string, proposed: string | null) => {
+    const stored = offlineState.queue.find((entry) => entry.id === action.id);
+    if (!stored) throw new Error("Conclusão não encontrada");
+    if (stored.payload.promotionTargetId === undefined) stored.payload.promotionTargetId = proposed;
+    return stored.payload.promotionTargetId;
+  },
   addToOfflineQueue: (action: {
     type: string;
     payload: Record<string, unknown>;
@@ -91,6 +99,7 @@ vi.mock("@/lib/offlineQueue", () => ({
     });
   },
   removeFromQueue: (id: string) => {
+    if (offlineState.failQueueRemovalId === id) throw new Error("Falha ao confirmar fila");
     offlineState.queue = offlineState.queue.filter(
       (action) => action.id !== id,
     );
@@ -238,6 +247,9 @@ function makeBuilder(table: TableName) {
     }
 
     if (state.mode === "delete") {
+      if (table === "freights" && offlineState.failFreightDelete) {
+        return { data: [], error: { message: "Falha simulada ao excluir frete" } };
+      }
       dbState[table] = dbState[table].filter((row) => !rows.includes(row));
     }
 
@@ -369,6 +381,8 @@ describe("AppContext route cache flows", () => {
     offlineState.failOlderFreightEdit = false;
     offlineState.failOlderExpenseEdit = false;
     offlineState.failFuelingInsert = false;
+    offlineState.failFreightDelete = false;
+    offlineState.failQueueRemovalId = null;
     offlineState.expenseInsertAttempts = 0;
     offlineState.failOdometerUpdate = false;
     offlineState.odometerUpdateAttempts = 0;
@@ -604,6 +618,20 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("preserva distância e odômetro finais de viagem encerrada diante de recálculo atrasado", async () => {
+    dbState.trips[0].status = "finished";
+    dbState.trips[0].estimated_distance = 1200;
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1300 }];
+    dbState.freights[0].status = "completed";
+    saveOfflineRecalculation("user-1", "old-marker", "trip-1");
+    const { unmount } = await renderApp();
+    await waitFor(() => expect(getOfflineRecalculations("user-1")).toHaveLength(0));
+    expect(dbState.trips[0].estimated_distance).toBe(1200);
+    expect(dbState.vehicles[0].current_km).toBe(1300);
+    expect(offlineState.odometerUpdateAttempts).toBe(0);
+    unmount();
+  });
+
   it("preserva recálculo pendente quando atualização do odômetro falha e retoma na reconexão", async () => {
     offlineState.online = false;
     offlineState.failOdometerUpdate = true;
@@ -705,6 +733,69 @@ describe("AppContext route cache flows", () => {
     expect(dbState.trips[0]).toMatchObject({ status: "finished", estimated_distance: 400 });
     expect(dbState.vehicles[0].current_km).toBe(0);
     expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
+  it("aguarda exclusão pendente antes de promover o próximo frete", async () => {
+    offlineState.online = false;
+    offlineState.failFreightDelete = true;
+    dbState.freights[0].status = "in_progress";
+    dbState.freights.push(
+      { ...dbState.freights[0], id: "freight-2", status: "planned", created_at: "2026-03-19" },
+      { ...dbState.freights[0], id: "freight-3", status: "planned", created_at: "2026-03-20" },
+    );
+    offlineState.queue = [
+      { id: "delete-next", type: "deleteFreight", payload: { id: "freight-2" } },
+      { id: "complete-first", type: "completeFreight", payload: {
+        freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned",
+      } },
+    ];
+    const { unmount } = await renderApp();
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.queue).toHaveLength(2);
+    expect(dbState.freights[0].status).toBe("in_progress");
+    expect(dbState.freights[1].status).toBe("planned");
+
+    await act(async () => {
+      offlineState.failFreightDelete = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(dbState.freights.map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: "freight-1", status: "completed" },
+      { id: "freight-3", status: "in_progress" },
+    ]);
+    unmount();
+  });
+
+  it("não promove dois fretes se a confirmação local da primeira promoção falhar", async () => {
+    offlineState.online = false;
+    offlineState.failQueueRemovalId = "complete-first";
+    dbState.freights[0].status = "in_progress";
+    dbState.freights.push(
+      { ...dbState.freights[0], id: "freight-2", status: "planned", created_at: "2026-03-19" },
+      { ...dbState.freights[0], id: "freight-3", status: "planned", created_at: "2026-03-20" },
+    );
+    offlineState.queue = [{ id: "complete-first", type: "completeFreight", payload: {
+      freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned",
+    } }];
+    const { unmount } = await renderApp();
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.queue[0].payload.promotionTargetId).toBe("freight-2");
+    expect(dbState.freights.map(row => row.status)).toEqual(["completed", "in_progress", "planned"]);
+
+    await act(async () => {
+      offlineState.failQueueRemovalId = null;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(dbState.freights.map(row => row.status)).toEqual(["completed", "in_progress", "planned"]);
     unmount();
   });
 
