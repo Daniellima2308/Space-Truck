@@ -12,6 +12,7 @@ import {
   persistFuelingDelete,
   persistFuelingUpdate,
   recalculateVehicleKm,
+  recalculateAfterConfirmedWrite,
   refreshFreightEstimatedDistance,
   resolveFreightEstimatedDistance,
   updateTripEstimatedDistanceBySum,
@@ -197,14 +198,14 @@ async function deleteOfflineFreight(action: OfflineAction, { checked, userId }: 
   const { data: freight } = await checked(() => supabase
     .from("freights")
     .select("trip_id")
-    .eq("id", action.payload.id)
+    .eq("id", action.payload.id).eq("user_id", userId)
     .maybeSingle());
 
   // Guarde a viagem enquanto o frete ainda pode ser consultado numa nova tentativa.
   if (freight?.trip_id) {
     saveOfflineRecalculation(userId, action.id, freight.trip_id);
   }
-  await checked(() => supabase.from("freights").delete().eq("id", action.payload.id));
+  await checked(() => supabase.from("freights").delete().eq("id", action.payload.id).eq("user_id", userId));
 }
 
 async function confirmUpdatedRow(
@@ -314,7 +315,7 @@ async function saveOfflineFueling(action: OfflineAction, userId: string) {
     },
   };
   if (action.type === "addFueling") {
-    await persistFuelingAdd(params);
+    await persistFuelingAdd({ ...params, offlineReplay: true });
   } else {
     await persistFuelingUpdate({ ...params, offlineReplay: true });
   }
@@ -333,6 +334,22 @@ async function addOfflineExpense(
       .eq("id", id).eq("user_id", userId).maybeSingle()),
     "Falha ao sincronizar inclusão de despesa.",
   );
+}
+
+async function replayDerivedCalculation(action: OfflineAction, context: SyncContext) {
+  const { checked, userId } = context;
+  const { vehicleId, tripId, reprocessFuelings } = action.payload;
+  const { data: vehicle } = await checked(() => supabase.from("vehicles")
+    .select("id").eq("id", vehicleId).eq("user_id", userId).maybeSingle());
+  if (!vehicle) throw new Error("Veículo do recálculo não encontrado na conta.");
+  if (tripId) {
+    const { data: trip } = await checked(() => supabase.from("trips")
+      .select("id").eq("id", tripId).eq("user_id", userId).eq("vehicle_id", vehicleId).maybeSingle());
+    if (!trip) throw new Error("Viagem do recálculo não encontrada na conta.");
+  }
+  await recalculateAfterConfirmedWrite({
+    userId, vehicleId, tripId, reprocessFuelings: reprocessFuelings === true, offlineReplay: true,
+  });
 }
 
 function applyOfflineAction(action: OfflineAction, context: SyncContext): Promise<unknown> {
@@ -358,13 +375,15 @@ function applyOfflineAction(action: OfflineAction, context: SyncContext): Promis
     case "deleteExpense":
     case "deletePersonalExpense": {
       const table = action.type === "deleteExpense" ? "expenses" : "personal_expenses";
-      return checked(() => supabase.from(table).delete().eq("id", payload.id));
+      return checked(() => supabase.from(table).delete().eq("id", payload.id).eq("user_id", userId));
     }
+    case "recalculateVehicle":
+      return replayDerivedCalculation(action, context);
     case "addFueling":
     case "updateFueling":
       return saveOfflineFueling(action, userId);
     case "deleteFueling":
-      return persistFuelingDelete({ userId, tripId: payload.trip_id, fuelingId: payload.id });
+      return persistFuelingDelete({ userId, tripId: payload.trip_id, fuelingId: payload.id, offlineReplay: true });
     case "addFreight":
       return addOfflineFreight(action, context);
     case "updateFreight":
@@ -403,7 +422,7 @@ async function replayQueue(queue: OfflineAction[], context: SyncContext) {
 
     try {
       await applyOfflineAction(action, context);
-      if (context.isCancelled()) return;
+      // A confirmação local pertence à conta original, mesmo após desmontagem.
       await removeFromQueue(action.id, context.userId);
     } catch (error) {
       // Preserva a ordem do registro sem impedir o avanço dos demais.
