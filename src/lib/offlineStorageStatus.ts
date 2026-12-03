@@ -1,6 +1,33 @@
 import { LEGACY_OFFLINE_QUEUE_KEY, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
+import type { OfflineAction } from "./offlineQueue";
 
 type Owner = string | null | undefined;
+
+function isOfflineAction(value: unknown): value is OfflineAction {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value && typeof value.id === "string" && value.id.length > 0 &&
+    "type" in value && typeof value.type === "string" && value.type.length > 0 &&
+    "createdAt" in value && typeof value.createdAt === "string" &&
+    "payload" in value && typeof value.payload === "object" &&
+    value.payload !== null && !Array.isArray(value.payload)
+  );
+}
+
+export function parseOfflineQueue(raw: string | null): OfflineAction[] {
+  if (raw === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("Fila offline inválida.");
+  }
+  if (!Array.isArray(parsed) || !parsed.every(isOfflineAction)) {
+    throw new Error("Fila offline inválida.");
+  }
+  return parsed;
+}
 
 export function hasLegacyOfflineWork(): boolean {
   try {
@@ -17,12 +44,8 @@ export function readOfflineQueueStatus(userId: Owner): { count: number; unreadab
   const key = scopedOfflineKey(OFFLINE_QUEUE_KEY, userId);
   if (!key) return { count: 0, unreadable: false };
   try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return { count: 0, unreadable: false };
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? { count: parsed.length, unreadable: false }
-      : { count: 0, unreadable: true };
+    const queue = parseOfflineQueue(localStorage.getItem(key));
+    return { count: queue.length, unreadable: false };
   } catch {
     return { count: 0, unreadable: true };
   }

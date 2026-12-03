@@ -29,6 +29,21 @@ describe("diagnóstico e recuperação de pendências offline", () => {
     expect(hasUnreadableOfflineQueue(null)).toBe(false);
   });
 
+  it.each([
+    '[{"id":"action-a","type":"addExpense","createdAt":"2026-12-03T12:00:00Z","payload":{}},null]',
+    '[{"payload":{}}]',
+    "",
+  ])("preserva uma fila ilegível sem carregar nem confirmar suas ações (%j)", async (stored) => {
+    const key = "copiloto-offline-queue:v2:user-a";
+    localStorage.setItem(key, stored);
+
+    expect(readOfflineQueueStatus("user-a")).toEqual({ count: 0, unreadable: true });
+    expect(getOfflineQueue("user-a")).toEqual([]);
+    await expect(addToOfflineQueue({ type: "addExpense", payload: {} }, "user-a")).rejects.toThrow();
+    await expect(removeFromQueue("action-a", "user-a")).rejects.toThrow();
+    expect(localStorage.getItem(key)).toBe(stored);
+  });
+
   it("mantém a leitura do indicador consistente com a fila para identificadores codificados", async () => {
     const owner = "conta/a+b%";
     await addToOfflineQueue({ type: "addExpense", payload: {} }, owner);

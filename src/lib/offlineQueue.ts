@@ -1,4 +1,5 @@
-import { OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
+import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
+import { parseOfflineQueue } from "./offlineStorageStatus";
 import { runOfflineQueueWriteExclusive } from "./offlineQueueWriteLock";
 
 // As chaves legadas são preservadas: não é possível identificar seu proprietário.
@@ -25,9 +26,7 @@ export function getOfflineQueue(userId: Owner): OfflineAction[] {
   const key = scopedOfflineKey(OFFLINE_QUEUE_KEY, userId);
   if (!key) return [];
   try {
-    const raw = localStorage.getItem(key);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return parseOfflineQueue(localStorage.getItem(key));
   } catch {
     return [];
   }
@@ -40,9 +39,7 @@ export async function addToOfflineQueue(
   const key = requireKey(OFFLINE_QUEUE_KEY, userId);
   await runOfflineQueueWriteExclusive(key, () => {
     // Não sobrescrever uma fila corrompida com uma lista vazia.
-    const raw = localStorage.getItem(key);
-    const queue: OfflineAction[] = raw ? JSON.parse(raw) : [];
-    if (!Array.isArray(queue)) throw new Error("Fila offline inválida.");
+    const queue = parseOfflineQueue(localStorage.getItem(key));
     queue.push({
       ...action,
       id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
@@ -50,6 +47,7 @@ export async function addToOfflineQueue(
     });
     localStorage.setItem(key, JSON.stringify(queue));
   });
+  window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_ENQUEUED_EVENT, { detail: userId }));
 }
 
 export async function clearOfflineQueue(userId: Owner): Promise<void> {
@@ -61,9 +59,8 @@ export async function removeFromQueue(id: string, userId: Owner): Promise<void> 
   const key = requireKey(OFFLINE_QUEUE_KEY, userId);
   await runOfflineQueueWriteExclusive(key, () => {
     const raw = localStorage.getItem(key);
-    if (!raw) return;
-    const queue: OfflineAction[] = JSON.parse(raw);
-    if (!Array.isArray(queue)) throw new Error("Fila offline inválida.");
+    if (raw === null) return;
+    const queue = parseOfflineQueue(raw);
     localStorage.setItem(key, JSON.stringify(queue.filter(action => action.id !== id)));
   });
 }

@@ -1,11 +1,12 @@
 import React from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@supabase/supabase-js";
 import { AppProvider } from "@/context/AppContext";
 import { AuthContext } from "@/context/auth-context";
 import { useApp } from "@/context/app-context";
-import { setCachedData } from "@/lib/offlineQueue";
+import { addToOfflineQueue, getOfflineQueue, setCachedData } from "@/lib/offlineQueue";
+import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
 vi.mock("@/integrations/supabase/client", () => ({
@@ -55,5 +56,32 @@ describe("AppProvider: isolamento entre contas", () => {
     view.rerender(app("user-a"));
     expect(screen.getByTestId("vehicles")).toHaveTextContent("vehicle-a");
     expect(mocks.from).not.toHaveBeenCalled();
+  });
+
+  it("sincroniza uma gravação tardia da conta ativa após a reconexão", async () => {
+    mockOfflineQueueWebLocks();
+    const insert = vi.fn().mockResolvedValue({ error: null });
+    const read = {
+      select: () => read,
+      eq: () => read,
+      order: async () => ({ data: [], error: null }),
+      single: async () => ({ data: null, error: null }),
+      insert,
+    };
+    mocks.from.mockReturnValue(read);
+    render(app("user-a"));
+
+    await act(async () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      window.dispatchEvent(new Event("online"));
+    });
+    await act(async () => {
+      await addToOfflineQueue({ type: "addExpense", payload: { value: 20 } }, "user-b");
+      await addToOfflineQueue({ type: "addExpense", payload: { value: 10 } }, "user-a");
+    });
+
+    await waitFor(() => expect(getOfflineQueue("user-a")).toEqual([]));
+    expect(insert.mock.calls).toEqual([[{ value: 10, user_id: "user-a" }]]);
+    expect(getOfflineQueue("user-b")).toHaveLength(1);
   });
 });

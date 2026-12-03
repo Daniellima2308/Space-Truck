@@ -12,6 +12,7 @@ import {
 } from "@/lib/offlineQueue";
 import { toast } from "@/hooks/use-toast";
 import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
+import { OFFLINE_QUEUE_ENQUEUED_EVENT } from "@/lib/offlineStorageKeys";
 import { getOfflineRecalculations, saveOfflineRecalculation, removeOfflineRecalculation } from "@/lib/offlineRecalculations";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
 
@@ -257,7 +258,7 @@ const AccountAppProvider: React.FC<{
     }
   }, [userId]);
 
-  // Sincroniza a fila offline quando a conexão retorna.
+  // Sincroniza na reconexão e após gravações que terminam com a rede disponível.
   useEffect(() => {
     let cancelled = false;
     let syncPending = false;
@@ -650,11 +651,16 @@ const AccountAppProvider: React.FC<{
     };
 
     const handleOnline = () => syncQueue();
+    const handleEnqueued = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === userId) void syncQueue();
+    };
     window.addEventListener("online", handleOnline);
+    window.addEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
     if (isOnline()) syncQueue();
     return () => {
       cancelled = true;
       window.removeEventListener("online", handleOnline);
+      window.removeEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
     };
   }, [userId, fetchData]);
 
