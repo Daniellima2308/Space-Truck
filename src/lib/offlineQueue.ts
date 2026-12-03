@@ -64,7 +64,11 @@ export async function ensureOfflineRecordId(action: OfflineAction, userId: strin
     const queue = parseOfflineQueue(localStorage.getItem(key));
     const stored = queue.find((entry) => entry.id === action.id);
     if (!stored) throw new Error("Inclusão offline não encontrada na fila.");
-    recordId = stored.payload.id || crypto.randomUUID();
+    const existing: unknown = stored.payload.id;
+    if (existing !== undefined && (typeof existing !== "string" || existing.length === 0)) {
+      throw new Error("Identificador offline inválido. Recuperação necessária.");
+    }
+    recordId = existing === undefined ? crypto.randomUUID() : existing;
     stored.payload = { ...stored.payload, id: recordId };
     localStorage.setItem(key, JSON.stringify(queue));
   });
