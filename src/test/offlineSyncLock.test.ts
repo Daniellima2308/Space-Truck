@@ -32,6 +32,20 @@ describe("exclusão mútua da sincronização offline", () => {
     expect(calls).toEqual(["primeira", "outra conta", "terminou", "segunda"]);
   });
 
+  it("preserva trabalho pendente sem executar quando não existe Web Locks", async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, "locks");
+    Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
+    let executed = false;
+    try {
+      await expect(runOfflineSyncExclusive("account-a", async () => { executed = true; }))
+        .rejects.toThrow("trava segura");
+      expect(executed).toBe(false);
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, "locks", descriptor);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
+  });
+
   it("libera a próxima tentativa mesmo após uma falha", async () => {
     const first = runOfflineSyncExclusive("account-error", async () => {
       throw new Error("falha");
