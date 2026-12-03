@@ -304,11 +304,22 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
     })
     .eq("id", tripId).eq("user_id", userId).select("id"), true));
 
-  if (arrivalKm != null) {
-    await confirmUpdatedRow(checked(() => supabase
+  // Zero ou ausência de leitura não apagam o odômetro registrado.
+  if (typeof arrivalKm === "number" && Number.isFinite(arrivalKm) && arrivalKm > 0) {
+    const { data: updated } = await checked(() => supabase
       .from("vehicles")
       .update({ current_km: arrivalKm })
-      .eq("id", vehicleId).eq("user_id", userId).select("id"), true));
+      .eq("id", vehicleId).eq("user_id", userId)
+      .lte("current_km", arrivalKm).select("id"), true);
+    if (!updated?.length) {
+      // Uma leitura superior já registrada é um resultado válido de replay,
+      // mas veículo ausente ou inacessível não confirma a operação.
+      const { data: vehicle } = await checked(() => supabase.from("vehicles")
+        .select("id,current_km").eq("id", vehicleId).eq("user_id", userId).maybeSingle());
+      if (!vehicle || typeof vehicle.current_km !== "number" || vehicle.current_km < arrivalKm) {
+        throw new Error("Não foi possível confirmar o odômetro do encerramento offline.");
+      }
+    }
   }
 }
 
@@ -503,8 +514,9 @@ async function recalculatePendingVehicles(
   await inOrder(pendingByVehicle, async ([vehicleId, recalculations]) => {
     if (isCancelled()) return;
     try {
-      const preserveRecordedKm = !recalculations.some(({ allowKmDecrease }) => allowKmDecrease);
-      await recalculateVehicleKm(vehicleId, preserveRecordedKm);
+      // Uma edição antiga pode corrigir um frete, mas não comprova que a
+      // leitura atual do veículo ainda pertence àquele frete.
+      await recalculateVehicleKm(vehicleId, true);
       if (isCancelled()) return;
       recalculations.forEach(({ key }) => removeOfflineRecalculation(userId, key));
     } catch (error) {
