@@ -754,6 +754,42 @@ describe("AppContext route cache flows", () => {
     });
   });
 
+  it("permite diminuir o odômetro quando o recálculo pendente autoriza", async () => {
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1300 }];
+    dbState.freights[0].status = "in_progress";
+    saveOfflineRecalculation("user-1", "km-decrease", "trip-1", true);
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(0);
+    expect(dbState.vehicles[0].current_km).toBe(100);
+    expect(getOfflineRecalculations("user-1")).toHaveLength(0);
+    const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
+    expect(odometerUpdate?.filters).not.toContainEqual(
+      expect.objectContaining({ column: "current_km", type: "lte" }),
+    );
+  });
+
+  it("aplica autorização para diminuir odômetro durante replay de recálculo", async () => {
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1300 }];
+    dbState.freights[0].status = "in_progress";
+    offlineState.queue = [{
+      id: "allow-km-decrease",
+      type: "recalculateVehicle",
+      payload: { vehicleId: "vehicle-1", tripId: "trip-1", allowKmDecrease: true },
+    }];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(0);
+    expect(dbState.vehicles[0].current_km).toBe(100);
+    expect(offlineState.queue).toHaveLength(0);
+    const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
+    expect(odometerUpdate?.filters).not.toContainEqual(
+      expect.objectContaining({ column: "current_km", type: "lte" }),
+    );
+  });
+
   it("não anuncia sincronização de fila ilegível nem remove recálculos", async () => {
     localStorage.setItem("copiloto-offline-queue:v2:user-1", "invalid");
     saveOfflineRecalculation("user-1", "old-marker", "trip-1");

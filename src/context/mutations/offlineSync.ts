@@ -515,8 +515,12 @@ async function recalculatePendingVehicles(
     if (isCancelled()) return;
     try {
       // Uma edição antiga pode corrigir um frete, mas não comprova que a
-      // leitura atual do veículo ainda pertence àquele frete.
-      await recalculateVehicleKm(vehicleId, true);
+      // leitura atual do veículo ainda pertence àquele frete, salvo quando
+      // a operação confirmou que a redução do odômetro é intencional.
+      const allowKmDecrease = recalculations.some(
+        ({ allowKmDecrease: allowed }) => allowed,
+      );
+      await recalculateVehicleKm(vehicleId, !allowKmDecrease);
       if (isCancelled()) return;
       recalculations.forEach(({ key }) => removeOfflineRecalculation(userId, key));
     } catch (error) {
