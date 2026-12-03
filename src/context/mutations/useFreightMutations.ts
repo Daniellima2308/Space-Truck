@@ -13,6 +13,7 @@ import {
   validatePositiveNumber,
 } from "@/lib/fieldValidation";
 import { getFreightStatusForInsert } from "@/lib/freightStatus";
+import { saveOfflineRecalculation } from "@/lib/offlineRecalculations";
 import { StartFreightResult, FreightUpdateResult } from "@/context/app-context";
 import {
   showActionSuccess,
@@ -26,6 +27,7 @@ import {
   recalculateVehicleKm,
   getVehicleTimelineKms,
   recalculateTripEstimatedDistance,
+  updateTripEstimatedDistanceBySum,
   getFreightCreationFeedback,
 } from "./helpers";
 
@@ -419,12 +421,33 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
           );
         }
       }
-      if (vehicleId) {
-        await recalculateVehicleKm(vehicleId);
+      // O frete já foi confirmado pelo banco. Falhas derivadas não devem
+      // transformar a inclusão em erro nem incentivar uma segunda inclusão.
+      const recalculations = await Promise.allSettled([
+        vehicleId ? recalculateVehicleKm(vehicleId) : Promise.resolve(),
+        updateTripEstimatedDistanceBySum(tripId),
+      ]);
+      const recalculationFailed = recalculations.some((result) => result.status === "rejected");
+      let retrySaved = false;
+      if (recalculationFailed) {
+        try {
+          const markerId = insertedFreightId ?? crypto.randomUUID();
+          saveOfflineRecalculation(user.id, `online-add-${markerId}`, tripId);
+          retrySaved = true;
+        } catch (error) {
+          console.error("Falha ao registrar recálculo do frete já salvo.", error);
+        }
       }
-      await recalculateTripEstimatedDistance(tripId);
+
       await fetchData();
-      if (freightFeedback.variant === "notice") {
+      if (recalculationFailed) {
+        showActionNotice(
+          "Frete salvo, atualização pendente",
+          retrySaved
+            ? "A distância ou o odômetro serão recalculados na próxima reconexão."
+            : "Não foi possível guardar o recálculo. Confira a distância e o odômetro antes de prosseguir.",
+        );
+      } else if (freightFeedback.variant === "notice") {
         showActionNotice(freightFeedback.title, freightFeedback.description);
       } else {
         showActionSuccess(freightFeedback.title, freightFeedback.description);
