@@ -1,8 +1,10 @@
+import { LEGACY_OFFLINE_QUEUE_KEY, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
+
 type Owner = string | null | undefined;
 
 export function hasLegacyOfflineWork(): boolean {
   try {
-    const queue = localStorage.getItem("copiloto-offline-queue");
+    const queue = localStorage.getItem(LEGACY_OFFLINE_QUEUE_KEY);
     if (queue === null) return false;
     const parsed: unknown = JSON.parse(queue);
     return !Array.isArray(parsed) || parsed.length > 0;
@@ -12,9 +14,10 @@ export function hasLegacyOfflineWork(): boolean {
 }
 
 export function readOfflineQueueStatus(userId: Owner): { count: number; unreadable: boolean } {
-  if (!userId) return { count: 0, unreadable: false };
+  const key = scopedOfflineKey(OFFLINE_QUEUE_KEY, userId);
+  if (!key) return { count: 0, unreadable: false };
   try {
-    const raw = localStorage.getItem("copiloto-offline-queue:v2:" + encodeURIComponent(userId));
+    const raw = localStorage.getItem(key);
     if (raw === null) return { count: 0, unreadable: false };
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed)
