@@ -14,6 +14,8 @@ const offlineState = vi.hoisted(() => ({
   online: true,
   failExpenseInsert: false,
   expenseInsertAttempts: 0,
+  failOdometerUpdate: false,
+  odometerUpdateAttempts: 0,
 }));
 
 const sharedMocks = vi.hoisted(() => ({
@@ -206,6 +208,12 @@ function makeBuilder(table: TableName) {
     const rows = applyFilters(dbState[table], state.filters);
 
     if (state.mode === "update" && state.updateValues) {
+      if (table === "vehicles" && "current_km" in state.updateValues) {
+        offlineState.odometerUpdateAttempts++;
+        if (offlineState.failOdometerUpdate) {
+          return { data: [], error: { message: "Falha simulada no odômetro" } };
+        }
+      }
       rows.forEach((row) => Object.assign(row, state.updateValues));
       operations.updates.push({
         table,
@@ -281,7 +289,7 @@ function makeBuilder(table: TableName) {
         : { data: null, error: { message: "Not found" } };
     }),
     then: (
-      resolve: (value: { data: Row[]; error: null }) => unknown,
+      resolve: (value: { data: Row[]; error: { message: string } | null }) => unknown,
       reject?: (reason: unknown) => unknown,
     ) => {
       const promise =
@@ -338,6 +346,8 @@ describe("AppContext route cache flows", () => {
     offlineState.online = true;
     offlineState.failExpenseInsert = false;
     offlineState.expenseInsertAttempts = 0;
+    offlineState.failOdometerUpdate = false;
+    offlineState.odometerUpdateAttempts = 0;
     localStorage.clear();
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockReset();
     sharedMocks.refreshRouteDistanceCacheMock.mockReset();
@@ -422,6 +432,34 @@ describe("AppContext route cache flows", () => {
       expect(getOfflineRecalculations("user-1")).toHaveLength(0);
     });
     expect(operations.updates.filter(entry => entry.table === "trips" && "estimated_distance" in entry.values)).toHaveLength(1);
+    unmount();
+  });
+
+  it("preserva recálculo pendente quando atualização do odômetro falha e retoma na reconexão", async () => {
+    offlineState.online = false;
+    offlineState.failOdometerUpdate = true;
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 50 }];
+    dbState.freights[0].status = "in_progress";
+    saveOfflineRecalculation("user-1", "odometer-pending", "trip-1");
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.odometerUpdateAttempts).toBe(1));
+    expect(getOfflineRecalculations("user-1")).toHaveLength(1);
+    expect(dbState.vehicles[0].current_km).toBe(50);
+
+    await act(async () => {
+      offlineState.failOdometerUpdate = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => {
+      expect(dbState.vehicles[0].current_km).toBe(100);
+      expect(getOfflineRecalculations("user-1")).toHaveLength(0);
+    });
+    expect(offlineState.odometerUpdateAttempts).toBe(2);
     unmount();
   });
 
