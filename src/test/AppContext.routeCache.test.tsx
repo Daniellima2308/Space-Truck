@@ -413,6 +413,23 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("preserva edição offline quando nenhuma linha pertence à conta ativa", async () => {
+    offlineState.online = false;
+    dbState.expenses = [{ id: "expense-other", user_id: "user-2", trip_id: "trip-1", value: 50 }];
+    offlineState.queue = [{
+      id: "edit-other", type: "updateExpense",
+      payload: { id: "expense-other", value: 100 },
+    }];
+    const { unmount } = await renderApp();
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.queue.map(action => action.id)).toEqual(["edit-other"]);
+    expect(dbState.expenses[0].value).toBe(50);
+    unmount();
+  });
+
   it("mantém a ordem das edições do mesmo frete sem bloquear uma despesa independente", async () => {
     offlineState.online = false;
     offlineState.failOlderFreightEdit = true;
@@ -516,6 +533,28 @@ describe("AppContext route cache flows", () => {
     expect(operations.inserts.filter((entry) => entry.table === "fuelings")).toHaveLength(1);
     expect(dbState.fuelings).toHaveLength(0);
     expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
+  it("retoma inclusão de abastecimento já persistida sem duplicar a linha", async () => {
+    offlineState.online = false;
+    dbState.fuelings = [{
+      id: "fuel-retry", user_id: "user-1", trip_id: "trip-1",
+      total_value: 100, liters: 20, km_current: 120, date: "2026-12-03",
+      station: "Posto", full_tank: true, price_per_liter: 5,
+    }];
+    offlineState.queue = [{
+      id: "add-retry", type: "addFueling", payload: {
+        ...dbState.fuelings[0],
+      },
+    }];
+    const { unmount } = await renderApp();
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(dbState.fuelings).toHaveLength(1);
     unmount();
   });
 
