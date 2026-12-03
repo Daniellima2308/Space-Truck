@@ -554,6 +554,39 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("preserva abastecimento online confirmado e repete somente os cálculos", async () => {
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 50 }];
+    offlineState.failOdometerUpdate = true;
+    const { app, unmount } = await renderApp();
+
+    await act(async () => {
+      await app.addFueling("trip-1", {
+        stationName: "Posto", totalValue: 100, liters: 20,
+        kmCurrent: 120, date: "2026-12-03", fullTank: true,
+      });
+    });
+
+    expect(dbState.fuelings).toHaveLength(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(offlineState.queue[0]).toMatchObject({
+      type: "recalculateVehicle",
+      payload: { vehicleId: "vehicle-1", reprocessFuelings: true },
+    });
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Registro salvo, atualização pendente",
+    }));
+
+    await act(async () => {
+      offlineState.failOdometerUpdate = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(dbState.fuelings).toHaveLength(1);
+    expect(dbState.vehicles[0].current_km).toBe(120);
+    expect(operations.inserts.filter(entry => entry.table === "fuelings")).toHaveLength(1);
+    unmount();
+  });
+
   it("retoma inclusão de abastecimento já persistida sem duplicar a linha", async () => {
     offlineState.online = false;
     dbState.fuelings = [{
