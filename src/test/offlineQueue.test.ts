@@ -85,7 +85,7 @@ describe("armazenamento offline por conta", () => {
     expect(() => setCachedData({}, undefined)).toThrow();
     await expect(clearOfflineQueue(null)).rejects.toThrow();
     await expect(removeFromQueue("id", null)).rejects.toThrow();
-    expect(localStorage.length).toBe(0);
+    expect(localStorage).toHaveLength(0);
   });
 
   it("não sobrescreve fila corrompida", async () => {

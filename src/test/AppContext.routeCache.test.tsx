@@ -594,6 +594,121 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("preserva o frete quando não consegue registrar o recálculo antes de excluí-lo", async () => {
+    offlineState.online = false;
+    offlineState.queue = [{ id: "delete-freight", type: "deleteFreight", payload: { id: "freight-1" } }];
+    const { unmount } = await renderApp();
+    const originalSetItem = Storage.prototype.setItem;
+    const write = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+      if (key === "copiloto-offline-recalc:v2:user-1:delete-freight") {
+        throw new DOMException("Armazenamento cheio", "QuotaExceededError");
+      }
+      originalSetItem.call(this, key, value);
+    });
+
+    try {
+      await act(async () => {
+        offlineState.online = true;
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(dbState.freights.map(({ id }) => id)).toEqual(["freight-1"]);
+      expect(offlineState.queue.map(({ id }) => id)).toEqual(["delete-freight"]);
+    } finally {
+      write.mockRestore();
+    }
+
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    expect(dbState.freights).toHaveLength(0);
+    expect(offlineState.queue).toHaveLength(0);
+    expect(getOfflineRecalculations("user-1")).toHaveLength(0);
+    unmount();
+  });
+
+  it("reproduz início e conclusão de frete antes de finalizar a viagem com odômetro zero", async () => {
+    offlineState.online = false;
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 105 }];
+    dbState.freights.push({
+      ...dbState.freights[0],
+      id: "freight-2",
+      created_at: "2026-03-19T12:00:00.000Z",
+    });
+    offlineState.queue = [
+      { id: "start", type: "startFreight", payload: { freightId: "freight-1" } },
+      {
+        id: "complete", type: "completeFreight",
+        payload: { freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned" },
+      },
+      {
+        id: "finish", type: "finishTrip",
+        payload: {
+          tripId: "trip-1", activeFreightId: "freight-2", vehicleId: "vehicle-1",
+          arrivalKm: 0, finalTripDistance: 400,
+        },
+      },
+    ];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(operations.updates.filter(({ table }) => table === "freights")
+      .map(({ values }) => values.status)).toEqual(["in_progress", "completed", "in_progress", "completed"]);
+    expect(dbState.trips[0]).toMatchObject({ status: "finished", estimated_distance: 400 });
+    expect(dbState.vehicles[0].current_km).toBe(0);
+    expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
+  it("preserva uma operação desconhecida e continua o replay das despesas válidas", async () => {
+    offlineState.online = false;
+    dbState.expenses = [{ id: "expense-1", user_id: "user-1", trip_id: "trip-1", value: 15 }];
+    dbState.personal_expenses = [{ id: "personal-old", user_id: "user-1", value: 20 }];
+    offlineState.queue = [
+      { id: "unknown", type: "unknown", payload: {} },
+      { id: "delete-expense", type: "deleteExpense", payload: { id: "expense-1" } },
+      { id: "add-personal", type: "addPersonalExpense", payload: { value: 30 } },
+      { id: "delete-personal", type: "deletePersonalExpense", payload: { id: "personal-old" } },
+    ];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(dbState.expenses).toHaveLength(0);
+    expect(dbState.personal_expenses.map(({ value }) => value)).toEqual([30]);
+    expect(offlineState.queue.map(({ id }) => id)).toEqual(["unknown"]);
+    unmount();
+  });
+
+  it("salva a revisão offline e avisa quando a rota atualizada não pode ser estimada", async () => {
+    offlineState.online = false;
+    sharedMocks.refreshRouteDistanceCacheMock.mockResolvedValue({
+      distanceKm: null, reason: "Rota indisponível",
+    });
+    offlineState.queue = [{
+      id: "edit-route",
+      type: "updateFreight",
+      payload: {
+        tripId: "trip-1", freightId: "freight-1", origin: "Origem antiga", destination: "Novo destino",
+      },
+    }];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(dbState.freights[0]).toMatchObject({ destination: "Novo destino", estimated_distance: 0 });
+    expect(dbState.trips[0].estimated_distance).toBe(0);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      description: "Um frete foi salvo, mas a previsão da rota ainda está em ajuste.",
+    }));
+    expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
   it("força nova tentativa de rota na revisão mesmo sem mudar origem e destino", async () => {
     sharedMocks.refreshRouteDistanceCacheMock.mockResolvedValue({
       distanceKm: 640,
