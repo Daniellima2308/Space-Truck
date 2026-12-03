@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
+import { addToOfflineQueue } from "@/lib/offlineQueue";
 import { Trip, Fueling, Freight, FreightStatus, TripStatus } from "@/types";
 import {
   getKmBounds,
@@ -519,6 +520,47 @@ export async function reprocessVehicleFuelings(params: {
   }
 }
 
+// Uma gravação primária confirmada não deve ser repetida por falha de cálculo.
+export async function recalculateAfterConfirmedWrite(params: {
+  userId: string;
+  vehicleId: string;
+  tripId?: string;
+  reprocessFuelings?: boolean;
+  offlineReplay?: boolean;
+}) {
+  try {
+    if (params.reprocessFuelings) {
+      await reprocessVehicleFuelings(params);
+    }
+    if (params.tripId) await updateTripEstimatedDistanceBySum(params.tripId, true);
+    await recalculateVehicleKm(params.vehicleId);
+    return true;
+  } catch (error) {
+    if (params.offlineReplay) throw error;
+    let persisted = false;
+    try {
+      await addToOfflineQueue({
+        type: "recalculateVehicle",
+        payload: {
+          vehicleId: params.vehicleId,
+          tripId: params.tripId,
+          reprocessFuelings: params.reprocessFuelings === true,
+        },
+      }, params.userId);
+      persisted = true;
+    } catch (storageError) {
+      console.error("Falha ao preservar recálculo de gravação confirmada.", storageError);
+    }
+    showActionNotice(
+      "Registro salvo, atualização pendente",
+      persisted
+        ? "Os cálculos serão refeitos em uma próxima sincronização."
+        : "Não foi possível preservar o recálculo. Confira os valores e o odômetro antes de continuar.",
+    );
+    return false;
+  }
+}
+
 export interface FuelingInputData {
   stationName: string;
   totalValue: number;
@@ -552,6 +594,7 @@ export async function persistFuelingAdd(params: {
   tripId: string;
   fuelingId: string;
   fueling: FuelingInputData;
+  offlineReplay?: boolean;
 }) {
   const originalTotalValue = round2(params.fueling.totalValue);
   const vehicleId = await getTripVehicleId(params.tripId);
@@ -582,8 +625,9 @@ export async function persistFuelingAdd(params: {
     "Falha ao salvar o abastecimento.",
   );
 
-  await reprocessVehicleFuelings({ userId: params.userId, vehicleId });
-  await recalculateVehicleKm(vehicleId);
+  return recalculateAfterConfirmedWrite({
+    userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+  });
 }
 
 export async function persistFuelingUpdate(params: {
@@ -625,14 +669,16 @@ export async function persistFuelingUpdate(params: {
     throw new Error("Abastecimento não encontrado ou inacessível; alteração offline preservada.");
   }
 
-  await reprocessVehicleFuelings({ userId: params.userId, vehicleId });
-  await recalculateVehicleKm(vehicleId);
+  return recalculateAfterConfirmedWrite({
+    userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+  });
 }
 
 export async function persistFuelingDelete(params: {
   userId: string;
   tripId: string;
   fuelingId: string;
+  offlineReplay?: boolean;
 }) {
   const vehicleId = await getTripVehicleId(params.tripId);
 
@@ -645,6 +691,7 @@ export async function persistFuelingDelete(params: {
     "Falha ao excluir o abastecimento.",
   );
 
-  await reprocessVehicleFuelings({ userId: params.userId, vehicleId });
-  await recalculateVehicleKm(vehicleId);
+  return recalculateAfterConfirmedWrite({
+    userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+  });
 }
