@@ -28,9 +28,9 @@ interface SyncContext {
   routeSyncFailures: string[];
 }
 
-function getOfflineOrderKey(action: OfflineAction): string | null {
+function getOfflineOrderKeys(action: OfflineAction): string[] {
   const key = (kind: string, id: unknown) =>
-    typeof id === "string" && id.length > 0 ? `${kind}:${id}` : null;
+    typeof id === "string" && id.length > 0 ? [`${kind}:${id}`] : [];
 
   switch (action.type) {
     case "startFreight":
@@ -40,7 +40,10 @@ function getOfflineOrderKey(action: OfflineAction): string | null {
     case "deleteFreight":
       return key("freight", action.payload?.id);
     case "finishTrip":
-      return key("freight", action.payload?.activeFreightId);
+      return [
+        ...key("trip", action.payload?.tripId),
+        ...key("freight", action.payload?.activeFreightId),
+      ];
     case "addFueling":
     case "updateFueling":
     case "deleteFueling":
@@ -53,7 +56,7 @@ function getOfflineOrderKey(action: OfflineAction): string | null {
       return key("personal-expense", action.payload?.id);
     default:
       // Inclusões sem identificador estável não bloqueiam outros registros.
-      return null;
+      return [];
   }
 }
 
@@ -317,15 +320,15 @@ async function replayQueue(queue: OfflineAction[], context: SyncContext) {
   let errors = 0;
   await inOrder(queue, async (action) => {
     if (context.isCancelled()) return;
-    const orderKey = getOfflineOrderKey(action);
-    if (orderKey !== null && blockedRecords.has(orderKey)) return;
+    const orderKeys = getOfflineOrderKeys(action);
+    if (orderKeys.some((key) => blockedRecords.has(key))) return;
 
     try {
       await applyOfflineAction(action, context);
       await removeFromQueue(action.id, context.userId);
     } catch (error) {
       // Preserva a ordem do registro sem impedir o avanço dos demais.
-      if (orderKey !== null) blockedRecords.add(orderKey);
+      orderKeys.forEach((key) => blockedRecords.add(key));
       console.error("Failed to sync action:", action, error);
       errors++;
     }
