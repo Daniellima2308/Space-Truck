@@ -471,7 +471,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       if (!isOnline()) {
         await addToOfflineQueue({
           type: "deleteFreight",
-          payload: { id: freightId },
+          payload: { id: freightId, tripId },
         }, user?.id);
         showOfflineSaved("Frete excluído");
         return;
