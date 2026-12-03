@@ -26,6 +26,7 @@ import {
   resolveFreightEstimatedDistance,
   refreshFreightEstimatedDistance,
   recalculateVehicleKm,
+  recalculateAfterConfirmedWrite,
   getVehicleTimelineKms,
   recalculateTripEstimatedDistance,
   updateTripEstimatedDistanceBySum,
@@ -477,12 +478,14 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         return;
       }
 
-      await supabase.from("freights").delete().eq("id", freightId);
-      await recalculateTripEstimatedDistance(tripId);
-      if (vehicleId) {
-        await recalculateVehicleKm(vehicleId);
-      }
+      if (!user) throw new Error("Usuário não autenticado.");
+      const result = await supabase.from("freights").delete().eq("id", freightId);
+      assertFreightUpdateSucceeded(result, "Falha ao excluir frete");
+      const calculated = vehicleId
+        ? await recalculateAfterConfirmedWrite({ userId: user.id, vehicleId, tripId })
+        : (await recalculateTripEstimatedDistance(tripId), true);
       await fetchData();
+      if (!calculated) return;
 
       if (freightToDelete?.status === "planned") {
         showActionNotice(
@@ -817,9 +820,10 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             fallbackUpdateResult,
             "Falha ao salvar frete sem previsão de rota",
           );
-          await recalculateTripEstimatedDistance(tripId);
           if (vehicleId) {
-            await recalculateVehicleKm(vehicleId);
+            await recalculateAfterConfirmedWrite({ userId: user.id, vehicleId, tripId });
+          } else {
+            await recalculateTripEstimatedDistance(tripId);
           }
           await fetchData();
 
@@ -849,13 +853,12 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         updateResult,
         "Falha ao atualizar frete",
       );
-      await recalculateTripEstimatedDistance(tripId);
-      if (vehicleId) {
-        await recalculateVehicleKm(vehicleId);
-      }
+      const calculated = vehicleId
+        ? await recalculateAfterConfirmedWrite({ userId: user.id, vehicleId, tripId })
+        : (await recalculateTripEstimatedDistance(tripId), true);
       await fetchData();
 
-      if (!options?.suppressSuccessToast) {
+      if (calculated && !options?.suppressSuccessToast) {
         showActionSuccess("Frete atualizado");
       }
 
