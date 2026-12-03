@@ -341,11 +341,12 @@ async function replayDerivedCalculation(action: OfflineAction, context: SyncCont
   const { vehicleId, tripId, reprocessFuelings } = action.payload;
   const { data: vehicle } = await checked(() => supabase.from("vehicles")
     .select("id").eq("id", vehicleId).eq("user_id", userId).maybeSingle());
-  if (!vehicle) throw new Error("Veículo do recálculo não encontrado na conta.");
+  // Sem veículo ou viagem na conta, não há dados derivados a recalcular.
+  if (!vehicle) return;
   if (tripId) {
     const { data: trip } = await checked(() => supabase.from("trips")
       .select("id").eq("id", tripId).eq("user_id", userId).eq("vehicle_id", vehicleId).maybeSingle());
-    if (!trip) throw new Error("Viagem do recálculo não encontrada na conta.");
+    if (!trip) return;
   }
   await recalculateAfterConfirmedWrite({
     userId, vehicleId, tripId, reprocessFuelings: reprocessFuelings === true, offlineReplay: true,
