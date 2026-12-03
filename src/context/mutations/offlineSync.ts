@@ -159,7 +159,7 @@ async function updateOfflineFreight(action: OfflineAction, context: SyncContext)
     nextEstimatedDistance = estimatedDistance;
   }
 
-  await checked(() => supabase
+  await confirmUpdatedRow(checked(() => supabase
     .from("freights")
     .update(withReceivableDefaults({
       origin: action.payload.origin,
@@ -178,7 +178,7 @@ async function updateOfflineFreight(action: OfflineAction, context: SyncContext)
       balance_adjustments: action.payload.balance_adjustments,
       receivable_plan_type: action.payload.receivable_plan_type,
     }))
-    .eq("id", action.payload.freightId));
+    .eq("id", action.payload.freightId).eq("user_id", userId).select("id")));
 
   saveOfflineRecalculation(userId, action.id, currentFreight.trip_id);
 }
@@ -197,17 +197,26 @@ async function deleteOfflineFreight(action: OfflineAction, { checked, userId }: 
   await checked(() => supabase.from("freights").delete().eq("id", action.payload.id));
 }
 
+async function confirmUpdatedRow(
+  result: Promise<{ data: { id: string }[] | null }>,
+) {
+  const { data } = await result;
+  if (!data?.length) throw new Error("Registro não encontrado ou inacessível; alteração offline preservada.");
+}
+
 function updateFreightStatus(
-  checked: CheckedRequest,
+  { checked, userId }: SyncContext,
   freightId: string,
   status: "in_progress" | "completed",
 ) {
-  return checked(() => supabase.from("freights").update({ status }).eq("id", freightId));
+  return confirmUpdatedRow(checked(() => supabase.from("freights").update({ status })
+    .eq("id", freightId).eq("user_id", userId).select("id")));
 }
 
-async function completeOfflineFreight(action: OfflineAction, checked: CheckedRequest) {
+async function completeOfflineFreight(action: OfflineAction, context: SyncContext) {
+  const { checked } = context;
   const { freightId, tripId, option } = action.payload;
-  await updateFreightStatus(checked, freightId, "completed");
+  await updateFreightStatus(context, freightId, "completed");
 
   if (option !== "start_next_if_planned") return;
   const { data: nextPlanned } = await checked(() => supabase
@@ -220,30 +229,31 @@ async function completeOfflineFreight(action: OfflineAction, checked: CheckedReq
     .maybeSingle());
 
   if (nextPlanned?.id) {
-    await updateFreightStatus(checked, nextPlanned.id, "in_progress");
+    await updateFreightStatus(context, nextPlanned.id, "in_progress");
   }
 }
 
-async function finishOfflineTrip(action: OfflineAction, checked: CheckedRequest) {
+async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
+  const { checked, userId } = context;
   const { activeFreightId, tripId, finalTripDistance, arrivalKm, vehicleId } = action.payload;
   if (activeFreightId) {
-    await updateFreightStatus(checked, activeFreightId, "completed");
+    await updateFreightStatus(context, activeFreightId, "completed");
   }
 
-  await checked(() => supabase
+  await confirmUpdatedRow(checked(() => supabase
     .from("trips")
     .update({
       status: "finished",
       finished_at: new Date().toISOString(),
       estimated_distance: finalTripDistance,
     })
-    .eq("id", tripId));
+    .eq("id", tripId).eq("user_id", userId).select("id")));
 
   if (arrivalKm != null) {
-    await checked(() => supabase
+    await confirmUpdatedRow(checked(() => supabase
       .from("vehicles")
       .update({ current_km: arrivalKm })
-      .eq("id", vehicleId));
+      .eq("id", vehicleId).eq("user_id", userId).select("id")));
   }
 }
 
@@ -294,13 +304,13 @@ function applyOfflineAction(action: OfflineAction, context: SyncContext): Promis
     case "updateExpense":
     case "updatePersonalExpense": {
       const table = action.type === "updateExpense" ? "expenses" : "personal_expenses";
-      return checked(() => supabase.from(table).update({
+      return confirmUpdatedRow(checked(() => supabase.from(table).update({
         category: payload.category,
         description: payload.description,
         value: payload.value,
         date: payload.date,
         receipt_url: payload.receipt_url,
-      }).eq("id", payload.id));
+      }).eq("id", payload.id).eq("user_id", userId).select("id")));
     }
     case "deleteExpense":
     case "deletePersonalExpense": {
@@ -319,11 +329,11 @@ function applyOfflineAction(action: OfflineAction, context: SyncContext): Promis
     case "deleteFreight":
       return deleteOfflineFreight(action, context);
     case "startFreight":
-      return updateFreightStatus(checked, payload.freightId, "in_progress");
+      return updateFreightStatus(context, payload.freightId, "in_progress");
     case "completeFreight":
-      return completeOfflineFreight(action, checked);
+      return completeOfflineFreight(action, context);
     case "finishTrip":
-      return finishOfflineTrip(action, checked);
+      return finishOfflineTrip(action, context);
     default:
       throw new Error("Tipo de operação offline desconhecido.");
   }
