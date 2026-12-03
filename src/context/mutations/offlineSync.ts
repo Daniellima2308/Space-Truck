@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { ensureOfflineRecordId, getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
+import { ensureOfflinePromotionTarget, ensureOfflineRecordId, getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
 import {
   getOfflineRecalculations,
   removeOfflineRecalculation,
@@ -27,6 +27,7 @@ interface SyncContext {
   isCancelled: () => boolean;
   checked: CheckedRequest;
   routeSyncFailures: string[];
+  blockedRecords: Set<string>;
 }
 
 function getOfflineOrderKeys(action: OfflineAction): string[] {
@@ -37,9 +38,15 @@ function getOfflineOrderKeys(action: OfflineAction): string[] {
     case "startFreight":
     case "completeFreight":
     case "updateFreight":
-      return key("freight", action.payload?.freightId);
+      return [
+        ...key("trip", action.payload?.tripId),
+        ...key("freight", action.payload?.freightId),
+        ...key("freight", action.payload?.promotionTargetId),
+      ];
+    case "addFreight":
+      return [...key("trip", action.payload?.trip_id), ...key("freight", action.payload?.id)];
     case "deleteFreight":
-      return key("freight", action.payload?.id);
+      return [...key("trip", action.payload?.tripId), ...key("freight", action.payload?.id)];
     case "finishTrip":
       return [
         ...key("trip", action.payload?.tripId),
@@ -49,14 +56,16 @@ function getOfflineOrderKeys(action: OfflineAction): string[] {
     case "updateFueling":
     case "deleteFueling":
       return key("fueling", action.payload?.id);
+    case "addExpense":
     case "updateExpense":
     case "deleteExpense":
       return key("expense", action.payload?.id);
+    case "addPersonalExpense":
     case "updatePersonalExpense":
     case "deletePersonalExpense":
       return key("personal-expense", action.payload?.id);
     default:
-      // Inclusões sem identificador estável não bloqueiam outros registros.
+      // Operações desconhecidas ficam preservadas sem bloquear registros independentes.
       return [];
   }
 }
@@ -214,23 +223,47 @@ function updateFreightStatus(
 }
 
 async function completeOfflineFreight(action: OfflineAction, context: SyncContext) {
-  const { checked } = context;
+  const { checked, userId, blockedRecords } = context;
   const { freightId, tripId, option } = action.payload;
-  await updateFreightStatus(context, freightId, "completed");
-
-  if (option !== "start_next_if_planned") return;
-  const { data: nextPlanned } = await checked(() => supabase
-    .from("freights")
-    .select("id")
-    .eq("trip_id", tripId)
-    .eq("status", "planned")
-    .order("created_at", { ascending: true })
-    .limit(1)
-    .maybeSingle());
-
-  if (nextPlanned?.id) {
-    await updateFreightStatus(context, nextPlanned.id, "in_progress");
+  if (option !== "start_next_if_planned") {
+    await updateFreightStatus(context, freightId, "completed");
+    return;
   }
+
+  // Escolha e registre o próximo trecho antes de alterar o estado remoto.
+  // Se uma tentativa anterior já promoveu esse trecho, não avance outro.
+  let target: string | null = action.payload.promotionTargetId ?? null;
+  if (action.payload.promotionTargetId === undefined) {
+    const { data: nextPlanned } = await checked(() => supabase
+      .from("freights")
+      .select("id")
+      .eq("trip_id", tripId).eq("user_id", userId)
+      .eq("status", "planned")
+      .order("created_at", { ascending: true })
+      .limit(1)
+      .maybeSingle());
+    target = await ensureOfflinePromotionTarget(action, userId, nextPlanned?.id ?? null);
+  }
+
+  if (target && (target === freightId || blockedRecords.has(`freight:${target}`))) {
+    throw new Error("A promoção depende de uma alteração de frete ainda pendente.");
+  }
+
+  await updateFreightStatus(context, freightId, "completed");
+  if (!target) return;
+
+  const { data: next } = await checked(() => supabase.from("freights")
+    .select("id,status").eq("id", target).eq("trip_id", tripId).eq("user_id", userId).maybeSingle());
+  if (!next) throw new Error("Frete escolhido para promoção não encontrado.");
+  if (next.status === "in_progress" || next.status === "completed") return;
+  if (next.status !== "planned") throw new Error("Estado inválido do frete escolhido.");
+
+  const { data: active } = await checked(() => supabase.from("freights")
+    .select("id").eq("trip_id", tripId).eq("user_id", userId)
+    .eq("status", "in_progress").limit(1).maybeSingle());
+  if (active) throw new Error("Outro frete está em andamento; promoção preservada na fila.");
+  await confirmUpdatedRow(checked(() => supabase.from("freights").update({ status: "in_progress" })
+    .eq("id", target).eq("user_id", userId).eq("status", "planned").select("id")));
 }
 
 async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
@@ -265,6 +298,7 @@ async function saveOfflineFueling(action: OfflineAction, userId: string) {
     userId,
     tripId: payload.trip_id,
     fuelingId: payload.id,
+    offlineReplay: true,
     fueling: {
       stationName: payload.station,
       totalValue: payload.total_value,
@@ -348,12 +382,15 @@ function inOrder<T>(items: Iterable<T>, run: (item: T) => Promise<void>): Promis
 }
 
 async function replayQueue(queue: OfflineAction[], context: SyncContext) {
-  const blockedRecords = new Set<string>();
+  const { blockedRecords } = context;
   let errors = 0;
   await inOrder(queue, async (action) => {
     if (context.isCancelled()) return;
     const orderKeys = getOfflineOrderKeys(action);
-    if (orderKeys.some((key) => blockedRecords.has(key))) return;
+    if (orderKeys.some((key) => blockedRecords.has(key))) {
+      orderKeys.forEach((key) => blockedRecords.add(key));
+      return;
+    }
 
     try {
       await applyOfflineAction(action, context);
@@ -380,7 +417,7 @@ async function recalculatePendingTrips(
     try {
       const { data: trip } = await checked(() => supabase
         .from("trips")
-        .select("id, vehicle_id")
+        .select("id, vehicle_id, status")
         .eq("id", tripId)
         .eq("user_id", userId)
         .maybeSingle());
@@ -391,7 +428,13 @@ async function recalculatePendingTrips(
         return;
       }
 
-      await updateTripEstimatedDistanceBySum(tripId);
+      // Uma viagem encerrada já possui distância e odômetro finais definidos.
+      // Recálculos de fretes anteriores não devem substituir esses valores.
+      if (trip.status === "finished") {
+        keys.forEach((key) => removeOfflineRecalculation(userId, key));
+        return;
+      }
+      await updateTripEstimatedDistanceBySum(tripId, true);
       if (isCancelled()) return;
       const vehicleKeys = pendingByVehicle.get(trip.vehicle_id) ?? [];
       pendingByVehicle.set(trip.vehicle_id, [...vehicleKeys, ...keys]);
@@ -427,6 +470,7 @@ function makeCheckedRequest(isCancelled: () => boolean): CheckedRequest {
     if (isCancelled()) throw new Error("Sincronização interrompida.");
     const result = await request();
     if (result.error) throw new Error(result.error.message || "Falha ao sincronizar.");
+    if (isCancelled()) throw new Error("Sincronização interrompida.");
     return result;
   };
 }
@@ -440,6 +484,7 @@ export async function syncOfflineQueue(userId: string, isCancelled: () => boolea
     isCancelled,
     checked: makeCheckedRequest(isCancelled),
     routeSyncFailures: [],
+    blockedRecords: new Set<string>(),
   };
   const replayErrors = await replayQueue(queue, context);
   if (isCancelled()) return;
