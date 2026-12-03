@@ -190,11 +190,12 @@ function seedDb() {
 
 function applyFilters(
   rows: Row[],
-  filters: Array<{ column: string; value: unknown; type: "eq" | "in" }>,
+  filters: Array<{ column: string; value: unknown; type: "eq" | "in" | "lte" }>,
 ) {
   return rows.filter((row) =>
     filters.every((filter) => {
       if (filter.type === "eq") return row[filter.column] === filter.value;
+      if (filter.type === "lte") return typeof row[filter.column] === "number" && Number(row[filter.column]) <= Number(filter.value);
       return Array.isArray(filter.value) && filter.value.includes(row[filter.column]);
     }),
   );
@@ -202,7 +203,7 @@ function applyFilters(
 
 function makeBuilder(table: TableName) {
   const state = {
-    filters: [] as Array<{ column: string; value: unknown; type: "eq" | "in" }>,
+    filters: [] as Array<{ column: string; value: unknown; type: "eq" | "in" | "lte" }>,
     order: null as null | { column: string; ascending: boolean },
     limit: null as number | null,
     mode: "select" as "select" | "update" | "delete",
@@ -269,6 +270,10 @@ function makeBuilder(table: TableName) {
     }),
     eq: vi.fn((column: string, value: unknown) => {
       state.filters.push({ column, value, type: "eq" });
+      return builder;
+    }),
+    lte: vi.fn((column: string, value: number) => {
+      state.filters.push({ column, value, type: "lte" });
       return builder;
     }),
     in: vi.fn((column: string, value: unknown[]) => {
