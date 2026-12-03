@@ -58,6 +58,33 @@ describe("AppProvider: isolamento entre contas", () => {
     expect(mocks.from).not.toHaveBeenCalled();
   });
 
+  it("não envia fila legada válida nem a atribui à conta durante uma reconexão", async () => {
+    const original = JSON.stringify([{
+      id: "legacy", type: "addExpense", createdAt: "2026-12-03T10:00:00Z",
+      payload: { trip_id: "old-trip", value: 100 },
+    }]);
+    localStorage.setItem("copiloto-offline-queue", original);
+    const insert = vi.fn().mockResolvedValue({ error: null });
+    const read = {
+      select: () => read,
+      eq: () => read,
+      order: async () => ({ data: [], error: null }),
+      single: async () => ({ data: null, error: null }),
+      insert,
+    };
+    mocks.from.mockReturnValue(read);
+    const view = render(app("user-a"));
+    await act(async () => {
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      window.dispatchEvent(new Event("online"));
+    });
+    await act(async () => { view.rerender(app("user-b")); });
+    expect(insert).not.toHaveBeenCalled();
+    expect(getOfflineQueue("user-a")).toEqual([]);
+    expect(getOfflineQueue("user-b")).toEqual([]);
+    expect(localStorage.getItem("copiloto-offline-queue")).toBe(original);
+  });
+
   it("sincroniza uma gravação tardia da conta ativa após a reconexão", async () => {
     mockOfflineQueueWebLocks();
     const insert = vi.fn().mockResolvedValue({ error: null });

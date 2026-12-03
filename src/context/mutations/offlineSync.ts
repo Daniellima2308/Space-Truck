@@ -14,6 +14,7 @@ import {
   persistFuelingUpdate,
   recalculateVehicleKm,
   recalculateAfterConfirmedWrite,
+  reprocessVehicleFuelings,
   refreshFreightEstimatedDistance,
   resolveFreightEstimatedDistance,
   updateTripEstimatedDistanceBySum,
@@ -347,8 +348,13 @@ async function replayDerivedCalculation(action: OfflineAction, context: SyncCont
   if (!vehicle) return;
   if (tripId) {
     const { data: trip } = await checked(() => supabase.from("trips")
-      .select("id").eq("id", tripId).eq("user_id", userId).eq("vehicle_id", vehicleId).maybeSingle());
+      .select("id,status").eq("id", tripId).eq("user_id", userId).eq("vehicle_id", vehicleId).maybeSingle());
     if (!trip) return;
+    if (trip.status === "finished") {
+      // Um rateio pendente pode ser necessário mesmo após o encerramento.
+      if (reprocessFuelings === true) await reprocessVehicleFuelings({ userId, vehicleId });
+      return;
+    }
   }
   await recalculateAfterConfirmedWrite({
     userId, vehicleId, tripId, reprocessFuelings: reprocessFuelings === true, offlineReplay: true,
