@@ -8,6 +8,7 @@ import {
   removeFromQueue,
   setCachedData,
   getCachedData,
+  type OfflineAction,
 } from "@/lib/offlineQueue";
 import { toast } from "@/hooks/use-toast";
 import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
@@ -41,6 +42,35 @@ import { useFreightMutations } from "@/context/mutations/useFreightMutations";
 import { useFuelingMutations } from "@/context/mutations/useFuelingMutations";
 import { useExpenseMutations } from "@/context/mutations/useExpenseMutations";
 import { useMaintenanceMutations } from "@/context/mutations/useMaintenanceMutations";
+
+function getOfflineOrderKey(action: OfflineAction): string | null {
+  const key = (kind: string, id: unknown) =>
+    typeof id === "string" && id.length > 0 ? `${kind}:${id}` : null;
+
+  switch (action?.type) {
+    case "startFreight":
+    case "completeFreight":
+    case "updateFreight":
+      return key("freight", action.payload?.freightId);
+    case "deleteFreight":
+      return key("freight", action.payload?.id);
+    case "finishTrip":
+      return key("freight", action.payload?.activeFreightId);
+    case "addFueling":
+    case "updateFueling":
+    case "deleteFueling":
+      return key("fueling", action.payload?.id);
+    case "updateExpense":
+    case "deleteExpense":
+      return key("expense", action.payload?.id);
+    case "updatePersonalExpense":
+    case "deletePersonalExpense":
+      return key("personal-expense", action.payload?.id);
+    default:
+      // Inclusões sem identificador estável não bloqueiam outros registros.
+      return null;
+  }
+}
 
 function withReceivableDefaults<T extends Record<string, unknown>>(payload: T): T {
   const hasReceivablePlanType = Object.hasOwn
@@ -253,14 +283,12 @@ const AccountAppProvider: React.FC<{
 
           let syncErrors = 0;
           const routeSyncFailures: string[] = [];
-          const blockedFreights = new Set<string>();
+          const blockedRecords = new Set<string>();
 
           for (const action of queue) {
             if (cancelled) return;
-            const freightId = action?.type === "deleteFreight" ? action.payload?.id
-              : action?.type === "finishTrip" ? action.payload?.activeFreightId
-                : action?.payload?.freightId;
-            if (typeof freightId === "string" && blockedFreights.has(freightId)) continue;
+            const orderKey = getOfflineOrderKey(action);
+            if (orderKey !== null && blockedRecords.has(orderKey)) continue;
             try {
               switch (action.type) {
                 case "addExpense":
@@ -536,8 +564,8 @@ const AccountAppProvider: React.FC<{
               }
               await removeFromQueue(action.id, userId);
             } catch (err) {
-              // Uma edição antiga não deve ultrapassar outra do mesmo frete.
-              if (typeof freightId === "string") blockedFreights.add(freightId);
+              // Preserva a ordem do registro sem impedir o avanço dos demais.
+              if (orderKey !== null) blockedRecords.add(orderKey);
               console.error("Failed to sync action:", action, err);
               syncErrors++;
             }

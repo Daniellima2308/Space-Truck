@@ -14,6 +14,8 @@ const offlineState = vi.hoisted(() => ({
   online: true,
   failExpenseInsert: false,
   failOlderFreightEdit: false,
+  failOlderExpenseEdit: false,
+  failFuelingInsert: false,
   expenseInsertAttempts: 0,
   failOdometerUpdate: false,
   odometerUpdateAttempts: 0,
@@ -209,6 +211,9 @@ function makeBuilder(table: TableName) {
     const rows = applyFilters(dbState[table], state.filters);
 
     if (state.mode === "update" && state.updateValues) {
+      if ((table === "expenses" || table === "personal_expenses") && state.updateValues.value === 100 && offlineState.failOlderExpenseEdit) {
+        return { data: [], error: { message: "Falha transitória na edição da despesa" } };
+      }
       if (table === "freights" && state.updateValues.amount_received === 100 && offlineState.failOlderFreightEdit) {
         return { data: [], error: { message: "Falha transitória na edição do frete" } };
       }
@@ -236,6 +241,9 @@ function makeBuilder(table: TableName) {
   const builder = {
     select: vi.fn(() => builder),
     insert: vi.fn(async (values: Row | Row[]) => {
+      if (table === "fuelings" && offlineState.failFuelingInsert) {
+        return { data: null, error: { message: "Falha transitória no abastecimento" } };
+      }
       if (table === "expenses") {
         offlineState.expenseInsertAttempts++;
         if (offlineState.failExpenseInsert) {
@@ -350,6 +358,8 @@ describe("AppContext route cache flows", () => {
     offlineState.online = true;
     offlineState.failExpenseInsert = false;
     offlineState.failOlderFreightEdit = false;
+    offlineState.failOlderExpenseEdit = false;
+    offlineState.failFuelingInsert = false;
     offlineState.expenseInsertAttempts = 0;
     offlineState.failOdometerUpdate = false;
     offlineState.odometerUpdateAttempts = 0;
@@ -431,6 +441,72 @@ describe("AppContext route cache flows", () => {
     expect(dbState.freights[0].amount_received).toBe(200);
     expect(operations.updates.filter(({ table }) => table === "freights")
       .map(({ values }) => values.amount_received)).toEqual([100, 200]);
+    unmount();
+  });
+
+  it.each([
+    ["expenses", "updateExpense", "personal_expenses", "updatePersonalExpense"],
+    ["personal_expenses", "updatePersonalExpense", "expenses", "updateExpense"],
+  ] as const)("mantém a ordem de %s sem bloquear o mesmo identificador de outro tipo", async (table, type, otherTable, otherType) => {
+    offlineState.online = false;
+    offlineState.failOlderExpenseEdit = true;
+    const row = { id: "shared-id", user_id: "user-1", trip_id: "trip-1", value: 20 };
+    dbState[table] = [{ ...row }];
+    dbState[otherTable] = [{ ...row }];
+    offlineState.queue = [
+      { id: "old", type, payload: { id: row.id, value: 100 } },
+      { id: "new", type, payload: { id: row.id, value: 200 } },
+      { id: "other", type: otherType, payload: { id: row.id, value: 50 } },
+    ];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(dbState[table][0].value).toBe(20);
+    expect(dbState[otherTable][0].value).toBe(50);
+    expect(offlineState.queue.map((action) => action.id)).toEqual(["old", "new"]);
+
+    await act(async () => {
+      offlineState.failOlderExpenseEdit = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(operations.updates.filter((entry) => entry.table === table)
+      .map(({ values }) => values.value)).toEqual([100, 200]);
+    expect(dbState[table][0].value).toBe(200);
+    expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
+  it("não perde a exclusão quando a inclusão do mesmo abastecimento falha", async () => {
+    offlineState.online = false;
+    offlineState.failFuelingInsert = true;
+    const fueling = { id: "fuel-1", trip_id: "trip-1" };
+    offlineState.queue = [
+      { id: "add", type: "addFueling", payload: {
+        ...fueling, total_value: 100, liters: 20, km_current: 120,
+        date: "2026-12-03", station: "Posto", full_tank: true,
+      } },
+      { id: "delete", type: "deleteFueling", payload: fueling },
+      { id: "independent", type: "addExpense", payload: { trip_id: "trip-1", value: 50 } },
+    ];
+    const { unmount } = await renderApp();
+
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(offlineState.queue.map((action) => action.id)).toEqual(["add", "delete"]);
+    expect(dbState.expenses).toHaveLength(1);
+
+    await act(async () => {
+      offlineState.failFuelingInsert = false;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(operations.inserts.filter((entry) => entry.table === "fuelings")).toHaveLength(1);
+    expect(dbState.fuelings).toHaveLength(0);
+    expect(offlineState.queue).toHaveLength(0);
     unmount();
   });
 

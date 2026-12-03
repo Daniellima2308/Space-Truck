@@ -8,7 +8,7 @@ As chaves globais `copiloto-offline-queue` e `copiloto-data-cache` não identifi
 
 ## Sincronização
 
-Uma trava por conta serializa as tentativas e, quando disponível, usa Web Locks para coordenar abas da mesma origem. Sem Web Locks, a fila de espera é local à instância. Respostas de erro das consultas diretas não são tratadas como sucesso. Recálculos de frete são registrados por conta antes de confirmar a operação, agrupados por viagem e veículo e retomados após remontagem. A ausência da viagem em uma consulta bem-sucedida da própria conta encerra somente sua pendência de recálculo. Uma edição de frete que não pode ser localizada continua preservada para resolução de conflito. Se uma operação falhar, as próximas do mesmo frete aguardam nova tentativa na ordem original, sem impedir a sincronização dos demais registros.
+Uma trava por conta serializa as tentativas e, quando disponível, usa Web Locks para coordenar abas da mesma origem. Sem Web Locks, a fila de espera é local à instância. Respostas de erro das consultas diretas não são tratadas como sucesso. Recálculos de frete são registrados por conta antes de confirmar a operação, agrupados por viagem e veículo e retomados após remontagem. A ausência da viagem em uma consulta bem-sucedida da própria conta encerra somente sua pendência de recálculo. Uma edição de frete que não pode ser localizada continua preservada para resolução de conflito. Se uma operação falhar, as próximas do mesmo registro aguardam nova tentativa na ordem original, sem impedir a sincronização dos demais. Isso vale para fretes, abastecimentos e despesas da viagem ou pessoais com identificador estável.
 
 ## Limites
 
