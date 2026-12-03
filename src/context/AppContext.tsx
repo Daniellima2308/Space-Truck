@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { AppData, MaintenanceService } from "@/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/context/auth-context";
@@ -6,11 +6,13 @@ import {
   isOnline,
   setCachedData,
   getCachedData,
+  getOfflineQueue,
 } from "@/lib/offlineQueue";
 import { toast } from "@/hooks/use-toast";
 import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
 import { OFFLINE_QUEUE_ENQUEUED_EVENT } from "@/lib/offlineStorageKeys";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
+import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
 
 import { AppContext } from "@/context/app-context";
 import {
@@ -57,8 +59,10 @@ const AccountAppProvider: React.FC<{
   const [personalExpensesEnabled, setPersonalExpensesEnabledState] =
     useState(false);
 
+  const latestRefresh = useRef(0);
   const fetchData = useCallback(
     async (options?: { throwOnError?: boolean }) => {
+      const requestId = ++latestRefresh.current;
       if (!userId) {
         setData({ vehicles: [], trips: [], maintenanceServices: [] });
         setLoading(false);
@@ -135,6 +139,7 @@ const AccountAppProvider: React.FC<{
         if (profileRes.error && profileRes.error.code !== "PGRST116")
           throw profileRes.error;
 
+        if (requestId !== latestRefresh.current) return;
         if (profileRes.data) {
           const profile = profileRes.data as {
             personal_expenses_enabled: boolean | null;
@@ -165,18 +170,22 @@ const AccountAppProvider: React.FC<{
 
         const appData = { vehicles, trips, maintenanceServices };
         setData(appData);
-        setCachedData(appData, userId);
+        try {
+          setCachedData(appData, userId);
+        } catch (cacheError) {
+          console.error("Falha ao gravar cache local:", cacheError);
+        }
       } catch (err) {
         console.error("Error fetching data:", err);
         const cached = getCachedData<AppData>(userId);
-        if (cached) setData(cached);
+        if (requestId === latestRefresh.current && cached) setData(cached);
         if (options?.throwOnError) {
           throw err instanceof Error
             ? err
             : new Error("Falha ao recarregar dados.");
         }
       } finally {
-        setLoading(false);
+        if (requestId === latestRefresh.current) setLoading(false);
       }
     },
     [userId],
@@ -209,11 +218,17 @@ const AccountAppProvider: React.FC<{
       }
       syncPending = true;
       try {
+        if (!navigator.locks && getOfflineQueue(userId).length === 0 &&
+            getOfflineRecalculations(userId).length === 0 && !hasUnreadableOfflineQueue(userId)) return;
         await runOfflineSyncExclusive(userId, async () => {
           if (cancelled || !isOnline()) return;
           const result = await syncOfflineQueue(userId, () => cancelled);
           if (cancelled || !result) return;
-          const { errors: syncErrors, routeFailures } = result;
+          const { errors: syncErrors, routeFailures, unreadable } = result;
+          if (unreadable) {
+            showActionNotice("Fila offline ilegível", "Os registros foram preservados. Procure suporte antes de tentar recuperar a fila.");
+            return;
+          }
           const routeSyncToast = buildOfflineSyncRouteToast(routeFailures);
           if (routeSyncToast) {
             showActionNotice(routeSyncToast.title, routeSyncToast.description);
