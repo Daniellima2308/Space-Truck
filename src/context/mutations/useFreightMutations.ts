@@ -427,7 +427,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       // transformar a inclusão em erro nem incentivar uma segunda inclusão.
       const recalculations = await Promise.allSettled([
         vehicleId ? recalculateVehicleKm(vehicleId) : Promise.resolve(),
-        updateTripEstimatedDistanceBySum(tripId),
+        updateTripEstimatedDistanceBySum(tripId, true),
       ]);
       const recalculationFailed = recalculations.some((result) => result.status === "rejected");
       let retrySaved = false;
