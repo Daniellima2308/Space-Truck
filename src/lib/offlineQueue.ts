@@ -1,16 +1,13 @@
+import { OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
+
 // As chaves legadas são preservadas: não é possível identificar seu proprietário.
 // Apenas os dados v2 vinculados à conta são carregados ou sincronizados.
-const QUEUE_KEY = "copiloto-offline-queue:v2:";
 const CACHE_KEY = "copiloto-data-cache:v2:";
 
 type Owner = string | null | undefined;
 
-function scopedKey(prefix: string, userId: Owner): string | null {
-  return userId ? prefix + encodeURIComponent(userId) : null;
-}
-
 function requireKey(prefix: string, userId: Owner): string {
-  const key = scopedKey(prefix, userId);
+  const key = scopedOfflineKey(prefix, userId);
   if (!key) throw new Error("Usuário não autenticado. Faça login novamente.");
   return key;
 }
@@ -24,7 +21,7 @@ export interface OfflineAction {
 }
 
 export function getOfflineQueue(userId: Owner): OfflineAction[] {
-  const key = scopedKey(QUEUE_KEY, userId);
+  const key = scopedOfflineKey(OFFLINE_QUEUE_KEY, userId);
   if (!key) return [];
   try {
     const raw = localStorage.getItem(key);
@@ -39,7 +36,7 @@ export function addToOfflineQueue(
   action: Omit<OfflineAction, "id" | "createdAt">,
   userId: Owner,
 ): void {
-  const key = requireKey(QUEUE_KEY, userId);
+  const key = requireKey(OFFLINE_QUEUE_KEY, userId);
   // Não sobrescrever uma fila corrompida com uma lista vazia.
   const raw = localStorage.getItem(key);
   const queue: OfflineAction[] = raw ? JSON.parse(raw) : [];
@@ -53,11 +50,11 @@ export function addToOfflineQueue(
 }
 
 export function clearOfflineQueue(userId: Owner): void {
-  localStorage.removeItem(requireKey(QUEUE_KEY, userId));
+  localStorage.removeItem(requireKey(OFFLINE_QUEUE_KEY, userId));
 }
 
 export function removeFromQueue(id: string, userId: Owner): void {
-  const key = requireKey(QUEUE_KEY, userId);
+  const key = requireKey(OFFLINE_QUEUE_KEY, userId);
   const raw = localStorage.getItem(key);
   if (!raw) return;
   const queue: OfflineAction[] = JSON.parse(raw);
@@ -70,7 +67,7 @@ export function isOnline(): boolean {
 }
 
 export function getCachedData<T>(userId: Owner): T | null {
-  const key = scopedKey(CACHE_KEY, userId);
+  const key = scopedOfflineKey(CACHE_KEY, userId);
   if (!key) return null;
   try {
     const raw = localStorage.getItem(key);
