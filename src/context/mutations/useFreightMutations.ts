@@ -6,6 +6,7 @@ import {
   isOnline,
   addToOfflineQueue,
 } from "@/lib/offlineQueue";
+import { OFFLINE_QUEUE_ENQUEUED_EVENT } from "@/lib/offlineStorageKeys";
 import {
   getNumericWarnings,
   validateKmByContext,
@@ -434,6 +435,9 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
           const markerId = insertedFreightId ?? crypto.randomUUID();
           saveOfflineRecalculation(user.id, `online-add-${markerId}`, tripId);
           retrySaved = true;
+          window.dispatchEvent(
+            new CustomEvent(OFFLINE_QUEUE_ENQUEUED_EVENT, { detail: user.id }),
+          );
         } catch (error) {
           console.error("Falha ao registrar recálculo do frete já salvo.", error);
         }

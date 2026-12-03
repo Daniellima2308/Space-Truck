@@ -935,6 +935,7 @@ describe("AppContext route cache flows", () => {
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({
       title: "Frete salvo, atualização pendente",
     }));
+    await waitFor(() => expect(offlineState.odometerUpdateAttempts).toBe(2));
 
     await act(async () => {
       offlineState.failOdometerUpdate = false;
