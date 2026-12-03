@@ -257,7 +257,11 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       const result = await supabase.from("trips").delete().eq("id", id);
       if (result.error) throw new Error(result.error.message || "Falha ao excluir viagem.");
       if (vehicleId) {
-        await recalculateAfterConfirmedWrite({ userId: user.id, vehicleId });
+        await recalculateAfterConfirmedWrite({
+          userId: user.id,
+          vehicleId,
+          allowKmDecrease: true,
+        });
       }
       await fetchData();
     },

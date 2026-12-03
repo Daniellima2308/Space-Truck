@@ -61,10 +61,19 @@ describe("diagnóstico e recuperação de pendências offline", () => {
     saveOfflineRecalculation("user-b", "action-a", "trip-c");
     const entries = getOfflineRecalculations("user-a");
     expect(entries.map(entry => entry.tripId).sort()).toEqual(["trip-a", "trip-b"]);
+    expect(entries.every(entry => !entry.allowKmDecrease)).toBe(true);
     expect(getOfflineRecalculations("user-b").map(entry => entry.tripId)).toEqual(["trip-c"]);
     removeOfflineRecalculation("user-b", entries[0].key);
     expect(getOfflineRecalculations("user-a")).toHaveLength(2);
     removeOfflineRecalculation("user-a", entries[0].key);
     expect(getOfflineRecalculations("user-a")).toHaveLength(1);
+  });
+
+  it("preserva quando um recálculo offline pode reduzir o odômetro", () => {
+    saveOfflineRecalculation("user-a", "corrected-km", "trip-a", true);
+
+    expect(getOfflineRecalculations("user-a")).toMatchObject([
+      { tripId: "trip-a", allowKmDecrease: true },
+    ]);
   });
 });

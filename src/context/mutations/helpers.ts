@@ -530,13 +530,17 @@ export async function recalculateAfterConfirmedWrite(params: {
   tripId?: string;
   reprocessFuelings?: boolean;
   offlineReplay?: boolean;
+  allowKmDecrease?: boolean;
 }) {
   try {
     if (params.reprocessFuelings) {
       await reprocessVehicleFuelings(params);
     }
     if (params.tripId) await updateTripEstimatedDistanceBySum(params.tripId, true);
-    await recalculateVehicleKm(params.vehicleId, params.offlineReplay === true);
+    await recalculateVehicleKm(
+      params.vehicleId,
+      params.offlineReplay === true && params.allowKmDecrease !== true,
+    );
     return true;
   } catch (error) {
     if (params.offlineReplay) throw error;
@@ -548,6 +552,7 @@ export async function recalculateAfterConfirmedWrite(params: {
           vehicleId: params.vehicleId,
           tripId: params.tripId,
           reprocessFuelings: params.reprocessFuelings === true,
+          ...(params.allowKmDecrease === true ? { allowKmDecrease: true } : {}),
         },
       }, params.userId);
       persisted = true;
@@ -642,6 +647,22 @@ export async function persistFuelingUpdate(params: {
 }) {
   const vehicleId = await getTripVehicleId(params.tripId);
   const originalTotalValue = round2(params.fueling.totalValue);
+  let allowKmDecrease = false;
+  if (params.offlineReplay) {
+    const { data: currentFueling, error: fuelingError } = await supabase
+      .from("fuelings")
+      .select("km_current")
+      .eq("id", params.fuelingId)
+      .eq("user_id", params.userId)
+      .eq("trip_id", params.tripId)
+      .maybeSingle();
+    if (fuelingError) {
+      throw new Error(fuelingError.message || "Falha ao consultar o abastecimento.");
+    }
+    allowKmDecrease =
+      typeof currentFueling?.km_current === "number" &&
+      currentFueling.km_current > params.fueling.kmCurrent;
+  }
 
   const update = supabase
       .from("fuelings")
@@ -674,6 +695,7 @@ export async function persistFuelingUpdate(params: {
 
   return recalculateAfterConfirmedWrite({
     userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+    allowKmDecrease,
   });
 }
 
@@ -696,5 +718,6 @@ export async function persistFuelingDelete(params: {
 
   return recalculateAfterConfirmedWrite({
     userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+    allowKmDecrease: true,
   });
 }

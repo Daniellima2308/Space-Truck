@@ -482,7 +482,14 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       const result = await supabase.from("freights").delete().eq("id", freightId);
       assertFreightUpdateSucceeded(result, "Falha ao excluir frete");
       const calculated = vehicleId
-        ? await recalculateAfterConfirmedWrite({ userId: user.id, vehicleId, tripId })
+        ? await recalculateAfterConfirmedWrite({
+            userId: user.id,
+            vehicleId,
+            tripId,
+            allowKmDecrease:
+              freightToDelete?.status === "in_progress" ||
+              freightToDelete?.status === "completed",
+          })
         : (await recalculateTripEstimatedDistance(tripId), true);
       await fetchData();
       if (!calculated) return;
@@ -739,6 +746,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             "Falha ao carregar dados atuais do frete.",
         );
       }
+      const allowKmDecrease = currentFreight.km_initial > f.kmInitial;
 
       try {
         receivable = resolveReceivableInput(f, {
@@ -821,7 +829,12 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             "Falha ao salvar frete sem previsão de rota",
           );
           if (vehicleId) {
-            await recalculateAfterConfirmedWrite({ userId: user.id, vehicleId, tripId });
+            await recalculateAfterConfirmedWrite({
+              userId: user.id,
+              vehicleId,
+              tripId,
+              allowKmDecrease,
+            });
           } else {
             await recalculateTripEstimatedDistance(tripId);
           }
@@ -854,7 +867,12 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         "Falha ao atualizar frete",
       );
       const calculated = vehicleId
-        ? await recalculateAfterConfirmedWrite({ userId: user.id, vehicleId, tripId })
+        ? await recalculateAfterConfirmedWrite({
+            userId: user.id,
+            vehicleId,
+            tripId,
+            allowKmDecrease,
+          })
         : (await recalculateTripEstimatedDistance(tripId), true);
       await fetchData();
 
