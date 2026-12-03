@@ -71,6 +71,29 @@ export async function ensureOfflineRecordId(action: OfflineAction, userId: strin
   return recordId;
 }
 
+// Uma tentativa repetida deve promover o mesmo frete, nunca o próximo da lista.
+export async function ensureOfflinePromotionTarget(
+  action: OfflineAction, userId: string, proposedTarget: string | null,
+): Promise<string | null> {
+  const key = requireKey(OFFLINE_QUEUE_KEY, userId);
+  let target: string | null = null;
+  await runOfflineQueueWriteExclusive(key, () => {
+    const queue = parseOfflineQueue(localStorage.getItem(key));
+    const stored = queue.find((entry) => entry.id === action.id);
+    if (!stored) throw new Error("Conclusão offline não encontrada na fila.");
+    const existing = stored.payload.promotionTargetId;
+    if (existing !== undefined && existing !== null && typeof existing !== "string") {
+      throw new Error("Destino da promoção offline inválido.");
+    }
+    target = existing === undefined ? proposedTarget : existing;
+    if (existing === undefined) {
+      stored.payload = { ...stored.payload, promotionTargetId: target };
+      localStorage.setItem(key, JSON.stringify(queue));
+    }
+  });
+  return target;
+}
+
 export async function clearOfflineQueue(userId: Owner): Promise<void> {
   const key = requireKey(OFFLINE_QUEUE_KEY, userId);
   await runOfflineQueueWriteExclusive(key, () => localStorage.removeItem(key));
