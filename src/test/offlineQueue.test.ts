@@ -59,6 +59,14 @@ describe("armazenamento offline por conta", () => {
     expect(await ensureOfflineRecordId(legacy, "user-a")).toBe(id);
   });
 
+  it("preserva inclusão antiga com identificador inválido sem gerar outro", async () => {
+    const key = "copiloto-offline-queue:v2:user-a";
+    const raw = JSON.stringify([{ id: "old", type: "addExpense", payload: { id: 42, value: 10 }, createdAt: "2026-12-03" }]);
+    localStorage.setItem(key, raw);
+    await expect(ensureOfflineRecordId(getOfflineQueue("user-a")[0], "user-a")).rejects.toThrow("Identificador offline inválido");
+    expect(localStorage.getItem(key)).toBe(raw);
+  });
+
   it("persiste o primeiro destino de promoção, inclusive quando não existe próximo frete", async () => {
     await addToOfflineQueue({ type: "completeFreight", payload: { tripId: "trip-1" } }, "user-a");
     const [action] = getOfflineQueue("user-a");
