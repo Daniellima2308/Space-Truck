@@ -21,6 +21,7 @@ import {
 
 type CheckedRequest = <T extends { error: { message?: string } | null }>(
   request: () => PromiseLike<T>,
+  committedWrite?: boolean,
 ) => Promise<T>;
 
 interface SyncContext {
@@ -189,7 +190,7 @@ async function updateOfflineFreight(action: OfflineAction, context: SyncContext)
       balance_adjustments: action.payload.balance_adjustments,
       receivable_plan_type: action.payload.receivable_plan_type,
     }))
-    .eq("id", action.payload.freightId).eq("user_id", userId).select("id")));
+    .eq("id", action.payload.freightId).eq("user_id", userId).select("id"), true));
 
   saveOfflineRecalculation(userId, action.id, currentFreight.trip_id);
 }
@@ -205,7 +206,7 @@ async function deleteOfflineFreight(action: OfflineAction, { checked, userId }: 
   if (freight?.trip_id) {
     saveOfflineRecalculation(userId, action.id, freight.trip_id);
   }
-  await checked(() => supabase.from("freights").delete().eq("id", action.payload.id).eq("user_id", userId));
+  await checked(() => supabase.from("freights").delete().eq("id", action.payload.id).eq("user_id", userId), true);
 }
 
 async function confirmUpdatedRow(
@@ -221,7 +222,7 @@ function updateFreightStatus(
   status: "in_progress" | "completed",
 ) {
   return confirmUpdatedRow(checked(() => supabase.from("freights").update({ status })
-    .eq("id", freightId).eq("user_id", userId).select("id")));
+    .eq("id", freightId).eq("user_id", userId).select("id"), true));
 }
 
 async function completeOfflineFreight(action: OfflineAction, context: SyncContext) {
@@ -271,7 +272,7 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
     .eq("status", "in_progress").limit(1).maybeSingle());
   if (active) throw new Error("Outro frete está em andamento; promoção preservada na fila.");
   await confirmUpdatedRow(checked(() => supabase.from("freights").update({ status: "in_progress" })
-    .eq("id", target).eq("user_id", userId).eq("status", "planned").select("id")));
+    .eq("id", target).eq("user_id", userId).eq("status", "planned").select("id"), true));
 }
 
 async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
@@ -288,13 +289,13 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
       finished_at: new Date().toISOString(),
       estimated_distance: finalTripDistance,
     })
-    .eq("id", tripId).eq("user_id", userId).select("id")));
+    .eq("id", tripId).eq("user_id", userId).select("id"), true));
 
   if (arrivalKm != null) {
     await confirmUpdatedRow(checked(() => supabase
       .from("vehicles")
       .update({ current_km: arrivalKm })
-      .eq("id", vehicleId).eq("user_id", userId).select("id")));
+      .eq("id", vehicleId).eq("user_id", userId).select("id"), true));
   }
 }
 
@@ -371,12 +372,12 @@ function applyOfflineAction(action: OfflineAction, context: SyncContext): Promis
         value: payload.value,
         date: payload.date,
         receipt_url: payload.receipt_url,
-      }).eq("id", payload.id).eq("user_id", userId).select("id")));
+      }).eq("id", payload.id).eq("user_id", userId).select("id"), true));
     }
     case "deleteExpense":
     case "deletePersonalExpense": {
       const table = action.type === "deleteExpense" ? "expenses" : "personal_expenses";
-      return checked(() => supabase.from(table).delete().eq("id", payload.id).eq("user_id", userId));
+      return checked(() => supabase.from(table).delete().eq("id", payload.id).eq("user_id", userId), true);
     }
     case "recalculateVehicle":
       return replayDerivedCalculation(action, context);
@@ -495,11 +496,13 @@ async function recalculatePendingVehicles(
 }
 
 function makeCheckedRequest(isCancelled: () => boolean): CheckedRequest {
-  return async (request) => {
+  return async (request, committedWrite = false) => {
     if (isCancelled()) throw new Error("Sincronização interrompida.");
     const result = await request();
     if (result.error) throw new Error(result.error.message || "Falha ao sincronizar.");
-    if (isCancelled()) throw new Error("Sincronização interrompida.");
+    // A resposta bem-sucedida de uma gravação é válida para a conta original.
+    // Leituras e etapas posteriores ainda precisam respeitar o cancelamento.
+    if (!committedWrite && isCancelled()) throw new Error("Sincronização interrompida.");
     return result;
   };
 }
