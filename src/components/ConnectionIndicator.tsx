@@ -44,7 +44,7 @@ export function ConnectionIndicator() {
         <output className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-warning/15 text-warning text-[10px] font-semibold">
           <FontAwesomeIcon icon={iconCloudOff} className="w-3.5 h-3.5" />
           {unreadable && <span>Fila offline ilegível. Não limpe os dados do aplicativo.</span>}
-          {legacy && <span>Registros offline antigos preservados. Recuperação necessária.</span>}
+          {legacy && <span>Registros offline antigos preservados. Recuperação necessária. Não limpe os dados nem cadastre novamente os registros sem conferência.</span>}
         </output>
       )}
     </div>
