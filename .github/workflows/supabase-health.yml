@@ -1,0 +1,40 @@
+name: Supabase health check
+
+on:
+  schedule:
+    - cron: '17 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  database-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Check public database endpoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          url="$(sed -n 's/^VITE_SUPABASE_URL="\([^"]*\)"$/\1/p' .env)"
+          key="$(sed -n 's/^VITE_SUPABASE_PUBLISHABLE_KEY="\([^"]*\)"$/\1/p' .env)"
+          if [[ "$url" != "https://mjkmgnyxiyyuibrmvuqt.supabase.co" || "$key" != sb_publishable_* ]]; then
+            echo "::error::Unexpected Supabase public configuration."
+            exit 1
+          fi
+          # HEAD exercises the read-only Data API without returning any row data.
+          status="$(curl --silent --show-error --fail --head \
+            --connect-timeout 10 --max-time 20 --retry 2 --retry-max-time 60 \
+            --header "apikey: $key" --output /dev/null --write-out '%{http_code}' \
+            "$url/rest/v1/px_channels?select=id&limit=1")"
+          if [[ "$status" != 200 && "$status" != 206 ]]; then
+            echo "::error::Unexpected Supabase HTTP status: $status"
+            exit 1
+          fi
+          echo "Supabase Data API healthy (HTTP $status)."
