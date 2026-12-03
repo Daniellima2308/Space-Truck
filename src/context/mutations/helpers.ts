@@ -539,7 +539,7 @@ export async function recalculateAfterConfirmedWrite(params: {
     if (params.tripId) await updateTripEstimatedDistanceBySum(params.tripId, true);
     await recalculateVehicleKm(
       params.vehicleId,
-      params.offlineReplay === true && params.allowKmDecrease !== true,
+      params.offlineReplay === true,
     );
     return true;
   } catch (error) {
