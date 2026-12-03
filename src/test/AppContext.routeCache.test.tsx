@@ -875,6 +875,48 @@ describe("AppContext route cache flows", () => {
     unmount();
   }, 15000);
 
+  it("confirma frete salvo mesmo quando o odômetro falha e retoma apenas o recálculo", async () => {
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 50 }];
+    dbState.freights[0].status = "in_progress";
+    offlineState.failOdometerUpdate = true;
+    sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockResolvedValue({
+      distanceKm: 275,
+      reason: null,
+      source: "provider",
+    });
+
+    const { app, unmount } = await renderApp();
+    await act(async () => {
+      await expect(app.addFreight("trip-1", {
+        origin: "Londrina",
+        destination: "Maringá",
+        kmInitial: 220,
+        grossValue: 1700,
+        commissionPercent: 10,
+        amountReceived: 0,
+      })).resolves.toBeDefined();
+    });
+
+    expect(operations.inserts.filter(entry => entry.table === "freights")).toHaveLength(1);
+    expect(dbState.trips[0].estimated_distance).toBe(775);
+    expect(getOfflineRecalculations("user-1")).toHaveLength(1);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Frete salvo, atualização pendente",
+    }));
+
+    await act(async () => {
+      offlineState.failOdometerUpdate = false;
+      window.dispatchEvent(new Event("online"));
+    });
+
+    await waitFor(() => {
+      expect(dbState.vehicles[0].current_km).toBe(100);
+      expect(getOfflineRecalculations("user-1")).toHaveLength(0);
+    });
+    expect(operations.inserts.filter(entry => entry.table === "freights")).toHaveLength(1);
+    unmount();
+  });
+
   it("cria frete com rota inédita via provider e atualiza a viagem corretamente", async () => {
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockResolvedValue({
       distanceKm: 275,
