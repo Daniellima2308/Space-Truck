@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
 import { ensureOfflinePromotionTarget, ensureOfflineRecordId, getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
 import {
   getOfflineRecalculations,
@@ -286,7 +287,7 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
     .from("trips")
     .update({
       status: "finished",
-      finished_at: new Date().toISOString(),
+      finished_at: action.createdAt,
       estimated_distance: finalTripDistance,
     })
     .eq("id", tripId).eq("user_id", userId).select("id"), true));
@@ -484,7 +485,7 @@ async function recalculatePendingVehicles(
   await inOrder(pendingByVehicle, async ([vehicleId, keys]) => {
     if (isCancelled()) return;
     try {
-      await recalculateVehicleKm(vehicleId);
+      await recalculateVehicleKm(vehicleId, true);
       if (isCancelled()) return;
       keys.forEach((key) => removeOfflineRecalculation(userId, key));
     } catch (error) {
@@ -509,6 +510,8 @@ function makeCheckedRequest(isCancelled: () => boolean): CheckedRequest {
 
 export async function syncOfflineQueue(userId: string, isCancelled: () => boolean) {
   const queue = getOfflineQueue(userId);
+  const unreadable = hasUnreadableOfflineQueue(userId);
+  if (unreadable) return { errors: 1, routeFailures: [], unreadable: true };
   if (queue.length === 0 && getOfflineRecalculations(userId).length === 0) return;
 
   const context: SyncContext = {
@@ -530,5 +533,5 @@ export async function syncOfflineQueue(userId: string, isCancelled: () => boolea
 
   const { pendingByVehicle, errors: tripErrors } = await recalculatePendingTrips(pendingByTrip, context);
   const vehicleErrors = await recalculatePendingVehicles(pendingByVehicle, context);
-  return { errors: replayErrors + tripErrors + vehicleErrors, routeFailures: context.routeSyncFailures };
+  return { errors: replayErrors + tripErrors + vehicleErrors, routeFailures: context.routeSyncFailures, unreadable: false };
 }
