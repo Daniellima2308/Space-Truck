@@ -194,7 +194,7 @@ export async function updateTripEstimatedDistanceBySum(tripId: string, onlyOpen 
 
 export async function recalculateTripEstimatedDistance(tripId: string): Promise<void> {
   try {
-    await updateTripEstimatedDistanceBySum(tripId);
+    await updateTripEstimatedDistanceBySum(tripId, true);
   } catch (error) {
     toast({
       title: "Falha ao recalcular rota estimada",
@@ -378,7 +378,7 @@ export function getVehicleCurrentKmFromSources(params: {
   };
 }
 
-export async function recalculateVehicleKm(vehicleId: string) {
+export async function recalculateVehicleKm(vehicleId: string, preserveRecordedKm = false) {
   const { data: vehicleTrips, error: tripsError } = await supabase
     .from("trips")
     .select("id")
@@ -408,8 +408,11 @@ export async function recalculateVehicleKm(vehicleId: string) {
   });
 
   if (hasKmRecords) {
+    const update = supabase.from("vehicles").update({ current_km: maxKm }).eq("id", vehicleId);
+    // Uma repetição atrasada não pode reduzir uma leitura mais recente.
+    // O filtro é avaliado pelo banco no próprio UPDATE, não em uma leitura anterior.
     await ensureMutation(
-      supabase.from("vehicles").update({ current_km: maxKm }).eq("id", vehicleId),
+      preserveRecordedKm ? update.lte("current_km", maxKm) : update,
       "Falha ao atualizar odômetro do veículo.",
     );
   }
@@ -533,7 +536,7 @@ export async function recalculateAfterConfirmedWrite(params: {
       await reprocessVehicleFuelings(params);
     }
     if (params.tripId) await updateTripEstimatedDistanceBySum(params.tripId, true);
-    await recalculateVehicleKm(params.vehicleId);
+    await recalculateVehicleKm(params.vehicleId, params.offlineReplay === true);
     return true;
   } catch (error) {
     if (params.offlineReplay) throw error;
