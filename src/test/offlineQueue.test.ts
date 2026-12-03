@@ -6,6 +6,7 @@ import {
   getCachedData,
   getOfflineQueue,
   ensureOfflineRecordId,
+  ensureOfflinePromotionTarget,
   removeFromQueue,
   setCachedData,
 } from "@/lib/offlineQueue";
@@ -56,6 +57,19 @@ describe("armazenamento offline por conta", () => {
     const id = await ensureOfflineRecordId(legacy, "user-a");
     expect(getOfflineQueue("user-a")[0].payload.id).toBe(id);
     expect(await ensureOfflineRecordId(legacy, "user-a")).toBe(id);
+  });
+
+  it("persiste o primeiro destino de promoção, inclusive quando não existe próximo frete", async () => {
+    await addToOfflineQueue({ type: "completeFreight", payload: { tripId: "trip-1" } }, "user-a");
+    const [action] = getOfflineQueue("user-a");
+    expect(await ensureOfflinePromotionTarget(action, "user-a", "freight-2")).toBe("freight-2");
+    expect(await ensureOfflinePromotionTarget(action, "user-a", "freight-3")).toBe("freight-2");
+    expect(getOfflineQueue("user-a")[0].payload.promotionTargetId).toBe("freight-2");
+
+    await addToOfflineQueue({ type: "completeFreight", payload: { tripId: "trip-2" } }, "user-a");
+    const second = getOfflineQueue("user-a")[1];
+    expect(await ensureOfflinePromotionTarget(second, "user-a", null)).toBeNull();
+    expect(await ensureOfflinePromotionTarget(second, "user-a", "freight-4")).toBeNull();
   });
 
   it("aguarda a trava compartilhada antes de ler ou modificar a fila da conta", async () => {
