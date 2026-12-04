@@ -151,7 +151,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           return {
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
-          blocked: true,
+            blocked: true,
           };
         }
 
@@ -167,7 +167,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           return {
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
-          blocked: true,
+            blocked: true,
           };
         }
 
@@ -185,7 +185,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           return {
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
-          blocked: true,
+            blocked: true,
           };
         }
 
@@ -228,6 +228,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
             .eq("id", activeFreight.id)
             .eq("trip_id", id)
             .eq("user_id", user.id)
+            .eq("status", "in_progress")
             .select("id"));
         }
         await confirmOperationalWrite(supabase
@@ -239,6 +240,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           })
           .eq("id", id)
           .eq("user_id", user.id)
+          .eq("status", "open")
           .select("id"));
       } catch {
         showOperationalFailure("Encerramento não confirmado", "A viagem pode ter sido atualizada parcialmente. Confira os dados antes de tentar novamente.");
@@ -275,8 +277,8 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       const trip = data.trips.find((t) => t.id === id);
       const vehicleId = trip?.vehicleId;
       if (!user) throw new Error("Usuário não autenticado.");
-      const result = await supabase.from("trips").delete().eq("id", id);
-      if (result.error) throw new Error("Não foi possível confirmar a exclusão da viagem.");
+      await confirmOperationalWrite(supabase.from("trips").delete()
+        .eq("id", id).eq("user_id", user.id).select("id"));
       if (vehicleId) {
         await recalculateAfterConfirmedWrite({
           userId: user.id,
