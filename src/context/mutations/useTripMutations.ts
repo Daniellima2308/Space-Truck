@@ -97,6 +97,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       autoCompletedFreightId?: string | null;
       pendingPlannedFreights?: number;
       blocked?: true;
+      odometerUnconfirmed?: true;
     }> => {
       const trip = data.trips.find((t) => t.id === id);
       const arrivalKm = options?.arrivalKm;
@@ -257,7 +258,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         if (!kmConfirmed) {
           showOperationalFailure("Viagem encerrada, KM não confirmado", "Confira o odômetro do veículo. Se necessário, relate o problema ao suporte.");
           await fetchData();
-          return { blocked: true };
+          return { blocked: true, odometerUnconfirmed: true };
         }
       } else {
         await fetchData();
