@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { FinishTripModal } from "@/components/FinishTripModal";
 
@@ -81,6 +81,26 @@ describe("FinishTripModal", () => {
     expect(screen.getByRole("link", { name: /relatar problema ao suporte/i })).toHaveAttribute("href", "/help/solicitacao/problema");
     expect(input).toHaveValue(1400);
     expect(screen.queryByText(/internal SQL detail/i)).not.toBeInTheDocument();
+  });
+
+
+  it("impede envio duplicado enquanto aguarda o servidor", async () => {
+    let release!: (value: boolean) => void;
+    const onConfirm = vi.fn(() => new Promise<boolean>((resolve) => { release = resolve; }));
+    const onClose = vi.fn();
+    render(<FinishTripModal open onClose={onClose} minKm={1000} activeFreight={null} onConfirm={onConfirm} />);
+    const input = screen.getByPlaceholderText(/KM do painel agora/i);
+    fireEvent.change(input, { target: { value: "1400" } });
+    const button = screen.getByRole("button", { name: "Finalizar viagem" });
+    fireEvent.click(button);
+    expect(button).toBeDisabled();
+    fireEvent.click(button);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Cancelar" })).toBeDisabled();
+    await act(async () => release(false));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(input).toHaveValue(1400);
+    await waitFor(() => expect(button).not.toBeDisabled());
   });
 
 });
