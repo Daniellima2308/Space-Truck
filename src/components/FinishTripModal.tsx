@@ -116,13 +116,13 @@ export function FinishTripModal({
     <Dialog open={open} onOpenChange={(v) => !v && !busy && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Finalizar esta viagem?</DialogTitle>
+          <DialogTitle>{odometerUnconfirmed ? "Viagem encerrada, KM pendente" : "Finalizar esta viagem?"}</DialogTitle>
           <DialogDescription>
-            Confirme o KM do painel para encerrar a operação e consolidar o resultado final desta viagem.
+            {odometerUnconfirmed ? "O encerramento foi gravado. Confira o odômetro antes de continuar." : "Confirme o KM do painel para encerrar a operação e consolidar o resultado final desta viagem."}
           </DialogDescription>
         </DialogHeader>
 
-        {activeFreight && (
+        {!odometerUnconfirmed && activeFreight && (
           <div className="rounded-lg border border-warning/30 bg-warning/10 p-3">
             <div className="flex items-start gap-2">
               <FontAwesomeIcon icon={iconAlertTriangle} className="mt-0.5 h-4 w-4 text-warning" />
@@ -136,7 +136,7 @@ export function FinishTripModal({
           </div>
         )}
 
-        {hasPendingPlanned && (
+        {!odometerUnconfirmed && hasPendingPlanned && (
           <div className="rounded-lg border border-expense/30 bg-expense/10 p-3">
             <div className="flex items-start gap-2">
               <FontAwesomeIcon icon={iconAlertTriangle} className="mt-0.5 h-4 w-4 text-expense" />
