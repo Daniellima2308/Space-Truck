@@ -31,6 +31,7 @@ const fieldValidationMocks = vi.hoisted(() => ({
 const dbErrors = vi.hoisted(() => ({
   freights_select: null as string | null,
   freights_insert: null as string | null,
+  promotionFailure: false,
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
@@ -211,6 +212,9 @@ function makeBuilder(table: TableName) {
   };
 
   const executeMutation = async () => {
+    if (table === "freights" && state.mode === "update" && state.updateValues?.status === "in_progress" && dbErrors.promotionFailure) {
+      return { data: [], error: { message: "internal SQL detail" } };
+    }
     if (table === "freights" && dbErrors.freights_insert && state.mode === "update") {
       return { data: [], error: { message: dbErrors.freights_insert } };
     }
@@ -351,6 +355,7 @@ describe("AppContext freight mutations", () => {
     sharedMocks.fromMock.mockClear();
     dbErrors.freights_select = null;
     dbErrors.freights_insert = null;
+    dbErrors.promotionFailure = false;
     fieldValidationMocks.validatePositiveNumber.mockReturnValue({ isValid: true });
     fieldValidationMocks.validatePercent.mockReturnValue({ isValid: true });
     fieldValidationMocks.validateKmByContext.mockReturnValue({ isValid: true, warnings: [] });
@@ -1085,6 +1090,30 @@ describe("AppContext freight mutations", () => {
     await expect(app.completeFreight("trip-1", "freight-in-progress"))
       .rejects.toThrow("Não foi possível confirmar a operação.");
     expect(dbState.freights[0].status).toBe("in_progress");
+    unmount();
+  });
+
+
+  it("não informa promoção quando o frete foi concluído mas a ativação do próximo falhou", async () => {
+    dbState.freights.push({
+      ...dbState.freights[0], id: "next-planned", status: "planned",
+      created_at: "2026-03-22T11:00:00.000Z",
+    });
+    const { app, unmount } = await renderApp();
+    dbErrors.promotionFailure = true;
+    await expect(app.completeFreight("trip-1", "freight-in-progress"))
+      .rejects.toThrow("Não foi possível confirmar a operação.");
+    expect(dbState.freights.find((f) => f.id === "freight-in-progress")?.status).toBe("completed");
+    expect(dbState.freights.find((f) => f.id === "next-planned")?.status).toBe("planned");
+    unmount();
+  });
+
+  it("não confunde erro de consulta do próximo trecho com fila vazia", async () => {
+    const { app, unmount } = await renderApp();
+    dbErrors.freights_select = "internal SQL detail";
+    await expect(app.completeFreight("trip-1", "freight-in-progress"))
+      .rejects.toThrow("Não foi possível confirmar a operação.");
+    expect(dbState.freights[0].status).toBe("completed");
     unmount();
   });
 
