@@ -104,7 +104,8 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
     km: number;
     allowPendingPlanned: boolean;
   }) => {
-    await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
+    const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
+    if (result.blocked) return false;
     setShowFinishModal(false);
   };
 
