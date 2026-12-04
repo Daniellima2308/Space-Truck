@@ -41,6 +41,7 @@ export interface AppContextType {
     autoCompletedFreightId?: string | null;
     pendingPlannedFreights?: number;
     blocked?: true;
+    odometerUnconfirmed?: true;
   }>;
   deleteTrip: (id: string) => Promise<void>;
   getActiveTrips: () => Trip[];
@@ -66,7 +67,7 @@ export interface AppContextType {
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
-  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true }>;
+  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }>;
   addFueling: (
     tripId: string,
     f: Omit<Fueling, "id" | "tripId" | "pricePerLiter" | "average">,
