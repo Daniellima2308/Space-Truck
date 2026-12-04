@@ -719,6 +719,7 @@ export function FreightTab({
       setIsHandingOffFreight(true);
       const completion = await completeFreight(trip.id, activeFreight.id, "complete_only");
       if (completion.pendingSync) {
+        toast({ title: "Conclusão pendente de sincronização", description: "Inicie o próximo frete depois que a conclusão for sincronizada.", variant: "notice" });
         setStartBlockedFreight(null);
         return;
       }
