@@ -716,7 +716,7 @@ export function FreightTab({
 
   const handleConfirmFreightHandOff = async () => {
     if (!startBlockedFreight || isHandingOffFreight) return;
-    if (!activeFreight || activeFreight.id !== blockedActiveFreightId) {
+    if (!blockedActiveFreightId || activeFreight?.id !== blockedActiveFreightId) {
       setStartBlockedFreight(null);
       toast(operationalFailureToast("Confira os trechos", "A operação mudou. Confira a situação dos fretes antes de iniciar outro trecho."));
       return;
@@ -2148,7 +2148,7 @@ export function FreightTab({
           <DialogHeader>
             <DialogTitle>Já existe um frete em andamento</DialogTitle>
             <DialogDescription>
-              {startBlockedFreight && activeFreight && activeFreight.id === blockedActiveFreightId
+              {startBlockedFreight && blockedActiveFreightId && activeFreight?.id === blockedActiveFreightId
                 ? `O trecho ${activeFreight.origin} → ${activeFreight.destination} ainda está rodando. Para iniciar ${startBlockedFreight.origin} → ${startBlockedFreight.destination}, conclua o atual primeiro.`
                 : "A operação mudou. Confira os trechos antes de continuar."}
             </DialogDescription>
