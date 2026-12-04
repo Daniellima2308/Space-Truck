@@ -28,7 +28,7 @@ export interface AppContextType {
   addVehicle: (v: Omit<Vehicle, "id">) => Promise<void>;
   updateVehicle: (id: string, v: Partial<Omit<Vehicle, "id">>) => Promise<void>;
   deleteVehicle: (id: string) => Promise<void>;
-  updateVehicleKm: (vehicleId: string, km: number) => Promise<void>;
+  updateVehicleKm: (vehicleId: string, km: number) => Promise<boolean>;
   addTrip: (vehicleId: string) => Promise<Trip>;
   finishTrip: (
     id: string,
@@ -39,6 +39,7 @@ export interface AppContextType {
   ) => Promise<{
     autoCompletedFreightId?: string | null;
     pendingPlannedFreights?: number;
+    blocked?: true;
   }>;
   deleteTrip: (id: string) => Promise<void>;
   getActiveTrips: () => Trip[];
