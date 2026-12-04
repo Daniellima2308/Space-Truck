@@ -514,13 +514,9 @@ async function recalculatePendingVehicles(
   await inOrder(pendingByVehicle, async ([vehicleId, recalculations]) => {
     if (isCancelled()) return;
     try {
-      // Uma edição antiga pode corrigir um frete, mas não comprova que a
-      // leitura atual do veículo ainda pertence àquele frete, salvo quando
-      // a operação confirmou que a redução do odômetro é intencional.
-      const allowKmDecrease = recalculations.some(
-        ({ allowKmDecrease: allowed }) => allowed,
-      );
-      await recalculateVehicleKm(vehicleId, !allowKmDecrease);
+      // A flag legada indica intenção, não confirma a versão da leitura.
+      // Não autorizar redução automática em replay (issue #245).
+      await recalculateVehicleKm(vehicleId, true);
       if (isCancelled()) return;
       recalculations.forEach(({ key }) => removeOfflineRecalculation(userId, key));
     } catch (error) {
