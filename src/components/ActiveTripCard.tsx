@@ -11,7 +11,7 @@ interface ActiveTripCardProps {
   onRequestFinish?: (trip: Trip) => void;
 }
 
-export function ActiveTripCard({ trip, onRequestFinish }: ActiveTripCardProps) {
+export function ActiveTripCard({ trip, onRequestFinish }: Readonly<ActiveTripCardProps>) {
   const { data, finishTrip, deleteTrip } = useApp();
   const navigate = useNavigate();
   const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
