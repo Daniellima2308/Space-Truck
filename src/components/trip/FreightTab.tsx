@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { showOperationalFailure } from "@/lib/operationalFeedback";
 import { useToast } from "@/components/ui/use-toast";
 import { Trip, Freight, Vehicle, FREIGHT_STATUS_LABELS, ReceivablePlanType } from "@/types";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/calculations";
@@ -183,7 +184,7 @@ interface FreightTabProps {
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
-  ) => Promise<{ promotedFreightId?: string | null }>;
+  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true }>;
   onRequestOpenFreightForm?: () => void;
 }
 
@@ -641,16 +642,8 @@ export function FreightTab({
       setUseCommission(false);
       setComm("");
       setShowForm(false);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Não foi possível salvar este frete agora.";
-      toast({
-        title: "Não foi possível salvar agora",
-        description: message,
-        variant: "destructive",
-      });
+    } catch {
+      showOperationalFailure("Não foi possível salvar agora");
     } finally {
       setIsSubmitting(false);
     }
@@ -675,7 +668,7 @@ export function FreightTab({
     }
     try {
       setIsSavingMode(true);
-      await updateFreight(trip.id, postCreateModeFreight.id, {
+      const result = await updateFreight(trip.id, postCreateModeFreight.id, {
         origin: postCreateModeFreight.origin,
         destination: postCreateModeFreight.destination,
         kmInitial: postCreateModeFreight.kmInitial,
@@ -690,19 +683,12 @@ export function FreightTab({
         receivableMode: mode,
         commissionPercent: postCreateModeFreight.commissionPercent,
       });
+      if (result.status === "blocked") return;
       setIsModeChooserOpen(false);
       setPostCreateFreightId(null);
       setSelectedModeChoice(null);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Não foi possível ativar o recebimento agora.";
-      toast({
-        title: "Não foi possível ativar agora",
-        description: message,
-        variant: "destructive",
-      });
+    } catch {
+      showOperationalFailure("Não foi possível ativar agora");
     } finally {
       setIsSavingMode(false);
       setSelectedModeChoice(null);
@@ -719,6 +705,8 @@ export function FreightTab({
           trip.freights.find((freight) => freight.id === freightId) ?? null;
         setStartBlockedFreight(nextFreight);
       }
+    } catch {
+      showOperationalFailure("Não deu para iniciar o frete");
     } finally {
       setPendingStartId(null);
     }
@@ -729,24 +717,22 @@ export function FreightTab({
 
     try {
       setIsHandingOffFreight(true);
-      await completeFreight(trip.id, activeFreight.id, "complete_only");
+      const completion = await completeFreight(trip.id, activeFreight.id, "complete_only");
+      if (completion.pendingSync) {
+        setStartBlockedFreight(null);
+        return;
+      }
       const startResult = await startFreight(trip.id, startBlockedFreight.id);
 
-      if (startResult.status === "started") {
+      if (startResult.status === "started" && !startResult.pendingSync) {
         toast({
           title: "Frete atual concluído",
           description: "Novo trecho iniciado com clareza na sequência.",
         });
       }
       setStartBlockedFreight(null);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Tenta novamente.";
-      toast({
-        title: "Não deu para trocar o trecho agora",
-        description: message,
-        variant: "destructive",
-      });
+    } catch {
+      showOperationalFailure("Não deu para trocar o trecho agora");
     } finally {
       setIsHandingOffFreight(false);
     }
@@ -758,11 +744,15 @@ export function FreightTab({
     if (!finishingFreight || isFinishingFreight) return;
     try {
       setIsFinishingFreight(true);
-      const { promotedFreightId } = await completeFreight(
+      const { promotedFreightId, pendingSync } = await completeFreight(
         trip.id,
         finishingFreight.id,
         option,
       );
+      if (pendingSync) {
+        setFinishingFreight(null);
+        return;
+      }
       const hadPlannedFreight = trip.freights.some(
         (f) => f.status === "planned" && f.id !== finishingFreight.id,
       );
@@ -807,17 +797,11 @@ export function FreightTab({
         setCompletionQuickAdjustmentNote("");
         setPostCompletionForecastFreight(latestFreight);
       }
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Tenta novamente.";
-      toast({
-        title: "Não deu para concluir o frete",
-        description: message,
-        variant: "destructive",
-      });
+      setFinishingFreight(null);
+    } catch {
+      showOperationalFailure("Não deu para concluir o frete");
     } finally {
       setIsFinishingFreight(false);
-      setFinishingFreight(null);
     }
   };
 
@@ -896,16 +880,8 @@ export function FreightTab({
         });
       }
       setPostCompletionForecastFreight(null);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Não foi possível salvar a previsão agora.";
-      toast({
-        title: "Não foi possível salvar agora",
-        description: message,
-        variant: "destructive",
-      });
+    } catch {
+      showOperationalFailure("Não foi possível salvar agora");
     } finally {
       setIsSavingCompletionForecast(false);
     }
@@ -935,7 +911,7 @@ export function FreightTab({
 
     try {
       setIsSavingKm(true);
-      await updateFreight(trip.id, latestFreight.id, {
+      const result = await updateFreight(trip.id, latestFreight.id, {
         origin: latestFreight.origin,
         destination: latestFreight.destination,
         kmInitial: parsedKm,
@@ -945,15 +921,10 @@ export function FreightTab({
         commissionPercent: latestFreight.commissionPercent,
       });
 
+      if (result.status === "blocked") return;
       setEditingKmFreight(null);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Tenta novamente.";
-      toast({
-        title: "Não foi possível salvar agora",
-        description: message,
-        variant: "destructive",
-      });
+    } catch {
+      showOperationalFailure("Não foi possível salvar agora");
     } finally {
       setIsSavingKm(false);
     }
@@ -1270,16 +1241,8 @@ export function FreightTab({
         });
       }
       setEditingReceivableFreight(null);
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Não foi possível salvar o recebimento agora.";
-      toast({
-        title: "Não foi possível salvar agora",
-        description: message,
-        variant: "destructive",
-      });
+    } catch {
+      showOperationalFailure("Não foi possível salvar agora");
     } finally {
       setIsSavingReceivable(false);
     }
@@ -1325,16 +1288,8 @@ export function FreightTab({
         receivablePlanType: latestFreight.receivablePlanType,
         commissionPercent: latestFreight.commissionPercent,
       });
-    } catch (error) {
-      const message =
-        error instanceof Error
-          ? error.message
-          : "Não foi possível quitar o saldo agora.";
-      toast({
-        title: "Não foi possível quitar agora",
-        description: message,
-        variant: "destructive",
-      });
+    } catch {
+      showOperationalFailure("Não foi possível quitar agora");
     } finally {
       setFreightSettlingState(latestFreight.id, false);
     }
@@ -1409,6 +1364,8 @@ export function FreightTab({
       setIsDeletingFreight(true);
       await deleteFreight(trip.id, freightToDelete.id);
       setFreightToDelete(null);
+    } catch {
+      showOperationalFailure("Não deu para excluir o frete");
     } finally {
       setIsDeletingFreight(false);
     }
