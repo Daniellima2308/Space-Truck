@@ -729,7 +729,7 @@ describe("AppContext trip mutations", () => {
     const { app, unmount } = await renderApp();
     mutationFailure.table = "vehicles";
     const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
-    expect(result.blocked).toBe(true);
+    expect(result).toEqual({ blocked: true, odometerUnconfirmed: true });
     expect(dbState.trips[0].status).toBe("finished");
     expect(dbState.vehicles[0].current_km).toBe(500);
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({
