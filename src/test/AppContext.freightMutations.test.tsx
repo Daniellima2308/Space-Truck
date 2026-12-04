@@ -1102,7 +1102,7 @@ describe("AppContext freight mutations", () => {
     const { app, unmount } = await renderApp();
     dbErrors.promotionFailure = true;
     await expect(app.completeFreight("trip-1", "freight-in-progress"))
-      .rejects.toThrow("Não foi possível confirmar a operação.");
+      .resolves.toEqual({ promotedFreightId: null, promotionUnconfirmed: true });
     expect(dbState.freights.find((f) => f.id === "freight-in-progress")?.status).toBe("completed");
     expect(dbState.freights.find((f) => f.id === "next-planned")?.status).toBe("planned");
     unmount();
@@ -1112,7 +1112,7 @@ describe("AppContext freight mutations", () => {
     const { app, unmount } = await renderApp();
     dbErrors.freights_select = "internal SQL detail";
     await expect(app.completeFreight("trip-1", "freight-in-progress"))
-      .rejects.toThrow("Não foi possível confirmar a operação.");
+      .resolves.toEqual({ promotedFreightId: null, promotionUnconfirmed: true });
     expect(dbState.freights[0].status).toBe("completed");
     unmount();
   });
