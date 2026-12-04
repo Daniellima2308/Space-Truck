@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { showOperationalFailure } from "@/lib/operationalFeedback";
+import { operationalFailureToast } from "@/lib/operationalFeedback";
 import { useToast } from "@/components/ui/use-toast";
 import { Trip, Freight, Vehicle, FREIGHT_STATUS_LABELS, ReceivablePlanType } from "@/types";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/calculations";
@@ -643,7 +643,7 @@ export function FreightTab({
       setComm("");
       setShowForm(false);
     } catch {
-      showOperationalFailure("Não foi possível salvar agora");
+      toast(operationalFailureToast("Não foi possível salvar agora"));
     } finally {
       setIsSubmitting(false);
     }
@@ -688,7 +688,7 @@ export function FreightTab({
       setPostCreateFreightId(null);
       setSelectedModeChoice(null);
     } catch {
-      showOperationalFailure("Não foi possível ativar agora");
+      toast(operationalFailureToast("Não foi possível ativar agora"));
     } finally {
       setIsSavingMode(false);
       setSelectedModeChoice(null);
@@ -706,7 +706,7 @@ export function FreightTab({
         setStartBlockedFreight(nextFreight);
       }
     } catch {
-      showOperationalFailure("Não deu para iniciar o frete");
+      toast(operationalFailureToast("Não deu para iniciar o frete"));
     } finally {
       setPendingStartId(null);
     }
@@ -733,7 +733,7 @@ export function FreightTab({
       }
       setStartBlockedFreight(null);
     } catch {
-      showOperationalFailure("Não deu para trocar o trecho agora");
+      toast(operationalFailureToast("Não deu para trocar o trecho agora"));
     } finally {
       setIsHandingOffFreight(false);
     }
@@ -800,7 +800,7 @@ export function FreightTab({
       }
       setFinishingFreight(null);
     } catch {
-      showOperationalFailure("Não deu para concluir o frete");
+      toast(operationalFailureToast("Não deu para concluir o frete"));
     } finally {
       setIsFinishingFreight(false);
     }
@@ -882,7 +882,7 @@ export function FreightTab({
       }
       setPostCompletionForecastFreight(null);
     } catch {
-      showOperationalFailure("Não foi possível salvar agora");
+      toast(operationalFailureToast("Não foi possível salvar agora"));
     } finally {
       setIsSavingCompletionForecast(false);
     }
@@ -925,7 +925,7 @@ export function FreightTab({
       if (result.status === "blocked") return;
       setEditingKmFreight(null);
     } catch {
-      showOperationalFailure("Não foi possível salvar agora");
+      toast(operationalFailureToast("Não foi possível salvar agora"));
     } finally {
       setIsSavingKm(false);
     }
@@ -1243,7 +1243,7 @@ export function FreightTab({
       }
       setEditingReceivableFreight(null);
     } catch {
-      showOperationalFailure("Não foi possível salvar agora");
+      toast(operationalFailureToast("Não foi possível salvar agora"));
     } finally {
       setIsSavingReceivable(false);
     }
@@ -1290,7 +1290,7 @@ export function FreightTab({
         commissionPercent: latestFreight.commissionPercent,
       });
     } catch {
-      showOperationalFailure("Não foi possível quitar agora");
+      toast(operationalFailureToast("Não foi possível quitar agora"));
     } finally {
       setFreightSettlingState(latestFreight.id, false);
     }
@@ -1366,7 +1366,7 @@ export function FreightTab({
       await deleteFreight(trip.id, freightToDelete.id);
       setFreightToDelete(null);
     } catch {
-      showOperationalFailure("Não deu para excluir o frete");
+      toast(operationalFailureToast("Não deu para excluir o frete"));
     } finally {
       setIsDeletingFreight(false);
     }
