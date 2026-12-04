@@ -6,7 +6,6 @@ import { getCurrentFreight } from "@/lib/freightStatus";
 import { formatCurrency, getTripGrossRevenue, getTripNetRevenue } from "@/lib/calculations";
 import { getTripAgeDays, isTripReadyToFinish } from "@/lib/operationUtils";
 import { FinishTripModal } from "@/components/FinishTripModal";
-import { toast } from "@/hooks/use-toast";
 import { FontAwesomeIcon, iconTruck, iconPlus, iconChevronRight, iconMapPin, iconRoute, iconClock3, iconTrendingUp, iconCheckCircle } from "@/lib/icons";
 
 interface OperationHeroProps {
@@ -123,14 +122,9 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
       km: number;
       allowPendingPlanned: boolean;
     }) => {
-      try {
-        await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
-        setShowFinishModal(false);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Tente novamente.";
-        toast({ title: "Não deu para finalizar", description: message, variant: "destructive" });
-        throw error;
-      }
+    const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
+    if (result.blocked) return false;
+    setShowFinishModal(false);
     };
 
     return (
