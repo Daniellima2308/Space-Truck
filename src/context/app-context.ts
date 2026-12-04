@@ -18,6 +18,7 @@ export interface FreightUpdateResult {
 export interface StartFreightResult {
   status: "started" | "blocked_active_freight";
   activeFreightId?: string;
+  pendingSync?: true;
 }
 
 export interface AppContextType {
@@ -65,7 +66,7 @@ export interface AppContextType {
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
-  ) => Promise<{ promotedFreightId?: string | null }>;
+  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true }>;
   addFueling: (
     tripId: string,
     f: Omit<Fueling, "id" | "tripId" | "pricePerLiter" | "average">,
