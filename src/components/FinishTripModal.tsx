@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
+import { OPERATION_UNCONFIRMED } from "@/lib/operationalFeedback";
+import { createSupportRequestPath } from "@/features/help/supportRequestOptions";
 import { FontAwesomeIcon, iconAlertTriangle, iconLoader2 } from "@/lib/icons";
 import {
   Dialog,
@@ -23,7 +25,7 @@ interface Props {
   onConfirm: (params: {
     km: number;
     allowPendingPlanned: boolean;
-  }) => Promise<void>;
+  }) => Promise<void | boolean>;
   isSubmitting?: boolean;
 }
 
@@ -38,8 +40,12 @@ export function FinishTripModal({
 }: Props) {
   const [km, setKm] = useState("");
   const [error, setError] = useState("");
+  const [submissionFailed, setSubmissionFailed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submitLock = useRef(false);
   const [plannedAcknowledged, setPlannedAcknowledged] = useState(false);
 
+  const busy = isSubmitting || submitting;
   const hasPendingPlanned = pendingFreights.length > 0;
   const nextPendingFreight = pendingFreights[0] ?? null;
 
@@ -48,6 +54,7 @@ export function FinishTripModal({
       setKm("");
       setError("");
       setPlannedAcknowledged(false);
+      setSubmissionFailed(false);
     }
   }, [open]);
 
@@ -58,6 +65,8 @@ export function FinishTripModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLock.current || busy) return;
+    setSubmissionFailed(false);
     const val = parseFloat(km);
     if (!val || val < minKm) {
       setError(`O KM de chegada precisa ser no mínimo ${minKmLabel}.`);
@@ -71,17 +80,32 @@ export function FinishTripModal({
       return;
     }
 
-    await onConfirm({
-      km: val,
-      allowPendingPlanned: plannedAcknowledged,
-    });
-    setKm("");
-    setError("");
-    setPlannedAcknowledged(false);
+    submitLock.current = true;
+    setSubmitting(true);
+    try {
+      const confirmed = await onConfirm({
+        km: val,
+        allowPendingPlanned: plannedAcknowledged,
+      });
+      if (confirmed === false) {
+        setSubmissionFailed(true);
+        setError(OPERATION_UNCONFIRMED);
+        return;
+      }
+      setKm("");
+      setError("");
+      setPlannedAcknowledged(false);
+    } catch {
+      setSubmissionFailed(true);
+      setError(OPERATION_UNCONFIRMED);
+    } finally {
+      submitLock.current = false;
+      setSubmitting(false);
+    }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(v) => !v && !isSubmitting && onClose()}>
+    <Dialog open={open} onOpenChange={(v) => !v && !busy && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Finalizar esta viagem?</DialogTitle>
@@ -136,7 +160,7 @@ export function FinishTripModal({
                       setError("");
                     }}
                     className="mt-0.5 h-4 w-4 rounded border-border"
-                    disabled={isSubmitting}
+                    disabled={busy}
                   />
                   <span className="leading-relaxed text-muted-foreground">
                     Entendi que os trechos não iniciados não entram no fechamento final desta viagem.
@@ -159,20 +183,25 @@ export function FinishTripModal({
               }}
               className="input-field w-full text-lg"
               autoFocus
-              disabled={isSubmitting}
+              disabled={busy}
             />
             <p className="text-[11px] text-muted-foreground">
               Use o maior KM real já confirmado na operação. Esse valor vira a base do fechamento final da viagem.
             </p>
-            {error && <p className="text-xs text-expense">{error}</p>}
+            {error && <p role="alert" className="text-xs text-expense">{error}</p>}
+            {submissionFailed && (
+              <a className="text-xs underline" href={createSupportRequestPath("problema")}>
+                Relatar problema ao suporte
+              </a>
+            )}
           </div>
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={busy}
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60 gradient-profit"
             >
-              {isSubmitting ? (
+              {busy ? (
                 <>
                   <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" /> Finalizando...
                 </>
@@ -183,7 +212,7 @@ export function FinishTripModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={isSubmitting}
+              disabled={busy}
               className="min-h-[44px] rounded-lg bg-secondary px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
             >
               Cancelar
