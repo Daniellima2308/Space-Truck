@@ -39,10 +39,13 @@ SELECT is((SELECT count(*) FROM public.trips WHERE id = '24500000-0000-4000-8000
 SELECT is((SELECT count(*) FROM public.freights WHERE id = '24500000-0000-4000-8000-000000000031'), 1::bigint, 'Conta A enxerga o próprio frete');
 SELECT is((SELECT count(*) FROM public.freights WHERE id = '24500000-0000-4000-8000-000000000032'), 0::bigint, 'Conta A não enxerga frete de B');
 
-SELECT is_empty(
-  $$UPDATE public.vehicles SET current_km = 9999 WHERE id = '24500000-0000-4000-8000-000000000012' RETURNING id$$,
-  'Conta A não altera veículo de B'
-);
+-- RLS deve filtrar a linha de B. Verificar o valor usando a conta proprietária.
+UPDATE public.vehicles SET current_km = 9999 WHERE id = '24500000-0000-4000-8000-000000000012';
+SET LOCAL "request.jwt.claim.sub" = '24500000-0000-4000-8000-000000000002';
+SET LOCAL "request.jwt.claims" = '{"sub":"24500000-0000-4000-8000-000000000002","role":"authenticated"}';
+SELECT is((SELECT current_km FROM public.vehicles WHERE id = '24500000-0000-4000-8000-000000000012'), 2000::double precision, 'Conta A não altera veículo de B');
+SET LOCAL "request.jwt.claim.sub" = '24500000-0000-4000-8000-000000000001';
+SET LOCAL "request.jwt.claims" = '{"sub":"24500000-0000-4000-8000-000000000001","role":"authenticated"}';
 SELECT throws_ok(
   $$UPDATE public.vehicles SET user_id = '24500000-0000-4000-8000-000000000002' WHERE id = '24500000-0000-4000-8000-000000000011'$$,
   '42501', NULL, 'Conta A não transfere a propriedade do veículo'
