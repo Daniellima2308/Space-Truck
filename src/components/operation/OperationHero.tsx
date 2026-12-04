@@ -122,9 +122,9 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
       km: number;
       allowPendingPlanned: boolean;
     }) => {
-    const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
-    if (result.blocked) return false;
-    setShowFinishModal(false);
+      const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
+      if (result.blocked) return false;
+      setShowFinishModal(false);
     };
 
     return (
