@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { AppData, Freight, RECEIVABLE_PLAN_TYPES } from "@/types";
+import { confirmOperationalWrite, OPERATION_UNCONFIRMED } from "@/lib/operationalFeedback";
 import {
   isOnline,
   addToOfflineQueue,
@@ -45,15 +46,6 @@ export type FreightEditableInput = Omit<
 >;
 
 type NormalizedReceivableInput = ReturnType<typeof normalizeReceivableInput>;
-
-function assertFreightUpdateSucceeded(
-  result: { error: { message?: string } | null; status?: number | null },
-  contextMessage: string,
-) {
-  if (!result.error) return;
-  console.error(contextMessage, result.error);
-  throw new Error(result.error.message || "Falha ao atualizar frete.");
-}
 
 function normalizeReceivableInput(params: {
   amountReceived: unknown;
@@ -357,11 +349,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             ...buildReceivablePayload(receivable),
           },
         }, user?.id);
-        if (freightFeedback.variant === "notice") {
-          showActionNotice(freightFeedback.title, freightFeedback.description);
-        } else {
-          showOfflineSaved(freightFeedback.title);
-        }
+        showOfflineSaved(freightFeedback.title);
         return {};
       }
 
@@ -371,14 +359,6 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
           destination: f.destination,
           userId: user.id,
         });
-
-      if (distanceDiagnostic.distanceKm === null) {
-        const description = buildRouteFailureDetails({
-          reason: distanceDiagnostic.reason,
-        });
-
-        showActionNotice("Previsão ainda em ajuste", description);
-      }
 
       const insertPayload = {
         trip_id: tripId,
@@ -395,33 +375,17 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         ...buildReceivablePayload(receivable),
       };
 
-      const insertBuilder = supabase.from("freights").insert(insertPayload) as unknown as {
-        select?: (columns: string) => { single: () => Promise<{ data: { id?: string } | null; error: { message?: string } | null }> };
-        then?: (
-          onfulfilled: (value: { error: { message?: string } | null }) => unknown,
-          onrejected?: (reason: unknown) => unknown,
-        ) => Promise<unknown>;
-      };
-      let insertedFreightId: string | undefined;
-      const supportsSelect = typeof insertBuilder.select === "function";
-
-      if (supportsSelect) {
-        const { data: insertedFreight, error: freightInsertError } = await insertBuilder
-          .select("id")
-          .single();
-        if (freightInsertError) {
-          throw new Error(
-            freightInsertError.message || "Falha ao salvar o frete.",
-          );
-        }
-        insertedFreightId = insertedFreight?.id;
-      } else {
-        const { error: freightInsertError } = (await (insertBuilder as unknown as Promise<{ error: { message?: string } | null }>)) ?? { error: null };
-        if (freightInsertError) {
-          throw new Error(
-            freightInsertError.message || "Falha ao salvar o frete.",
-          );
-        }
+      const { data: insertedFreight, error: freightInsertError } = await supabase
+        .from("freights")
+        .insert(insertPayload)
+        .select("id")
+        .single();
+      if (freightInsertError || !insertedFreight?.id) {
+        throw new Error(OPERATION_UNCONFIRMED);
+      }
+      const insertedFreightId = insertedFreight.id;
+      if (distanceDiagnostic.distanceKm === null) {
+        showActionNotice("Previsão ainda em ajuste", buildRouteFailureDetails({ reason: distanceDiagnostic.reason }));
       }
       // O frete já foi confirmado pelo banco. Falhas derivadas não devem
       // transformar a inclusão em erro nem incentivar uma segunda inclusão.
@@ -479,8 +443,8 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       }
 
       if (!user) throw new Error("Usuário não autenticado.");
-      const result = await supabase.from("freights").delete().eq("id", freightId);
-      assertFreightUpdateSucceeded(result, "Falha ao excluir frete");
+      await confirmOperationalWrite(supabase.from("freights").delete()
+        .eq("id", freightId).eq("trip_id", tripId).eq("user_id", user.id).select("id"));
       const calculated = vehicleId
         ? await recalculateAfterConfirmedWrite({
             userId: user.id,
@@ -543,13 +507,15 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
           },
         }, user?.id);
         showOfflineSaved("Frete iniciado");
-        return { status: "started" };
+        return { status: "started", pendingSync: true };
       }
 
-      await supabase
+      if (!user) throw new Error("Entre novamente para continuar.");
+      await confirmOperationalWrite(supabase
         .from("freights")
         .update({ status: "in_progress" })
-        .eq("id", freightId);
+        .eq("id", freightId).eq("trip_id", tripId).eq("user_id", user.id)
+        .eq("status", "planned").select("id"));
       await fetchData();
       showActionSuccess(
         "Frete iniciado",
@@ -567,7 +533,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       option:
         | "complete_only"
         | "start_next_if_planned" = "start_next_if_planned",
-    ): Promise<{ promotedFreightId?: string | null }> => {
+    ): Promise<{ promotedFreightId?: string | null; pendingSync?: true }> => {
       if (!isOnline()) {
         await addToOfflineQueue({
           type: "completeFreight",
@@ -578,31 +544,44 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
           },
         }, user?.id);
         showOfflineSaved("Frete concluído");
-        return { promotedFreightId: null };
+        return { promotedFreightId: null, pendingSync: true };
       }
 
-      await supabase
+      if (!user) throw new Error("Entre novamente para continuar.");
+      await confirmOperationalWrite(supabase
         .from("freights")
         .update({ status: "completed" })
-        .eq("id", freightId);
+        .eq("id", freightId).eq("trip_id", tripId).eq("user_id", user.id)
+        .eq("status", "in_progress").select("id"));
 
       let promotedFreightId: string | null = null;
 
       if (option === "start_next_if_planned") {
-        const { data: nextPlanned } = await supabase
+        const { data: nextPlanned, error: nextError } = await supabase
           .from("freights")
           .select("id")
           .eq("trip_id", tripId)
+          .eq("user_id", user.id)
           .eq("status", "planned")
           .order("created_at", { ascending: true })
           .limit(1)
           .maybeSingle();
 
+        if (nextError) {
+          await fetchData();
+          throw new Error(OPERATION_UNCONFIRMED);
+        }
         if (nextPlanned?.id) {
-          await supabase
-            .from("freights")
-            .update({ status: "in_progress" })
-            .eq("id", nextPlanned.id);
+          try {
+            await confirmOperationalWrite(supabase
+              .from("freights")
+              .update({ status: "in_progress" })
+              .eq("id", nextPlanned.id).eq("trip_id", tripId)
+              .eq("user_id", user.id).eq("status", "planned").select("id"));
+          } catch {
+            await fetchData();
+            throw new Error(OPERATION_UNCONFIRMED);
+          }
           promotedFreightId = nextPlanned.id;
         }
       }
@@ -737,14 +716,11 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         await supabase
           .from("freights")
           .select("origin, destination, estimated_distance, status, km_initial, payment_due_date, receivable_mode, receivable_plan_type, amount_received, advance_amount, payer_name, delivery_proof_status, balance_release_mode, balance_adjustments")
-          .eq("id", freightId)
+          .eq("id", freightId).eq("trip_id", tripId).eq("user_id", user.id)
           .single();
 
-      if (currentFreightError) {
-        throw new Error(
-          currentFreightError.message ||
-            "Falha ao carregar dados atuais do frete.",
-        );
+      if (currentFreightError || !currentFreight) {
+        throw new Error(OPERATION_UNCONFIRMED);
       }
       const allowKmDecrease = currentFreight.km_initial > f.kmInitial;
 
@@ -805,13 +781,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             reason: distanceDiagnostic.reason,
           });
 
-          if (routeChanged) {
-            const userMessage = `Rota salva, mas a previsão ainda não foi liberada. ${description}`;
-            if (!options?.suppressSuccessToast) {
-              showActionNotice("Previsão ainda em ajuste", userMessage);
-            }
-          }
-          const fallbackUpdateResult = await supabase
+          await confirmOperationalWrite(supabase
             .from("freights")
             .update({
               origin: f.origin,
@@ -823,11 +793,10 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
               estimated_distance: nextEstimatedDistance,
               ...buildReceivablePayload(receivable),
             })
-            .eq("id", freightId);
-          assertFreightUpdateSucceeded(
-            fallbackUpdateResult,
-            "Falha ao salvar frete sem previsão de rota",
-          );
+            .eq("id", freightId).eq("trip_id", tripId).eq("user_id", user.id).select("id"));
+          if (routeChanged && !options?.suppressSuccessToast) {
+            showActionNotice("Previsão ainda em ajuste", `Rota salva, mas a previsão ainda não foi liberada. ${description}`);
+          }
           if (vehicleId) {
             await recalculateAfterConfirmedWrite({
               userId: user.id,
@@ -849,7 +818,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         nextEstimatedDistance = estimatedDistance;
       }
 
-      const updateResult = await supabase
+      await confirmOperationalWrite(supabase
         .from("freights")
         .update({
           origin: f.origin,
@@ -861,11 +830,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
           estimated_distance: nextEstimatedDistance,
           ...buildReceivablePayload(receivable),
         })
-        .eq("id", freightId);
-      assertFreightUpdateSucceeded(
-        updateResult,
-        "Falha ao atualizar frete",
-      );
+        .eq("id", freightId).eq("trip_id", tripId).eq("user_id", user.id).select("id"));
       const calculated = vehicleId
         ? await recalculateAfterConfirmedWrite({
             userId: user.id,
