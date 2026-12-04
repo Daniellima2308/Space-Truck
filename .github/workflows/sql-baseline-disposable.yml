@@ -1,0 +1,89 @@
+name: SQL baseline local (#245)
+
+on:
+  push:
+    branches:
+      - test/245-sql-disposable
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sql-baseline-local-245
+  cancel-in-progress: true
+
+jobs:
+  database:
+    name: Supabase local pgTAP
+    if: github.repository == 'Daniellima2308/Space-Truck' && github.ref == 'refs/heads/test/245-sql-disposable'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout sem credenciais persistidas
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - name: Instalar CLI com versão fixa
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
+        with:
+          version: '3.4.0'
+      - name: Preparar diretório exclusivamente local
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Não copiar config, .env, .temp, seeds ou dumps.
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          test -z "${DOCKER_HOST:-}"
+          docker info --format '{{.ServerVersion}}'
+          supabase --version
+          supabase init --help
+          supabase start --help
+          supabase test db --help
+          supabase stop --help
+          work="$(mktemp -d "$RUNNER_TEMP/st245-local-XXXXXX")"
+          echo "SQL_LOCAL_WORK=$work" >> "$GITHUB_ENV"
+          cd "$work"
+          supabase init
+          test -d supabase
+          test ! -e supabase/.temp/project-ref
+          test ! -e .env
+          mkdir -p supabase/migrations supabase/tests/database
+          # Recusar links e referências explícitas a serviços externos nas migrations.
+          if find "$GITHUB_WORKSPACE/supabase/migrations" "$GITHUB_WORKSPACE/supabase/tests/database" -type l | grep -q .; then
+            echo "::error::Links simbólicos não permitidos"
+            exit 1
+          fi
+          cp "$GITHUB_WORKSPACE"/supabase/migrations/*.sql supabase/migrations/
+          cp "$GITHUB_WORKSPACE/supabase/tests/database/operational_integrity.test.sql" supabase/tests/database/
+          if grep -ilE '(mjkmgnyxiyyuibrmvuqt|postgres(ql)?://|https?://|net[.]http_|dblink|postgres_fdw|cron[.]schedule|COPY[[:space:]].*PROGRAM|CREATE[[:space:]]+SERVER)' supabase/migrations/*.sql supabase/tests/database/*.sql; then
+            echo "::error::Referência externa potencial; revisar antes de executar"
+            exit 1
+          fi
+          printf 'Migrations locais: '
+          find supabase/migrations -maxdepth 1 -name '*.sql' | wc -l
+          echo "Checkout: $(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
+      - name: Executar baseline no stack descartável
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          cd "$SQL_LOCAL_WORK"
+          test ! -e supabase/.temp/project-ref
+          # CLI v3: operações locais por padrão; nenhuma flag remota ou link.
+          # Não imprimir status/URL contendo credenciais locais.
+          supabase start > "$RUNNER_TEMP/st245-start.log" 2>&1 || {
+            echo "::error::Falha ao iniciar stack local"
+            # Mostrar somente mensagens de erro sem URLs de conexão.
+            grep -iE 'error|failed|SQLSTATE|migration' "$RUNNER_TEMP/st245-start.log" | grep -viE 'password|token|secret|key|postgres(ql)?://|https?://' | tail -n 40 || true
+            exit 1
+          }
+          echo "Stack local iniciado"
+          test ! -e supabase/.temp/project-ref
+          supabase test db
+      - name: Encerrar somente este stack
+        if: always() && env.SQL_LOCAL_WORK != ''
+        shell: bash
+        run: |
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          cd "$SQL_LOCAL_WORK"
+          supabase stop >/dev/null 2>&1
