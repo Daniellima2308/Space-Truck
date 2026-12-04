@@ -739,4 +739,27 @@ describe("AppContext trip mutations", () => {
     unmount();
   });
 
+
+  it("não repete finalização de viagem já encerrada", async () => {
+    dbState.trips[0].status = "finished";
+    dbState.trips[0].finished_at = now;
+    const { app, unmount } = await renderApp();
+    expect(await app.finishTrip("trip-1", { arrivalKm: 900 })).toEqual({ blocked: true });
+    expect(dbState.trips[0].finished_at).toBe(now);
+    expect(dbState.freights[0].status).toBe("in_progress");
+    expect(dbState.vehicles[0].current_km).toBe(500);
+    unmount();
+  });
+
+  it("não anuncia sucesso se a viagem falha após a conclusão do frete", async () => {
+    const { app, unmount } = await renderApp();
+    mutationFailure.table = "trips";
+    expect((await app.finishTrip("trip-1", { arrivalKm: 900 })).blocked).toBe(true);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(dbState.freights[0].status).toBe("completed");
+    expect(dbState.vehicles[0].current_km).toBe(500);
+    expect(sharedMocks.toastMock.mock.calls.some(([value]) => value.title === "Viagem finalizada")).toBe(false);
+    unmount();
+  });
+
 });
