@@ -2602,4 +2602,48 @@ describe("FreightTab", () => {
     expect(toastMock.mock.calls.some(([value]) => String(value.description).includes("internal SQL detail"))).toBe(false);
   });
 
+
+  it("informa conclusão confirmada com promoção incerta sem abrir cadastro nem repetir conclusão", async () => {
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null, promotionUnconfirmed: true });
+    const onRequestOpenFreightForm = vi.fn();
+    render(<FreightTab trip={{ ...tripBase, freights: [
+      makeFreight("f-1", "in_progress", "2026-03-20T10:00:00Z"),
+      makeFreight("f-2", "planned", "2026-03-20T11:00:00Z"),
+    ] }} vehicle={driverOwnerVehicle} isOpen showForm={false} setShowForm={vi.fn()} addFreight={vi.fn()}
+      {...getDefaultProps()} completeFreight={completeFreight} onRequestOpenFreightForm={onRequestOpenFreightForm} />);
+    fireEvent.click(screen.getByRole("button", { name: /Concluir/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Concluir e iniciar próximo" }));
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Frete concluído, próximo trecho não confirmado",
+      description: expect.stringContaining("Não repita a conclusão"),
+      action: expect.anything(),
+    })));
+    expect(completeFreight).toHaveBeenCalledTimes(1);
+    expect(onRequestOpenFreightForm).not.toHaveBeenCalled();
+    expect(screen.queryByText("Concluir este frete?")).not.toBeInTheDocument();
+  });
+
+  it("informa que o frete atual terminou mesmo se iniciar o escolhido falhar", async () => {
+    const startFreight = vi.fn()
+      .mockResolvedValueOnce({ status: "blocked_active_freight", activeFreightId: "f-1" })
+      .mockRejectedValueOnce(new Error("internal SQL detail"));
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null });
+    render(<FreightTab trip={{ ...tripBase, freights: [
+      makeFreight("f-1", "in_progress", "2026-03-20T10:00:00Z"),
+      makeFreight("f-2", "planned", "2026-03-20T11:00:00Z"),
+    ] }} vehicle={driverOwnerVehicle} isOpen showForm={false} setShowForm={vi.fn()} addFreight={vi.fn()}
+      {...getDefaultProps()} startFreight={startFreight} completeFreight={completeFreight} />);
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar trecho" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Concluir atual e iniciar este" }));
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Frete atual concluído",
+      description: expect.stringContaining("não foi confirmado"),
+      action: expect.anything(),
+    })));
+    expect(completeFreight).toHaveBeenCalledTimes(1);
+    expect(startFreight).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Concluir atual e iniciar este" })).not.toBeInTheDocument();
+    expect(toastMock.mock.calls.some(([value]) => String(value.description).includes("internal SQL detail"))).toBe(false);
+  });
+
 });
