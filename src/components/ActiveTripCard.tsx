@@ -37,6 +37,7 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
       arrivalKm: km,
       allowPendingPlanned,
     });
+    if (result.odometerUnconfirmed) return "odometer_unconfirmed" as const;
     if (result.blocked) return false;
     setShowFinishModal(false);
   };
