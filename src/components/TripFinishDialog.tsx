@@ -1,7 +1,7 @@
 import { useApp } from "@/context/app-context";
 import { FinishTripModal } from "@/components/FinishTripModal";
 import { getCurrentFreight } from "@/lib/freightStatus";
-import { getTripMaxRealKm } from "@/lib/calculations";
+import { getTripMaxRealKm } from "@/context/mutations/helpers";
 import type { Trip } from "@/types";
 
 interface Props {
@@ -25,8 +25,7 @@ export function TripFinishDialog({ trip, onClose }: Props) {
       pendingFreights={current.freights.filter((item) => item.status === "planned")
         .map(({ id, origin, destination }) => ({ id, origin, destination }))}
       onConfirm={async ({ km, allowPendingPlanned }) => {
-        if (liveTrip?.status === "finished") return "odometer_unconfirmed";
-        if (!liveTrip) return false;
+        if (!liveTrip || liveTrip.status !== "open") return false;
         const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
         if (result.odometerUnconfirmed) return "odometer_unconfirmed";
         if (result.blocked) return false;
