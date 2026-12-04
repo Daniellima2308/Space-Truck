@@ -105,6 +105,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
     allowPendingPlanned: boolean;
   }) => {
     const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
+    if (result.odometerUnconfirmed) return "odometer_unconfirmed" as const;
     if (result.blocked) return false;
     setShowFinishModal(false);
   };
