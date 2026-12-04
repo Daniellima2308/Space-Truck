@@ -20,8 +20,8 @@ export async function confirmOperationalWrite(
   }
 }
 
-export function showOperationalFailure(title: string, description = OPERATION_UNCONFIRMED) {
-  toast({
+export function operationalFailureToast(title: string, description = OPERATION_UNCONFIRMED): Parameters<typeof toast>[0] {
+  return {
     title,
     description,
     variant: "destructive",
@@ -30,5 +30,9 @@ export function showOperationalFailure(title: string, description = OPERATION_UN
       { altText: "Relatar problema ao suporte", asChild: true },
       createElement("a", { href: createSupportRequestPath("problema") }, "Suporte"),
     ),
-  });
+  };
+}
+
+export function showOperationalFailure(title: string, description = OPERATION_UNCONFIRMED) {
+  toast(operationalFailureToast(title, description));
 }
