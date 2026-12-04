@@ -13,6 +13,8 @@ const offlineState = vi.hoisted(() => ({
   online: true,
 }));
 
+const mutationFailure = vi.hoisted(() => ({ table: null as string | null }));
+
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
@@ -179,6 +181,9 @@ function makeBuilder(table: TableName) {
   };
 
   const executeMutation = async () => {
+    if (state.mode === "update" && mutationFailure.table === table) {
+      return { data: [], error: { message: "internal SQL detail" } };
+    }
     const rows = applyFilters(dbState[table], state.filters);
     if (state.mode === "update" && state.updateValues) {
       rows.forEach((row) => Object.assign(row, state.updateValues));
@@ -242,7 +247,7 @@ function makeBuilder(table: TableName) {
         : { data: null, error: { message: "Not found" } };
     }),
     then: (
-      resolve: (value: { data: Row[] | null; error: null }) => unknown,
+      resolve: (value: { data: Row[] | null; error: null | { message: string } }) => unknown,
       reject?: (reason: unknown) => unknown,
     ) => {
       const promise = state.mode === "select" ? executeSelect() : executeMutation();
@@ -283,6 +288,7 @@ async function renderApp() {
 describe("AppContext trip mutations", () => {
   beforeEach(() => {
     seedDb();
+    mutationFailure.table = null;
     offlineState.queue = [];
     offlineState.online = true;
     sharedMocks.toastMock.mockReset();
@@ -706,4 +712,31 @@ describe("AppContext trip mutations", () => {
     expect(offlineState.queue[0].payload.finalTripDistance).toBe(250);
     unmount();
   });
+
+  it("não encerra viagem nem anuncia sucesso se a atualização do frete falha", async () => {
+    const { app, unmount } = await renderApp();
+    mutationFailure.table = "freights";
+    const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
+    expect(result.blocked).toBe(true);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(dbState.freights[0].status).toBe("in_progress");
+    expect(sharedMocks.toastMock.mock.calls.some(([value]) => value.title === "Viagem finalizada")).toBe(false);
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).not.toContain("internal SQL detail");
+    unmount();
+  });
+
+  it("não anuncia encerramento integral quando a viagem grava mas o odômetro falha", async () => {
+    const { app, unmount } = await renderApp();
+    mutationFailure.table = "vehicles";
+    const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
+    expect(result.blocked).toBe(true);
+    expect(dbState.trips[0].status).toBe("finished");
+    expect(dbState.vehicles[0].current_km).toBe(500);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Viagem encerrada, KM não confirmado",
+    }));
+    expect(sharedMocks.toastMock.mock.calls.some(([value]) => value.title === "Viagem finalizada")).toBe(false);
+    unmount();
+  });
+
 });
