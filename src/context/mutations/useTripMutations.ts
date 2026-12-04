@@ -106,6 +106,11 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         throw new Error("Não foi possível localizar a viagem. Confira sua conexão e conta.");
       }
 
+      if (trip.status !== "open") {
+        showOperationalFailure("Viagem já encerrada", "Confira o histórico e o odômetro antes de realizar outra operação.");
+        return { blocked: true };
+      }
+
       if (trip.freights.length === 0) {
         showActionError(
           "Não foi possível finalizar a viagem",
