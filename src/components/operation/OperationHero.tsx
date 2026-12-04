@@ -1,11 +1,10 @@
 import { useState } from "react";
 import { Trip, Vehicle } from "@/types";
 import { useNavigate } from "react-router-dom";
-import { useApp } from "@/context/app-context";
 import { getCurrentFreight } from "@/lib/freightStatus";
 import { formatCurrency, getTripGrossRevenue, getTripNetRevenue } from "@/lib/calculations";
 import { getTripAgeDays, isTripReadyToFinish } from "@/lib/operationUtils";
-import { FinishTripModal } from "@/components/FinishTripModal";
+import { TripFinishDialog } from "@/components/TripFinishDialog";
 import { FontAwesomeIcon, iconTruck, iconPlus, iconChevronRight, iconMapPin, iconRoute, iconClock3, iconTrendingUp, iconCheckCircle } from "@/lib/icons";
 
 interface OperationHeroProps {
@@ -28,9 +27,17 @@ interface OperationHeroProps {
  * @returns A JSX element representing the operations status card tailored to the provided data.
  */
 export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHeroProps) {
+  const [finishTarget, setFinishTarget] = useState<Trip | null>(null);
+  return (
+    <>
+      <OperationHeroCard vehicles={vehicles} activeTrips={activeTrips} onNewTrip={onNewTrip} onFinish={setFinishTarget} />
+      {finishTarget && <TripFinishDialog key={finishTarget.id} trip={finishTarget} onClose={() => setFinishTarget(null)} />}
+    </>
+  );
+}
+
+function OperationHeroCard({ vehicles, activeTrips, onNewTrip, onFinish }: OperationHeroProps & { onFinish: (trip: Trip) => void }) {
   const navigate = useNavigate();
-  const { finishTrip } = useApp();
-  const [showFinishModal, setShowFinishModal] = useState(false);
 
   // Scenario 1: no vehicles registered
   if (vehicles.length === 0) {
@@ -106,26 +113,6 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
 
     // Check if trip is ready to finish
     const isReadyToFinish = isTripReadyToFinish(trip);
-
-    const finishMaxKm = Math.max(
-      vehicle?.currentKm || 0,
-      ...trip.fuelings.map((f) => f.kmCurrent || 0),
-      ...trip.freights
-        .filter((f) => f.status === "in_progress" || f.status === "completed")
-        .map((f) => f.kmInitial || 0),
-    );
-
-    const handleFinish = async ({
-      km,
-      allowPendingPlanned,
-    }: {
-      km: number;
-      allowPendingPlanned: boolean;
-    }) => {
-      const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
-      if (result.blocked) return false;
-      setShowFinishModal(false);
-    };
 
     return (
       <>
@@ -212,7 +199,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
             </div>
             {isReadyToFinish ? (
               <button
-                onClick={(e) => { e.stopPropagation(); setShowFinishModal(true); }}
+                onClick={(e) => { e.stopPropagation(); onFinish(trip); }}
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-profit text-profit-foreground text-xs font-bold hover:opacity-90 transition-opacity"
               >
                 <FontAwesomeIcon icon={iconCheckCircle} className="w-3.5 h-3.5" /> Finalizar
@@ -228,20 +215,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
           </div>
         </div>
 
-        <FinishTripModal
-          open={showFinishModal}
-          onClose={() => setShowFinishModal(false)}
-          minKm={finishMaxKm}
-          activeFreight={
-            currentFreight
-              ? { origin: currentFreight.origin, destination: currentFreight.destination }
-              : null
-          }
-          pendingFreights={trip.freights
-            .filter((f) => f.status === "planned")
-            .map((f) => ({ id: f.id, origin: f.origin, destination: f.destination }))}
-          onConfirm={handleFinish}
-        />
+
       </>
     );
   }
