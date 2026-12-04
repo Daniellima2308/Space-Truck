@@ -754,7 +754,7 @@ describe("AppContext route cache flows", () => {
     });
   });
 
-  it("permite diminuir o odômetro quando o recálculo pendente autoriza", async () => {
+  it("não reduz leitura mais recente mesmo com flag legada de correção no marcador", async () => {
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1300 }];
     dbState.freights[0].status = "in_progress";
     saveOfflineRecalculation("user-1", "km-decrease", "trip-1", true);
@@ -762,15 +762,15 @@ describe("AppContext route cache flows", () => {
     const result = await syncOfflineQueue("user-1", () => false);
 
     expect(result?.errors).toBe(0);
-    expect(dbState.vehicles[0].current_km).toBe(100);
+    expect(dbState.vehicles[0].current_km).toBe(1300);
     expect(getOfflineRecalculations("user-1")).toHaveLength(0);
     const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
-    expect(odometerUpdate?.filters).not.toContainEqual(
+    expect(odometerUpdate?.filters).toContainEqual(
       expect.objectContaining({ column: "current_km", type: "lte" }),
     );
   });
 
-  it("aplica autorização para diminuir odômetro durante replay de recálculo", async () => {
+  it("não reduz leitura mais recente mesmo com flag legada de correção na fila", async () => {
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1300 }];
     dbState.freights[0].status = "in_progress";
     offlineState.queue = [{
@@ -782,10 +782,10 @@ describe("AppContext route cache flows", () => {
     const result = await syncOfflineQueue("user-1", () => false);
 
     expect(result?.errors).toBe(0);
-    expect(dbState.vehicles[0].current_km).toBe(100);
+    expect(dbState.vehicles[0].current_km).toBe(1300);
     expect(offlineState.queue).toHaveLength(0);
     const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
-    expect(odometerUpdate?.filters).not.toContainEqual(
+    expect(odometerUpdate?.filters).toContainEqual(
       expect.objectContaining({ column: "current_km", type: "lte" }),
     );
   });
