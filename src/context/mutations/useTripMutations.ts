@@ -19,7 +19,7 @@ import {
   showActionError,
   showOfflineSaved,
   showWarnings,
-  recalculateVehicleKm,
+  recalculateAfterConfirmedWrite,
   getVehicleTimelineKms,
   asTripStatus,
 } from "./helpers";
@@ -189,7 +189,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       }
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "finishTrip",
           payload: {
             tripId: id,
@@ -201,7 +201,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
                 ? Math.max(arrivalKm - tripStartKm, 0)
                 : trip.estimatedDistance,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Viagem finalizada");
         return {
           autoCompletedFreightId: activeFreight?.id ?? null,
@@ -246,20 +246,26 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         pendingPlannedFreights: pendingPlannedFreights.length,
       };
     },
-    [data.trips, data.vehicles, fetchData, updateVehicleKm],
+    [data.trips, data.vehicles, fetchData, updateVehicleKm, user],
   );
 
   const deleteTrip = useCallback(
     async (id: string) => {
       const trip = data.trips.find((t) => t.id === id);
       const vehicleId = trip?.vehicleId;
-      await supabase.from("trips").delete().eq("id", id);
+      if (!user) throw new Error("Usuário não autenticado.");
+      const result = await supabase.from("trips").delete().eq("id", id);
+      if (result.error) throw new Error(result.error.message || "Falha ao excluir viagem.");
       if (vehicleId) {
-        await recalculateVehicleKm(vehicleId);
+        await recalculateAfterConfirmedWrite({
+          userId: user.id,
+          vehicleId,
+          allowKmDecrease: true,
+        });
       }
       await fetchData();
     },
-    [data.trips, fetchData],
+    [data.trips, fetchData, user],
   );
 
   const getActiveTrips = useCallback(

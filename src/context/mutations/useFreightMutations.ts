@@ -6,6 +6,7 @@ import {
   isOnline,
   addToOfflineQueue,
 } from "@/lib/offlineQueue";
+import { OFFLINE_QUEUE_ENQUEUED_EVENT } from "@/lib/offlineStorageKeys";
 import {
   getNumericWarnings,
   validateKmByContext,
@@ -13,6 +14,7 @@ import {
   validatePositiveNumber,
 } from "@/lib/fieldValidation";
 import { getFreightStatusForInsert } from "@/lib/freightStatus";
+import { saveOfflineRecalculation } from "@/lib/offlineRecalculations";
 import { StartFreightResult, FreightUpdateResult } from "@/context/app-context";
 import {
   showActionSuccess,
@@ -24,8 +26,10 @@ import {
   resolveFreightEstimatedDistance,
   refreshFreightEstimatedDistance,
   recalculateVehicleKm,
+  recalculateAfterConfirmedWrite,
   getVehicleTimelineKms,
   recalculateTripEstimatedDistance,
+  updateTripEstimatedDistanceBySum,
   getFreightCreationFeedback,
 } from "./helpers";
 
@@ -337,7 +341,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       const freightFeedback = getFreightCreationFeedback(freightStatus);
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "addFreight",
           payload: {
             trip_id: tripId,
@@ -352,7 +356,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             estimated_distance: 0,
             ...buildReceivablePayload(receivable),
           },
-        });
+        }, user?.id);
         if (freightFeedback.variant === "notice") {
           showActionNotice(freightFeedback.title, freightFeedback.description);
         } else {
@@ -419,12 +423,36 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
           );
         }
       }
-      if (vehicleId) {
-        await recalculateVehicleKm(vehicleId);
+      // O frete já foi confirmado pelo banco. Falhas derivadas não devem
+      // transformar a inclusão em erro nem incentivar uma segunda inclusão.
+      const recalculations = await Promise.allSettled([
+        vehicleId ? recalculateVehicleKm(vehicleId) : Promise.resolve(),
+        updateTripEstimatedDistanceBySum(tripId, true),
+      ]);
+      const recalculationFailed = recalculations.some((result) => result.status === "rejected");
+      let retrySaved = false;
+      if (recalculationFailed) {
+        try {
+          const markerId = insertedFreightId ?? crypto.randomUUID();
+          saveOfflineRecalculation(user.id, `online-add-${markerId}`, tripId);
+          retrySaved = true;
+          window.dispatchEvent(
+            new CustomEvent(OFFLINE_QUEUE_ENQUEUED_EVENT, { detail: user.id }),
+          );
+        } catch (error) {
+          console.error("Falha ao registrar recálculo do frete já salvo.", error);
+        }
       }
-      await recalculateTripEstimatedDistance(tripId);
+
       await fetchData();
-      if (freightFeedback.variant === "notice") {
+      if (recalculationFailed) {
+        showActionNotice(
+          "Frete salvo, atualização pendente",
+          retrySaved
+            ? "A distância ou o odômetro serão recalculados na próxima reconexão."
+            : "Não foi possível guardar o recálculo. Confira a distância e o odômetro antes de prosseguir.",
+        );
+      } else if (freightFeedback.variant === "notice") {
         showActionNotice(freightFeedback.title, freightFeedback.description);
       } else {
         showActionSuccess(freightFeedback.title, freightFeedback.description);
@@ -442,20 +470,29 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         trip?.freights.find((freight) => freight.id === freightId) ?? null;
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "deleteFreight",
-          payload: { id: freightId },
-        });
+          payload: { id: freightId, tripId },
+        }, user?.id);
         showOfflineSaved("Frete excluído");
         return;
       }
 
-      await supabase.from("freights").delete().eq("id", freightId);
-      await recalculateTripEstimatedDistance(tripId);
-      if (vehicleId) {
-        await recalculateVehicleKm(vehicleId);
-      }
+      if (!user) throw new Error("Usuário não autenticado.");
+      const result = await supabase.from("freights").delete().eq("id", freightId);
+      assertFreightUpdateSucceeded(result, "Falha ao excluir frete");
+      const calculated = vehicleId
+        ? await recalculateAfterConfirmedWrite({
+            userId: user.id,
+            vehicleId,
+            tripId,
+            allowKmDecrease:
+              freightToDelete?.status === "in_progress" ||
+              freightToDelete?.status === "completed",
+          })
+        : (await recalculateTripEstimatedDistance(tripId), true);
       await fetchData();
+      if (!calculated) return;
 
       if (freightToDelete?.status === "planned") {
         showActionNotice(
@@ -478,7 +515,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         "A viagem ficou sem trecho ativo até você iniciar outro frete.",
       );
     },
-    [data.trips, fetchData],
+    [data.trips, fetchData, user],
   );
 
   const startFreight = useCallback(
@@ -498,13 +535,13 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       }
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "startFreight",
           payload: {
             tripId: tripId,
             freightId: freightId,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Frete iniciado");
         return { status: "started" };
       }
@@ -520,7 +557,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       );
       return { status: "started" };
     },
-    [data.trips, fetchData],
+    [data.trips, fetchData, user],
   );
 
   const completeFreight = useCallback(
@@ -532,14 +569,14 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         | "start_next_if_planned" = "start_next_if_planned",
     ): Promise<{ promotedFreightId?: string | null }> => {
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "completeFreight",
           payload: {
             tripId: tripId,
             freightId: freightId,
             option: option,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Frete concluído");
         return { promotedFreightId: null };
       }
@@ -573,7 +610,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       await fetchData();
       return { promotedFreightId };
     },
-    [fetchData],
+    [fetchData, user],
   );
 
   const updateFreight = useCallback(
@@ -675,7 +712,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       const commissionValue = f.grossValue * (f.commissionPercent / 100);
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "updateFreight",
           payload: {
             tripId: tripId,
@@ -689,7 +726,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             ...buildReceivablePayload(receivable),
             forceRouteRefresh: options?.forceRouteRefresh || false,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Frete atualizado");
         return {
           status: "updated",
@@ -709,6 +746,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             "Falha ao carregar dados atuais do frete.",
         );
       }
+      const allowKmDecrease = currentFreight.km_initial > f.kmInitial;
 
       try {
         receivable = resolveReceivableInput(f, {
@@ -790,9 +828,15 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             fallbackUpdateResult,
             "Falha ao salvar frete sem previsão de rota",
           );
-          await recalculateTripEstimatedDistance(tripId);
           if (vehicleId) {
-            await recalculateVehicleKm(vehicleId);
+            await recalculateAfterConfirmedWrite({
+              userId: user.id,
+              vehicleId,
+              tripId,
+              allowKmDecrease,
+            });
+          } else {
+            await recalculateTripEstimatedDistance(tripId);
           }
           await fetchData();
 
@@ -822,13 +866,17 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         updateResult,
         "Falha ao atualizar frete",
       );
-      await recalculateTripEstimatedDistance(tripId);
-      if (vehicleId) {
-        await recalculateVehicleKm(vehicleId);
-      }
+      const calculated = vehicleId
+        ? await recalculateAfterConfirmedWrite({
+            userId: user.id,
+            vehicleId,
+            tripId,
+            allowKmDecrease,
+          })
+        : (await recalculateTripEstimatedDistance(tripId), true);
       await fetchData();
 
-      if (!options?.suppressSuccessToast) {
+      if (calculated && !options?.suppressSuccessToast) {
         showActionSuccess("Frete atualizado");
       }
 

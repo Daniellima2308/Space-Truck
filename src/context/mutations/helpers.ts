@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
+import { addToOfflineQueue } from "@/lib/offlineQueue";
 import { Trip, Fueling, Freight, FreightStatus, TripStatus } from "@/types";
 import {
   getKmBounds,
@@ -162,7 +163,7 @@ export async function refreshFreightEstimatedDistance(params: {
   };
 }
 
-export async function updateTripEstimatedDistanceBySum(tripId: string): Promise<void> {
+export async function updateTripEstimatedDistanceBySum(tripId: string, onlyOpen = false): Promise<void> {
   const { data: dbFreights, error: freightsError } = await supabase
     .from("freights")
     .select("estimated_distance")
@@ -180,10 +181,8 @@ export async function updateTripEstimatedDistanceBySum(tripId: string): Promise<
     0,
   );
 
-  const { error: tripUpdateError } = await supabase
-    .from("trips")
-    .update({ estimated_distance: totalEstimated })
-    .eq("id", tripId);
+  const update = supabase.from("trips").update({ estimated_distance: totalEstimated }).eq("id", tripId);
+  const { error: tripUpdateError } = await (onlyOpen ? update.eq("status", "open") : update);
 
   if (tripUpdateError) {
     throw new Error(
@@ -195,7 +194,7 @@ export async function updateTripEstimatedDistanceBySum(tripId: string): Promise<
 
 export async function recalculateTripEstimatedDistance(tripId: string): Promise<void> {
   try {
-    await updateTripEstimatedDistanceBySum(tripId);
+    await updateTripEstimatedDistanceBySum(tripId, true);
   } catch (error) {
     toast({
       title: "Falha ao recalcular rota estimada",
@@ -218,6 +217,23 @@ export async function ensureMutation<T extends { message?: string } | null>(
   }
 
   return result;
+}
+
+// Somente uma colisão de chave primária confirmada na mesma conta/viagem
+// representa uma inclusão já persistida. Outros erros continuam pendentes.
+export async function ensureReplayInsert(
+  insert: PromiseLike<{ error: { message?: string; code?: string } | null }>,
+  findExisting: () => PromiseLike<{ data: { id: string } | null; error: { message?: string } | null }>,
+  fallbackMessage: string,
+) {
+  const result = await insert;
+  if (!result.error) return;
+  if (result.error.code === "23505") {
+    const existing = await findExisting();
+    if (existing.error) throw new Error(existing.error.message || fallbackMessage);
+    if (existing.data) return;
+  }
+  throw new Error(result.error.message || fallbackMessage);
 }
 
 export interface VehicleFuelingSnapshot {
@@ -362,18 +378,19 @@ export function getVehicleCurrentKmFromSources(params: {
   };
 }
 
-export async function recalculateVehicleKm(vehicleId: string) {
-  const { data: vehicleTrips } = await supabase
+export async function recalculateVehicleKm(vehicleId: string, preserveRecordedKm = false) {
+  const { data: vehicleTrips, error: tripsError } = await supabase
     .from("trips")
     .select("id")
     .eq("vehicle_id", vehicleId);
+  if (tripsError) throw new Error(tripsError.message || "Falha ao consultar viagens do veículo.");
   const tripIds = (vehicleTrips || []).map((t) => t.id);
 
   if (tripIds.length === 0) {
     return;
   }
 
-  const [{ data: fuelings }, { data: freights }] = await Promise.all([
+  const [{ data: fuelings, error: fuelingsError }, { data: freights, error: freightsError }] = await Promise.all([
     supabase.from("fuelings").select("km_current").in("trip_id", tripIds),
     supabase
       .from("freights")
@@ -382,16 +399,22 @@ export async function recalculateVehicleKm(vehicleId: string) {
       .in("status", ["in_progress", "completed"]),
   ]);
 
+  if (fuelingsError) throw new Error(fuelingsError.message || "Falha ao consultar abastecimentos.");
+  if (freightsError) throw new Error(freightsError.message || "Falha ao consultar fretes.");
+
   const { maxKm, hasKmRecords } = getVehicleCurrentKmFromSources({
     fuelingKms: (fuelings || []).map((fueling) => fueling.km_current),
     freightKms: (freights || []).map((freight) => freight.km_initial),
   });
 
   if (hasKmRecords) {
-    await supabase
-      .from("vehicles")
-      .update({ current_km: maxKm })
-      .eq("id", vehicleId);
+    const update = supabase.from("vehicles").update({ current_km: maxKm }).eq("id", vehicleId);
+    // Uma repetição atrasada não pode reduzir uma leitura mais recente.
+    // O filtro é avaliado pelo banco no próprio UPDATE, não em uma leitura anterior.
+    await ensureMutation(
+      preserveRecordedKm ? update.lte("current_km", maxKm) : update,
+      "Falha ao atualizar odômetro do veículo.",
+    );
   }
 }
 
@@ -500,6 +523,54 @@ export async function reprocessVehicleFuelings(params: {
   }
 }
 
+// Uma gravação primária confirmada não deve ser repetida por falha de cálculo.
+export async function recalculateAfterConfirmedWrite(params: {
+  userId: string;
+  vehicleId: string;
+  tripId?: string;
+  reprocessFuelings?: boolean;
+  offlineReplay?: boolean;
+  allowKmDecrease?: boolean;
+}) {
+  try {
+    if (params.reprocessFuelings) {
+      await reprocessVehicleFuelings(params);
+    }
+    if (params.tripId) await updateTripEstimatedDistanceBySum(params.tripId, true);
+    await recalculateVehicleKm(
+      params.vehicleId,
+      // Uma intenção de correção antiga não comprova a versão atual do odômetro.
+      // Reduções automáticas em replay ficam proibidas até a issue #245.
+      params.offlineReplay === true,
+    );
+    return true;
+  } catch (error) {
+    if (params.offlineReplay) throw error;
+    let persisted = false;
+    try {
+      await addToOfflineQueue({
+        type: "recalculateVehicle",
+        payload: {
+          vehicleId: params.vehicleId,
+          tripId: params.tripId,
+          reprocessFuelings: params.reprocessFuelings === true,
+          ...(params.allowKmDecrease === true ? { allowKmDecrease: true } : {}),
+        },
+      }, params.userId);
+      persisted = true;
+    } catch (storageError) {
+      console.error("Falha ao preservar recálculo de gravação confirmada.", storageError);
+    }
+    showActionNotice(
+      "Registro salvo, atualização pendente",
+      persisted
+        ? "Os cálculos serão refeitos em uma próxima sincronização."
+        : "Não foi possível preservar o recálculo. Confira os valores e o odômetro antes de continuar.",
+    );
+    return false;
+  }
+}
+
 export interface FuelingInputData {
   stationName: string;
   totalValue: number;
@@ -533,11 +604,12 @@ export async function persistFuelingAdd(params: {
   tripId: string;
   fuelingId: string;
   fueling: FuelingInputData;
+  offlineReplay?: boolean;
 }) {
   const originalTotalValue = round2(params.fueling.totalValue);
   const vehicleId = await getTripVehicleId(params.tripId);
 
-  await ensureMutation(
+  await ensureReplayInsert(
     supabase.from("fuelings").insert({
       id: params.fuelingId,
       trip_id: params.tripId,
@@ -557,11 +629,15 @@ export async function persistFuelingAdd(params: {
       allocated_value: null,
       original_total_value: null,
     }),
+    () => supabase.from("fuelings").select("id")
+      .eq("id", params.fuelingId).eq("user_id", params.userId)
+      .eq("trip_id", params.tripId).maybeSingle(),
     "Falha ao salvar o abastecimento.",
   );
 
-  await reprocessVehicleFuelings({ userId: params.userId, vehicleId });
-  await recalculateVehicleKm(vehicleId);
+  return recalculateAfterConfirmedWrite({
+    userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+  });
 }
 
 export async function persistFuelingUpdate(params: {
@@ -569,12 +645,28 @@ export async function persistFuelingUpdate(params: {
   tripId: string;
   fuelingId: string;
   fueling: FuelingInputData;
+  offlineReplay?: boolean;
 }) {
   const vehicleId = await getTripVehicleId(params.tripId);
   const originalTotalValue = round2(params.fueling.totalValue);
+  let allowKmDecrease = false;
+  if (params.offlineReplay) {
+    const { data: currentFueling, error: fuelingError } = await supabase
+      .from("fuelings")
+      .select("km_current")
+      .eq("id", params.fuelingId)
+      .eq("user_id", params.userId)
+      .eq("trip_id", params.tripId)
+      .maybeSingle();
+    if (fuelingError) {
+      throw new Error(fuelingError.message || "Falha ao consultar o abastecimento.");
+    }
+    allowKmDecrease =
+      typeof currentFueling?.km_current === "number" &&
+      currentFueling.km_current > params.fueling.kmCurrent;
+  }
 
-  await ensureMutation(
-    supabase
+  const update = supabase
       .from("fuelings")
       .update({
         station: params.fueling.stationName,
@@ -592,18 +684,28 @@ export async function persistFuelingUpdate(params: {
         allocated_value: null,
         original_total_value: null,
       })
-      .eq("id", params.fuelingId),
+      .eq("id", params.fuelingId);
+  const result = await ensureMutation(
+    params.offlineReplay
+      ? update.eq("user_id", params.userId).eq("trip_id", params.tripId).select("id")
+      : update,
     "Falha ao atualizar o abastecimento.",
   );
+  if (params.offlineReplay && (!Array.isArray(result.data) || result.data.length === 0)) {
+    throw new Error("Abastecimento não encontrado ou inacessível; alteração offline preservada.");
+  }
 
-  await reprocessVehicleFuelings({ userId: params.userId, vehicleId });
-  await recalculateVehicleKm(vehicleId);
+  return recalculateAfterConfirmedWrite({
+    userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+    allowKmDecrease,
+  });
 }
 
 export async function persistFuelingDelete(params: {
   userId: string;
   tripId: string;
   fuelingId: string;
+  offlineReplay?: boolean;
 }) {
   const vehicleId = await getTripVehicleId(params.tripId);
 
@@ -616,6 +718,8 @@ export async function persistFuelingDelete(params: {
     "Falha ao excluir o abastecimento.",
   );
 
-  await reprocessVehicleFuelings({ userId: params.userId, vehicleId });
-  await recalculateVehicleKm(vehicleId);
+  return recalculateAfterConfirmedWrite({
+    userId: params.userId, vehicleId, reprocessFuelings: true, offlineReplay: params.offlineReplay,
+    allowKmDecrease: true,
+  });
 }

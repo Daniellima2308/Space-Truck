@@ -62,7 +62,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       const pricePerLiter = calculateFuelingPricePerLiter(f.totalValue, f.liters);
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "addFueling",
           payload: {
             id: fuelingId,
@@ -77,7 +77,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             date: f.date,
             receipt_url: f.receiptUrl || null,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Abastecimento salvo");
         return;
       }
@@ -112,7 +112,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       );
 
       try {
-        await persistFuelingAdd({
+        const calculated = await persistFuelingAdd({
           userId: user.id,
           tripId,
           fuelingId,
@@ -127,6 +127,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
           },
         });
         await fetchData();
+        if (!calculated) return;
         showActionSuccess(
           "Abastecimento salvo",
           "O custo, a média e os rateios ligados a este tanque foram revisados.",
@@ -182,7 +183,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       );
 
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "updateFueling",
           payload: {
             id: fuelingId,
@@ -197,13 +198,13 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             date: f.date,
             receipt_url: f.receiptUrl || null,
           },
-        });
+        }, user?.id);
         showOfflineSaved("Abastecimento atualizado");
         return;
       }
 
       try {
-        await persistFuelingUpdate({
+        const calculated = await persistFuelingUpdate({
           userId: user.id,
           tripId,
           fuelingId,
@@ -218,6 +219,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
           },
         });
         await fetchData();
+        if (!calculated) return;
         showActionSuccess(
           "Abastecimento atualizado",
           "O sistema refez média, rateio e impacto financeiro deste abastecimento.",
@@ -236,21 +238,22 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
     async (tripId: string, fuelingId: string) => {
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
       if (!isOnline()) {
-        addToOfflineQueue({
+        await addToOfflineQueue({
           type: "deleteFueling",
           payload: { id: fuelingId, trip_id: tripId },
-        });
+        }, user?.id);
         showOfflineSaved("Abastecimento excluído");
         return;
       }
 
       try {
-        await persistFuelingDelete({
+        const calculated = await persistFuelingDelete({
           userId: user.id,
           tripId,
           fuelingId,
         });
         await fetchData();
+        if (!calculated) return;
         showActionSuccess(
           "Abastecimento excluído",
           "Os ajustes de custo, média, rateio e odômetro foram refeitos.",

@@ -1,15 +1,19 @@
-import React, { useState, useCallback, useEffect } from "react";
+import React, { useState, useCallback, useEffect, useRef } from "react";
 import { AppData, MaintenanceService } from "@/types";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/context/auth-context";
 import {
   isOnline,
-  getOfflineQueue,
-  removeFromQueue,
   setCachedData,
   getCachedData,
+  getOfflineQueue,
 } from "@/lib/offlineQueue";
 import { toast } from "@/hooks/use-toast";
+import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
+import { OFFLINE_QUEUE_ENQUEUED_EVENT } from "@/lib/offlineStorageKeys";
+import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
+import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
+
 import { AppContext } from "@/context/app-context";
 import {
   mapVehicleRow,
@@ -20,17 +24,8 @@ import {
   buildPersonalExpensesMap,
   buildTripsFromRows,
 } from "@/lib/mappers";
-import {
-  showActionNotice,
-  buildRouteFailureDetails,
-  buildOfflineSyncRouteToast,
-  resolveFreightEstimatedDistance,
-  updateTripEstimatedDistanceBySum,
-  recalculateVehicleKm,
-  persistFuelingAdd,
-  persistFuelingUpdate,
-  persistFuelingDelete,
-} from "@/context/mutations/helpers";
+import { showActionNotice, buildOfflineSyncRouteToast } from "@/context/mutations/helpers";
+import { syncOfflineQueue } from "@/context/mutations/offlineSync";
 import { useVehicleMutations } from "@/context/mutations/useVehicleMutations";
 import { useTripMutations } from "@/context/mutations/useTripMutations";
 import { useFreightMutations } from "@/context/mutations/useFreightMutations";
@@ -38,33 +33,23 @@ import { useFuelingMutations } from "@/context/mutations/useFuelingMutations";
 import { useExpenseMutations } from "@/context/mutations/useExpenseMutations";
 import { useMaintenanceMutations } from "@/context/mutations/useMaintenanceMutations";
 
-function withReceivableDefaults<T extends Record<string, unknown>>(payload: T): T {
-  const hasReceivablePlanType = Object.hasOwn
-    ? Object.hasOwn(payload, "receivable_plan_type")
-    : Object.prototype.hasOwnProperty.call(
-      payload,
-      "receivable_plan_type",
-    );
-  return {
-    ...payload,
-    advance_amount: (payload.advance_amount as number) ?? 0,
-    payer_name: (payload.payer_name as string) ?? null,
-    delivery_proof_status: (payload.delivery_proof_status as string) ?? "not_required",
-    balance_release_mode: (payload.balance_release_mode as string) ?? "none",
-    balance_adjustments: payload.balance_adjustments ?? [],
-    ...(hasReceivablePlanType
-      ? { receivable_plan_type: (payload.receivable_plan_type as string) ?? "undefined" }
-      : {}),
-  };
-}
-
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth();
+  return (
+    <AccountAppProvider key={user ? `account:${user.id}` : "anonymous"} user={user}>
+      {children}
+    </AccountAppProvider>
+  );
+};
+
+const AccountAppProvider: React.FC<{
+  children: React.ReactNode;
+  user: ReturnType<typeof useAuth>["user"];
+}> = ({ children, user }) => {
+  const userId = user?.id;
   const [data, setData] = useState<AppData>(
     () =>
-      getCachedData<AppData>() || {
+      getCachedData<AppData>(userId) || {
         vehicles: [],
         trips: [],
         maintenanceServices: [],
@@ -74,16 +59,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [personalExpensesEnabled, setPersonalExpensesEnabledState] =
     useState(false);
 
+  const latestRefresh = useRef(0);
   const fetchData = useCallback(
     async (options?: { throwOnError?: boolean }) => {
-      if (!user) {
+      const requestId = ++latestRefresh.current;
+      if (!userId) {
         setData({ vehicles: [], trips: [], maintenanceServices: [] });
         setLoading(false);
         return;
       }
 
       if (!isOnline()) {
-        const cached = getCachedData<AppData>();
+        const cached = getCachedData<AppData>(userId);
         if (cached) setData(cached);
         setLoading(false);
         return;
@@ -103,42 +90,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           supabase
             .from("vehicles")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: false }),
           supabase
             .from("trips")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: false }),
           supabase
             .from("freights")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("fuelings")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("expenses")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("maintenance_services")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("personal_expenses")
             .select("*")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .order("created_at", { ascending: true }),
           supabase
             .from("profiles")
             .select("personal_expenses_enabled")
-            .eq("user_id", user.id)
+            .eq("user_id", userId)
             .single(),
         ]);
 
@@ -152,6 +139,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         if (profileRes.error && profileRes.error.code !== "PGRST116")
           throw profileRes.error;
 
+        if (requestId !== latestRefresh.current) return;
         if (profileRes.data) {
           const profile = profileRes.data as {
             personal_expenses_enabled: boolean | null;
@@ -182,376 +170,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
 
         const appData = { vehicles, trips, maintenanceServices };
         setData(appData);
-        setCachedData(appData);
+        try {
+          setCachedData(appData, userId);
+        } catch (cacheError) {
+          console.error("Falha ao gravar cache local:", cacheError);
+        }
       } catch (err) {
         console.error("Error fetching data:", err);
-        const cached = getCachedData<AppData>();
-        if (cached) setData(cached);
+        const cached = getCachedData<AppData>(userId);
+        if (requestId === latestRefresh.current && cached) setData(cached);
         if (options?.throwOnError) {
           throw err instanceof Error
             ? err
             : new Error("Falha ao recarregar dados.");
         }
       } finally {
-        setLoading(false);
+        if (requestId === latestRefresh.current) setLoading(false);
       }
     },
-    [user],
+    [userId],
   );
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
   }, [fetchData]);
 
-  // Sync offline queue when coming back online
   useEffect(() => {
+    if (!userId) return;
+    if (hasLegacyOfflineWork()) {
+      showActionNotice("Registros offline antigos preservados", "Não limpe os dados do aplicativo. A recuperação exige identificar a conta original.");
+    }
+    if (hasUnreadableOfflineQueue(userId)) {
+      showActionNotice("Fila offline ilegível", "Não limpe os dados do aplicativo. Procure suporte para recuperar os registros.");
+    }
+  }, [userId]);
+
+  // Sincroniza na reconexão e após gravações que terminam com a rede disponível.
+  useEffect(() => {
+    let cancelled = false;
+    let syncPending = false;
+    let syncRequested = false;
+    let lockWarningShown = false;
     const syncQueue = async () => {
-      const queue = getOfflineQueue();
-      if (queue.length === 0 || !user) return;
-
-      let syncErrors = 0;
-      const affectedTripIds = new Set<string>();
-      const routeSyncFailures: string[] = [];
-
-      for (const action of queue) {
-        try {
-          switch (action.type) {
-            case "addExpense":
-              await supabase
-                .from("expenses")
-                .insert({ ...action.payload, user_id: user.id });
-              break;
-            case "addFueling":
-              await persistFuelingAdd({
-                userId: user.id,
-                tripId: action.payload.trip_id,
-                fuelingId: action.payload.id,
-                fueling: {
-                  stationName: action.payload.station,
-                  totalValue: action.payload.total_value,
-                  liters: action.payload.liters,
-                  kmCurrent: action.payload.km_current,
-                  date: action.payload.date,
-                  fullTank: action.payload.full_tank ?? true,
-                  receiptUrl: action.payload.receipt_url || undefined,
-                },
-              });
-              break;
-            case "updateFueling":
-              await persistFuelingUpdate({
-                userId: user.id,
-                tripId: action.payload.trip_id,
-                fuelingId: action.payload.id,
-                fueling: {
-                  stationName: action.payload.station,
-                  totalValue: action.payload.total_value,
-                  liters: action.payload.liters,
-                  kmCurrent: action.payload.km_current,
-                  date: action.payload.date,
-                  fullTank: action.payload.full_tank ?? true,
-                  receiptUrl: action.payload.receipt_url || undefined,
-                },
-              });
-              break;
-            case "addPersonalExpense":
-              await supabase
-                .from("personal_expenses")
-                .insert({ ...action.payload, user_id: user.id });
-              break;
-            case "addFreight": {
-              const { estimatedDistance, diagnostic } =
-                await resolveFreightEstimatedDistance({
-                  userId: user.id,
-                  origin: action.payload.origin,
-                  destination: action.payload.destination,
-                });
-
-              await supabase.from("freights").insert(
-                withReceivableDefaults({
-                  ...action.payload,
-                  user_id: user.id,
-                  estimated_distance: estimatedDistance,
-                }),
-              );
-
-              affectedTripIds.add(action.payload.trip_id);
-
-              if (diagnostic.distanceKm === null) {
-                const details = buildRouteFailureDetails({
-                  reason: diagnostic.reason,
-                  originQueryUsed: diagnostic.originQueryUsed,
-                  destinationQueryUsed: diagnostic.destinationQueryUsed,
-                });
-                routeSyncFailures.push(details);
-                console.error(
-                  "Falha ao resolver rota durante sync offline de frete",
-                  {
-                    tripId: action.payload.trip_id,
-                    origin: action.payload.origin,
-                    destination: action.payload.destination,
-                    reason: diagnostic.reason,
-                    originQueryUsed: diagnostic.originQueryUsed,
-                    destinationQueryUsed: diagnostic.destinationQueryUsed,
-                  },
-                );
-              }
-              break;
-            }
-            case "deleteFreight": {
-              const { data: freightBeforeDelete } = await supabase
-                .from("freights")
-                .select("trip_id")
-                .eq("id", action.payload.id)
-                .maybeSingle();
-
-              await supabase
-                .from("freights")
-                .delete()
-                .eq("id", action.payload.id);
-
-              if (freightBeforeDelete?.trip_id) {
-                affectedTripIds.add(freightBeforeDelete.trip_id);
-              }
-              break;
-            }
-            case "startFreight":
-              await supabase
-                .from("freights")
-                .update({ status: "in_progress" })
-                .eq("id", action.payload.freightId);
-              break;
-            case "completeFreight": {
-              await supabase
-                .from("freights")
-                .update({ status: "completed" })
-                .eq("id", action.payload.freightId);
-
-              if (action.payload.option === "start_next_if_planned") {
-                const { data: nextPlanned } = await supabase
-                  .from("freights")
-                  .select("id")
-                  .eq("trip_id", action.payload.tripId)
-                  .eq("status", "planned")
-                  .order("created_at", { ascending: true })
-                  .limit(1)
-                  .maybeSingle();
-
-                if (nextPlanned?.id) {
-                  await supabase
-                    .from("freights")
-                    .update({ status: "in_progress" })
-                    .eq("id", nextPlanned.id);
-                }
-              }
-              break;
-            }
-            case "updateFreight": {
-              const { data: currentFreight } = await supabase
-                .from("freights")
-                .select("origin, destination, estimated_distance, trip_id")
-                .eq("id", action.payload.freightId)
-                .maybeSingle();
-
-              if (!currentFreight) break;
-
-              const routeChanged =
-                currentFreight.origin !== action.payload.origin ||
-                currentFreight.destination !== action.payload.destination;
-              const shouldRefreshRoute =
-                routeChanged || action.payload.forceRouteRefresh;
-              let nextEstimatedDistance = currentFreight.estimated_distance || 0;
-
-              if (shouldRefreshRoute) {
-                const { refreshFreightEstimatedDistance } = await import(
-                  "@/context/mutations/helpers"
-                );
-                const { estimatedDistance, diagnostic: distanceDiagnostic } =
-                  await refreshFreightEstimatedDistance({
-                    origin: action.payload.origin,
-                    destination: action.payload.destination,
-                    userId: user.id,
-                  });
-
-                if (distanceDiagnostic.distanceKm === null) {
-                  const details = buildRouteFailureDetails({
-                    reason: distanceDiagnostic.reason,
-                    originQueryUsed: distanceDiagnostic.originQueryUsed,
-                    destinationQueryUsed: distanceDiagnostic.destinationQueryUsed,
-                  });
-                  routeSyncFailures.push(details);
-                  console.error(
-                    "Falha ao resolver rota durante sync offline de updateFreight",
-                    {
-                      tripId: action.payload.tripId,
-                      freightId: action.payload.freightId,
-                      origin: action.payload.origin,
-                      destination: action.payload.destination,
-                      reason: distanceDiagnostic.reason,
-                      originQueryUsed: distanceDiagnostic.originQueryUsed,
-                      destinationQueryUsed: distanceDiagnostic.destinationQueryUsed,
-                    },
-                  );
-                }
-
-                nextEstimatedDistance = estimatedDistance;
-              }
-
-              await supabase
-                .from("freights")
-                .update(withReceivableDefaults({
-                  origin: action.payload.origin,
-                  destination: action.payload.destination,
-                  km_initial: action.payload.km_initial,
-                  gross_value: action.payload.gross_value,
-                  commission_percent: action.payload.commission_percent,
-                  commission_value: action.payload.commission_value,
-                  estimated_distance: nextEstimatedDistance,
-                  payment_due_date: action.payload.payment_due_date ?? null,
-                  amount_received: action.payload.amount_received ?? 0,
-                  advance_amount: action.payload.advance_amount,
-                  payer_name: action.payload.payer_name,
-                  delivery_proof_status: action.payload.delivery_proof_status,
-                  balance_release_mode: action.payload.balance_release_mode,
-                  balance_adjustments: action.payload.balance_adjustments,
-                  receivable_plan_type: action.payload.receivable_plan_type,
-                }))
-                .eq("id", action.payload.freightId);
-
-              affectedTripIds.add(currentFreight.trip_id);
-              break;
-            }
-            case "deleteFueling":
-              await persistFuelingDelete({
-                userId: user.id,
-                tripId: action.payload.trip_id,
-                fuelingId: action.payload.id,
-              });
-              break;
-            case "updateExpense":
-              await supabase
-                .from("expenses")
-                .update({
-                  category: action.payload.category,
-                  description: action.payload.description,
-                  value: action.payload.value,
-                  date: action.payload.date,
-                  receipt_url: action.payload.receipt_url,
-                })
-                .eq("id", action.payload.id);
-              break;
-            case "deleteExpense":
-              await supabase
-                .from("expenses")
-                .delete()
-                .eq("id", action.payload.id);
-              break;
-            case "updatePersonalExpense":
-              await supabase
-                .from("personal_expenses")
-                .update({
-                  category: action.payload.category,
-                  description: action.payload.description,
-                  value: action.payload.value,
-                  date: action.payload.date,
-                })
-                .eq("id", action.payload.id);
-              break;
-            case "deletePersonalExpense":
-              await supabase
-                .from("personal_expenses")
-                .delete()
-                .eq("id", action.payload.id);
-              break;
-            case "finishTrip":
-              if (action.payload.activeFreightId) {
-                await supabase
-                  .from("freights")
-                  .update({ status: "completed" })
-                  .eq("id", action.payload.activeFreightId);
-              }
-              await supabase
-                .from("trips")
-                .update({
-                  status: "finished",
-                  finished_at: new Date().toISOString(),
-                  estimated_distance: action.payload.finalTripDistance,
-                })
-                .eq("id", action.payload.tripId);
-              if (action.payload.arrivalKm) {
-                await supabase
-                  .from("vehicles")
-                  .update({ current_km: action.payload.arrivalKm })
-                  .eq("id", action.payload.vehicleId);
-              }
-              break;
-          }
-          removeFromQueue(action.id);
-        } catch (err) {
-          console.error("Failed to sync action:", action, err);
-          syncErrors++;
-        }
+      if (cancelled || !userId || !isOnline()) return;
+      if (syncPending) {
+        syncRequested = true;
+        return;
       }
-
-      if (affectedTripIds.size > 0) {
-        const tripIds = Array.from(affectedTripIds);
-        const { data: tripsForKm } = await supabase
-          .from("trips")
-          .select("id, vehicle_id")
-          .in("id", tripIds);
-
-        const affectedVehicleIds = new Set(
-          (tripsForKm || []).map((trip) => trip.vehicle_id),
-        );
-
-        for (const tripId of tripIds) {
-          try {
-            await updateTripEstimatedDistanceBySum(tripId);
-          } catch (error) {
-            console.error(
-              "Falha ao atualizar distância estimada após sync offline",
-              { tripId, error },
+      syncPending = true;
+      try {
+        if (!navigator.locks) {
+          const hasPendingWork = getOfflineQueue(userId).length > 0 ||
+            getOfflineRecalculations(userId).length > 0 || hasUnreadableOfflineQueue(userId);
+          if (hasPendingWork && !lockWarningShown) {
+            lockWarningShown = true;
+            showActionNotice(
+              "Sincronização indisponível neste navegador",
+              "Os registros estão preservados. Atualize o navegador no mesmo perfil, sem limpar os dados do aplicativo, ou procure suporte.",
             );
-            syncErrors++;
           }
+          return;
         }
+        await runOfflineSyncExclusive(userId, async () => {
+          if (cancelled || !isOnline()) return;
+          const result = await syncOfflineQueue(userId, () => cancelled);
+          if (cancelled || !result) return;
+          const { errors: syncErrors, routeFailures, unreadable } = result;
+          if (unreadable) {
+            showActionNotice("Fila offline ilegível", "Os registros foram preservados. Procure suporte antes de tentar recuperar a fila.");
+            return;
+          }
+          const routeSyncToast = buildOfflineSyncRouteToast(routeFailures);
+          if (routeSyncToast) {
+            showActionNotice(routeSyncToast.title, routeSyncToast.description);
+          }
 
-        for (const vehicleId of affectedVehicleIds) {
-          try {
-            await recalculateVehicleKm(vehicleId);
-          } catch (error) {
-            console.error("Falha ao recalcular odômetro após sync offline", {
-              vehicleId,
-              error,
+          if (syncErrors === 0) {
+            toast({
+              title: "Dados sincronizados",
+              description: "Suas ações offline foram enviadas para a nuvem.",
             });
-            syncErrors++;
+          } else {
+            showActionNotice(
+              "Sincronização parcial",
+              `${syncErrors} ação(ões) ainda dependem de nova tentativa.`,
+            );
           }
+          await fetchData();
+        });
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Falha na sincronização offline", error);
+          showActionNotice("Sincronização interrompida", "Os registros pendentes serão mantidos para nova tentativa.");
+        }
+      } finally {
+        syncPending = false;
+        if (syncRequested) {
+          syncRequested = false;
+          if (!cancelled && isOnline()) void syncQueue();
         }
       }
-
-      const routeSyncToast = buildOfflineSyncRouteToast(routeSyncFailures);
-      if (routeSyncToast) {
-        showActionNotice(routeSyncToast.title, routeSyncToast.description);
-      }
-
-      if (syncErrors === 0) {
-        toast({
-          title: "Dados sincronizados",
-          description: "Suas ações offline foram enviadas para a nuvem.",
-        });
-      } else {
-        showActionNotice(
-          "Sincronização parcial",
-          `${syncErrors} ação(ões) ainda dependem de nova tentativa.`,
-        );
-      }
-      await fetchData();
     };
 
-    const handleOnline = () => syncQueue();
+    const handleOnline = () => { void syncQueue(); };
+    const handleEnqueued = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === userId) void syncQueue();
+    };
     window.addEventListener("online", handleOnline);
-    if (isOnline()) syncQueue();
-    return () => window.removeEventListener("online", handleOnline);
-  }, [user, fetchData]);
+    window.addEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
+    if (isOnline()) void syncQueue();
+    return () => {
+      cancelled = true;
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
+    };
+  }, [userId, fetchData]);
 
   const setPersonalExpensesEnabled = useCallback(
     async (val: boolean) => {
