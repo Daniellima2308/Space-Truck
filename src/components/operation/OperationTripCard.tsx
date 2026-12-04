@@ -22,6 +22,7 @@ import {
 
 interface OperationTripCardProps {
   trip: Trip;
+  onRequestFinish?: (trip: Trip) => void;
 }
 
 type TripPriorityTag = "active_freight" | "ready_to_finish" | "pending_planned" | "no_entries";
@@ -73,7 +74,7 @@ const PRIORITY_META: Record<
  * @param trip - The trip to display (includes freights, fuelings, vehicleId, and related metadata)
  * @returns The trip card element with interactive controls and a finish-trip modal
  */
-export function OperationTripCard({ trip }: OperationTripCardProps) {
+export function OperationTripCard({ trip, onRequestFinish }: Readonly<OperationTripCardProps>) {
   const { data, finishTrip, deleteTrip } = useApp();
   const navigate = useNavigate();
   const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
@@ -104,7 +105,9 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
     km: number;
     allowPendingPlanned: boolean;
   }) => {
-    await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
+    const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
+    if (result.odometerUnconfirmed) return "odometer_unconfirmed" as const;
+    if (result.blocked) return false;
     setShowFinishModal(false);
   };
 
@@ -229,7 +232,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
             )}
             {priorityTag === "ready_to_finish" && (
               <button
-                onClick={() => setShowFinishModal(true)}
+                onClick={() => onRequestFinish ? onRequestFinish(trip) : setShowFinishModal(true)}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-profit/10 text-profit text-xs font-semibold hover:bg-profit/20 transition-colors"
               >
                 <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4" /> Finalizar

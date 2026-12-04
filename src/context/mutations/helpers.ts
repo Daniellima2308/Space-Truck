@@ -85,10 +85,10 @@ export function buildRouteFailureDetails(params: {
   originQueryUsed?: string;
   destinationQueryUsed?: string;
 }): string {
-  return (
-    params.reason ||
-    "A rota foi salva, mas a previsão ainda não foi liberada."
-  );
+  // O provedor pode devolver detalhes internos; não exibir o motivo bruto.
+  return params.reason === "geocoding_failed"
+    ? "Não foi possível localizar a rota. Confira a origem e o destino."
+    : "A previsão de distância ainda não foi liberada. Confira a rota mais tarde.";
 }
 
 export function buildOfflineSyncRouteToast(
@@ -195,13 +195,10 @@ export async function updateTripEstimatedDistanceBySum(tripId: string, onlyOpen 
 export async function recalculateTripEstimatedDistance(tripId: string): Promise<void> {
   try {
     await updateTripEstimatedDistanceBySum(tripId, true);
-  } catch (error) {
+  } catch {
     toast({
       title: "Falha ao recalcular rota estimada",
-      description:
-        error instanceof Error
-          ? error.message
-          : "Erro inesperado ao atualizar distância da viagem.",
+      description: "Não foi possível atualizar a distância da viagem. Confira a rota e tente novamente.",
       variant: "destructive",
     });
   }

@@ -18,6 +18,7 @@ export interface FreightUpdateResult {
 export interface StartFreightResult {
   status: "started" | "blocked_active_freight";
   activeFreightId?: string;
+  pendingSync?: true;
 }
 
 export interface AppContextType {
@@ -28,7 +29,7 @@ export interface AppContextType {
   addVehicle: (v: Omit<Vehicle, "id">) => Promise<void>;
   updateVehicle: (id: string, v: Partial<Omit<Vehicle, "id">>) => Promise<void>;
   deleteVehicle: (id: string) => Promise<void>;
-  updateVehicleKm: (vehicleId: string, km: number) => Promise<void>;
+  updateVehicleKm: (vehicleId: string, km: number) => Promise<boolean>;
   addTrip: (vehicleId: string) => Promise<Trip>;
   finishTrip: (
     id: string,
@@ -39,6 +40,8 @@ export interface AppContextType {
   ) => Promise<{
     autoCompletedFreightId?: string | null;
     pendingPlannedFreights?: number;
+    blocked?: true;
+    odometerUnconfirmed?: true;
   }>;
   deleteTrip: (id: string) => Promise<void>;
   getActiveTrips: () => Trip[];
@@ -64,7 +67,7 @@ export interface AppContextType {
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
-  ) => Promise<{ promotedFreightId?: string | null }>;
+  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }>;
   addFueling: (
     tripId: string,
     f: Omit<Fueling, "id" | "tripId" | "pricePerLiter" | "average">,

@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useApp } from "@/context/app-context";
 import { SummaryCards } from "@/components/SummaryCards";
 import { ActiveTripCard } from "@/components/ActiveTripCard";
+import { TripFinishDialog } from "@/components/TripFinishDialog";
 import { PeriodFilter } from "@/components/PeriodFilter";
 import { MaintenanceAlerts } from "@/components/MaintenanceAlerts";
 import { NotificationPrompt } from "@/components/NotificationPrompt";
@@ -53,6 +54,7 @@ const PERIOD_DISPLAY: Record<string, string> = {
 const Dashboard = () => {
   const { data, loading } = useApp();
   const wordmarkSrc = useBrandAsset("wordmarkHorizontal");
+  const [finishTarget, setFinishTarget] = useState<Trip | null>(null);
   const [period, setPeriod] = useState("month");
   const [selectedVehicleId, setSelectedVehicleId] = useState("all");
   const navigate = useNavigate();
@@ -119,6 +121,7 @@ const Dashboard = () => {
 
   return (
     <div className="min-h-screen bg-background pb-24">
+      {finishTarget && <TripFinishDialog key={finishTarget.id} trip={finishTarget} onClose={() => setFinishTarget(null)} />}
       {/* Institutional header */}
       <header className="px-4 pt-6 pb-2">
         <div className="flex items-center justify-between">
@@ -152,7 +155,7 @@ const Dashboard = () => {
               </h2>
             </div>
             {activeTrips.map(trip => (
-              <ActiveTripCard key={trip.id} trip={trip} />
+              <ActiveTripCard key={trip.id} trip={trip} onRequestFinish={setFinishTarget} />
             ))}
           </section>
         )}

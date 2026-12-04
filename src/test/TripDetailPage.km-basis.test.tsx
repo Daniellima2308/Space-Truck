@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import TripDetailPage from "@/pages/TripDetailPage";
@@ -15,10 +15,6 @@ vi.mock("@/context/app-context", () => ({
 
 vi.mock("@/lib/exportPdf", () => ({
   exportSingleTripPdf: vi.fn(),
-}));
-
-vi.mock("@/components/FinishTripModal", () => ({
-  FinishTripModal: () => null,
 }));
 
 vi.mock("@/components/TripHeroCard", () => ({
@@ -161,4 +157,28 @@ describe("TripDetailPage KM basis", () => {
       screen.getByText(/4\.177 km previstos da viagem inteira/i),
     ).toBeInTheDocument();
   });
+
+  it("não navega para o início enquanto o encerramento não for confirmado", async () => {
+    const finishTrip = vi.fn().mockResolvedValueOnce({ blocked: true }).mockResolvedValueOnce({});
+    appContextMock.useApp.mockReturnValue({ ...buildContext(), finishTrip });
+    render(
+      <MemoryRouter initialEntries={["/trip/trip-1"]}>
+        <Routes>
+          <Route path="/trip/:id" element={<TripDetailPage />} />
+          <Route path="/" element={<div>Início confirmado</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Finalizar viagem" }));
+    fireEvent.change(screen.getByPlaceholderText(/KM do painel agora/i), { target: { value: "1400" } });
+    fireEvent.click(screen.getByLabelText(/Entendi que os trechos não iniciados/i));
+    fireEvent.click(screen.getByRole("dialog").querySelector('button[type="submit"]')!);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Início confirmado")).not.toBeInTheDocument();
+    expect(screen.getByPlaceholderText(/KM do painel agora/i)).toHaveValue(1400);
+    fireEvent.click(screen.getByRole("dialog").querySelector('button[type="submit"]')!);
+    await waitFor(() => expect(screen.getByText("Início confirmado")).toBeInTheDocument());
+    expect(finishTrip).toHaveBeenCalledTimes(2);
+  });
+
 });

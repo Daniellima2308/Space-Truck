@@ -8,9 +8,10 @@ import { FontAwesomeIcon, iconTruck, iconMapPin, iconChevronRight, iconCheckCirc
 
 interface ActiveTripCardProps {
   trip: Trip;
+  onRequestFinish?: (trip: Trip) => void;
 }
 
-export function ActiveTripCard({ trip }: ActiveTripCardProps) {
+export function ActiveTripCard({ trip, onRequestFinish }: Readonly<ActiveTripCardProps>) {
   const { data, finishTrip, deleteTrip } = useApp();
   const navigate = useNavigate();
   const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
@@ -33,10 +34,12 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
     km: number;
     allowPendingPlanned: boolean;
   }) => {
-    await finishTrip(trip.id, {
+    const result = await finishTrip(trip.id, {
       arrivalKm: km,
       allowPendingPlanned,
     });
+    if (result.odometerUnconfirmed) return "odometer_unconfirmed" as const;
+    if (result.blocked) return false;
     setShowFinishModal(false);
   };
 
@@ -67,7 +70,7 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
             <p className="text-2xl font-bold font-mono text-profit">{formatCurrency(gross)}</p>
           </div>
           <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
-            <button onClick={() => setShowFinishModal(true)}
+            <button onClick={() => onRequestFinish ? onRequestFinish(trip) : setShowFinishModal(true)}
               className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-profit/10 text-profit text-xs font-semibold hover:bg-profit/20 transition-colors">
               <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4" /> Finalizar
             </button>

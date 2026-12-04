@@ -209,15 +209,15 @@ describe("getTripPendingPlannedFreights", () => {
 });
 
 describe("buildRouteFailureDetails", () => {
-  it("returns reason when present", () => {
-    expect(buildRouteFailureDetails({ reason: "Rota não encontrada" })).toBe(
-      "Rota não encontrada",
-    );
+  it("não expõe detalhes técnicos retornados pelo provedor de rota", () => {
+    const message = buildRouteFailureDetails({ reason: "internal SQL detail" });
+    expect(message).not.toContain("internal SQL detail");
+    expect(message).toMatch(/previsão de distância/i);
   });
 
   it("returns fallback string when reason is null", () => {
     const result = buildRouteFailureDetails({ reason: null });
-    expect(result).toMatch(/rota foi salva/i);
+    expect(result).toMatch(/previsão de distância/i);
   });
 });
 

@@ -1,11 +1,9 @@
 import { useState } from "react";
 import { Trip, Vehicle } from "@/types";
-import { useApp } from "@/context/app-context";
 import { useNavigate } from "react-router-dom";
 import { getCurrentFreight } from "@/lib/freightStatus";
 import { isTripReadyToFinish } from "@/lib/operationUtils";
-import { FinishTripModal } from "@/components/FinishTripModal";
-import { toast } from "@/hooks/use-toast";
+import { TripFinishDialog } from "@/components/TripFinishDialog";
 import {
   FontAwesomeIcon,
   iconAlertTriangle,
@@ -145,12 +143,11 @@ function prepareAlertProps(alert: Alert): PreparedAlert {
  */
 export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false }: OperationAlertsProps) {
   const navigate = useNavigate();
-  const { finishTrip } = useApp();
-  const [finishTripId, setFinishTripId] = useState<string | null>(null);
+  const [finishTarget, setFinishTarget] = useState<Trip | null>(null);
 
   const visibleAlerts = deriveAlerts(activeTrips, vehicles, singleTripMode);
 
-  if (visibleAlerts.length === 0) return null;
+  if (visibleAlerts.length === 0 && !finishTarget) return null;
 
   // Sort: ready_to_finish first (most actionable), then active_freight, then pending_planned, needs_entry
   const priority = ["ready_to_finish", "active_freight", "pending_planned", "needs_entry"];
@@ -163,43 +160,9 @@ export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false 
     (a) => a.type === "ready_to_finish" || a.type === "active_freight",
   ).length;
 
-  // FinishTripModal data
-  const finishingTrip = finishTripId ? activeTrips.find((t) => t.id === finishTripId) : null;
-  const finishingVehicle = finishingTrip
-    ? vehicles.find((v) => v.id === finishingTrip.vehicleId)
-    : null;
-  const finishingCurrentFreight = finishingTrip ? getCurrentFreight(finishingTrip) : null;
-  const finishingMaxKm = finishingTrip
-    ? Math.max(
-        finishingVehicle?.currentKm || 0,
-        ...finishingTrip.fuelings.map((f) => f.kmCurrent || 0),
-        ...finishingTrip.freights
-          .filter((f) => f.status === "in_progress" || f.status === "completed")
-          .map((f) => f.kmInitial || 0),
-      )
-    : 0;
-
-  const handleFinish = async ({
-    km,
-    allowPendingPlanned,
-  }: {
-    km: number;
-    allowPendingPlanned: boolean;
-  }) => {
-    if (!finishTripId) return;
-    try {
-      await finishTrip(finishTripId, { arrivalKm: km, allowPendingPlanned });
-      setFinishTripId(null);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Tente novamente.";
-      toast({ title: "Não deu para finalizar", description: message, variant: "destructive" });
-      throw error;
-    }
-  };
-
   return (
     <>
-      <section className="space-y-2">
+      {visibleAlerts.length > 0 && <section className="space-y-2">
         <div className="flex items-center justify-between px-0.5">
           <h2 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">
             Atenção agora
@@ -228,7 +191,7 @@ export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false 
               <button
                 onClick={() => {
                   if (alert.type === "ready_to_finish") {
-                    setFinishTripId(alert.tripId);
+                    setFinishTarget(activeTrips.find((trip) => trip.id === alert.tripId) ?? null);
                   } else {
                     navigate(`/trip/${alert.tripId}`);
                   }
@@ -248,27 +211,10 @@ export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false 
             +{visibleAlerts.length - 3} viagem{visibleAlerts.length - 3 > 1 ? "s" : ""} com situações pendentes
           </p>
         )}
-      </section>
+      </section>}
 
-      {finishingTrip && (
-        <FinishTripModal
-          open={!!finishTripId}
-          onClose={() => setFinishTripId(null)}
-          minKm={finishingMaxKm}
-          activeFreight={
-            finishingCurrentFreight
-              ? {
-                  origin: finishingCurrentFreight.origin,
-                  destination: finishingCurrentFreight.destination,
-                }
-              : null
-          }
-          pendingFreights={finishingTrip.freights
-            .filter((f) => f.status === "planned")
-            .map((f) => ({ id: f.id, origin: f.origin, destination: f.destination }))}
-          onConfirm={handleFinish}
-        />
-      )}
+      {finishTarget && <TripFinishDialog key={finishTarget.id} trip={finishTarget} onClose={() => setFinishTarget(null)} />}
+
     </>
   );
 }
