@@ -533,7 +533,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       option:
         | "complete_only"
         | "start_next_if_planned" = "start_next_if_planned",
-    ): Promise<{ promotedFreightId?: string | null; pendingSync?: true }> => {
+    ): Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }> => {
       if (!isOnline()) {
         await addToOfflineQueue({
           type: "completeFreight",
@@ -557,32 +557,29 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       let promotedFreightId: string | null = null;
 
       if (option === "start_next_if_planned") {
-        const { data: nextPlanned, error: nextError } = await supabase
-          .from("freights")
-          .select("id")
-          .eq("trip_id", tripId)
-          .eq("user_id", user.id)
-          .eq("status", "planned")
-          .order("created_at", { ascending: true })
-          .limit(1)
-          .maybeSingle();
+        try {
+          const { data: nextPlanned, error: nextError } = await supabase
+            .from("freights")
+            .select("id")
+            .eq("trip_id", tripId)
+            .eq("user_id", user.id)
+            .eq("status", "planned")
+            .order("created_at", { ascending: true })
+            .limit(1)
+            .maybeSingle();
 
-        if (nextError) {
-          await fetchData();
-          throw new Error(OPERATION_UNCONFIRMED);
-        }
-        if (nextPlanned?.id) {
-          try {
+          if (nextError) throw new Error(OPERATION_UNCONFIRMED);
+          if (nextPlanned?.id) {
             await confirmOperationalWrite(supabase
               .from("freights")
               .update({ status: "in_progress" })
               .eq("id", nextPlanned.id).eq("trip_id", tripId)
               .eq("user_id", user.id).eq("status", "planned").select("id"));
-          } catch {
-            await fetchData();
-            throw new Error(OPERATION_UNCONFIRMED);
+            promotedFreightId = nextPlanned.id;
           }
-          promotedFreightId = nextPlanned.id;
+        } catch {
+          await fetchData();
+          return { promotedFreightId: null, promotionUnconfirmed: true };
         }
       }
 
