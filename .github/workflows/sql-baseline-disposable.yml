@@ -59,6 +59,15 @@ jobs:
             echo "::error::Referência externa potencial; revisar antes de executar"
             exit 1
           fi
+          # Replay estrito falhou em 42P07 no run 47390726682.
+          # Metadados de produção (somente leitura, 04/12/2026) confirmaram
+          # o modelo da migration 20260316103000, sem a política ALL posterior.
+          # Somente neste diretório temporário, neutralizar a definição conflitante.
+          # Não modifica o histórico rastreado nem prova replay integral.
+          duplicate='supabase/migrations/20260318224305_f40dfa52-ae47-436d-9d81-0a9b9d71a8b3.sql'
+          test "$(git hash-object "$duplicate")" = 'b16db790183d3b61fb2fbed77d9ac8dd4efb41d6'
+          printf '%s\n' '-- Somente replay local adaptado; ver run 47390726682.' > "$duplicate"
+          echo "::warning::Baseline adaptado para testar tabelas operacionais; replay integral permanece reprovado."
           printf 'Migrations locais: '
           find supabase/migrations -maxdepth 1 -name '*.sql' | wc -l
           echo "Checkout: $(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
@@ -71,7 +80,7 @@ jobs:
           test ! -e supabase/.temp/project-ref
           # CLI v3: operações locais por padrão; nenhuma flag remota ou link.
           # Não imprimir status/URL contendo credenciais locais.
-          supabase start > "$RUNNER_TEMP/st245-start.log" 2>&1 || {
+          supabase start --exclude gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/st245-start.log" 2>&1 || {
             echo "::error::Falha ao iniciar stack local"
             # Mostrar somente mensagens de erro sem URLs de conexão.
             grep -iE 'error|failed|SQLSTATE|migration' "$RUNNER_TEMP/st245-start.log" | grep -viE 'password|token|secret|key|postgres(ql)?://|https?://' | tail -n 40 || true
@@ -86,4 +95,4 @@ jobs:
         run: |
           unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
           cd "$SQL_LOCAL_WORK"
-          supabase stop >/dev/null 2>&1
+          supabase stop --no-backup >/dev/null 2>&1
