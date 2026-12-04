@@ -63,12 +63,20 @@ jobs:
           # Replay estrito falhou em 42P07 no run 47390726682.
           # Metadados de produção (somente leitura, 04/12/2026) confirmaram
           # o modelo da migration 20260316103000, sem a política ALL posterior.
-          # Somente neste diretório temporário, neutralizar a definição conflitante.
-          # Não modifica o histórico rastreado nem prova replay integral.
+          # Somente nesta cópia temporária, validar contrato em vez de recriar tabela.
+          # Não modifica o histórico rastreado nem prova equivalência de todo o schema.
           duplicate='supabase/migrations/20260318224305_f40dfa52-ae47-436d-9d81-0a9b9d71a8b3.sql'
           test "$(git hash-object "$duplicate")" = 'b16db790183d3b61fb2fbed77d9ac8dd4efb41d6'
-          printf '%s\n' '-- Somente replay local adaptado; ver run 47390726682.' > "$duplicate"
-          echo "::warning::Baseline adaptado para testar tabelas operacionais; replay integral permanece reprovado."
+          mkdir -p lab
+          cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/route_cache_replay_guard.sql lab/
+          cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/finish_trip_lab.sql lab/
+          cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/run_finish_trip_lab.py lab/
+          if grep -ilE '(mjkmgnyxiyyuibrmvuqt|postgres(ql)?://|https?://|net[.]http_|dblink|postgres_fdw|cron[.]schedule|COPY[[:space:]].*PROGRAM|CREATE[[:space:]]+SERVER)' lab/*.sql; then
+            echo "::error::Referência externa potencial no laboratório"
+            exit 1
+          fi
+          cp lab/route_cache_replay_guard.sql "$duplicate"
+          echo "::warning::Replay candidato com guarda de catálogo; não altera o histórico rastreado."
           printf 'Migrations locais: '
           find supabase/migrations -maxdepth 1 -name '*.sql' | wc -l
           echo "Checkout: $(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)"
@@ -90,6 +98,18 @@ jobs:
           echo "Stack local iniciado"
           test ! -e supabase/.temp/project-ref
           supabase test db
+      - name: Testar reconciliação e transações com sessões distintas
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          cd "$SQL_LOCAL_WORK"
+          test ! -e supabase/.temp/project-ref
+          test -z "${DOCKER_HOST:-}"
+          mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
+          test "${#dbs[@]}" -eq 1
+          export ST245_LOCAL_DB_CONTAINER="${dbs[0]}"
+          python3 lab/run_finish_trip_lab.py
       - name: Encerrar somente este stack
         if: always() && env.SQL_LOCAL_WORK != ''
         shell: bash
