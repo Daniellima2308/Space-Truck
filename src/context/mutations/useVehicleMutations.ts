@@ -3,6 +3,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { AppData, Vehicle, VehicleOperationProfile, DriverBond } from "@/types";
 import { toast } from "@/hooks/use-toast";
+import { confirmOperationalWrite, showOperationalFailure } from "@/lib/operationalFeedback";
 import {
   normalizeVehicleProfileForPersistence,
   normalizeVehicleProfileUpdateForPersistence,
@@ -127,21 +128,24 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
           description: kmValidation.message,
           variant: "destructive",
         });
-        return;
+        return false;
       }
 
-      const { error } = await supabase
-        .from("vehicles")
-        .update({ current_km: km })
-        .eq("id", vehicleId);
+      if (!user) {
+        showOperationalFailure("Não deu para salvar", "Entre novamente para continuar.");
+        return false;
+      }
 
-      if (error) {
-        toast({
-          title: "Não deu para salvar",
-          description: error.message || "Falha ao atualizar o KM do veículo.",
-          variant: "destructive",
-        });
-        return;
+      try {
+        await confirmOperationalWrite(supabase
+          .from("vehicles")
+          .update({ current_km: km })
+          .eq("id", vehicleId)
+          .eq("user_id", user.id)
+          .select("id"));
+      } catch {
+        showOperationalFailure("Não deu para salvar", "Falha ao atualizar o KM do veículo. Confira a leitura antes de tentar novamente.");
+        return false;
       }
 
       await fetchData();
@@ -153,8 +157,9 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
         data.maintenanceServices,
       );
       if (alerts.length > 0) checkAndNotifyMaintenance(alerts);
+      return true;
     },
-    [data.vehicles, data.maintenanceServices, fetchData],
+    [data.vehicles, data.maintenanceServices, fetchData, user],
   );
 
   return { addVehicle, updateVehicle, deleteVehicle, updateVehicleKm };
