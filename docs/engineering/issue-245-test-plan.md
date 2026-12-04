@@ -70,7 +70,7 @@ Não mesclar arquivos em supabase/migrations nem alterar supabase/config.toml se
 
 ### Execução descartável do baseline SQL
 
-Usar uma máquina/runner dedicado com Docker local e CLI Supabase de versão registrada. A CLI v3 passou a criar config.jsonc por padrão a partir da 3.4; não copiar nem editar o config.toml vinculado ao projeto hospedado. Referências: https://supabase.com/changelog/supabase-cli-v3 e https://supabase.com/docs/guides/local-development/cli/testing-and-linting.
+Usar uma máquina/runner dedicado com Docker local e CLI Supabase de versão registrada. A CLI v3 passou a criar config.jsonc por padrão a partir da 3.4; não copiar nem editar o config.toml vinculado ao projeto hospedado. Referências: [Mudanças da CLI v3](https://supabase.com/changelog/supabase-cli-v3) e [Testes locais](https://supabase.com/docs/guides/local-development/cli/testing-and-linting).
 
 1. Em checkout do commit exato da PR, conferir o diff das migrations e a ausência de comandos que acessem serviços externos; listar as migrations e dependências de extensões. Não carregar .env, tokens, dumps ou dados reais. Não usar Docker apontando para host remoto.
 2. Criar um diretório temporário novo com nome único (por exemplo, st245-local seguido de identificador aleatório). A partir dele, executar supabase init. Conferir que o identificador gerado é exclusivamente local e diferente do projeto remoto; não copiar supabase/.temp, config de produção ou arquivos de ambiente. Copiar apenas migrations versionadas e supabase/tests/database do checkout. Conferir versão do PostgreSQL usada e compatibilidade com o schema auditado.
