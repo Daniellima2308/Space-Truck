@@ -184,7 +184,7 @@ interface FreightTabProps {
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
-  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true }>;
+  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }>;
   onRequestOpenFreightForm?: () => void;
 }
 
@@ -713,8 +713,14 @@ export function FreightTab({
   };
 
   const handleConfirmFreightHandOff = async () => {
-    if (!startBlockedFreight || !activeFreight || isHandingOffFreight) return;
+    if (!startBlockedFreight || isHandingOffFreight) return;
+    if (!activeFreight) {
+      setStartBlockedFreight(null);
+      toast(operationalFailureToast("Confira os trechos", "A operação mudou. Confira a situação dos fretes antes de iniciar outro trecho."));
+      return;
+    }
 
+    let completed = false;
     try {
       setIsHandingOffFreight(true);
       const completion = await completeFreight(trip.id, activeFreight.id, "complete_only");
@@ -723,6 +729,7 @@ export function FreightTab({
         setStartBlockedFreight(null);
         return;
       }
+      completed = true;
       const startResult = await startFreight(trip.id, startBlockedFreight.id);
 
       if (startResult.status === "started" && !startResult.pendingSync) {
@@ -730,10 +737,19 @@ export function FreightTab({
           title: "Frete atual concluído",
           description: "Novo trecho iniciado com clareza na sequência.",
         });
+      } else if (startResult.pendingSync) {
+        toast({ title: "Frete atual concluído", description: "Início do próximo trecho pendente de sincronização.", variant: "notice" });
+      } else {
+        toast(operationalFailureToast("Frete atual concluído", "O próximo trecho não teve início confirmado. Confira os fretes e inicie somente o trecho pendente."));
       }
       setStartBlockedFreight(null);
     } catch {
-      toast(operationalFailureToast("Não deu para trocar o trecho agora"));
+      if (completed) {
+        setStartBlockedFreight(null);
+        toast(operationalFailureToast("Frete atual concluído", "O início do próximo trecho não foi confirmado. Confira os fretes e inicie somente o trecho pendente."));
+      } else {
+        toast(operationalFailureToast("Não deu para trocar o trecho agora"));
+      }
     } finally {
       setIsHandingOffFreight(false);
     }
@@ -745,7 +761,7 @@ export function FreightTab({
     if (!finishingFreight || isFinishingFreight) return;
     try {
       setIsFinishingFreight(true);
-      const { promotedFreightId, pendingSync } = await completeFreight(
+      const { promotedFreightId, pendingSync, promotionUnconfirmed } = await completeFreight(
         trip.id,
         finishingFreight.id,
         option,
@@ -758,7 +774,9 @@ export function FreightTab({
         (f) => f.status === "planned" && f.id !== finishingFreight.id,
       );
 
-      if (option === "start_next_if_planned") {
+      if (promotionUnconfirmed) {
+        toast(operationalFailureToast("Frete concluído, próximo trecho não confirmado", "Confira a situação dos fretes e inicie somente o trecho pendente. Não repita a conclusão."));
+      } else if (option === "start_next_if_planned") {
         if (promotedFreightId) {
           toast({
             title: "Frete concluído",
