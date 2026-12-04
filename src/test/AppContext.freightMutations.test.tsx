@@ -229,7 +229,8 @@ function makeBuilder(table: TableName) {
       state.selectCols = cols;
       return builder;
     }),
-    insert: vi.fn(async (values: Row | Row[]) => {
+    insert: vi.fn((values: Row | Row[]) => {
+      const executeInsert = async () => {
       if (table === "freights" && dbErrors.freights_insert) {
         return { data: null, error: { message: dbErrors.freights_insert } };
       }
@@ -240,6 +241,17 @@ function makeBuilder(table: TableName) {
       }));
       dbState[table].push(...arr);
       return { data: arr, error: null };
+      };
+      // O cliente real permite encadear select/single em insert.
+      const executeInsertResult = executeInsert();
+      return Object.assign(executeInsertResult, {
+        select: () => ({
+          single: async () => {
+            const result = await executeInsertResult;
+            return { data: result.data?.[0] ?? null, error: result.error };
+          },
+        }),
+      });
     }),
     update: vi.fn((values: Row) => {
       state.mode = "update";
@@ -537,7 +549,7 @@ describe("AppContext freight mutations", () => {
 
     const { app, unmount } = await renderApp();
     await expect(app.addFreight("trip-1", freightPayload())).rejects.toThrow(
-      "Erro ao inserir frete",
+      "Não foi possível confirmar a operação.",
     );
     unmount();
   });
@@ -677,6 +689,7 @@ describe("AppContext freight mutations", () => {
     const result = await app.startFreight("trip-1", "planned-only");
 
     expect(result.status).toBe("started");
+    expect(result.pendingSync).toBe(true);
     expect(offlineState.queue[0].type).toBe("startFreight");
     unmount();
   });
@@ -718,6 +731,7 @@ describe("AppContext freight mutations", () => {
     const result = await app.completeFreight("trip-1", "freight-in-progress");
 
     expect(result.promotedFreightId).toBeNull();
+    expect(result.pendingSync).toBe(true);
     expect(offlineState.queue[0].type).toBe("completeFreight");
     unmount();
   });
@@ -1038,7 +1052,7 @@ describe("AppContext freight mutations", () => {
     const { app, unmount } = await renderApp();
     await expect(
       app.updateFreight("trip-1", "freight-in-progress", freightPayload()),
-    ).rejects.toThrow("Erro ao carregar frete");
+    ).rejects.toThrow("Não foi possível confirmar a operação.");
     unmount();
   });
 
@@ -1055,4 +1069,23 @@ describe("AppContext freight mutations", () => {
     ).rejects.toThrow("KM abaixo do mínimo");
     unmount();
   });
+
+  it("não confirma início de frete inexistente ou inacessível", async () => {
+    dbState.freights = [];
+    const { app, unmount } = await renderApp();
+    await expect(app.startFreight("trip-1", "freight-missing"))
+      .rejects.toThrow("Não foi possível confirmar a operação.");
+    expect(sharedMocks.toastMock.mock.calls.some(([value]) => value.title === "Frete iniciado")).toBe(false);
+    unmount();
+  });
+
+  it("não promove outro frete quando a conclusão falha", async () => {
+    const { app, unmount } = await renderApp();
+    dbErrors.freights_insert = "internal SQL detail";
+    await expect(app.completeFreight("trip-1", "freight-in-progress"))
+      .rejects.toThrow("Não foi possível confirmar a operação.");
+    expect(dbState.freights[0].status).toBe("in_progress");
+    unmount();
+  });
+
 });
