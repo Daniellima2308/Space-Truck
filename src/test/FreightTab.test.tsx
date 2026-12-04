@@ -2543,4 +2543,63 @@ describe("FreightTab", () => {
     expect(screen.queryByRole("button", { name: "Editar KM inicial" })).not.toBeInTheDocument();
     expect(screen.getByText("Histórico travado")).toBeInTheDocument();
   });
+
+  it("não exibe conclusão remota nem pós-entrega enquanto o frete está pendente offline", async () => {
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null, pendingSync: true });
+    const onRequestOpenFreightForm = vi.fn();
+    render(<FreightTab trip={{ ...tripBase, freights: [makeFreight("f-1", "in_progress", "2026-03-20T10:00:00Z")] }}
+      vehicle={driverOwnerVehicle} isOpen showForm={false} setShowForm={vi.fn()} addFreight={vi.fn()}
+      {...getDefaultProps()} completeFreight={completeFreight} onRequestOpenFreightForm={onRequestOpenFreightForm} />);
+    fireEvent.click(screen.getByRole("button", { name: /Concluir/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Concluir e decidir depois" }));
+    await waitFor(() => expect(screen.queryByText("Concluir este frete?")).not.toBeInTheDocument());
+    expect(completeFreight).toHaveBeenCalledTimes(1);
+    expect(onRequestOpenFreightForm).not.toHaveBeenCalled();
+    expect(screen.queryByText("Pós-entrega do recebimento")).not.toBeInTheDocument();
+    expect(toastMock.mock.calls.some(([value]) => value.title === "Frete concluído")).toBe(false);
+  });
+
+  it("mantém a confirmação de conclusão aberta se o servidor falhar e não expõe erro técnico", async () => {
+    const completeFreight = vi.fn().mockRejectedValue(new Error("internal SQL detail"));
+    render(<FreightTab trip={{ ...tripBase, freights: [makeFreight("f-1", "in_progress", "2026-03-20T10:00:00Z")] }}
+      vehicle={driverOwnerVehicle} isOpen showForm={false} setShowForm={vi.fn()} addFreight={vi.fn()}
+      {...getDefaultProps()} completeFreight={completeFreight} />);
+    fireEvent.click(screen.getByRole("button", { name: /Concluir/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Concluir e decidir depois" }));
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Não deu para concluir o frete", variant: "destructive", action: expect.anything(),
+    })));
+    expect(screen.getByText("Concluir este frete?")).toBeInTheDocument();
+    expect(toastMock.mock.calls.some(([value]) => String(value.description).includes("internal SQL detail"))).toBe(false);
+    expect(toastMock.mock.calls.some(([value]) => value.title === "Frete concluído")).toBe(false);
+  });
+
+  it("não inicia o próximo trecho enquanto a conclusão anterior está na fila", async () => {
+    const startFreight = vi.fn().mockResolvedValue({ status: "blocked_active_freight", activeFreightId: "f-1" });
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null, pendingSync: true });
+    render(<FreightTab trip={{ ...tripBase, freights: [
+      makeFreight("f-1", "in_progress", "2026-03-20T10:00:00Z"),
+      makeFreight("f-2", "planned", "2026-03-20T11:00:00Z"),
+    ] }} vehicle={driverOwnerVehicle} isOpen showForm={false} setShowForm={vi.fn()} addFreight={vi.fn()}
+      {...getDefaultProps()} startFreight={startFreight} completeFreight={completeFreight} />);
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar trecho" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Concluir atual e iniciar este" }));
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Conclusão pendente de sincronização" })));
+    expect(startFreight).toHaveBeenCalledTimes(1);
+    expect(completeFreight).toHaveBeenCalledWith("trip-1", "f-1", "complete_only");
+    expect(toastMock.mock.calls.some(([value]) => value.title === "Frete atual concluído")).toBe(false);
+  });
+
+  it("informa falha segura quando o início do trecho não é confirmado", async () => {
+    const startFreight = vi.fn().mockRejectedValue(new Error("internal SQL detail"));
+    render(<FreightTab trip={{ ...tripBase, freights: [makeFreight("f-2", "planned", "2026-03-20T11:00:00Z")] }}
+      vehicle={driverOwnerVehicle} isOpen showForm={false} setShowForm={vi.fn()} addFreight={vi.fn()}
+      {...getDefaultProps()} startFreight={startFreight} />);
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar trecho" }));
+    await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Não deu para iniciar o frete", variant: "destructive",
+    })));
+    expect(toastMock.mock.calls.some(([value]) => String(value.description).includes("internal SQL detail"))).toBe(false);
+  });
+
 });
