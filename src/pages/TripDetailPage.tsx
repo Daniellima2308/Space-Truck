@@ -424,6 +424,7 @@ const TripDetailPage = () => {
         arrivalKm: km,
         allowPendingPlanned,
       });
+      if (result.odometerUnconfirmed) return "odometer_unconfirmed" as const;
       if (result.blocked || (result.pendingPlannedFreights && !allowPendingPlanned)) {
         return false;
       }
