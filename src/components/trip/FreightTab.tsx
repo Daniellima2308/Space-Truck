@@ -273,6 +273,7 @@ export function FreightTab({
   const [expandedReceivableId, setExpandedReceivableId] = useState<string | null>(null);
   const [pendingStartId, setPendingStartId] = useState<string | null>(null);
   const [startBlockedFreight, setStartBlockedFreight] = useState<Freight | null>(null);
+  const blockedActiveFreightId = useRef<string | undefined>(undefined);
   const [isHandingOffFreight, setIsHandingOffFreight] = useState(false);
   const [freightToDelete, setFreightToDelete] = useState<Freight | null>(null);
   const [isDeletingFreight, setIsDeletingFreight] = useState(false);
@@ -703,6 +704,7 @@ export function FreightTab({
       if (result.status === "blocked_active_freight") {
         const nextFreight =
           trip.freights.find((freight) => freight.id === freightId) ?? null;
+        blockedActiveFreightId.current = result.activeFreightId;
         setStartBlockedFreight(nextFreight);
       }
     } catch {
@@ -714,7 +716,7 @@ export function FreightTab({
 
   const handleConfirmFreightHandOff = async () => {
     if (!startBlockedFreight || isHandingOffFreight) return;
-    if (!activeFreight) {
+    if (!activeFreight || activeFreight.id !== blockedActiveFreightId.current) {
       setStartBlockedFreight(null);
       toast(operationalFailureToast("Confira os trechos", "A operação mudou. Confira a situação dos fretes antes de iniciar outro trecho."));
       return;
@@ -2146,9 +2148,9 @@ export function FreightTab({
           <DialogHeader>
             <DialogTitle>Já existe um frete em andamento</DialogTitle>
             <DialogDescription>
-              {startBlockedFreight && activeFreight
+              {startBlockedFreight && activeFreight && activeFreight.id === blockedActiveFreightId.current
                 ? `O trecho ${activeFreight.origin} → ${activeFreight.destination} ainda está rodando. Para iniciar ${startBlockedFreight.origin} → ${startBlockedFreight.destination}, conclua o atual primeiro.`
-                : "Conclua o trecho atual antes de iniciar outro frete planejado."}
+                : "A operação mudou. Confira os trechos antes de continuar."}
             </DialogDescription>
           </DialogHeader>
 
