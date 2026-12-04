@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { AppData, Trip } from "@/types";
+import { confirmOperationalWrite, showOperationalFailure } from "@/lib/operationalFeedback";
 import {
   isOnline,
   addToOfflineQueue,
@@ -44,7 +45,7 @@ interface TripMutationsParams {
   user: User | null;
   data: AppData;
   fetchData: (options?: { throwOnError?: boolean }) => Promise<void>;
-  updateVehicleKm: (vehicleId: string, km: number) => Promise<void>;
+  updateVehicleKm: (vehicleId: string, km: number) => Promise<boolean>;
 }
 
 export function useTripMutations({ user, data, fetchData, updateVehicleKm }: TripMutationsParams) {
@@ -66,7 +67,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         .select()
         .single();
       if (error || !inserted)
-        throw new Error(error?.message || "Failed to create trip");
+        throw new Error("Não foi possível confirmar a criação da viagem. Confira os dados antes de tentar novamente.");
       const trip: Trip = {
         id: inserted.id,
         vehicleId: inserted.vehicle_id,
@@ -95,13 +96,14 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
     ): Promise<{
       autoCompletedFreightId?: string | null;
       pendingPlannedFreights?: number;
+      blocked?: true;
     }> => {
       const trip = data.trips.find((t) => t.id === id);
       const arrivalKm = options?.arrivalKm;
       const allowPendingPlanned = options?.allowPendingPlanned ?? false;
 
-      if (!trip) {
-        throw new Error("Trip not found");
+      if (!user || !trip) {
+        throw new Error("Não foi possível localizar a viagem. Confira sua conexão e conta.");
       }
 
       if (trip.freights.length === 0) {
@@ -109,7 +111,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           "Não foi possível finalizar a viagem",
           "Adicione pelo menos 1 frete antes de finalizar a viagem.",
         );
-        throw new Error("Trip must have at least 1 freight");
+        throw new Error("Adicione pelo menos um frete antes de finalizar a viagem.");
       }
 
       const activeFreight =
@@ -127,6 +129,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         return {
           autoCompletedFreightId: activeFreight?.id ?? null,
           pendingPlannedFreights: pendingPlannedFreights.length,
+          blocked: true,
         };
       }
 
@@ -148,6 +151,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           return {
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
+          blocked: true,
           };
         }
 
@@ -163,6 +167,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           return {
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
+          blocked: true,
           };
         }
 
@@ -180,6 +185,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           return {
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
+          blocked: true,
           };
         }
 
@@ -209,28 +215,43 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         };
       }
 
-      if (activeFreight?.id) {
-        await supabase
-          .from("freights")
-          .update({ status: "completed" })
-          .eq("id", activeFreight.id);
-      }
-
       const finalTripDistance =
         arrivalKm != null && tripStartKm != null
           ? Math.max(arrivalKm - tripStartKm, 0)
           : trip.estimatedDistance;
 
-      await supabase
-        .from("trips")
-        .update({
-          status: "finished",
-          finished_at: new Date().toISOString(),
-          estimated_distance: finalTripDistance,
-        })
-        .eq("id", id);
+      try {
+        if (activeFreight?.id) {
+          await confirmOperationalWrite(supabase
+            .from("freights")
+            .update({ status: "completed" })
+            .eq("id", activeFreight.id)
+            .eq("trip_id", id)
+            .eq("user_id", user.id)
+            .select("id"));
+        }
+        await confirmOperationalWrite(supabase
+          .from("trips")
+          .update({
+            status: "finished",
+            finished_at: new Date().toISOString(),
+            estimated_distance: finalTripDistance,
+          })
+          .eq("id", id)
+          .eq("user_id", user.id)
+          .select("id"));
+      } catch {
+        showOperationalFailure("Encerramento não confirmado", "A viagem pode ter sido atualizada parcialmente. Confira os dados antes de tentar novamente.");
+        await fetchData();
+        return { blocked: true };
+      }
       if (arrivalKm != null) {
-        await updateVehicleKm(trip.vehicleId, arrivalKm);
+        const kmConfirmed = await updateVehicleKm(trip.vehicleId, arrivalKm);
+        if (!kmConfirmed) {
+          showOperationalFailure("Viagem encerrada, KM não confirmado", "Confira o odômetro do veículo. Se necessário, relate o problema ao suporte.");
+          await fetchData();
+          return { blocked: true };
+        }
       } else {
         await fetchData();
       }
@@ -255,7 +276,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       const vehicleId = trip?.vehicleId;
       if (!user) throw new Error("Usuário não autenticado.");
       const result = await supabase.from("trips").delete().eq("id", id);
-      if (result.error) throw new Error(result.error.message || "Falha ao excluir viagem.");
+      if (result.error) throw new Error("Não foi possível confirmar a exclusão da viagem.");
       if (vehicleId) {
         await recalculateAfterConfirmedWrite({
           userId: user.id,
