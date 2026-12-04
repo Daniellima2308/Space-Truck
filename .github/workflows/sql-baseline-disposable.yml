@@ -55,6 +55,7 @@ jobs:
           fi
           cp "$GITHUB_WORKSPACE"/supabase/migrations/*.sql supabase/migrations/
           cp "$GITHUB_WORKSPACE/supabase/tests/database/operational_integrity.test.sql" supabase/tests/database/
+          cp "$GITHUB_WORKSPACE/supabase/tests/database/operational_invariants_prototype.test.sql" supabase/tests/database/
           if grep -ilE '(mjkmgnyxiyyuibrmvuqt|postgres(ql)?://|https?://|net[.]http_|dblink|postgres_fdw|cron[.]schedule|COPY[[:space:]].*PROGRAM|CREATE[[:space:]]+SERVER)' supabase/migrations/*.sql supabase/tests/database/*.sql; then
             echo "::error::Referência externa potencial; revisar antes de executar"
             exit 1
