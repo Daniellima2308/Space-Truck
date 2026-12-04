@@ -74,7 +74,7 @@ const PRIORITY_META: Record<
  * @param trip - The trip to display (includes freights, fuelings, vehicleId, and related metadata)
  * @returns The trip card element with interactive controls and a finish-trip modal
  */
-export function OperationTripCard({ trip, onRequestFinish }: OperationTripCardProps) {
+export function OperationTripCard({ trip, onRequestFinish }: Readonly<OperationTripCardProps>) {
   const { data, finishTrip, deleteTrip } = useApp();
   const navigate = useNavigate();
   const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
