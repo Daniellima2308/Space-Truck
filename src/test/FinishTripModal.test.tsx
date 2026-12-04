@@ -68,4 +68,19 @@ describe("FinishTripModal", () => {
       await screen.findByText("O KM de chegada precisa ser no mínimo 2.500."),
     ).toBeInTheDocument();
   });
+
+  it("mantém o KM e oferece suporte quando a gravação não é confirmada", async () => {
+    const onConfirm = vi.fn().mockRejectedValue(new Error("internal SQL detail"));
+    render(
+      <FinishTripModal open onClose={vi.fn()} minKm={1000} activeFreight={null} onConfirm={onConfirm} />,
+    );
+    const input = screen.getByPlaceholderText(/KM do painel agora/i);
+    fireEvent.change(input, { target: { value: "1400" } });
+    fireEvent.click(screen.getByRole("button", { name: /finalizar viagem/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/não foi possível confirmar/i);
+    expect(screen.getByRole("link", { name: /relatar problema ao suporte/i })).toHaveAttribute("href", "/help/solicitacao/problema");
+    expect(input).toHaveValue(1400);
+    expect(screen.queryByText(/internal SQL detail/i)).not.toBeInTheDocument();
+  });
+
 });
