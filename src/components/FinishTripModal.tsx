@@ -47,6 +47,7 @@ export function FinishTripModal({
   const [plannedAcknowledged, setPlannedAcknowledged] = useState(false);
 
   const busy = isSubmitting || submitting;
+  const submitLabel = odometerUnconfirmed ? "Viagem encerrada" : "Finalizar viagem";
   const hasPendingPlanned = pendingFreights.length > 0;
   const nextPendingFreight = pendingFreights[0] ?? null;
 
@@ -214,7 +215,7 @@ export function FinishTripModal({
                   <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" /> Finalizando...
                 </>
               ) : (
-                odometerUnconfirmed ? "Viagem encerrada" : "Finalizar viagem"
+                submitLabel
               )}
             </button>
             <button
