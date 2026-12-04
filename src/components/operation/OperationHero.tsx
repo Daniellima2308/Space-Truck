@@ -26,7 +26,7 @@ interface OperationHeroProps {
  * @param onNewTrip - Callback invoked when the user requests creating a new trip.
  * @returns A JSX element representing the operations status card tailored to the provided data.
  */
-export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHeroProps) {
+export function OperationHero({ vehicles, activeTrips, onNewTrip }: Readonly<OperationHeroProps>) {
   const [finishTarget, setFinishTarget] = useState<Trip | null>(null);
   return (
     <>
@@ -36,7 +36,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
   );
 }
 
-function OperationHeroCard({ vehicles, activeTrips, onNewTrip, onFinish }: OperationHeroProps & { onFinish: (trip: Trip) => void }) {
+function OperationHeroCard({ vehicles, activeTrips, onNewTrip, onFinish }: Readonly<OperationHeroProps & { onFinish: (trip: Trip) => void }>) {
   const navigate = useNavigate();
 
   // Scenario 1: no vehicles registered
@@ -103,121 +103,7 @@ function OperationHeroCard({ vehicles, activeTrips, onNewTrip, onFinish }: Opera
   // Scenario 3: exactly 1 active trip
   if (activeTrips.length === 1) {
     const trip = activeTrips[0];
-    const vehicle = vehicles.find((v) => v.id === trip.vehicleId);
-    const currentFreight = getCurrentFreight(trip);
-    const gross = getTripGrossRevenue(trip);
-    const net = getTripNetRevenue(trip);
-
-    // Trip age in days
-    const tripAgeDays = getTripAgeDays(trip);
-
-    // Check if trip is ready to finish
-    const isReadyToFinish = isTripReadyToFinish(trip);
-
-    return (
-      <>
-        <div
-          className="gradient-active-trip rounded-2xl p-5 cursor-pointer space-y-4"
-          onClick={() => navigate(`/trip/${trip.id}`)}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="relative">
-                <div className="w-10 h-10 rounded-xl bg-profit/10 flex items-center justify-center">
-                  <FontAwesomeIcon icon={iconTruck} className="w-5 h-5 text-profit" />
-                </div>
-                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-profit animate-pulse-glow border-2 border-background" />
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-widest font-semibold text-profit mb-0.5">
-                  Em operação
-                </p>
-                <h2 className="text-base font-bold text-foreground">
-                  {vehicle ? `${vehicle.brand} ${vehicle.model}` : "Viagem ativa"}
-                </h2>
-                <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                  {vehicle && (
-                    <span className="inline-block px-2 py-0.5 rounded bg-accent text-[10px] font-mono font-bold tracking-wider text-muted-foreground border border-border">
-                      {vehicle.plate}
-                    </span>
-                  )}
-                  <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
-                    <FontAwesomeIcon icon={iconClock3} className="w-2.5 h-2.5" />
-                    {tripAgeDays === 0 ? "iniciada hoje" : tripAgeDays === 1 ? "1 dia em estrada" : `${tripAgeDays} dias em estrada`}
-                  </span>
-                </div>
-              </div>
-            </div>
-            <FontAwesomeIcon icon={iconChevronRight} className="w-5 h-5 text-muted-foreground mt-1" />
-          </div>
-
-          {currentFreight ? (
-            <div className="rounded-xl bg-profit/5 border border-profit/20 px-3.5 py-3 space-y-1">
-              <p className="text-[10px] uppercase tracking-widest font-semibold text-profit">
-                Frete atual
-              </p>
-              <div className="flex items-center gap-2 text-xs text-foreground font-medium">
-                <FontAwesomeIcon icon={iconMapPin} className="w-3.5 h-3.5 text-profit shrink-0" />
-                {currentFreight.origin} → {currentFreight.destination}
-              </div>
-            </div>
-          ) : isReadyToFinish ? (
-            <div className="rounded-xl bg-profit/8 border border-profit/30 px-3.5 py-3">
-              <p className="text-xs font-semibold text-profit">
-                ✓ Todos os fretes concluídos — pronta para fechar.
-              </p>
-            </div>
-          ) : (
-            <div className="rounded-xl bg-secondary/50 px-3.5 py-3">
-              <p className="text-xs text-muted-foreground">
-                {trip.freights.some((f) => f.status === "planned")
-                  ? "Frete planejado aguardando início."
-                  : "Nenhum frete em andamento."}
-              </p>
-            </div>
-          )}
-
-          <div className="flex items-end justify-between pt-1 border-t border-border/40">
-            <div className="space-y-0.5">
-              <div>
-                <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground">
-                  Bruto parcial
-                </p>
-                <p className="text-xl font-black font-mono text-profit">{formatCurrency(gross)}</p>
-              </div>
-              {net !== 0 && (
-                <div className="flex items-center gap-1">
-                  <FontAwesomeIcon icon={iconTrendingUp} className="w-3 h-3 text-muted-foreground" />
-                  <span className="text-[10px] text-muted-foreground">
-                    Líq.{" "}
-                    <span className={net >= 0 ? "text-profit font-semibold" : "text-expense font-semibold"}>
-                      {formatCurrency(net)}
-                    </span>
-                  </span>
-                </div>
-              )}
-            </div>
-            {isReadyToFinish ? (
-              <button
-                onClick={(e) => { e.stopPropagation(); onFinish(trip); }}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-profit text-profit-foreground text-xs font-bold hover:opacity-90 transition-opacity"
-              >
-                <FontAwesomeIcon icon={iconCheckCircle} className="w-3.5 h-3.5" /> Finalizar
-              </button>
-            ) : (
-              <button
-                onClick={(e) => { e.stopPropagation(); navigate(`/trip/${trip.id}`); }}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors"
-              >
-                Continuar <FontAwesomeIcon icon={iconChevronRight} className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-
-
-      </>
-    );
+    return <SingleTripHero trip={trip} vehicle={vehicles.find((v) => v.id === trip.vehicleId)} onFinish={onFinish} />;
   }
 
   // Scenario 4: multiple active trips
@@ -284,5 +170,131 @@ function OperationHeroCard({ vehicles, activeTrips, onNewTrip, onFinish }: Opera
         Nova Viagem
       </button>
     </div>
+  );
+}
+
+function SingleTripHero({ trip, vehicle, onFinish }: Readonly<{ trip: Trip; vehicle?: Vehicle; onFinish: (trip: Trip) => void }>) {
+  const navigate = useNavigate();
+  const gross = getTripGrossRevenue(trip);
+  const net = getTripNetRevenue(trip);
+
+  // Trip age in days
+  const tripAgeDays = getTripAgeDays(trip);
+  let ageLabel = `${tripAgeDays} dias em estrada`;
+  if (tripAgeDays === 0) ageLabel = "iniciada hoje";
+  if (tripAgeDays === 1) ageLabel = "1 dia em estrada";
+
+  // Check if trip is ready to finish
+  const isReadyToFinish = isTripReadyToFinish(trip);
+
+  return (
+    <div
+        className="gradient-active-trip rounded-2xl p-5 cursor-pointer space-y-4"
+        onClick={() => navigate(`/trip/${trip.id}`)}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="relative">
+              <div className="w-10 h-10 rounded-xl bg-profit/10 flex items-center justify-center">
+                <FontAwesomeIcon icon={iconTruck} className="w-5 h-5 text-profit" />
+              </div>
+              <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-profit animate-pulse-glow border-2 border-background" />
+            </div>
+            <div>
+              <p className="text-[10px] uppercase tracking-widest font-semibold text-profit mb-0.5">
+                Em operação
+              </p>
+              <h2 className="text-base font-bold text-foreground">
+                {vehicle ? `${vehicle.brand} ${vehicle.model}` : "Viagem ativa"}
+              </h2>
+              <div className="flex items-center gap-2 mt-0.5 flex-wrap">
+                {vehicle && (
+                  <span className="inline-block px-2 py-0.5 rounded bg-accent text-[10px] font-mono font-bold tracking-wider text-muted-foreground border border-border">
+                    {vehicle.plate}
+                  </span>
+                )}
+                <span className="flex items-center gap-1 text-[10px] text-muted-foreground">
+                  <FontAwesomeIcon icon={iconClock3} className="w-2.5 h-2.5" />
+                  {ageLabel}
+                </span>
+              </div>
+            </div>
+          </div>
+          <FontAwesomeIcon icon={iconChevronRight} className="w-5 h-5 text-muted-foreground mt-1" />
+        </div>
+
+        <SingleTripFreightStatus trip={trip} readyToFinish={isReadyToFinish} />
+
+        <div className="flex items-end justify-between pt-1 border-t border-border/40">
+          <div className="space-y-0.5">
+            <div>
+              <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground">
+                Bruto parcial
+              </p>
+              <p className="text-xl font-black font-mono text-profit">{formatCurrency(gross)}</p>
+            </div>
+            {net !== 0 && (
+              <div className="flex items-center gap-1">
+                <FontAwesomeIcon icon={iconTrendingUp} className="w-3 h-3 text-muted-foreground" />
+                <span className="text-[10px] text-muted-foreground">
+                  Líq.{" "}
+                  <span className={net >= 0 ? "text-profit font-semibold" : "text-expense font-semibold"}>
+                    {formatCurrency(net)}
+                  </span>
+                </span>
+              </div>
+            )}
+          </div>
+          {isReadyToFinish ? (
+            <button
+              onClick={(e) => { e.stopPropagation(); onFinish(trip); }}
+              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-profit text-profit-foreground text-xs font-bold hover:opacity-90 transition-opacity"
+            >
+              <FontAwesomeIcon icon={iconCheckCircle} className="w-3.5 h-3.5" /> Finalizar
+            </button>
+          ) : (
+            <button
+              onClick={(e) => { e.stopPropagation(); navigate(`/trip/${trip.id}`); }}
+              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors"
+            >
+              Continuar <FontAwesomeIcon icon={iconChevronRight} className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+    </div>
+  );
+}
+
+function SingleTripFreightStatus({ trip, readyToFinish }: Readonly<{ trip: Trip; readyToFinish: boolean }>) {
+  const currentFreight = getCurrentFreight(trip);
+  if (currentFreight) return (
+          <div className="rounded-xl bg-profit/5 border border-profit/20 px-3.5 py-3 space-y-1">
+            <p className="text-[10px] uppercase tracking-widest font-semibold text-profit">
+              Frete atual
+            </p>
+            <div className="flex items-center gap-2 text-xs text-foreground font-medium">
+              <FontAwesomeIcon icon={iconMapPin} className="w-3.5 h-3.5 text-profit shrink-0" />
+              {currentFreight.origin} → {currentFreight.destination}
+            </div>
+          </div>
+        
+  );
+  if (readyToFinish) return (
+          <div className="rounded-xl bg-profit/8 border border-profit/30 px-3.5 py-3">
+            <p className="text-xs font-semibold text-profit">
+              ✓ Todos os fretes concluídos — pronta para fechar.
+            </p>
+          </div>
+        
+  );
+  return (
+          <div className="rounded-xl bg-secondary/50 px-3.5 py-3">
+            <p className="text-xs text-muted-foreground">
+              {trip.freights.some((f) => f.status === "planned")
+                ? "Frete planejado aguardando início."
+                : "Nenhum frete em andamento."}
+            </p>
+          </div>
+        
   );
 }
