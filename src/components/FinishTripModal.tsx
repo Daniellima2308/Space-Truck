@@ -25,7 +25,7 @@ interface Props {
   onConfirm: (params: {
     km: number;
     allowPendingPlanned: boolean;
-  }) => Promise<void | boolean>;
+  }) => Promise<void | boolean | "odometer_unconfirmed">;
   isSubmitting?: boolean;
 }
 
@@ -41,6 +41,7 @@ export function FinishTripModal({
   const [km, setKm] = useState("");
   const [error, setError] = useState("");
   const [submissionFailed, setSubmissionFailed] = useState(false);
+  const [odometerUnconfirmed, setOdometerUnconfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
   const [plannedAcknowledged, setPlannedAcknowledged] = useState(false);
@@ -55,6 +56,7 @@ export function FinishTripModal({
       setError("");
       setPlannedAcknowledged(false);
       setSubmissionFailed(false);
+      setOdometerUnconfirmed(false);
     }
   }, [open]);
 
@@ -65,7 +67,7 @@ export function FinishTripModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitLock.current || busy) return;
+    if (submitLock.current || busy || odometerUnconfirmed) return;
     setSubmissionFailed(false);
     const val = parseFloat(km);
     if (!val || val < minKm) {
@@ -87,6 +89,12 @@ export function FinishTripModal({
         km: val,
         allowPendingPlanned: plannedAcknowledged,
       });
+      if (confirmed === "odometer_unconfirmed") {
+        setOdometerUnconfirmed(true);
+        setSubmissionFailed(true);
+        setError("A viagem foi encerrada, mas o KM não foi confirmado. Anote o valor informado, confira o odômetro na frota e não repita o encerramento.");
+        return;
+      }
       if (confirmed === false) {
         setSubmissionFailed(true);
         setError(OPERATION_UNCONFIRMED);
@@ -183,7 +191,7 @@ export function FinishTripModal({
               }}
               className="input-field w-full text-lg"
               autoFocus
-              disabled={busy}
+              disabled={busy || odometerUnconfirmed}
             />
             <p className="text-[11px] text-muted-foreground">
               Use o maior KM real já confirmado na operação. Esse valor vira a base do fechamento final da viagem.
@@ -198,7 +206,7 @@ export function FinishTripModal({
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || odometerUnconfirmed}
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60 gradient-profit"
             >
               {busy ? (
@@ -206,7 +214,7 @@ export function FinishTripModal({
                   <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" /> Finalizando...
                 </>
               ) : (
-                "Finalizar viagem"
+                odometerUnconfirmed ? "Viagem encerrada" : "Finalizar viagem"
               )}
             </button>
             <button
@@ -215,7 +223,7 @@ export function FinishTripModal({
               disabled={busy}
               className="min-h-[44px] rounded-lg bg-secondary px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Cancelar
+              {odometerUnconfirmed ? "Fechar" : "Cancelar"}
             </button>
           </div>
         </form>
