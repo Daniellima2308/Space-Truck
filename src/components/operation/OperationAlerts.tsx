@@ -5,7 +5,6 @@ import { useNavigate } from "react-router-dom";
 import { getCurrentFreight } from "@/lib/freightStatus";
 import { isTripReadyToFinish } from "@/lib/operationUtils";
 import { FinishTripModal } from "@/components/FinishTripModal";
-import { toast } from "@/hooks/use-toast";
 import {
   FontAwesomeIcon,
   iconAlertTriangle,
@@ -187,14 +186,9 @@ export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false 
     allowPendingPlanned: boolean;
   }) => {
     if (!finishTripId) return;
-    try {
-      await finishTrip(finishTripId, { arrivalKm: km, allowPendingPlanned });
-      setFinishTripId(null);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Tente novamente.";
-      toast({ title: "Não deu para finalizar", description: message, variant: "destructive" });
-      throw error;
-    }
+    const result = await finishTrip(finishTripId, { arrivalKm: km, allowPendingPlanned });
+    if (result.blocked) return false;
+    setFinishTripId(null);
   };
 
   return (
