@@ -33,10 +33,11 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
     km: number;
     allowPendingPlanned: boolean;
   }) => {
-    await finishTrip(trip.id, {
+    const result = await finishTrip(trip.id, {
       arrivalKm: km,
       allowPendingPlanned,
     });
+    if (result.blocked) return false;
     setShowFinishModal(false);
   };
 
