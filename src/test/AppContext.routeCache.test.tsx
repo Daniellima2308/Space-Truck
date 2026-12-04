@@ -264,7 +264,8 @@ function makeBuilder(table: TableName) {
 
   const builder = {
     select: vi.fn(() => builder),
-    insert: vi.fn(async (values: Row | Row[]) => {
+    insert: vi.fn((values: Row | Row[]) => {
+      const executeInsert = async () => {
       if (table === "fuelings" && offlineState.failFuelingInsert) {
         return { data: null, error: { message: "Falha transitória no abastecimento" } };
       }
@@ -289,6 +290,17 @@ function makeBuilder(table: TableName) {
       dbState[table].push(...rows);
       operations.inserts.push({ table, values });
       return { data: rows, error: null };
+      };
+      // O cliente real permite encadear select/single em insert.
+      const executeInsertResult = executeInsert();
+      return Object.assign(executeInsertResult, {
+        select: () => ({
+          single: async () => {
+            const result = await executeInsertResult;
+            return { data: result.data?.[0] ?? null, error: result.error };
+          },
+        }),
+      });
     }),
     update: vi.fn((values: Row) => {
       state.mode = "update";
