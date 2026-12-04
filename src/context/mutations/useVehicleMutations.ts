@@ -136,12 +136,19 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
         return false;
       }
 
+      const currentVehicle = data.vehicles.find((vehicle) => vehicle.id === vehicleId);
+      if (!currentVehicle) {
+        showOperationalFailure("Não deu para salvar", "Não foi possível localizar o veículo. Atualize os dados antes de continuar.");
+        return false;
+      }
+
       try {
         await confirmOperationalWrite(supabase
           .from("vehicles")
           .update({ current_km: km })
           .eq("id", vehicleId)
           .eq("user_id", user.id)
+          .eq("current_km", currentVehicle.currentKm ?? 0)
           .select("id"));
       } catch {
         showOperationalFailure("Não deu para salvar", "Falha ao atualizar o KM do veículo. Confira a leitura antes de tentar novamente.");
