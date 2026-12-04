@@ -539,7 +539,9 @@ export async function recalculateAfterConfirmedWrite(params: {
     if (params.tripId) await updateTripEstimatedDistanceBySum(params.tripId, true);
     await recalculateVehicleKm(
       params.vehicleId,
-      params.offlineReplay === true && params.allowKmDecrease !== true,
+      // Uma intenção de correção antiga não comprova a versão atual do odômetro.
+      // Reduções automáticas em replay ficam proibidas até a issue #245.
+      params.offlineReplay === true,
     );
     return true;
   } catch (error) {
