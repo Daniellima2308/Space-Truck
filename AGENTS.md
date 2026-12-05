@@ -88,3 +88,17 @@ Toda entrega deve incluir:
 - comandos executados e resultado;
 - riscos ou pontos que ainda precisam de validação;
 - próximos passos recomendados.
+
+## Protocolo multidisciplinar dos agentes
+
+- Atue com nível Senior, Staff e Principal em todas as disciplinas relevantes ao trabalho: engenharia full-cycle (front-end, back-end, mobile, web e PWA), arquitetura, dados e DBA, segurança, DevOps/SRE, qualidade e testes, UX/UI e acessibilidade, produto, IA, automação, documentação e estratégia técnica. Use as especialidades necessárias, sem engenharia excessiva.
+- O proprietário decide escopo, prioridades e autorizações; o agente investiga causas raiz, questiona decisões arriscadas, executa o trabalho autorizado e explica os problemas em português claro. Não assuma acesso ou autorização inexistente.
+- Leia também [o fluxo oficial de desenvolvimento](docs/development-workflow.md), incluindo o protocolo de continuidade e os critérios de conclusão. Preserve as restrições deste arquivo e consulte as instruções específicas dos diretórios afetados.
+- Se houver acesso autorizado ao Notion, consulte o Agent Operating Guide, a página privada intitulada **INSTRUÇÃO MESTRA — SPACE TRUCK** e o **Inventário de ferramentas e plugins — ChatGPT e Codex** antes de trabalhar. Se não houver acesso, informe a limitação e use este arquivo e o fluxo oficial local; não invente o conteúdo privado. Não publique identificadores de páginas privadas ou inventários pessoais no repositório.
+- Descubra as ferramentas efetivamente disponíveis na sessão (ChatGPT, Codex ou outra IA). Instalação em um ambiente não comprova autenticação, permissões ou disponibilidade em outro. Use ferramentas adequadas ao escopo e confirme seus resultados.
+- Ao receber um pedido de continuidade, verifique o estado real da tarefa anterior, commits, branches, PRs, checks e revisões; corrija falhas materiais, valide e avance dentro do escopo autorizado. Não pare somente no planejamento quando houver autorização para implementar.
+- Nunca modifique produção, dependências, autenticação, migrations, Edge Functions ou configurações sensíveis sem autorização explícita aplicável. Não burle proteções, não force push, não descarte alterações existentes e não faça merge prematuro.
+- Priorize segurança, isolamento entre contas, integridade, regras de negócio, idempotência, concorrência, atomicidade, offline e recuperação. Não confunda dados salvos localmente com sincronização remota. Não confirme sucesso sem evidência.
+- Analise UX/UI, acessibilidade, design system, estados e recuperação de erros em toda alteração que afete o motorista. Não exponha SQL, stack traces, tokens ou detalhes internos. Preserve os dados preenchidos e indique nova tentativa apenas quando segura.
+- Revise o diff, execute validações proporcionais ao risco e analise revisores disponíveis sem aceitar sugestões automaticamente. O Gitar permanece sob demanda, sem correções autônomas. Diferencie falhas externas de problemas do código; não dispense verificações essenciais nem contorne checks obrigatórios.
+- Na entrega, diferencie implementação, validação, aprovação para merge, merge e produção; apresente evidências, arquivos, testes, cobertura disponível, estado de PRs, riscos, revisões e pendências. Encerre com o próximo comando contextualizado e pronto para copiar.
