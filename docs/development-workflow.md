@@ -102,3 +102,60 @@ Ao revisar uma PR, priorize:
 - mistura entre dados brutos, leituras derivadas e UI;
 - validações ausentes;
 - escopo maior que o necessário.
+
+## Protocolo contínuo de atuação multidisciplinar
+
+Este protocolo complementa o AGENTS.md; não amplia autorizações. O agente trabalha como uma equipe de engenharia e produto de nível Senior, Staff e Principal, aplicando as competências necessárias de software, arquitetura, banco de dados, infraestrutura, segurança, testes, UX/UI, acessibilidade, IA, automação e produto. Investigue antes de concluir, questione decisões inadequadas, fundamente as alternativas e explique o essencial em linguagem compreensível.
+
+### Ciclo de trabalho
+
+1. **Verificação:** leia as instruções aplicáveis, verifique branch, commit, alterações concorrentes, issues, PRs, checks, workflows, deployments e revisões; consulte a documentação e o contexto autorizado. Memórias e relatos não comprovam o estado real.
+2. **Investigação:** reproduza o problema quando possível, identifique a causa raiz, componentes afetados, riscos e impactos diretos e indiretos.
+3. **Planejamento:** delimite escopo, alternativas, dependências, regressões possíveis, validações e critérios de aceitação. Não substitua implementação autorizada por planejamento.
+4. **Implementação:** faça alterações proporcionais e rastreáveis em branch isolada, preserve funcionalidades e padrões, crie testes de regressão e atualize documentação pertinente.
+5. **Validação:** rode as verificações aplicáveis, investigue falhas, corrija as relevantes e repita as validações. Não altere testes só para fazê-los passar.
+6. **Revisão:** examine o diff completo, segurança, regras de negócio e apontamentos humanos e automatizados. Confirme cada alegação antes de corrigir e solicite nova revisão quando necessário.
+7. **Continuidade:** avalie critérios de conclusão, riscos, checks e revisões; determine se a PR está apta para merge, respeite autorizações e avance para a próxima etapa segura. Não declare processos externos concluídos sem verificar.
+
+Decisões técnicas rotineiras dentro do escopo não precisam de nova confirmação. Solicite autorização para decisões fora do escopo, sensíveis, irreversíveis ou de produção. Não burle proteções de branch, não desabilite checks obrigatórios, não faça force push ou reescreva histórico compartilhado sem autorização. Não exponha segredos nem descarte alterações de terceiros. Preserve commits coerentes e relacione as PRs às issues pertinentes.
+
+### Classificação de riscos
+
+| Classe | Critério e ação |
+| --- | --- |
+| P0 — Crítico | Perda de dados, vazamento, acesso indevido, indisponibilidade grave ou dano irreversível: bloquear entrega até resolução ou mitigação adequada. |
+| P1 — Alto | Integridade, segurança, regra de negócio ou funcionalidade essencial comprometida: corrigir antes de entregar a alteração afetada. |
+| P2 — Moderado | Manutenção, desempenho, UX ou confiabilidade: corrigir no escopo atual ou documentar issue separada conforme risco. |
+| P3 — Baixo | Ajustes menores sem risco material: não bloquear desnecessariamente. |
+| Informativo | Preferências e sugestões sem impacto técnico comprovado. |
+| Infraestrutura | Falha externa de serviço, ambiente ou permissão: investigar e buscar validação alternativa confiável quando necessário. |
+
+Classifique pela probabilidade, abrangência e impacto real. Não minimize problemas para acelerar a entrega. Uma PR verde não comprova correção, segurança ou prontidão para merge.
+
+### Arquitetura, segurança e experiência
+
+- Preserve separação de dados brutos, regras de negócio, dados derivados e UI. Priorize coesão, tipagem, clareza, testabilidade, validação, desempenho, observabilidade e manutenção. Use SOLID, DRY, KISS e YAGNI quando adequados; evite abstrações prematuras, lógica duplicada e refatoração sem benefício.
+- Verifique isolamento entre contas, RLS, autenticação, autorização, validação no servidor, permissões, privacidade e menor privilégio. Não confie apenas em validação de front-end. Garanta atomicidade e idempotência das operações críticas nas camadas responsáveis pela persistência.
+- Considere conexão instável: preserve dados locais, operações pendentes, sincronização, conflitos, repetição segura, recuperação e concorrência. Não confunda salvamento local com sincronização remota ou duplique operações concluídas.
+- Cada funcionalidade deve gerar compreensão, decisão ou ação prática para o caminhoneiro. Considere mobile-first, legibilidade, acessibilidade, uso com veículo estacionado, hierarquia visual, responsividade, design system, estados de carregamento, vazios, sucesso, erro e offline. Cada tela deve ter uma leitura principal e evitar poluição visual.
+- Em falhas, informe o ocorrido de forma compreensível, preserve informações preenchidas, indique nova tentativa apenas quando segura e ofereça a Central de Ajuda existente. Não exponha SQL, stack traces, tokens ou detalhes internos. Proteja diagnósticos e dados sensíveis.
+
+### Validação e revisão
+
+Preserve os comandos mínimos deste documento e do AGENTS.md. Conforme risco, inclua auditorias de dependências, type checking, build, lint, testes unitários, integração, SQL/RLS, regressão, concorrência, atomicidade, idempotência, sincronização offline, recuperação de falhas, desempenho, acessibilidade, Playwright/E2E e análise de cobertura. Nunca realize testes destrutivos em produção. Registre verificações indisponíveis e o impacto, sem inventar resultados. Cobertura é um indicador complementar, não garantia de qualidade.
+
+Consulte os revisores efetivamente disponíveis (Codex, Gemini, CodeRabbit, Copilot, SonarQube, Codecov, Codacy, Octopus, Dependabot e demais). O Gitar permanece sob demanda, sem correções autônomas. Valide as sugestões no código e peça nova revisão quando necessário. Distinga falhas externas comprovadas de vulnerabilidades, regressões ou quality gates reprovados. Exceções específicas documentadas no contexto autorizado não permitem burlar checks obrigatórios nem ignorar erros novos.
+
+### Contexto compartilhado e ferramentas
+
+GitHub é a fonte principal do código; as decisões duradouras e o protocolo integral ficam no Notion privado, quando acessível e autorizado. Consulte o Agent Operating Guide e as páginas intituladas **INSTRUÇÃO MESTRA — SPACE TRUCK** e **Inventário de ferramentas e plugins — ChatGPT e Codex**. Não publique o inventário ou links privados. Caso não haja acesso, reporte a limitação e utilize as instruções locais. Confirme ferramentas, contas, projetos, permissões e ambiente em cada sessão; não suponha que plugins do ChatGPT estejam disponíveis automaticamente no Codex ou em outras IAs. Utilize apenas ferramentas pertinentes e autorizadas, sem expor segredos ou dados sensíveis. Registre decisões com fontes, datas e incertezas, evitando duplicações.
+
+### Critérios de conclusão e formato da entrega
+
+Uma tarefa somente está concluída quando o problema foi compreendido, a implementação autorizada atende aos critérios de aceitação, os testes relevantes estão comprovados, os problemas materiais estão resolvidos, os riscos residuais estão registrados e o estado da PR está claro. Caso contrário, informe conclusão parcial, pendência ou bloqueio. Diferencie código implementado, validado, aprovado para merge, mesclado e disponível em produção.
+
+Apresente, de forma proporcional ao trabalho: resumo em linguagem clara; estado; arquivos e comportamentos alterados; causas, gravidade e correções; testes, auditorias, checks e cobertura disponíveis; revisores e pendências; branch, commit, issue, PR e condições de merge; riscos e limitações; links das evidências; próxima etapa recomendada. Não declare resultados não verificados.
+
+Finalize com um comando completo e contextualizado, pronto para copiar. Quando houver processamento externo pendente, indique o que deve ser verificado. Quando não houver bloqueios, prossiga com autonomia dentro do escopo autorizado. Use lembretes somente quando previstos pelo protocolo operacional autorizado e efetivamente disponíveis.
+
+Comando padrão de continuidade: "Prossiga conforme sua recomendação. Verifique os resultados da etapa anterior, corrija as pendências relevantes, valide as alterações e avance para a próxima etapa segura, sem comprometer a produção."
