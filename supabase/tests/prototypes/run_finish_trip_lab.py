@@ -152,6 +152,50 @@ def main():
     passed("nova tentativa após rollback integral funciona")
     print("12/12 cenários de laboratório aprovados (3 reconciliação, 9 transação)", flush=True)
 
+    sql((ROOT / "finish_trip_permissions_lab.sql").read_text())
+    assert sql("SELECT count(*) FROM pg_roles WHERE rolname='st245_finish_writer' AND NOT rolcanlogin AND NOT rolbypassrls AND NOT rolsuper AND NOT rolcreaterole;") == "1"
+    assert sql("SELECT pg_has_role('authenticated','st245_finish_writer','MEMBER');") == "f"
+    passed("role dedicada sem login, bypass ou associação com cliente")
+    for table, assignment, row in [
+        ("trips", "status='finished'", 25),
+        ("vehicles", "current_km=9999", 15),
+        ("freights", "status='completed'", 35),
+    ]:
+        sql("BEGIN;" + role() + f"UPDATE public.{table} SET {assignment} WHERE id='{uid(row)}';COMMIT;", error="42501")
+    assert snapshot(25, 15, 35) == {"trip":"open","freight":"in_progress","km":1000,"revision":0,"vehicle_revision":0,"receipts":0}
+    passed("cliente antigo não contorna transação por UPDATE direto")
+    sql("BEGIN;" + role() + f"INSERT INTO public.freights(id,user_id,trip_id,origin,destination,status) VALUES('{uid(71)}','{uid(1)}','{uid(25)}','A','B','planned');COMMIT;", error="42501")
+    sql("BEGIN;" + role() + f"DELETE FROM public.freights WHERE id='{uid(35)}';COMMIT;", error="42501")
+    passed("cliente antigo não insere nem exclui filhos fora do contrato")
+    for statement in [
+        "SELECT * FROM st245_lab.receipts;",
+        f"INSERT INTO st245_lab.receipts(user_id,operation_id,input,result) VALUES('{uid(1)}','{uid(51)}','[]','{{}}');",
+        f"UPDATE st245_lab.receipts SET result='{{}}' WHERE operation_id='{uid(41)}';",
+        f"DELETE FROM st245_lab.receipts WHERE operation_id='{uid(41)}';",
+    ]:
+        sql("BEGIN;" + role() + statement + "COMMIT;", error="42501")
+    assert invoke(41, 21) == result
+    passed("cliente não lê, forja, modifica ou apaga recibo direto; replay continua válido")
+    invoke(51, 25, account=2, error="42501")
+    assert snapshot(25, 15, 35)["receipts"] == 0
+    passed("função de role restrita continua rejeitando outra conta")
+    sql("BEGIN; SET LOCAL ROLE anon;" + call(52, 25) + "ROLLBACK;", error="42501")
+    passed("função continua inacessível à sessão anônima")
+    secured_result = race(53, 53, 25)
+    assert secured_result["status"] == "applied"
+    assert snapshot(25, 15, 35) == {"trip":"finished","freight":"completed","km":1400,"revision":1,"vehicle_revision":1,"receipts":1}
+    passed("mesma chave concorrente funciona com DML direto bloqueado")
+    invoke(54, 26, 999, error="22023")
+    assert snapshot(26, 16, 36)["receipts"] == 0
+    passed("odômetro regressivo rejeitado sem gravar recibo")
+    invoke(54, 26, 1777, error="23514")
+    assert snapshot(26, 16, 36) == {"trip":"open","freight":"in_progress","km":1000,"revision":0,"vehicle_revision":0,"receipts":0}
+    passed("rollback integral continua válido com role dedicada")
+    assert invoke(54, 26, 1500)["status"] == "applied"
+    assert snapshot(26, 16, 36) == {"trip":"finished","freight":"completed","km":1500,"revision":1,"vehicle_revision":1,"receipts":1}
+    passed("operação legítima recuperada através da função controlada")
+    print("22/22 cenários de laboratório aprovados (12 anteriores, 10 autorização)", flush=True)
+
 
 if __name__ == "__main__":
     main()
