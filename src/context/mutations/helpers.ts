@@ -686,13 +686,11 @@ export async function persistFuelingUpdate(params: {
       })
       .eq("id", params.fuelingId);
   const result = await ensureMutation(
-    params.offlineReplay
-      ? update.eq("user_id", params.userId).eq("trip_id", params.tripId).select("id")
-      : update,
+    update.eq("user_id", params.userId).eq("trip_id", params.tripId).select("id"),
     "Falha ao atualizar o abastecimento.",
   );
-  if (params.offlineReplay && (!Array.isArray(result.data) || result.data.length === 0)) {
-    throw new Error("Abastecimento não encontrado ou inacessível; alteração offline preservada.");
+  if (!Array.isArray(result.data) || result.data.length === 0) {
+    throw new Error("Abastecimento não encontrado ou inacessível.");
   }
 
   return recalculateAfterConfirmedWrite({

@@ -469,6 +469,26 @@ describe("AppContext expense mutations", () => {
     unmount();
   });
 
+  it("deleteExpense online de registro inexistente mostra toast de falha", async () => {
+    const beforeCount = dbState.expenses.length;
+    const { app, unmount } = await renderApp();
+    await app.deleteExpense("trip-1", "expense-inexistente");
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+    expect(dbState.expenses.length).toBe(beforeCount);
+    unmount();
+  });
+
+  it("updateExpense online de registro inexistente mostra toast de falha", async () => {
+    const { app, unmount } = await renderApp();
+    await app.updateExpense("trip-1", "expense-inexistente", expensePayload());
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+    unmount();
+  });
+
   it("addExpense com valor inválido mostra toast de erro e não persiste", async () => {
     const { validatePositiveNumber } = await import("@/lib/fieldValidation");
     vi.mocked(validatePositiveNumber).mockReturnValueOnce({

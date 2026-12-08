@@ -1,0 +1,62 @@
+# S2 — Encerramento transacional de viagem (issue #245)
+
+- **Branch:** `s2/245-transactional-finish-trip` (a partir da main `d4fb771`)
+- **Gate:** S0 encerrado pela revisão independente Muse em 2026-12-08 (comentário na issue #254; adendo na página Notion de auditoria; relatório `independent-review-s0-full.md` no workspace do agente)
+- **Regras:** trabalho isolado por branch e PR; #246 intacta; nenhum merge sem validação completa e sem autorização específica do Daniel para aquele merge; nenhuma alteração de produção, migration aplicada, Edge Function ou variável de ambiente nesta etapa sem decisão explícita.
+
+## Objetivo
+
+Transformar o encerramento de viagem — hoje 3 chamadas PostgREST sequenciais sem transação nem checagem de erro (`useTripMutations.ts:212-243`, main `d4fb771`) — numa operação atômica com recibo de idempotência, revisão de concorrência e ordem de lock definida, estendendo o mesmo contrato a transições de frete, odômetro, abastecimento, despesa e manutenção.
+
+## Base reutilizada (sem duplicação)
+
+Os seis protótipos da issue #245 foram portados integralmente do laboratório `fe3ccb5` para `supabase/tests/prototypes/` nesta branch, sem alteração de conteúdo:
+
+- `finish_trip_lab.sql`, `freight_transition_lab.sql`, `concurrent_operations_lab.sql`, `finish_trip_permissions_lab.sql`, `route_cache_replay_guard.sql`, `run_finish_trip_lab.py`
+
+Os 33 cenários do laboratório (12 finish_trip + 10 permissões + 8 concorrência + 3 transição de fretes) são a suíte de aceitação da promoção para produção. Não replicar testes já comprovados: a suíte é reutilizada, e só cenários novos entram (fila offline real, UI, outras mutações, cliente antigo em produção, migração/rollback — ver lacunas G-1 a G-5 da revisão S0).
+
+## Fatias (ordem)
+
+### Fatia 1 — confirmação de escrita nas mutações restantes (esta PR, B-10)
+
+Estende o padrão `confirmOperationalWrite` da #246 (helper portado de `src/lib/operationalFeedback.ts`) para as escritas que a #246 não tocou e que a revisão S0 confirmou sem nenhuma checagem:
+
+- `useExpenseMutations.ts`: `addExpense`, `updateExpense`, `addPersonalExpense`, `updatePersonalExpense`, `deleteExpense`/`deletePersonalExpense` (via `handleExpenseDelete`).
+- `useMaintenanceMutations.ts`: `addMaintenanceService`, `deleteMaintenanceService`.
+- `helpers.ts` (`persistFuelingUpdate`): a confirmação por linha (`user_id` + `trip_id` + `.select("id")`, throw se 0 linhas) passa a valer também no caminho online, não só no replay offline — mesmo hunk do candidato `c16091a`, sem a parte de comprovantes.
+
+Decisões desta fatia:
+
+- **Inserts confirmam por `error`** (sem `.select`): o PostgREST devolve erro na falha de insert; o mock de testes e o cliente real tratam insert sem `.select` como resposta sem corpo. Updates/deletes confirmam por **linha** (`.select("id")` + exatamente 1 linha), porque 0 linhas afetadas é sucesso silencioso no PostgREST.
+- **Falha de confirmação mostra toast de falha operacional e retorna sem `fetchData()` nem toast de sucesso.** Não lança exceção para o chamador: os hooks deste arquivo têm contrato `void` e nenhum chamador trata throw. O recibo/idempotência de fato fica para a fatia 2.
+- **Sem mudança de regra de negócio, sem migration, sem Edge Function, sem comprovante.** A promoção de `receiptStorage.ts` (B-3) é trabalho separado, a partir do candidato `c16091a`.
+
+Critério de aceite da fatia 1: `npm run build`, `npm run lint`, `npm test` verdes; testes novos `src/test/operationalFeedback.test.ts` e casos de confirmação em `AppContext.expenseMutations` / `AppContext.maintenanceMutations` passando; CI da PR verde.
+
+### Fatia 2 — promoção da RPC `finish_trip` (B-7, B-8)
+
+Portar `finish_trip_lab.sql` (schema `st245_lab`, role dedicada, recibo `(user_id, operation_id)`, `st245_revision`, lock veículo → viagem → fretes por id) para implementação de produção: decidir nome de schema/role, grants, RLS da tabela de recibos e integração no cliente (chamar a RPC com fallback explícito, nunca escrita direta paralela). **Exige Postgres descartável com pgTAP** — não há Postgres local nesta sessão; validar via workflow de CI ("Test prototypes") antes de qualquer revisão de merge. Não aplicar migration em produção sem autorização específica.
+
+### Fatia 3 — chaves de idempotência nas demais mutações online
+
+`operation_id` persistente por operação (sobrevive a retry de UI, não só a uma invocação — limitação conhecida do `recordId` da #246), começando por `addFreight`/`addExpense`/`addPersonalExpense`/`addMaintenanceService`/`addVehicle`.
+
+### Fatia 4 — compatibilidade com clientes antigos (B-9)
+
+Decisão com o Daniel antes de qualquer revogação de DML direto: o laboratório prova que revogar quebra clientes atuais. Opções: grants parciais por coluna (só `brand`/`model`/etc. em `vehicles`, como no bloco 3 do lab), janela de transição com versões mínimas, ou manter DML com reconciliação. **Nada aqui é decidido nesta PR.**
+
+### Fatias seguintes (registradas, fora desta PR)
+
+- B-11: `reprocessVehicleFuelings` atômico / `persistFuelingDelete` com ordem segura.
+- B-12: predicado de status no replay de `startFreight` + `operation_id` no encerramento offline.
+- B-13: dinheiro — unificar `numeric(10,2)` ou centavos inteiros; arredondar comissão/recebíveis no ponto canônico.
+- B-14/B-1/B-2/B-4/B-5: segurança (mural P0, `WITH CHECK`, PX privado, Edge sem auth, gate beta) — S1-follow-up, não S2.
+- M-1 a M-6: correções ao mapa de escritores (seed PX, `route_cache` duplicado, código morto, trigger, offline de veículos/viagem/manutenção).
+
+## O que esta branch NÃO faz
+
+- Não altera a #246 (branch `test/245-operational-integrity-baseline` intacta).
+- Não mergeia nada; não toca produção, banco, migrations aplicadas ou Edge Functions.
+- Não declara S1 encerrado em produção: os itens B-1 a B-5 seguem abertos.
+- Não cita os números 650/650 e 654 testes como prova — runs 48151353653/48150787549/48154968374 sem status visível na Actions (lacuna G-2 da revisão S0); só o run 47980004202 foi confirmado `success` de forma independente.

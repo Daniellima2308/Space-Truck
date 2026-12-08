@@ -417,4 +417,15 @@ describe("AppContext maintenance mutations", () => {
     expect(dbState.maintenance_services.length).toBeLessThan(beforeLen);
     unmount();
   });
+
+  it("deleteMaintenanceService de registro inexistente mostra toast de falha", async () => {
+    const beforeLen = dbState.maintenance_services.length;
+    const { app, unmount } = await renderApp();
+    await app.deleteMaintenanceService("maint-inexistente");
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+    expect(dbState.maintenance_services.length).toBe(beforeLen);
+    unmount();
+  });
 });
