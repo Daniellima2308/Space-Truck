@@ -2489,7 +2489,7 @@ describe("FreightTab", () => {
         "f-1",
         "complete_only",
       );
-      expect(startFreight).toHaveBeenCalledWith("trip-1", "f-2");
+      expect(startFreight).toHaveBeenNthCalledWith(2, "trip-1", "f-2", { afterConfirmedHandOff: true });
     });
   });
 

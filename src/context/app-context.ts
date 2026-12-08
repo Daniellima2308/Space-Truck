@@ -64,7 +64,7 @@ export interface AppContextType {
     options?: { forceRouteRefresh?: boolean; suppressSuccessToast?: boolean },
   ) => Promise<FreightUpdateResult>;
   deleteFreight: (tripId: string, freightId: string) => Promise<void>;
-  startFreight: (tripId: string, freightId: string) => Promise<StartFreightResult>;
+  startFreight: (tripId: string, freightId: string, options?: { afterConfirmedHandOff?: boolean }) => Promise<StartFreightResult>;
   completeFreight: (
     tripId: string,
     freightId: string,

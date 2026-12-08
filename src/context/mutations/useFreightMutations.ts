@@ -483,7 +483,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
   );
 
   const startFreight = useCallback(
-    async (tripId: string, freightId: string): Promise<StartFreightResult> => {
+    async (tripId: string, freightId: string, options?: { afterConfirmedHandOff?: boolean }): Promise<StartFreightResult> => {
       const trip = data.trips.find((candidate) => candidate.id === tripId);
       const activeFreight =
         trip?.freights.find(
@@ -491,7 +491,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             freight.status === "in_progress" && freight.id !== freightId,
         ) ?? null;
 
-      if (activeFreight) {
+      if (activeFreight && !options?.afterConfirmedHandOff) {
         return {
           status: "blocked_active_freight",
           activeFreightId: activeFreight.id,
@@ -499,6 +499,8 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       }
 
       if (!isOnline()) {
+        // A conclusão remota já ocorreu; não prometer outro trecho sem validar o estado atual.
+        if (options?.afterConfirmedHandOff) throw new Error(OPERATION_UNCONFIRMED);
         await addToOfflineQueue({
           type: "startFreight",
           payload: {
@@ -511,6 +513,18 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       }
 
       if (!user) throw new Error("Entre novamente para continuar.");
+      if (options?.afterConfirmedHandOff) {
+        // O handler pode carregar um snapshot anterior à conclusão. Consultar o banco,
+        // mantendo a restrição de unicidade e o filtro condicional na gravação.
+        const { data: currentActive, error } = await supabase
+          .from("freights").select("id")
+          .eq("trip_id", tripId).eq("user_id", user.id)
+          .eq("status", "in_progress").limit(1).maybeSingle();
+        if (error) throw new Error(OPERATION_UNCONFIRMED);
+        if (currentActive) {
+          return { status: "blocked_active_freight", activeFreightId: currentActive.id };
+        }
+      }
       await confirmOperationalWrite(supabase
         .from("freights")
         .update({ status: "in_progress" })

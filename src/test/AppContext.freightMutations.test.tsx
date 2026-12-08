@@ -727,6 +727,47 @@ describe("AppContext freight mutations", () => {
     unmount();
   });
 
+  it("hand-off usa estado remoto mesmo com o callback anterior à conclusão", async () => {
+    const active = dbState.freights[0];
+    dbState.freights.push({ ...active, id: "planned-first", status: "planned" },
+      { ...active, id: "planned-selected", status: "planned" });
+    const { app, unmount } = await renderApp();
+    const startFromOldRender = app.startFreight;
+    await app.completeFreight("trip-1", "freight-in-progress", "complete_only");
+    expect((await startFromOldRender("trip-1", "planned-selected")).status).toBe("blocked_active_freight");
+    expect(await startFromOldRender("trip-1", "planned-selected", { afterConfirmedHandOff: true })).toEqual({ status: "started" });
+    expect(dbState.freights.find(f => f.id === "planned-selected")?.status).toBe("in_progress");
+    expect(dbState.freights.find(f => f.id === "planned-first")?.status).toBe("planned");
+    expect(dbState.freights.find(f => f.id === "freight-in-progress")?.status).toBe("completed");
+    unmount();
+  });
+
+  it("hand-off não inicia se outro trecho já está ativo no banco", async () => {
+    const active = dbState.freights[0];
+    dbState.freights.push({ ...active, id: "planned-other", status: "planned" },
+      { ...active, id: "planned-selected", status: "planned" });
+    const { app, unmount } = await renderApp();
+    await app.completeFreight("trip-1", "freight-in-progress", "complete_only");
+    dbState.freights.find(f => f.id === "planned-other")!.status = "in_progress";
+    expect(await app.startFreight("trip-1", "planned-selected", { afterConfirmedHandOff: true })).toEqual({
+      status: "blocked_active_freight", activeFreightId: "planned-other",
+    });
+    expect(dbState.freights.find(f => f.id === "planned-selected")?.status).toBe("planned");
+    unmount();
+  });
+
+  it("hand-off desconectado após conclusão não enfileira início não validado", async () => {
+    const active = dbState.freights[0];
+    dbState.freights.push({ ...active, id: "planned-selected", status: "planned" });
+    const { app, unmount } = await renderApp();
+    await app.completeFreight("trip-1", "freight-in-progress", "complete_only");
+    offlineState.online = false;
+    await expect(app.startFreight("trip-1", "planned-selected", { afterConfirmedHandOff: true })).rejects.toThrow();
+    expect(offlineState.queue).toHaveLength(0);
+    expect(dbState.freights.find(f => f.id === "planned-selected")?.status).toBe("planned");
+    unmount();
+  });
+
   // ─── completeFreight ──────────────────────────────────────────────────────
 
   it("completeFreight offline enfileira e retorna promotedFreightId null", async () => {
