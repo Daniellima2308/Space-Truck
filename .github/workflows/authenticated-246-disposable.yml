@@ -1,0 +1,78 @@
+name: Authenticated integration local (#246)
+
+on:
+  push:
+    branches:
+      - test/246-authenticated-disposable
+
+permissions:
+  contents: read
+
+concurrency:
+  group: authenticated-local-246
+  cancel-in-progress: true
+
+jobs:
+  authenticated:
+    if: github.repository == 'Daniellima2308/Space-Truck' && github.ref == 'refs/heads/test/246-authenticated-disposable'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
+        with:
+          version: '3.4.0'
+      - name: Node 26
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26'
+      - name: Instalar dependências
+        run: npm ci
+      - name: Preparar banco descartável
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL VITE_SUPABASE_URL VITE_SUPABASE_PUBLISHABLE_KEY
+          test -z "${DOCKER_HOST:-}"
+          work="$(mktemp -d "$RUNNER_TEMP/st246-local-XXXXXX")"
+          echo "SQL_LOCAL_WORK=$work" >> "$GITHUB_ENV"
+          cd "$work"
+          supabase init
+          test ! -e supabase/.temp/project-ref
+          test ! -e .env
+          mkdir -p supabase/migrations
+          if find "$GITHUB_WORKSPACE/supabase/migrations" -type l | grep -q .; then exit 1; fi
+          cp "$GITHUB_WORKSPACE"/supabase/migrations/*.sql supabase/migrations/
+          if grep -ilE '(postgres(ql)?://|https?://|net[.]http_|dblink|postgres_fdw|cron[.]schedule|COPY[[:space:]].*PROGRAM|CREATE[[:space:]]+SERVER)' supabase/migrations/*.sql; then exit 1; fi
+          duplicate='supabase/migrations/20260318224305_f40dfa52-ae47-436d-9d81-0a9b9d71a8b3.sql'
+          test "$(git hash-object "$duplicate")" = 'b16db790183d3b61fb2fbed77d9ac8dd4efb41d6'
+          cp "$GITHUB_WORKSPACE/supabase/tests/prototypes/route_cache_replay_guard.sql" "$duplicate"
+          supabase start --exclude realtime,storage-api,imgproxy,mailpit,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/st246-start.log" 2>&1 || { echo "::error::Falha ao iniciar stack local"; grep -iE 'error|failed|SQLSTATE|migration' "$RUNNER_TEMP/st246-start.log" | grep -viE 'password|token|secret|key|postgres(ql)?://|https?://' | tail -n 30 || true; exit 1; }
+          test ! -e supabase/.temp/project-ref
+          supabase status -o json > "$RUNNER_TEMP/st246-status.json"
+      - name: Testar hooks reais com contas sintéticas
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          export ST246_DISPOSABLE=1
+          export VITE_SUPABASE_URL="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["API_URL"])' "$RUNNER_TEMP/st246-status.json")"
+          test "$VITE_SUPABASE_URL" = 'http://127.0.0.1:54321'
+          export VITE_SUPABASE_PUBLISHABLE_KEY="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ANON_KEY"])' "$RUNNER_TEMP/st246-status.json")"
+          export ST246_LOCAL_ADMIN_KEY="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["SERVICE_ROLE_KEY"])' "$RUNNER_TEMP/st246-status.json")"
+          test -n "$VITE_SUPABASE_PUBLISHABLE_KEY"
+          test -n "$ST246_LOCAL_ADMIN_KEY"
+          echo "::add-mask::$VITE_SUPABASE_PUBLISHABLE_KEY"
+          echo "::add-mask::$ST246_LOCAL_ADMIN_KEY"
+          cp supabase/tests/prototypes/authenticated-246.test.tsx src/test/authenticated-246.local.test.tsx
+          npm test -- src/test/authenticated-246.local.test.tsx
+      - name: Encerrar somente stack descartável
+        if: always() && env.SQL_LOCAL_WORK != ''
+        shell: bash
+        run: |
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          cd "$SQL_LOCAL_WORK"
+          supabase stop --no-backup >/dev/null 2>&1
+          rm -f "$RUNNER_TEMP/st246-status.json"
