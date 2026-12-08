@@ -80,7 +80,7 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 ### Plano de transição proposto — aplicabilidade pendente
 
 1. **Pré-flight somente leitura:** antes de qualquer release, confirmar SHA/build atual, modo real do bucket, presença (sem expor valores) de `VITE_RECEIPT_REFERENCE_FORMAT`, versões de clientes ativos, quantidade/estado da fila offline e formatos de referência existentes. Não abrir nem exportar conteúdo de recibos. Requer autorização específica para consultas de produção.
-2. **PR funcional separada:** depois dos gates S0, reaplicar seletivamente o serviço e seus pontos de entrada a partir da main atualizada. Não promover a branch de laboratório nem copiar o workflow descartável.
+2. **PR funcional separada:** depois dos gates S0 e S1, reaplicar seletivamente o serviço e seus pontos de entrada a partir da main atualizada. Não promover a branch de laboratório nem copiar o workflow descartável.
 3. **Build de compatibilidade:** em preview, configurar `VITE_RECEIPT_REFERENCE_FORMAT=legacy-url`; manter o modo atual do bucket durante a ponte. O leitor novo deve aceitar URL legada e caminho canônico. Testar leitura, escrita, conta errada, sessão expirada e replay offline.
 4. **Atualização de clientes e backup:** só após autorização, distribuir a versão compatível; confirmar atualização dos clientes ativos e drenagem/replay da fila. Antes do corte, criar backup protegido de bytes e manifesto (owner, caminho, MIME, tamanho, SHA-256 e referência) e executar restauração em ambiente descartável, comparando hashes.
 5. **Corte privado:** somente com autorização explícita, gerar build com `VITE_RECEIPT_REFERENCE_FORMAT=canonical`, tornar o bucket privado e aplicar as políticas/migrations aprovadas. Validar leitura autenticada, bloqueio anônimo e entre contas, novas gravações canônicas, comprovantes antigos e replay offline.
@@ -89,10 +89,10 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 
 Nenhum passo de produção foi executado. A pré-flight de produção permanece pendente de autorização específica e será somente leitura. Deploy, migration e alteração de bucket/ambiente continuam dependentes de autorização própria.
 
-### S2 — pronto para retomada, ainda bloqueado por S0
+### S2 — pronto para retomada, bloqueado por S0 e S1
 
 - **Não iniciar S2 enquanto S0 e S1 não estiverem fechados:** revisão independente S0 pendente e aplicabilidade do plano S1 pendente de pré-flight somente leitura.
-- Quando S0 for comprovadamente encerrado, reutilizar integralmente a branch `test/245-sql-disposable`, commit `fe3ccb5`, [run 47980004202](https://github.com/Daniellima2308/Space-Truck/actions/runs/47980004202) — 33/33 cenários aprovados. Protótipos existentes incluem `finish_trip_lab.sql`, `run_finish_trip_lab.py`, `freight_transition_lab.sql`, `concurrent_operations_lab.sql`, `finish_trip_permissions_lab.sql` e `route_cache_replay_guard.sql`.
+- Quando S0 e S1 estiverem comprovadamente encerrados, reutilizar integralmente a branch `test/245-sql-disposable`, commit `fe3ccb5`, [run 47980004202](https://github.com/Daniellima2308/Space-Truck/actions/runs/47980004202) — 33/33 cenários aprovados. Protótipos existentes incluem `finish_trip_lab.sql`, `run_finish_trip_lab.py`, `freight_transition_lab.sql`, `concurrent_operations_lab.sql`, `finish_trip_permissions_lab.sql` e `route_cache_replay_guard.sql`.
 - Primeiro escopo S2: fronteira atômica de encerramento de viagem, promoção/conclusão de frete e odômetro; concorrência, idempotência, replay duplicado, falha parcial e recuperação. Não duplicar os ensaios existentes nem mesclar a branch descartável.
 
 ## Modelo de registro para qualquer agente
