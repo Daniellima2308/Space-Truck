@@ -425,6 +425,8 @@ const TripDetailPage = () => {
         allowPendingPlanned,
       });
       if (result.odometerUnconfirmed) return "odometer_unconfirmed" as const;
+      if (result.alreadyFinished) return "already_finished" as const;
+      if (result.validationMessage) return { validationMessage: result.validationMessage };
       if (result.blocked || (result.pendingPlannedFreights && !allowPendingPlanned)) {
         return false;
       }

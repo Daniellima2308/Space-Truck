@@ -98,6 +98,8 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       pendingPlannedFreights?: number;
       blocked?: true;
       odometerUnconfirmed?: true;
+      validationMessage?: string;
+      alreadyFinished?: true;
     }> => {
       const trip = data.trips.find((t) => t.id === id);
       const arrivalKm = options?.arrivalKm;
@@ -108,8 +110,8 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
       }
 
       if (trip.status !== "open") {
-        showOperationalFailure("Viagem já encerrada", "Confira o histórico e o odômetro antes de realizar outra operação.");
-        return { blocked: true };
+        showActionNotice("Viagem já encerrada", "Confira o histórico e o odômetro antes de realizar outra operação.");
+        return { blocked: true, alreadyFinished: true };
       }
 
       if (trip.freights.length === 0) {
@@ -117,7 +119,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           "Não foi possível finalizar a viagem",
           "Adicione pelo menos 1 frete antes de finalizar a viagem.",
         );
-        throw new Error("Adicione pelo menos um frete antes de finalizar a viagem.");
+        return { blocked: true, validationMessage: "Adicione pelo menos um frete antes de finalizar a viagem." };
       }
 
       const activeFreight =
@@ -136,6 +138,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
           autoCompletedFreightId: activeFreight?.id ?? null,
           pendingPlannedFreights: pendingPlannedFreights.length,
           blocked: true,
+          validationMessage: "Revise os trechos não iniciados antes de finalizar a viagem.",
         };
       }
 
@@ -158,6 +161,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
             blocked: true,
+            validationMessage: arrivalValidation.message || "Confira o KM de chegada.",
           };
         }
 
@@ -166,14 +170,13 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
             minOperationalKm === (vehicle?.currentKm || 0)
               ? "odômetro atual do veículo"
               : "maior KM real já lançado nesta operação";
-          showActionError(
-            "Não foi possível finalizar a viagem",
-            `O KM de chegada não pode ficar abaixo de ${minOperationalKm.toLocaleString("pt-BR")} km, que é o ${referenceLabel}.`,
-          );
+          const validationMessage = `O KM de chegada não pode ficar abaixo de ${minOperationalKm.toLocaleString("pt-BR")} km, que é o ${referenceLabel}.`;
+          showActionError("Não foi possível finalizar a viagem", validationMessage);
           return {
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
             blocked: true,
+            validationMessage,
           };
         }
 
@@ -192,6 +195,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
             autoCompletedFreightId: activeFreight?.id ?? null,
             pendingPlannedFreights: pendingPlannedFreights.length,
             blocked: true,
+            validationMessage: kmContextValidation.message || "Confira o KM de chegada.",
           };
         }
 

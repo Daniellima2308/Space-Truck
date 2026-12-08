@@ -42,6 +42,8 @@ export interface AppContextType {
     pendingPlannedFreights?: number;
     blocked?: true;
     odometerUnconfirmed?: true;
+    validationMessage?: string;
+    alreadyFinished?: true;
   }>;
   deleteTrip: (id: string) => Promise<void>;
   getActiveTrips: () => Trip[];

@@ -302,7 +302,7 @@ describe("AppContext trip mutations", () => {
     cleanup();
   });
 
-  it("finishTrip sem frete lança erro", async () => {
+  it("finishTrip sem frete retorna validação", async () => {
     dbState.trips.push({
       id: "trip-no-freight",
       user_id: "user-1",
@@ -314,7 +314,7 @@ describe("AppContext trip mutations", () => {
     });
 
     const { app, unmount } = await renderApp();
-    await expect(app.finishTrip("trip-no-freight")).rejects.toThrow();
+    expect(await app.finishTrip("trip-no-freight")).toMatchObject({ blocked: true, validationMessage: expect.stringMatching(/pelo menos um frete/i) });
     unmount();
   });
 
@@ -364,6 +364,7 @@ describe("AppContext trip mutations", () => {
     const { app, unmount } = await renderApp();
     const result = await app.finishTrip("trip-1");
     expect(result.pendingPlannedFreights).toBe(1);
+    expect(result.validationMessage).toMatch(/trechos não iniciados/i);
 
     const trip = dbState.trips.find((t) => t.id === "trip-1");
     expect(trip?.status).toBe("open");
@@ -432,6 +433,7 @@ describe("AppContext trip mutations", () => {
 
     const { app, unmount } = await renderApp();
     const result = await app.finishTrip("trip-1", { arrivalKm: -1 });
+    expect(result.validationMessage).toMatch(/KM inválido/i);
 
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
@@ -495,6 +497,7 @@ describe("AppContext trip mutations", () => {
     // vehicle current_km is 500, trying arrivalKm=50 should fail (below minOperationalKm)
     const { app, unmount } = await renderApp();
     const result = await app.finishTrip("trip-1", { arrivalKm: 50 });
+    expect(result.validationMessage).toMatch(/não pode ficar abaixo/i);
 
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
@@ -744,7 +747,7 @@ describe("AppContext trip mutations", () => {
     dbState.trips[0].status = "finished";
     dbState.trips[0].finished_at = now;
     const { app, unmount } = await renderApp();
-    expect(await app.finishTrip("trip-1", { arrivalKm: 900 })).toEqual({ blocked: true });
+    expect(await app.finishTrip("trip-1", { arrivalKm: 900 })).toEqual({ blocked: true, alreadyFinished: true });
     expect(dbState.trips[0].finished_at).toBe(now);
     expect(dbState.freights[0].status).toBe("in_progress");
     expect(dbState.vehicles[0].current_km).toBe(500);

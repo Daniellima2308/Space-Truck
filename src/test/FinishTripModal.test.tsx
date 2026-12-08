@@ -103,4 +103,27 @@ describe("FinishTripModal", () => {
     await waitFor(() => expect(button).not.toBeDisabled());
   });
 
+  it("mostra validação de domínio sem suporte ou perda do KM", async () => {
+    const onConfirm = vi.fn().mockResolvedValue({ validationMessage: "Confira o histórico de KM." });
+    render(<FinishTripModal open onClose={vi.fn()} minKm={1000} activeFreight={null} onConfirm={onConfirm} />);
+    const input = screen.getByPlaceholderText(/KM do painel agora/i);
+    fireEvent.change(input, { target: { value: "1400" } });
+    fireEvent.click(screen.getByRole("button", { name: "Finalizar viagem" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Confira o histórico de KM.");
+    expect(screen.queryByRole("link", { name: /relatar problema ao suporte/i })).not.toBeInTheDocument();
+    expect(input).toHaveValue(1400);
+    expect(screen.getByRole("button", { name: "Finalizar viagem" })).not.toBeDisabled();
+  });
+
+  it("viagem já encerrada não permite repetir nem sugere problema de conexão", async () => {
+    const onConfirm = vi.fn().mockResolvedValue("already_finished");
+    render(<FinishTripModal open onClose={vi.fn()} minKm={1000} activeFreight={null} onConfirm={onConfirm} />);
+    const input = screen.getByPlaceholderText(/KM do painel agora/i);
+    fireEvent.change(input, { target: { value: "1400" } });
+    fireEvent.click(screen.getByRole("button", { name: "Finalizar viagem" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/já foi encerrada/i);
+    expect(screen.getByRole("button", { name: "Viagem encerrada" })).toBeDisabled();
+    expect(screen.queryByRole("link", { name: /relatar problema ao suporte/i })).not.toBeInTheDocument();
+    expect(input).toHaveValue(1400);
+  });
 });

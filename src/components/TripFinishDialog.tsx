@@ -25,9 +25,12 @@ export function TripFinishDialog({ trip, onClose }: Readonly<Props>) {
       pendingFreights={current.freights.filter((item) => item.status === "planned")
         .map(({ id, origin, destination }) => ({ id, origin, destination }))}
       onConfirm={async ({ km, allowPendingPlanned }) => {
-        if (liveTrip?.status !== "open") return false;
+        if (liveTrip?.status === "finished") return "already_finished";
+        if (!liveTrip) return false;
         const result = await finishTrip(trip.id, { arrivalKm: km, allowPendingPlanned });
         if (result.odometerUnconfirmed) return "odometer_unconfirmed";
+        if (result.alreadyFinished) return "already_finished" as const;
+        if (result.validationMessage) return { validationMessage: result.validationMessage };
         if (result.blocked) return false;
         onClose();
       }}
