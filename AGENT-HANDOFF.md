@@ -17,10 +17,10 @@ Este arquivo é o ponto de entrada para continuidade entre ChatGPT, Muse, Codex 
 | --- | --- | --- | --- |
 | ChatGPT | Sincronização da documentação e merge da PR #249 | [PR #249](https://github.com/Daniellima2308/Space-Truck/pull/249), commit `4c616b0` | Mesclada |
 | ChatGPT | Sincronização e verificação da PR #246 | [PR #246](https://github.com/Daniellima2308/Space-Truck/pull/246), head `793705c`, [CI](https://github.com/Daniellima2308/Space-Truck/actions/runs/47960491551) | CI aprovado; validação autenticada isolada e decisão de merge pendentes |
-| ChatGPT | Correção do ensaio de autorização da issue #245 | [Issue #245](https://github.com/Daniellima2308/Space-Truck/issues/245), branch `test/245-sql-disposable`, commit `6914502` | Novo ensaio pendente; não mesclar branch de laboratório |
+| ChatGPT | Correção do ensaio de autorização da issue #245 | [Issue #245](https://github.com/Daniellima2308/Space-Truck/issues/245), branch `test/245-sql-disposable`, commit `5c26dd0` | Ensaio anterior confirmou bloqueio de DML direto, mas falhou no acesso ao schema auth; novo ensaio pendente. Não mesclar branch de laboratório |
 | Muse | Revisão independente sugerida da issue #245 e PR #246 | Registrar na issue/PR quando houver resultado | Nenhuma contribuição atribuível confirmada neste levantamento |
 
-A #248 e a #250 estão mescladas. Confirme sempre o estado atual antes de retomar. O laboratório SQL é descartável e não equivale a uma RPC de produção.
+A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745`) e a [#250](https://github.com/Daniellima2308/Space-Truck/pull/250) (merge `e36f018`) estão mescladas. Confirme sempre o estado atual antes de retomar. O laboratório SQL é descartável e não equivale a uma RPC de produção.
 
 ## Modelo de registro para qualquer agente
 
