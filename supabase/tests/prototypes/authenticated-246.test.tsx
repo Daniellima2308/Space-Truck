@@ -21,9 +21,10 @@ test("PR 246: gravações autenticadas, CAS de KM, promoção e isolamento", asy
     throw new Error("Ambiente local descartável não confirmado");
   const originalFetch = globalThis.fetch.bind(globalThis);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-    const target = new URL(input instanceof Request ? input.url : String(input));
+    const target = new URL(typeof input === "string" ? input : "url" in input ? input.url : input.href);
     if (target.origin !== url) throw new Error("Rede externa bloqueada no laboratório");
-    return originalFetch(input, { ...init, redirect: "error" });
+    // PostgREST usa URL do jsdom; normalizar para string antes do fetch nativo.
+    return originalFetch(target.href, { ...init, redirect: "error" });
   });
   const { supabase } = await import("@/integrations/supabase/client");
   const { useTripMutations } = await import("@/context/mutations/useTripMutations");
@@ -32,9 +33,9 @@ test("PR 246: gravações autenticadas, CAS de KM, promoção e isolamento", asy
   const { confirmOperationalWrite, OPERATION_UNCONFIRMED } = await import("@/lib/operationalFeedback");
   const { toast } = await import("@/hooks/use-toast");
   const { mapVehicleRow, mapFreightRow } = await import("@/lib/mappers");
-  const options = { auth: { persistSession: false, autoRefreshToken: false } };
-  const admin = createClient<Database>(url, adminKey, options);
-  const other = createClient<Database>(url, key, options);
+  const options = (storageKey: string) => ({ auth: { persistSession: false, autoRefreshToken: false, storageKey } });
+  const admin = createClient<Database>(url, adminKey, options("st246-admin"));
+  const other = createClient<Database>(url, key, options("st246-account-b"));
   const password = "Local-only-246!synthetic";
   async function account(label: string): Promise<User> {
     const { data, error } = await admin.auth.admin.createUser({
@@ -49,10 +50,13 @@ test("PR 246: gravações autenticadas, CAS de KM, promoção e isolamento", asy
   const otherLogin = await other.auth.signInWithPassword({ email: b.email!, password });
   if (login.error || otherLogin.error || login.data.user?.id !== a.id || otherLogin.data.user?.id !== b.id)
     throw new Error("Auth local não confirmou as duas contas");
+  console.log("PASS: duas contas sintéticas autenticadas com sessões independentes");
+  const probe = await supabase.from("vehicles").select("id").limit(1);
+  if (probe.error) throw new Error("REST local preflight: HTTP " + probe.status + " / " + probe.error.code + " / " + probe.error.message.replace(/eyJ[A-Za-z0-9_.-]+/g, "[redacted]").slice(0,250));
   const fetchData = async () => {};
   async function fixture(client: typeof supabase, user: User, n: number, planned = false) {
     const v = await client.from("vehicles").insert({ user_id: user.id, brand: "Teste", model: "Lab", year: 2020, plate: "TST00" + String(n).padStart(2, "0"), current_km: 1000 }).select("*").single();
-    if (v.error || !v.data) throw new Error("Fixture de veículo falhou: " + v.error?.code);
+    if (v.error || !v.data) throw new Error("Fixture de veículo falhou: HTTP " + v.status + " / " + v.error?.code + " / " + v.error?.message?.replace(/eyJ[A-Za-z0-9_.-]+/g, "[redacted]").slice(0,250));
     const t = await client.from("trips").insert({ user_id: user.id, vehicle_id: v.data.id, status: "open" }).select("*").single();
     if (t.error || !t.data) throw new Error("Fixture de viagem falhou: " + t.error?.code);
     const f = await client.from("freights").insert({ user_id: user.id, trip_id: t.data.id, origin: "A", destination: "B", status: "in_progress", km_initial: 1000 }).select("*").single();
