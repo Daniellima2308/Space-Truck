@@ -1,0 +1,39 @@
+# Registro de colaboração — Space Truck
+
+Este arquivo é o ponto de entrada para continuidade entre ChatGPT, Muse, Codex e demais agentes autorizados. Leia primeiro `AGENTS.md`. O GitHub é a fonte de verdade sobre código, commits, issues, PRs e checks; este registro é um índice de trabalho, não uma autorização adicional nem prova isolada.
+
+## Como trabalhar em conjunto
+
+- Antes de iniciar, confira a main, o SHA da branch, PRs abertas e comentários recentes das issues relacionadas. Verifique se outro agente já trabalha no mesmo escopo.
+- Registre o agente responsável, o objetivo, a issue/PR, a branch e o SHA de partida na issue ou PR antes de modificar arquivos. Um responsável por implementação; outro agente pode revisar de forma independente. Não execute alterações concorrentes sobre o mesmo escopo.
+- Ao finalizar, registre arquivos, commits, evidências, resultados, riscos, pendências e próximo passo na PR/issue. Atualize este índice por PR documental quando houver mudança material, sem duplicar logs. Não sobrescreva entradas alheias.
+- Identifique-se pelo nome do agente (por exemplo, Muse ou ChatGPT); o login de GitHub compartilhado não comprova autoria. Não atribua trabalho a outro agente sem evidência. Não invente revisões, checks ou autoria.
+- Proteja informações privadas. Este repositório é público; nunca inclua credenciais, dados pessoais, conteúdo de conversas privadas ou identificadores de páginas privadas. Use contexto autorizado no Notion quando acessível.
+- Não amplie autorizações, não faça force push, não altere a main diretamente, não mescle sem validação e não modifique a produção sem autorização aplicável.
+
+## Ponto de retomada — 07/12/2026 (Brasília)
+
+| Agente | Entrega ou tarefa | Evidência | Estado |
+| --- | --- | --- | --- |
+| ChatGPT | Sincronização da documentação e merge da PR #249 | [PR #249](https://github.com/Daniellima2308/Space-Truck/pull/249), commit `4c616b0` | Mesclada |
+| ChatGPT | Sincronização e verificação da PR #246 | [PR #246](https://github.com/Daniellima2308/Space-Truck/pull/246), head `793705c`, [CI](https://github.com/Daniellima2308/Space-Truck/actions/runs/47960491551) | CI aprovado; validação autenticada isolada e decisão de merge pendentes |
+| ChatGPT | Correção do ensaio de autorização da issue #245 | [Issue #245](https://github.com/Daniellima2308/Space-Truck/issues/245), branch `test/245-sql-disposable`, commit `6914502` | Novo ensaio pendente; não mesclar branch de laboratório |
+| Muse | Revisão independente sugerida da issue #245 e PR #246 | Registrar na issue/PR quando houver resultado | Nenhuma contribuição atribuível confirmada neste levantamento |
+
+A #248 e a #250 estão mescladas. Confirme sempre o estado atual antes de retomar. O laboratório SQL é descartável e não equivale a uma RPC de produção.
+
+## Modelo de registro para qualquer agente
+
+Copie para a issue/PR correspondente:
+
+- Data e agente:
+- Objetivo e escopo autorizado:
+- Issue/PR, branch, SHA inicial:
+- Arquivos e alterações:
+- SHA final e links de evidências:
+- Testes/checks/revisões efetivamente concluídos:
+- Riscos, bloqueios e pendências:
+- Próximo passo, responsável e condições de continuidade:
+- Estado: em análise / em execução / aguardando validação / bloqueado / concluído / mesclado.
+
+Para o Muse: antes de começar uma nova tarefa, confira o último registro identificado como Muse na issue/PR e compare o SHA com o estado atual. Caso não exista registro, faça a vistoria do repositório e não presuma autoria de commits anteriores. Ao concluir, deixe seu próprio registro com evidências verificáveis.
