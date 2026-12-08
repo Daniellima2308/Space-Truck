@@ -25,7 +25,7 @@ interface Props {
   onConfirm: (params: {
     km: number;
     allowPendingPlanned: boolean;
-  }) => Promise<void | boolean | "odometer_unconfirmed">;
+  }) => Promise<void | boolean | "odometer_unconfirmed" | "already_finished" | { validationMessage: string }>;
   isSubmitting?: boolean;
 }
 
@@ -42,12 +42,14 @@ export function FinishTripModal({
   const [error, setError] = useState("");
   const [submissionFailed, setSubmissionFailed] = useState(false);
   const [odometerUnconfirmed, setOdometerUnconfirmed] = useState(false);
+  const [alreadyFinished, setAlreadyFinished] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const submitLock = useRef(false);
   const [plannedAcknowledged, setPlannedAcknowledged] = useState(false);
 
   const busy = isSubmitting || submitting;
-  const submitLabel = odometerUnconfirmed ? "Viagem encerrada" : "Finalizar viagem";
+  const closed = odometerUnconfirmed || alreadyFinished;
+  const submitLabel = closed ? "Viagem encerrada" : "Finalizar viagem";
   const hasPendingPlanned = pendingFreights.length > 0;
   const nextPendingFreight = pendingFreights[0] ?? null;
 
@@ -58,6 +60,7 @@ export function FinishTripModal({
       setPlannedAcknowledged(false);
       setSubmissionFailed(false);
       setOdometerUnconfirmed(false);
+      setAlreadyFinished(false);
     }
   }, [open]);
 
@@ -68,7 +71,7 @@ export function FinishTripModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitLock.current || busy || odometerUnconfirmed) return;
+    if (submitLock.current || busy || closed) return;
     setSubmissionFailed(false);
     const val = parseFloat(km);
     if (!val || val < minKm) {
@@ -96,6 +99,15 @@ export function FinishTripModal({
         setError("A viagem foi encerrada, mas o KM não foi confirmado. Anote o valor informado, confira o odômetro na frota e não repita o encerramento.");
         return;
       }
+      if (confirmed === "already_finished") {
+        setAlreadyFinished(true);
+        setError("Esta viagem já foi encerrada. Confira o histórico e o odômetro antes de continuar.");
+        return;
+      }
+      if (confirmed && typeof confirmed === "object") {
+        setError(confirmed.validationMessage);
+        return;
+      }
       if (confirmed === false) {
         setSubmissionFailed(true);
         setError(OPERATION_UNCONFIRMED);
@@ -117,13 +129,13 @@ export function FinishTripModal({
     <Dialog open={open} onOpenChange={(v) => !v && !busy && onClose()}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{odometerUnconfirmed ? "Viagem encerrada, KM pendente" : "Finalizar esta viagem?"}</DialogTitle>
+          <DialogTitle>{odometerUnconfirmed ? "Viagem encerrada, KM pendente" : alreadyFinished ? "Viagem já encerrada" : "Finalizar esta viagem?"}</DialogTitle>
           <DialogDescription>
-            {odometerUnconfirmed ? "O encerramento foi gravado. Confira o odômetro antes de continuar." : "Confirme o KM do painel para encerrar a operação e consolidar o resultado final desta viagem."}
+            {odometerUnconfirmed ? "O encerramento foi gravado. Confira o odômetro antes de continuar." : alreadyFinished ? "Não é necessário repetir o encerramento." : "Confirme o KM do painel para encerrar a operação e consolidar o resultado final desta viagem."}
           </DialogDescription>
         </DialogHeader>
 
-        {!odometerUnconfirmed && activeFreight && (
+        {!closed && activeFreight && (
           <div className="rounded-lg border border-warning/30 bg-warning/10 p-3">
             <div className="flex items-start gap-2">
               <FontAwesomeIcon icon={iconAlertTriangle} className="mt-0.5 h-4 w-4 text-warning" />
@@ -137,7 +149,7 @@ export function FinishTripModal({
           </div>
         )}
 
-        {!odometerUnconfirmed && hasPendingPlanned && (
+        {!closed && hasPendingPlanned && (
           <div className="rounded-lg border border-expense/30 bg-expense/10 p-3">
             <div className="flex items-start gap-2">
               <FontAwesomeIcon icon={iconAlertTriangle} className="mt-0.5 h-4 w-4 text-expense" />
@@ -224,7 +236,7 @@ export function FinishTripModal({
               disabled={busy}
               className="min-h-[44px] rounded-lg bg-secondary px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {odometerUnconfirmed ? "Fechar" : "Cancelar"}
+              {closed ? "Fechar" : "Cancelar"}
             </button>
           </div>
         </form>

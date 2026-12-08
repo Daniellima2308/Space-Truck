@@ -103,4 +103,30 @@ describe("Entradas de encerramento de viagem", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
+  it.each(entries)("%s mostra validação sem encaminhar ao suporte", async (_name, view) => {
+    const finishTrip = vi.fn().mockResolvedValue({ blocked: true, validationMessage: "Confira o KM informado." });
+    mocks.useApp.mockReturnValue({ data: { vehicles: [vehicle], trips: [trip], maintenanceServices: [] }, finishTrip, deleteTrip: vi.fn() });
+    render(<MemoryRouter>{view()}</MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /^Finalizar$/i }));
+    const input = screen.getByPlaceholderText(/KM do painel agora/i);
+    fireEvent.change(input, { target: { value: "1400" } });
+    fireEvent.click(screen.getByRole("button", { name: "Finalizar viagem" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Confira o KM informado.");
+    expect(screen.queryByRole("link", { name: /relatar problema ao suporte/i })).not.toBeInTheDocument();
+    expect(input).toHaveValue(1400);
+  });
+
+  it("painel não envia novo encerramento quando a viagem já foi fechada", async () => {
+    const finishTrip = vi.fn();
+    mocks.useApp.mockReturnValue({ data: { vehicles: [vehicle], trips: [trip], maintenanceServices: [] }, finishTrip });
+    const { rerender } = render(<MemoryRouter><OperationHero vehicles={[vehicle]} activeTrips={[trip]} onNewTrip={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: /^Finalizar$/i }));
+    fireEvent.change(screen.getByPlaceholderText(/KM do painel agora/i), { target: { value: "1400" } });
+    mocks.useApp.mockReturnValue({ data: { vehicles: [vehicle], trips: [{ ...trip, status: "finished" }], maintenanceServices: [] }, finishTrip });
+    rerender(<MemoryRouter><OperationHero vehicles={[vehicle]} activeTrips={[]} onNewTrip={vi.fn()} /></MemoryRouter>);
+    fireEvent.click(screen.getByRole("button", { name: "Finalizar viagem" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/já foi encerrada/i);
+    expect(finishTrip).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Viagem encerrada" })).toBeDisabled();
+  });
 });

@@ -39,6 +39,8 @@ export function ActiveTripCard({ trip, onRequestFinish }: Readonly<ActiveTripCar
       allowPendingPlanned,
     });
     if (result.odometerUnconfirmed) return "odometer_unconfirmed" as const;
+    if (result.alreadyFinished) return "already_finished" as const;
+    if (result.validationMessage) return { validationMessage: result.validationMessage };
     if (result.blocked) return false;
     setShowFinishModal(false);
   };
