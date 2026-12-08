@@ -103,3 +103,7 @@ Toda entrega deve incluir:
 - Analise UX/UI, acessibilidade, design system, estados e recuperação de erros em toda alteração que afete o motorista. Não exponha SQL, stack traces, tokens ou detalhes internos. Preserve os dados preenchidos e indique nova tentativa apenas quando segura.
 - Revise o diff, execute validações proporcionais ao risco e analise revisores disponíveis sem aceitar sugestões automaticamente. O Gitar permanece sob demanda, sem correções autônomas. Diferencie falhas externas de problemas do código; não dispense verificações essenciais nem contorne checks obrigatórios.
 - Na entrega, diferencie implementação, validação, aprovação para merge, merge e produção; apresente evidências, arquivos, testes, cobertura disponível, estado de PRs, riscos, revisões e pendências. Encerre com o próximo comando contextualizado e pronto para copiar.
+
+## Continuidade entre agentes
+
+- Consulte [AGENT-HANDOFF.md](AGENT-HANDOFF.md) ao iniciar ou retomar tarefas com outros agentes. Confirme o estado real, identifique seu trabalho nas issues/PRs e preserve registros de outros agentes. O arquivo não amplia autorizações nem substitui checks e evidências.
