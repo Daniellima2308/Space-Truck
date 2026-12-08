@@ -32,12 +32,20 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 - ChatGPT: diagnóstico e plano; o ensaio local foi realizado no checkpoint S0/S1 abaixo. Muse: revisão independente sugerida de contratos de domínio e matriz de testes, sem autoria nova confirmada. Consultar #254 e #245 antes de modificar. Detalhes sensíveis ficam em contexto privado autorizado.
 - Esta seção é histórica. Para a próxima tarefa, usar o checkpoint S0/S1 abaixo e verificar o GitHub antes de executar.
 
-## S0/S1 — checkpoint de 08/12/2026
+## S0/S1 — checkpoint histórico de 08/12/2026 (substituído pela integração abaixo)
 
 - ChatGPT: inventário estático complementar e revisão dirigida dos escritores operacionais, locais, Auth, Storage e serviços. Varredura de 232 arquivos de código/SQL, com revisão de falsos positivos. Mapa detalhado mantido no contexto privado autorizado; S0 permanece aberto para revisão independente de lacunas.
 - Laboratório S1, branch `test/254-privacy-disposable`: commit `cc2c4aa`, [run 47985334851](https://github.com/Daniellima2308/Space-Truck/actions/runs/47985334851), 14 grupos aprovados com contas sintéticas, cleanup aprovado. Commit `27e6dd0`, [run 47985628643](https://github.com/Daniellima2308/Space-Truck/actions/runs/47985628643): segunda execução aprovada: 16 grupos, transição e recuperação local de anexo incluídas. Nenhuma configuração remota ou migration rastreada alterada.
 - Próximo: validar integração real dos fluxos e compatibilidade; ampliar matriz de autorização antes de decidir a implantação. Não mesclar a branch descartável. #245/#246 preservadas; não ampliar escopos concorrentes. Produção requer autorização separada.
 - Muse: revisão independente do mapa e dos critérios de aceite S0/S1, sem alterar simultaneamente o laboratório. Não foi confirmada nova contribuição atribuível ao Muse.
+
+## S0/S1 — integração e autorização (checkpoint vigente, 08/12/2026)
+
+- ChatGPT: #256 mesclada em `567f08d`. Checkpoints anteriores são históricos; consultar os resultados abaixo antes de retomar.
+- Branch `test/254-receipts-integration`: implementação candidata nos fluxos reais. Build/lint e os 16 grupos do laboratório anterior passaram. Dois ensaios de integração preservaram a fila em falhas simuladas, mas falharam na recuperação; diagnóstico e ajuste de compatibilidade de Blob em `d584a7e`. [Run 48071665902](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071665902): success. Não presumir regressão completa nem implantação.
+- Branch `test/254-authorization-disposable`, `828da01`: revisão e candidatos de autorização complementar, com [run 48071525816](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071525816): success. Contratos ainda experimentais; manter detalhes sensíveis no contexto privado. Nenhum serviço externo chamado pelo ensaio.
+- Próximo: verificar logs e corrigir falhas confirmadas, completar integração de abastecimento/edição e regressões, compatibilidade com clientes, critérios de autorização e migração. Não mesclar branches descartáveis; conciliar com #246 antes de eventual integração. Nenhuma alteração no banco remoto ou implantação de função.
+- Muse: revisão independente dos contratos e critérios de aceite, sem sobrepor implementação. Nenhuma autoria nova confirmada.
 
 ## Modelo de registro para qualquer agente
 
