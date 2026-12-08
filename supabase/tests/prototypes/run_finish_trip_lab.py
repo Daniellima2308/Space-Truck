@@ -259,6 +259,36 @@ def main():
     passed("falha do avanço reverte recibo e revisão; nova tentativa legítima funciona")
     print("30/30 cenários aprovados (22 anteriores, 8 compatibilidade e concorrência cruzada)", flush=True)
 
+    sql((ROOT / "freight_transition_lab.sql").read_text())
+    def start(op, trip, freight, tr=0, vr=0):
+        return f"SELECT st245_lab.start_freight('{uid(op)}','{uid(trip)}','{uid(freight)}',{tr},{vr});"
+
+    def finish_confirmed(op, trip, planned, tr=0, vr=0):
+        ids = ",".join(f"'{uid(n)}'::uuid" for n in planned)
+        return f"SELECT st245_lab.finish_trip_confirmed('{uid(op)}','{uid(trip)}',{tr},{vr},1400,ARRAY[{ids}]::uuid[]);"
+
+    race(92,93,83,expected_error="revision_conflict",first_query=finish_confirmed(92,83,[89]),second_query=start(93,83,89))
+    assert snapshot(83,80,89)["trip"] == "finished"
+    assert snapshot(83,80,89)["freight"] == "planned"
+    passed("encerramento primeiro impede início concorrente de trecho excluído")
+
+    race(94,95,84,expected_error="revision_conflict",first_query=start(94,84,90),second_query=finish_confirmed(95,84,[90]))
+    assert snapshot(84,81,90)["trip"] == "open"
+    assert snapshot(84,81,90)["freight"] == "in_progress"
+    sql("BEGIN;" + role() + finish_confirmed(95,84,[90],1) + "COMMIT;",error="planned_freight_conflict")
+    assert json.loads(sql("BEGIN;" + role() + finish_confirmed(95,84,[],1) + "COMMIT;"))["status"] == "applied"
+    assert snapshot(84,81,90)["freight"] == "completed"
+    passed("início primeiro exige revisão nova e conjunto atualizado de trechos")
+
+    sql("BEGIN;" + role() + finish_confirmed(96,85,[]) + "COMMIT;",error="planned_freight_conflict")
+    assert snapshot(85,82,91)["trip"] == "open"
+    sql("BEGIN;" + role(2) + start(97,85,91) + "COMMIT;",error="42501")
+    started = json.loads(sql("BEGIN;" + role() + start(97,85,91) + "COMMIT;"))
+    assert json.loads(sql("BEGIN;" + role() + start(97,85,91) + "COMMIT;")) == started
+    assert snapshot(85,82,91)["revision"] == 1
+    passed("confirmação exata dos planejados, isolamento e replay de início")
+    print("33/33 cenários de laboratório aprovados (30 anteriores, 3 transição de fretes)",flush=True)
+
 
 if __name__ == "__main__":
     main()
