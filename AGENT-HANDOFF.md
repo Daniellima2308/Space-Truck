@@ -41,11 +41,12 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 
 ## S0/S1 — integração e autorização (checkpoint vigente, 08/12/2026)
 
-- ChatGPT: #256 mesclada em `567f08d`. Checkpoints anteriores são históricos; consultar os resultados abaixo antes de retomar.
-- Branch `test/254-receipts-integration`: implementação candidata nos fluxos reais. Build/lint e os 16 grupos do laboratório anterior passaram. Dois ensaios de integração preservaram a fila em falhas simuladas, mas falharam na recuperação; diagnóstico e ajuste de compatibilidade de Blob em `d584a7e`. [Run 48071665902](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071665902): success. Não presumir regressão completa nem implantação.
-- Branch `test/254-authorization-disposable`, `828da01`: revisão e candidatos de autorização complementar, com [run 48071525816](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071525816): success. Contratos ainda experimentais; manter detalhes sensíveis no contexto privado. Nenhum serviço externo chamado pelo ensaio.
-- Próximo: verificar logs e corrigir falhas confirmadas, completar integração de abastecimento/edição e regressões, compatibilidade com clientes, critérios de autorização e migração. Não mesclar branches descartáveis; conciliar com #246 antes de eventual integração. Nenhuma alteração no banco remoto ou implantação de função.
-- Muse: revisão independente dos contratos e critérios de aceite, sem sobrepor implementação. Nenhuma autoria nova confirmada.
+- ChatGPT: #256 mesclada em `567f08d`, #257 em `b660220`. Checkpoints anteriores são históricos; consultar este registro e o GitHub antes de retomar.
+- Comprovantes, branch `test/254-receipts-integration`: [run 48071665902](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071665902) aprovado; `7a17076`, [run 48074655382](https://github.com/Daniellima2308/Space-Truck/actions/runs/48074655382) aprovado com 604 regressões, 16 grupos e integração autenticada ampliada. `c176125`, [run 48075466414](https://github.com/Daniellima2308/Space-Truck/actions/runs/48075466414), ensaio adicional de reabertura em navegador real: in_progress. Não presumir implantação.
+- Autorização, branch `test/254-authorization-disposable`: [run 48071525816](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071525816) aprovado; `6f680c9`, [run 48075314221](https://github.com/Daniellima2308/Space-Truck/actions/runs/48075314221) aprovado com 16 + 4 grupos e teste unitário de contrato. Nenhum provedor externo chamado. Contratos ainda experimentais; detalhes no contexto privado.
+- Convergência: #246 continua aberta. Interseção verificada em `helpers.ts` e `offlineSync.ts`; sincronizar base e reaplicar alterações seletivamente em branch isolada, preservando testes e invariantes das duas frentes. Não mesclar laboratórios descartáveis. Validar head combinado.
+- Próximo: conferir ensaio de navegador, concluir critérios restantes de S0/S1 e revisão independente; compatibilidade de clientes, autorização real de serviços e estratégia de implantação/rollback descritas no contexto privado. Produção exige autorização separada.
+- Muse: revisar independentemente invariantes, estratégia de convergência e critérios de aceite; não sobrepor implementação. Nenhuma autoria nova confirmada.
 
 ## Modelo de registro para qualquer agente
 
