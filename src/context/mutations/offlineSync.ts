@@ -291,18 +291,35 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
 async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
   const { checked, userId } = context;
   const { activeFreightId, tripId, finalTripDistance, arrivalKm, vehicleId } = action.payload;
-  if (activeFreightId) {
-    await updateFreightStatus(context, activeFreightId, "completed");
+  const closureTime = Date.parse(action.createdAt);
+  if (!Number.isFinite(closureTime)) throw new Error("Encerramento sem data válida; operação preservada.");
+  const { data: trip } = await checked(() => supabase.from("trips")
+    .select("id,status,finished_at,estimated_distance,vehicle_id")
+    .eq("id", tripId).eq("user_id", userId).maybeSingle());
+  if (!trip || trip.vehicle_id !== vehicleId) throw new Error("Viagem ou veículo divergente; operação preservada.");
+  if (trip.status === "finished") {
+    // Só retomar o odômetro quando o fechamento observado corresponder ao
+    // mesmo instante e distância. Não substituir fechamento de outro dispositivo.
+    if (!trip.finished_at || Date.parse(trip.finished_at) !== closureTime ||
+        trip.estimated_distance !== finalTripDistance) {
+      throw new Error("Viagem já encerrada com outros dados; operação preservada para revisão.");
+    }
+  } else if (trip.status === "open") {
+    if (activeFreightId) {
+      await updateFreightStatus(context, activeFreightId, "completed");
+    }
+    await confirmUpdatedRow(checked(() => supabase
+      .from("trips")
+      .update({
+        status: "finished",
+        finished_at: action.createdAt,
+        estimated_distance: finalTripDistance,
+      })
+      .eq("id", tripId).eq("user_id", userId).eq("vehicle_id", vehicleId)
+      .eq("status", "open").select("id"), true));
+  } else {
+    throw new Error("Estado da viagem não permite encerramento; operação preservada.");
   }
-
-  await confirmUpdatedRow(checked(() => supabase
-    .from("trips")
-    .update({
-      status: "finished",
-      finished_at: action.createdAt,
-      estimated_distance: finalTripDistance,
-    })
-    .eq("id", tripId).eq("user_id", userId).select("id"), true));
 
   // Zero ou ausência de leitura não apagam o odômetro registrado.
   if (typeof arrivalKm === "number" && Number.isFinite(arrivalKm) && arrivalKm > 0) {

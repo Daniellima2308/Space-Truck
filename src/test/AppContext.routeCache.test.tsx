@@ -895,7 +895,7 @@ describe("AppContext route cache flows", () => {
         payload: { freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned" },
       },
       {
-        id: "finish", type: "finishTrip",
+        id: "finish", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
         payload: {
           tripId: "trip-1", activeFreightId: "freight-2", vehicleId: "vehicle-1",
           arrivalKm: 0, finalTripDistance: 400,
@@ -1053,13 +1053,14 @@ describe("AppContext route cache flows", () => {
     expect(offlineState.queue).toHaveLength(0);
   });
 
-  it("mantém a ordem dos encerramentos da mesma viagem sem frete ativo", async () => {
+  it("preserva o primeiro encerramento e mantém o segundo conflitante na fila", async () => {
     offlineState.online = false;
     offlineState.failOdometerUpdate = true;
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 100 }];
     offlineState.queue = [1200, 1300].map((arrivalKm) => ({
       id: `finish-${arrivalKm}`,
       type: "finishTrip",
+      createdAt: arrivalKm === 1200 ? "2026-12-03T10:00:00.000Z" : "2026-12-03T11:00:00.000Z",
       payload: {
         tripId: "trip-1", vehicleId: "vehicle-1",
         arrivalKm, finalTripDistance: arrivalKm - 100,
@@ -1079,10 +1080,29 @@ describe("AppContext route cache flows", () => {
       offlineState.failOdometerUpdate = false;
       window.dispatchEvent(new Event("online"));
     });
-    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
-    expect(dbState.trips[0].estimated_distance).toBe(1200);
-    expect(dbState.vehicles[0].current_km).toBe(1300);
+    await waitFor(() => expect(offlineState.queue.map(({ id }) => id)).toEqual(["finish-1300"]));
+    expect(dbState.trips[0].estimated_distance).toBe(1100);
+    expect(dbState.trips[0].finished_at).toBe("2026-12-03T10:00:00.000Z");
+    expect(dbState.vehicles[0].current_km).toBe(1200);
     unmount();
+  });
+
+  it("não altera frete ou odômetro quando outra sessão já encerrou a viagem", async () => {
+    dbState.trips[0].status = "finished";
+    dbState.trips[0].finished_at = "2026-12-03T09:00:00.000Z";
+    dbState.trips[0].estimated_distance = 900;
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1000 }];
+    offlineState.queue = [{
+      id: "conflict", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", activeFreightId: "freight-1", arrivalKm: 1400, finalTripDistance: 1300 },
+    }];
+    const result = await syncOfflineQueue("user-1", () => false);
+    expect(result?.errors).toBe(1);
+    expect(dbState.trips[0]).toMatchObject({ estimated_distance: 900, finished_at: "2026-12-03T09:00:00.000Z" });
+    expect(dbState.freights[0].status).toBe("planned");
+    expect(dbState.vehicles[0].current_km).toBe(1000);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(operations.updates).toHaveLength(0);
   });
 
   it("preserva uma operação desconhecida e continua o replay das despesas válidas", async () => {
