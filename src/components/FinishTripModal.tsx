@@ -204,7 +204,7 @@ export function FinishTripModal({
               }}
               className="input-field w-full text-lg"
               autoFocus
-              disabled={busy || odometerUnconfirmed}
+              disabled={busy || closed}
             />
             <p className="text-[11px] text-muted-foreground">
               Use o maior KM real já confirmado na operação. Esse valor vira a base do fechamento final da viagem.
@@ -219,7 +219,7 @@ export function FinishTripModal({
           <div className="flex gap-2">
             <button
               type="submit"
-              disabled={busy || odometerUnconfirmed}
+              disabled={busy || closed}
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-lg py-2.5 text-sm font-bold text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60 gradient-profit"
             >
               {busy ? (
