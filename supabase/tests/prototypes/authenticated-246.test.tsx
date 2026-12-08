@@ -19,6 +19,10 @@ test("PR 246: gravações autenticadas, CAS de KM, promoção e isolamento", asy
   const adminKey = process.env.ST246_LOCAL_ADMIN_KEY;
   if (process.env.ST246_DISPOSABLE !== "1" || url !== "http://127.0.0.1:54321" || !key || !adminKey)
     throw new Error("Ambiente local descartável não confirmado");
+  // O mock global de Web Locks aceita apenas (name, callback), mas Auth usa
+  // (name, options, callback). Sem Web Locks, Auth usa seu fallback nativo.
+  // Este ensaio não pretende testar concorrência de abas.
+  Object.defineProperty(navigator, "locks", { configurable: true, value: undefined });
   const originalFetch = globalThis.fetch.bind(globalThis);
   vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const target = new URL(typeof input === "string" ? input : "url" in input ? input.url : input.href);
@@ -50,6 +54,8 @@ test("PR 246: gravações autenticadas, CAS de KM, promoção e isolamento", asy
   const otherLogin = await other.auth.signInWithPassword({ email: b.email!, password });
   if (login.error || otherLogin.error || login.data.user?.id !== a.id || otherLogin.data.user?.id !== b.id)
     throw new Error("Auth local não confirmou as duas contas");
+  const session = await supabase.auth.getSession();
+  if (session.error || session.data.session?.user.id !== a.id) throw new Error("Sessão A não recuperada após login");
   console.log("PASS: duas contas sintéticas autenticadas com sessões independentes");
   const probe = await supabase.from("vehicles").select("id").limit(1);
   if (probe.error) throw new Error("REST local preflight: HTTP " + probe.status + " / " + probe.error.code + " / " + probe.error.message.replace(/eyJ[A-Za-z0-9_.-]+/g, "[redacted]").slice(0,250));
