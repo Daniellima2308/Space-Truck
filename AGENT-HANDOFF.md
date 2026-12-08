@@ -24,6 +24,14 @@ Este arquivo é o ponto de entrada para continuidade entre ChatGPT, Muse, Codex 
 
 A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745`) e a [#250](https://github.com/Daniellima2308/Space-Truck/pull/250) (merge `e36f018`) estão mescladas. Confirme sempre o estado atual antes de retomar. O laboratório SQL é descartável e não equivale a uma RPC de produção.
 
+## Consolidação estrutural — checkpoint 08/12/2026
+
+- Programa ativo: [#254](https://github.com/Daniellima2308/Space-Truck/issues/254); [plano de execução](docs/engineering/structural-consolidation.md). Base auditada `c42a972`; inventário e revisão inicial realizados, não auditoria exaustiva. Prioridade inicial segurança/privacidade, depois núcleo transacional.
+- #253 integrada em `c42a972`. #246 head `5e5de5a`: [CI 649/649](https://github.com/Daniellima2308/Space-Truck/actions/runs/47979832971), 12 workflows; ainda aberta por riscos materiais. Quinto ensaio autenticado [8 cenários](https://github.com/Daniellima2308/Space-Truck/actions/runs/47976778006) cobre head anterior.
+- #245 laboratório `fe3ccb5`: [33/33 cenários](https://github.com/Daniellima2308/Space-Truck/actions/runs/47980004202) aprovados; não aplicar em produção.
+- ChatGPT: diagnóstico e plano; próxima tarefa é especificar/testar proteção de dados em ambiente local. Muse: revisão independente sugerida de contratos de domínio e matriz de testes, sem autoria nova confirmada. Consultar #254 e #245 antes de modificar. Detalhes sensíveis ficam em contexto privado autorizado.
+- Esta seção prevalece sobre estados históricos da tabela acima apenas para o checkpoint indicado. Verificar GitHub antes de executar.
+
 ## Modelo de registro para qualquer agente
 
 Copie para a issue/PR correspondente:
