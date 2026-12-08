@@ -263,6 +263,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
     async (
       tripId: string,
       f: FreightEditableInput,
+      recordId = crypto.randomUUID(),
     ): Promise<{ freightId?: string }> => {
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
 
@@ -336,6 +337,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         await addToOfflineQueue({
           type: "addFreight",
           payload: {
+            id: recordId,
             trip_id: tripId,
             origin: f.origin,
             destination: f.destination,
@@ -361,6 +363,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         });
 
       const insertPayload = {
+        id: recordId,
         trip_id: tripId,
         user_id: user.id,
         origin: f.origin,
@@ -375,15 +378,28 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         ...buildReceivablePayload(receivable),
       };
 
-      const { data: insertedFreight, error: freightInsertError } = await supabase
-        .from("freights")
-        .insert(insertPayload)
-        .select("id")
-        .single();
-      if (freightInsertError || !insertedFreight?.id) {
-        throw new Error(OPERATION_UNCONFIRMED);
+      // O identificador pertence à intenção do formulário, não à tentativa HTTP.
+      // Uma resposta perdida não deve criar outra linha. Só confirmar leitura
+      // que corresponda à mesma conta, viagem e dados principais da intenção.
+      let insertedFreightId: string | undefined;
+      try {
+        const { data: inserted, error } = await supabase.from("freights")
+          .insert(insertPayload).select("id").single();
+        if (!error && inserted?.id === recordId) insertedFreightId = inserted.id;
+      } catch {
+        // Resultado incerto: consultar o registro identificado abaixo.
       }
-      const insertedFreightId = insertedFreight.id;
+      if (!insertedFreightId) {
+        const { data: existing, error } = await supabase.from("freights")
+          .select("id,origin,destination,km_initial,gross_value,commission_percent")
+          .eq("id", recordId).eq("trip_id", tripId).eq("user_id", user.id).maybeSingle();
+        if (error || !existing || existing.origin !== f.origin ||
+            existing.destination !== f.destination || existing.km_initial !== f.kmInitial ||
+            existing.gross_value !== f.grossValue || existing.commission_percent !== f.commissionPercent) {
+          throw new Error(OPERATION_UNCONFIRMED);
+        }
+        insertedFreightId = existing.id;
+      }
       if (distanceDiagnostic.distanceKm === null) {
         showActionNotice("Previsão ainda em ajuste", buildRouteFailureDetails({ reason: distanceDiagnostic.reason }));
       }

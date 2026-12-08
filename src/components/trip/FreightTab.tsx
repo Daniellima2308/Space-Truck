@@ -171,6 +171,7 @@ interface FreightTabProps {
   addFreight: (
     tripId: string,
     f: FreightEditableInput,
+    recordId?: string,
   ) => Promise<{ freightId?: string }>;
   updateFreight: (
     tripId: string,
@@ -256,6 +257,8 @@ export function FreightTab({
   const [editMailReminderChoice, setEditMailReminderChoice] = useState<MailReminderChoice>("off");
   const [editMailReminderDate, setEditMailReminderDate] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const addIntent = useRef<{ tripId: string; id: string } | null>(null);
+  const addLock = useRef(false);
   const [isFinishingFreight, setIsFinishingFreight] = useState(false);
   const [isSavingKm, setIsSavingKm] = useState(false);
   const [isSavingRouteReview, setIsSavingRouteReview] = useState(false);
@@ -599,7 +602,7 @@ export function FreightTab({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!origin || !dest || !km || isSubmitting) return;
+    if (!origin || !dest || !km || isSubmitting || addLock.current) return;
     if (showCommissionInput && !comm) return;
 
     const parsedKmInitial = parseKmInputValue(km);
@@ -624,7 +627,9 @@ export function FreightTab({
 
     const commissionPercent = showCommissionInput ? Number.parseFloat(comm) : 0;
     try {
+      addLock.current = true;
       setIsSubmitting(true);
+      if (addIntent.current?.tripId !== trip.id) addIntent.current = { tripId: trip.id, id: crypto.randomUUID() };
       const createdFreight = await addFreight(trip.id, {
         origin,
         destination: dest,
@@ -634,7 +639,8 @@ export function FreightTab({
         amountReceived: 0,
         receivableMode: "off",
         commissionPercent,
-      });
+      }, addIntent.current.id);
+      addIntent.current = null;
       setPostCreateFreightId(createdFreight?.freightId ?? null);
       setIsModeChooserOpen(true);
       setOrigin("");
@@ -647,6 +653,7 @@ export function FreightTab({
     } catch {
       toast(operationalFailureToast("Não foi possível salvar agora"));
     } finally {
+      addLock.current = false;
       setIsSubmitting(false);
     }
   };

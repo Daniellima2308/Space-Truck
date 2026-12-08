@@ -206,6 +206,11 @@ describe("FreightTab", () => {
 
     expect(screen.getByPlaceholderText("Origem")).toHaveValue("SP");
     expect(screen.getByPlaceholderText("Destino")).toHaveValue("RJ");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Salvar frete" })).not.toBeDisabled());
+    fireEvent.click(screen.getByRole("button", { name: "Salvar frete" }));
+    await waitFor(() => expect(addFreight).toHaveBeenCalledTimes(2));
+    expect(addFreight.mock.calls[0][2]).toEqual(expect.any(String));
+    expect(addFreight.mock.calls[1][2]).toBe(addFreight.mock.calls[0][2]);
   });
 
   it("abre escolha de modo após salvar frete", async () => {

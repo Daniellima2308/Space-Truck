@@ -53,6 +53,7 @@ export interface AppContextType {
       Freight,
       "id" | "tripId" | "commissionValue" | "status" | "estimatedDistance" | "createdAt"
     >,
+    recordId?: string,
   ) => Promise<{ freightId?: string }>;
   updateFreight: (
     tripId: string,

@@ -24,6 +24,7 @@ const offlineState = vi.hoisted(() => ({
   failQueueRemovalId: null as string | null,
   expenseInsertAttempts: 0,
   failOdometerUpdate: false,
+  loseFreightInsertResponse: false,
   odometerUpdateAttempts: 0,
 }));
 
@@ -289,6 +290,7 @@ function makeBuilder(table: TableName) {
       }
       dbState[table].push(...rows);
       operations.inserts.push({ table, values });
+      if (table === "freights" && offlineState.loseFreightInsertResponse) return { data: null, error: { message: "Resposta perdida" } };
       return { data: rows, error: null };
       };
       // O cliente real permite encadear select/single em insert.
@@ -409,6 +411,7 @@ describe("AppContext route cache flows", () => {
     offlineState.failQueueRemovalId = null;
     offlineState.expenseInsertAttempts = 0;
     offlineState.failOdometerUpdate = false;
+    offlineState.loseFreightInsertResponse = false;
     offlineState.odometerUpdateAttempts = 0;
     localStorage.clear();
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockReset();
@@ -1408,6 +1411,22 @@ describe("AppContext route cache flows", () => {
       expect(dbState.vehicles[0].current_km).toBe(100);
       expect(getOfflineRecalculations("user-1")).toHaveLength(0);
     });
+    expect(operations.inserts.filter(entry => entry.table === "freights")).toHaveLength(1);
+    unmount();
+  });
+
+  it("reconcilia inclusão com resposta perdida sem duplicar o frete na repetição", async () => {
+    sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockResolvedValue({ distanceKm: 275, reason: null, source: "provider" });
+    const { app, unmount } = await renderApp();
+    const recordId = crypto.randomUUID();
+    const payload = { origin: "Londrina", destination: "Maringá", kmInitial: 220, grossValue: 1700, commissionPercent: 10, amountReceived: 0 };
+    offlineState.loseFreightInsertResponse = true;
+    expect(await app.addFreight("trip-1", payload, recordId)).toEqual({ freightId: recordId });
+    offlineState.loseFreightInsertResponse = false;
+    expect(await app.addFreight("trip-1", payload, recordId)).toEqual({ freightId: recordId });
+    await expect(app.addFreight("trip-1", { ...payload, grossValue: 1800 }, recordId)).rejects.toThrow();
+    expect(dbState.freights.filter(f => f.id === recordId)).toHaveLength(1);
+    expect(dbState.freights.find(f => f.id === recordId)?.gross_value).toBe(1700);
     expect(operations.inserts.filter(entry => entry.table === "freights")).toHaveLength(1);
     unmount();
   });
