@@ -725,6 +725,7 @@ describe("AppContext freight flow", () => {
       autoCompletedFreightId: "active-1",
       pendingPlannedFreights: 1,
       blocked: true,
+      validationMessage: "Revise os trechos não iniciados antes de finalizar a viagem.",
     });
     expect(dbState.trips[0]).toMatchObject({ status: "open" });
 
@@ -835,6 +836,7 @@ describe("AppContext freight flow", () => {
       autoCompletedFreightId: "active-1",
       pendingPlannedFreights: 0,
       blocked: true,
+      validationMessage: "O KM de chegada não pode ficar abaixo de 1.650 km, que é o maior KM real já lançado nesta operação.",
     });
     expect(dbState.trips[0]).toMatchObject({ status: "open", finished_at: null });
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
