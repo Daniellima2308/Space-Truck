@@ -19,14 +19,14 @@ def uid(n):
     return BASE + str(n).zfill(2)
 
 
-def command(name):
+def command(name, user="postgres"):
     return ["docker", "exec", "-i", "-e", f"PGAPPNAME={name}", DB,
             "psql", "-X", "-qAt", "-v", "ON_ERROR_STOP=1",
-            "-v", "VERBOSITY=verbose", "-U", "postgres", "-d", "postgres"]
+            "-v", "VERBOSITY=verbose", "-U", user, "-d", "postgres"]
 
 
-def sql(query, error=None, name="st245-observer"):
-    result = subprocess.run(command(name), input=query, text=True,
+def sql(query, error=None, name="st245-observer", user="postgres"):
+    result = subprocess.run(command(name, user), input=query, text=True,
                             capture_output=True, timeout=30)
     if error:
         if result.returncode == 0 or error not in result.stderr:
@@ -153,6 +153,19 @@ def main():
     print("12/12 cenários de laboratório aprovados (3 reconciliação, 9 transação)", flush=True)
 
     sql((ROOT / "finish_trip_permissions_lab.sql").read_text())
+    # O postgres local não possui grant option no schema auth. Apenas o bootstrap
+    # usa o administrador do container descartável; chamadas de aplicação continuam
+    # sob authenticated e a função continua pertencendo ao role restrito.
+    sql("""BEGIN;
+      DO $guard$ BEGIN
+        IF current_user <> 'supabase_admin' OR NOT EXISTS (
+          SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolsuper
+        ) THEN RAISE EXCEPTION 'bootstrap local requer administrador do container'; END IF;
+      END $guard$;
+      GRANT USAGE ON SCHEMA auth TO st245_finish_writer;
+      GRANT EXECUTE ON FUNCTION auth.uid() TO st245_finish_writer;
+      COMMIT;""", user="supabase_admin")
+    assert sql("SELECT has_schema_privilege('st245_finish_writer','auth','USAGE') AND has_function_privilege('st245_finish_writer','auth.uid()','EXECUTE') AND NOT has_table_privilege('st245_finish_writer','auth.users','SELECT');") == "t"
     assert sql("SELECT count(*) FROM pg_roles WHERE rolname='st245_finish_writer' AND NOT rolcanlogin AND NOT rolbypassrls AND NOT rolsuper AND NOT rolcreaterole;") == "1"
     assert sql("SELECT pg_has_role('authenticated','st245_finish_writer','MEMBER');") == "f"
     passed("role dedicada sem login, bypass ou associação com cliente")

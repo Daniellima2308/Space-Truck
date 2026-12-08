@@ -2,8 +2,9 @@
 -- Não é migration. Revogar DML direto quebraria clientes atuais: não implantar.
 BEGIN;
 CREATE ROLE st245_finish_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
-GRANT USAGE ON SCHEMA public, auth, st245_lab TO st245_finish_writer;
-GRANT EXECUTE ON FUNCTION auth.uid() TO st245_finish_writer;
+GRANT USAGE ON SCHEMA public, st245_lab TO st245_finish_writer;
+-- O schema auth pertence a um role administrado pelo Supabase.
+-- O runner concede apenas USAGE e EXECUTE em auth.uid() separadamente, no container local.
 GRANT SELECT, UPDATE ON public.vehicles, public.trips, public.freights TO st245_finish_writer;
 GRANT SELECT, INSERT, UPDATE ON st245_lab.receipts TO st245_finish_writer;
 CREATE POLICY writer_own_receipt ON st245_lab.receipts TO st245_finish_writer
