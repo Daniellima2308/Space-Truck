@@ -10,11 +10,15 @@ CREATE POLICY writer_own_receipt ON st245_lab.receipts TO st245_finish_writer
   USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id);
 -- Políticas existentes das tabelas públicas usam auth.uid(); role sem BYPASSRLS e sem propriedade das tabelas.
 GRANT CREATE ON SCHEMA st245_lab TO st245_finish_writer;
-ALTER FUNCTION st245_lab.finish_trip(uuid,uuid,bigint,bigint,double precision) OWNER TO st245_finish_writer;
+-- O proprietário atual precisa poder assumir o novo role durante a transferência.
+-- Configurar a função antes da troca de proprietário.
+GRANT st245_finish_writer TO CURRENT_USER WITH SET TRUE;
 ALTER FUNCTION st245_lab.finish_trip(uuid,uuid,bigint,bigint,double precision) SECURITY DEFINER;
-REVOKE CREATE ON SCHEMA st245_lab FROM st245_finish_writer;
 REVOKE ALL ON FUNCTION st245_lab.finish_trip(uuid,uuid,bigint,bigint,double precision) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION st245_lab.finish_trip(uuid,uuid,bigint,bigint,double precision) TO authenticated;
+ALTER FUNCTION st245_lab.finish_trip(uuid,uuid,bigint,bigint,double precision) OWNER TO st245_finish_writer;
+REVOKE CREATE ON SCHEMA st245_lab FROM st245_finish_writer;
+REVOKE st245_finish_writer FROM CURRENT_USER;
 
 REVOKE ALL ON st245_lab.receipts FROM PUBLIC, anon, authenticated;
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER
