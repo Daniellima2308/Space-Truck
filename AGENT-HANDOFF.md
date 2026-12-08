@@ -75,9 +75,9 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 - Cobertura adicional em `c16091a`, [run 48154968374](https://github.com/Daniellima2308/Space-Truck/actions/runs/48154968374): **success**; 654 testes em 64 arquivos, build/lint e cleanup aprovados. Os novos testes exercitam persistência online de comprovantes em despesas/abastecimentos, preservação na fila offline, replay antes da gravação e retenção da operação quando o upload falha.
 - Branch descartável atual: `test/254-final-security-disposable`, head `c16091a`. O candidato integra `receiptStorage.ts`, `ReceiptUpload.tsx`, `useExpenseMutations.ts`, `useFuelingMutations.ts` e `offlineSync.ts`. A `main` permanece no fluxo legado; o candidato não foi promovido nem mesclado. Não usar o workflow ou a branch descartável como release.
 - Compatibilidade comprovada em laboratório: leitor novo aceita referências legadas e canônicas; no corte sintético privado, leitura autenticada continua funcionando, acesso público/sem autenticação é bloqueado e restauração verifica hash e referência sem reabrir o bucket público. PX também passou no ensaio sintético. Reprodução física em dispositivo ainda não realizada; manter como smoke test pré-release.
-- **S1 técnico concluído em laboratório.** Isso fecha os critérios técnicos da etapa, não autoriza implantação. Limites de quota (10/min e 100/dia) continuam candidatos de laboratório, não política publicada. Convites que concedam acesso continuam como gate separado; o link atual apenas navega para um canal ao qual o usuário já tem acesso.
+- **S1 técnico em laboratório concluído, mas a etapa S1 permanece aberta** até a aplicabilidade do plano ser confirmada por pré-flight somente leitura do build, bucket, clientes ativos, fila offline e formatos de referência. Isso não autoriza implantação. Limites de quota (10/min e 100/dia) continuam candidatos de laboratório, não política publicada. Convites que concedam acesso continuam como gate separado; o link atual apenas navega para um canal ao qual o usuário já tem acesso.
 
-### Plano de transição aplicável — gate de release
+### Plano de transição proposto — aplicabilidade pendente
 
 1. **Pré-flight somente leitura:** antes de qualquer release, confirmar SHA/build atual, modo real do bucket, presença (sem expor valores) de `VITE_RECEIPT_REFERENCE_FORMAT`, versões de clientes ativos, quantidade/estado da fila offline e formatos de referência existentes. Não abrir nem exportar conteúdo de recibos. Requer autorização específica para consultas de produção.
 2. **PR funcional separada:** depois dos gates S0, reaplicar seletivamente o serviço e seus pontos de entrada a partir da main atualizada. Não promover a branch de laboratório nem copiar o workflow descartável.
@@ -87,11 +87,11 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 6. **Rollback:** antes do corte, voltar ao build compatível sem mudar o bucket. Depois do corte, não reabrir o bucket publicamente; pausar gravações se necessário, reimplantar um leitor conhecido que suporte o modo privado e restaurar bytes/manifesto do backup verificado.
 7. Edge Functions e PX devem ter implantação/revisão próprias. Não ativar convites que concedam acesso sem revisão e autorização específicas.
 
-Nenhum passo de produção foi executado. Deploy, migration, alteração de bucket/ambiente e consulta de dados reais continuam dependentes de autorização própria.
+Nenhum passo de produção foi executado. A pré-flight de produção permanece pendente de autorização específica e será somente leitura. Deploy, migration e alteração de bucket/ambiente continuam dependentes de autorização própria.
 
 ### S2 — pronto para retomada, ainda bloqueado por S0
 
-- **Não iniciar S2 enquanto a revisão independente S0 estiver pendente.**
+- **Não iniciar S2 enquanto S0 e S1 não estiverem fechados:** revisão independente S0 pendente e aplicabilidade do plano S1 pendente de pré-flight somente leitura.
 - Quando S0 for comprovadamente encerrado, reutilizar integralmente a branch `test/245-sql-disposable`, commit `fe3ccb5`, [run 47980004202](https://github.com/Daniellima2308/Space-Truck/actions/runs/47980004202) — 33/33 cenários aprovados. Protótipos existentes incluem `finish_trip_lab.sql`, `run_finish_trip_lab.py`, `freight_transition_lab.sql`, `concurrent_operations_lab.sql`, `finish_trip_permissions_lab.sql` e `route_cache_replay_guard.sql`.
 - Primeiro escopo S2: fronteira atômica de encerramento de viagem, promoção/conclusão de frete e odômetro; concorrência, idempotência, replay duplicado, falha parcial e recuperação. Não duplicar os ensaios existentes nem mesclar a branch descartável.
 
