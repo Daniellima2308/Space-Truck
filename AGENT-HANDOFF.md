@@ -32,6 +32,13 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 - ChatGPT: diagnóstico e plano; próxima tarefa é especificar/testar proteção de dados em ambiente local. Muse: revisão independente sugerida de contratos de domínio e matriz de testes, sem autoria nova confirmada. Consultar #254 e #245 antes de modificar. Detalhes sensíveis ficam em contexto privado autorizado.
 - Esta seção prevalece sobre estados históricos da tabela acima apenas para o checkpoint indicado. Verificar GitHub antes de executar.
 
+## S0/S1 — checkpoint de 08/12/2026
+
+- ChatGPT: inventário estático complementar e revisão dirigida dos escritores operacionais, locais, Auth, Storage e serviços. Varredura de 232 arquivos de código/SQL, com revisão de falsos positivos. Mapa detalhado mantido no contexto privado autorizado; S0 permanece aberto para revisão independente de lacunas.
+- Laboratório S1, branch `test/254-privacy-disposable`: commit `cc2c4aa`, [run 47985334851](https://github.com/Daniellima2308/Space-Truck/actions/runs/47985334851), 14 grupos aprovados com contas sintéticas, cleanup aprovado. Commit `27e6dd0`, [run 47985628643](https://github.com/Daniellima2308/Space-Truck/actions/runs/47985628643): segunda execução aprovada: 16 grupos, transição e recuperação local de anexo incluídas. Nenhuma configuração remota ou migration rastreada alterada.
+- Próximo: validar integração real dos fluxos e compatibilidade; ampliar matriz de autorização antes de decidir a implantação. Não mesclar a branch descartável. #245/#246 preservadas; não ampliar escopos concorrentes. Produção requer autorização separada.
+- Muse: revisão independente do mapa e dos critérios de aceite S0/S1, sem alterar simultaneamente o laboratório. Não foi confirmada nova contribuição atribuível ao Muse.
+
 ## Modelo de registro para qualquer agente
 
 Copie para a issue/PR correspondente:
