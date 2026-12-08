@@ -179,11 +179,12 @@ interface FreightTabProps {
     options?: { forceRouteRefresh?: boolean; suppressSuccessToast?: boolean },
   ) => Promise<FreightUpdateResult>;
   deleteFreight: (tripId: string, freightId: string) => Promise<void>;
-  startFreight: (tripId: string, freightId: string) => Promise<StartFreightResult>;
+  startFreight: (tripId: string, freightId: string, options?: { afterConfirmedHandOff?: boolean }) => Promise<StartFreightResult>;
   completeFreight: (
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
+    options?: { expectedNextFreightId?: string },
   ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }>;
   onRequestOpenFreightForm?: () => void;
 }
@@ -716,7 +717,8 @@ export function FreightTab({
 
   const handleConfirmFreightHandOff = async () => {
     if (!startBlockedFreight || isHandingOffFreight) return;
-    if (!blockedActiveFreightId || activeFreight?.id !== blockedActiveFreightId) {
+    const selected = trip.freights.find((freight) => freight.id === startBlockedFreight.id);
+    if (!blockedActiveFreightId || activeFreight?.id !== blockedActiveFreightId || selected?.status !== "planned") {
       setStartBlockedFreight(null);
       toast(operationalFailureToast("Confira os trechos", "A operação mudou. Confira a situação dos fretes antes de iniciar outro trecho."));
       return;
@@ -725,14 +727,14 @@ export function FreightTab({
     let completed = false;
     try {
       setIsHandingOffFreight(true);
-      const completion = await completeFreight(trip.id, activeFreight.id, "complete_only");
+      const completion = await completeFreight(trip.id, activeFreight.id, "complete_only", { expectedNextFreightId: selected.id });
       if (completion.pendingSync) {
         toast({ title: "Conclusão pendente de sincronização", description: "Inicie o próximo frete depois que a conclusão for sincronizada.", variant: "notice" });
         setStartBlockedFreight(null);
         return;
       }
       completed = true;
-      const startResult = await startFreight(trip.id, startBlockedFreight.id);
+      const startResult = await startFreight(trip.id, startBlockedFreight.id, { afterConfirmedHandOff: true });
 
       if (startResult.status === "started" && !startResult.pendingSync) {
         toast({
