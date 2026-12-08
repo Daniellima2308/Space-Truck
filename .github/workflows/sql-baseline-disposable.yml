@@ -71,6 +71,7 @@ jobs:
           cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/route_cache_replay_guard.sql lab/
           cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/finish_trip_lab.sql lab/
           cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/finish_trip_permissions_lab.sql lab/
+          cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/concurrent_operations_lab.sql lab/
           cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/run_finish_trip_lab.py lab/
           if grep -ilE '(mjkmgnyxiyyuibrmvuqt|postgres(ql)?://|https?://|net[.]http_|dblink|postgres_fdw|cron[.]schedule|COPY[[:space:]].*PROGRAM|CREATE[[:space:]]+SERVER)' lab/*.sql; then
             echo "::error::Referência externa potencial no laboratório"

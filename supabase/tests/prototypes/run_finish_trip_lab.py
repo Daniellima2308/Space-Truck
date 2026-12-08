@@ -73,17 +73,17 @@ def wait_state(app, condition, process):
     raise AssertionError(f"Estado não observado: {app} {condition}")
 
 
-def race(first_op, second_op, trip, expected_error=None):
+def race(first_op, second_op, trip, expected_error=None, first_query=None, second_query=None):
     # O holder aplica a operação, mas mantém a transação aberta.
     with tempfile.TemporaryFile(mode="w+t") as aout, tempfile.TemporaryFile(mode="w+t") as bout:
         a = subprocess.Popen(command("st245-holder"), stdin=subprocess.PIPE, stdout=aout, stderr=aout, text=True)
         b = None
         try:
-            a.stdin.write("BEGIN;" + role() + call(first_op, trip) + "\n")
+            a.stdin.write("BEGIN;" + role() + (first_query or call(first_op, trip)) + "\n")
             a.stdin.flush()
             wait_state("st245-holder", "state='idle in transaction'", a)
             b = subprocess.Popen(command("st245-contender"), stdin=subprocess.PIPE, stdout=bout, stderr=bout, text=True)
-            b.stdin.write("BEGIN;" + role() + call(second_op, trip) + "COMMIT;\n")
+            b.stdin.write("BEGIN;" + role() + (second_query or call(second_op, trip)) + "COMMIT;\n")
             b.stdin.close()
             wait_state("st245-contender", "wait_event_type='Lock'", b)
             a.stdin.write("COMMIT;\n")
@@ -208,6 +208,56 @@ def main():
     assert snapshot(26, 16, 36) == {"trip":"finished","freight":"completed","km":1500,"revision":1,"vehicle_revision":1,"receipts":1}
     passed("operação legítima recuperada através da função controlada")
     print("22/22 cenários de laboratório aprovados (12 anteriores, 10 autorização)", flush=True)
+
+    sql((ROOT / "concurrent_operations_lab.sql").read_text())
+    def advance(op, vehicle, km=1500, revision=0):
+        return f"SELECT st245_lab.advance_km('{uid(op)}','{uid(vehicle)}',{revision},{km});"
+
+    assert sql("SELECT NOT has_column_privilege('authenticated','public.vehicles','current_km','UPDATE') AND has_column_privilege('authenticated','public.vehicles','brand','UPDATE');") == "t"
+    sql("BEGIN;" + role() + f"UPDATE public.vehicles SET brand='Cadastro' WHERE id='{uid(17)}';COMMIT;")
+    assert sql(f"SELECT brand FROM public.vehicles WHERE id='{uid(17)}';") == "Cadastro"
+    sql("BEGIN;" + role() + f"UPDATE public.vehicles SET brand='Invalido',current_km=9999 WHERE id='{uid(17)}';COMMIT;", error="42501")
+    assert sql(f"SELECT brand FROM public.vehicles WHERE id='{uid(17)}';") == "Cadastro"
+    assert snapshot(27,17,37)["km"] == 1000
+    passed("compatibilidade parcial: edição cadastral permitida; escrita mista rejeitada integralmente")
+
+    sql("BEGIN;" + role() + f"UPDATE public.vehicles SET brand='Outra conta' WHERE id='{uid(14)}';COMMIT;")
+    assert sql(f"SELECT brand FROM public.vehicles WHERE id='{uid(14)}';") == "Teste"
+    passed("permissão cadastral não permite editar veículo de outra conta")
+
+    ended = race(61, 62, 27, expected_error="revision_conflict", second_query=advance(62,17))
+    assert ended["status"] == "applied"
+    assert snapshot(27,17,37) == {"trip":"finished","freight":"completed","km":1400,"revision":1,"vehicle_revision":1,"receipts":1}
+    assert sql(f"SELECT count(*) FROM st245_lab.receipts WHERE operation_id='{uid(62)}';") == "0"
+    passed("encerramento primeiro: avanço de KM obsoleto espera lock e não grava")
+
+    moved = race(63, 64, 28, expected_error="revision_conflict", first_query=advance(63,18))
+    assert moved["current_km"] == 1500 and moved["vehicle_revision"] == 1
+    assert snapshot(28,18,38) == {"trip":"open","freight":"in_progress","km":1500,"revision":0,"vehicle_revision":1,"receipts":0}
+    assert sql(f"SELECT count(*) FROM st245_lab.receipts WHERE operation_id='{uid(64)}';") == "0"
+    passed("avanço de KM primeiro: encerramento obsoleto espera lock e não grava")
+
+    invoke(64,28,1600,vehicle_rev=1)
+    assert snapshot(28,18,38) == {"trip":"finished","freight":"completed","km":1600,"revision":1,"vehicle_revision":2,"receipts":1}
+    assert json.loads(sql("BEGIN;" + role() + advance(63,18) + "COMMIT;")) == moved
+    assert snapshot(28,18,38)["km"] == 1600
+    passed("revalidação encerra corretamente; replay do avanço antigo não reduz KM")
+
+    sql("BEGIN;" + role() + advance(63,18,1700) + "COMMIT;", error="operation_conflict")
+    sql("BEGIN;" + role() + advance(61,17) + "COMMIT;", error="operation_conflict")
+    passed("recibo não pode ser reutilizado com payload ou tipo de operação diferente")
+
+    sql("BEGIN;" + role(2) + advance(65,19) + "COMMIT;", error="42501")
+    sql("BEGIN; SET LOCAL ROLE anon;" + advance(65,19) + "COMMIT;", error="42501")
+    assert snapshot(29,19,39)["km"] == 1000
+    passed("avanço de KM rejeita conta alheia e anônimo")
+
+    sql("BEGIN;" + role() + advance(65,19,1777) + "COMMIT;", error="23514")
+    assert snapshot(29,19,39)["vehicle_revision"] == 0
+    assert sql(f"SELECT count(*) FROM st245_lab.receipts WHERE operation_id='{uid(65)}';") == "0"
+    assert json.loads(sql("BEGIN;" + role() + advance(65,19,1300) + "COMMIT;"))["current_km"] == 1300
+    passed("falha do avanço reverte recibo e revisão; nova tentativa legítima funciona")
+    print("30/30 cenários aprovados (22 anteriores, 8 compatibilidade e concorrência cruzada)", flush=True)
 
 
 if __name__ == "__main__":
