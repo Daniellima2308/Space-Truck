@@ -69,6 +69,7 @@ export interface AppContextType {
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
+    options?: { expectedNextFreightId?: string },
   ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }>;
   addFueling: (
     tripId: string,

@@ -2488,6 +2488,7 @@ describe("FreightTab", () => {
         "trip-1",
         "f-1",
         "complete_only",
+        { expectedNextFreightId: "f-2" },
       );
       expect(startFreight).toHaveBeenNthCalledWith(2, "trip-1", "f-2", { afterConfirmedHandOff: true });
     });
@@ -2586,7 +2587,7 @@ describe("FreightTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Concluir atual e iniciar este" }));
     await waitFor(() => expect(toastMock).toHaveBeenCalledWith(expect.objectContaining({ title: "Conclusão pendente de sincronização" })));
     expect(startFreight).toHaveBeenCalledTimes(1);
-    expect(completeFreight).toHaveBeenCalledWith("trip-1", "f-1", "complete_only");
+    expect(completeFreight).toHaveBeenCalledWith("trip-1", "f-1", "complete_only", { expectedNextFreightId: "f-2" });
     expect(toastMock.mock.calls.some(([value]) => value.title === "Frete atual concluído")).toBe(false);
   });
 

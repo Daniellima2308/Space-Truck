@@ -547,6 +547,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       option:
         | "complete_only"
         | "start_next_if_planned" = "start_next_if_planned",
+      options?: { expectedNextFreightId?: string },
     ): Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }> => {
       if (!isOnline()) {
         await addToOfflineQueue({
@@ -562,6 +563,16 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       }
 
       if (!user) throw new Error("Entre novamente para continuar.");
+      if (options?.expectedNextFreightId) {
+        // Pré-validação do trecho escolhido; atomicidade entre as duas escritas segue na #245.
+        const { data: target, error } = await supabase.from("freights").select("id")
+          .eq("id", options.expectedNextFreightId).eq("trip_id", tripId)
+          .eq("user_id", user.id).eq("status", "planned").maybeSingle();
+        if (error || !target || target.id === freightId) {
+          await fetchData();
+          throw new Error(OPERATION_UNCONFIRMED);
+        }
+      }
       await confirmOperationalWrite(supabase
         .from("freights")
         .update({ status: "completed" })

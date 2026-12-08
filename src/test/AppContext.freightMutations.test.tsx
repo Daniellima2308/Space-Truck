@@ -768,6 +768,18 @@ describe("AppContext freight mutations", () => {
     unmount();
   });
 
+  it("não conclui o frete ativo se o trecho selecionado deixou de ser planejado", async () => {
+    const active = dbState.freights[0];
+    dbState.freights.push({ ...active, id: "planned-selected", status: "planned" });
+    const { app, unmount } = await renderApp();
+    dbState.freights.find(f => f.id === "planned-selected")!.status = "completed";
+    await expect(app.completeFreight("trip-1", "freight-in-progress", "complete_only", {
+      expectedNextFreightId: "planned-selected",
+    })).rejects.toThrow();
+    expect(dbState.freights.find(f => f.id === "freight-in-progress")?.status).toBe("in_progress");
+    unmount();
+  });
+
   // ─── completeFreight ──────────────────────────────────────────────────────
 
   it("completeFreight offline enfileira e retorna promotedFreightId null", async () => {
