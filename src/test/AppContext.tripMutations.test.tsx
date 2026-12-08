@@ -13,6 +13,8 @@ const offlineState = vi.hoisted(() => ({
   online: true,
 }));
 
+const mutationFailure = vi.hoisted(() => ({ table: null as string | null }));
+
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
@@ -179,6 +181,9 @@ function makeBuilder(table: TableName) {
   };
 
   const executeMutation = async () => {
+    if (state.mode === "update" && mutationFailure.table === table) {
+      return { data: [], error: { message: "internal SQL detail" } };
+    }
     const rows = applyFilters(dbState[table], state.filters);
     if (state.mode === "update" && state.updateValues) {
       rows.forEach((row) => Object.assign(row, state.updateValues));
@@ -242,7 +247,7 @@ function makeBuilder(table: TableName) {
         : { data: null, error: { message: "Not found" } };
     }),
     then: (
-      resolve: (value: { data: Row[] | null; error: null }) => unknown,
+      resolve: (value: { data: Row[] | null; error: null | { message: string } }) => unknown,
       reject?: (reason: unknown) => unknown,
     ) => {
       const promise = state.mode === "select" ? executeSelect() : executeMutation();
@@ -283,6 +288,7 @@ async function renderApp() {
 describe("AppContext trip mutations", () => {
   beforeEach(() => {
     seedDb();
+    mutationFailure.table = null;
     offlineState.queue = [];
     offlineState.online = true;
     sharedMocks.toastMock.mockReset();
@@ -296,7 +302,7 @@ describe("AppContext trip mutations", () => {
     cleanup();
   });
 
-  it("finishTrip sem frete lança erro", async () => {
+  it("finishTrip sem frete retorna validação", async () => {
     dbState.trips.push({
       id: "trip-no-freight",
       user_id: "user-1",
@@ -308,7 +314,7 @@ describe("AppContext trip mutations", () => {
     });
 
     const { app, unmount } = await renderApp();
-    await expect(app.finishTrip("trip-no-freight")).rejects.toThrow();
+    expect(await app.finishTrip("trip-no-freight")).toMatchObject({ blocked: true, validationMessage: expect.stringMatching(/pelo menos um frete/i) });
     unmount();
   });
 
@@ -358,6 +364,7 @@ describe("AppContext trip mutations", () => {
     const { app, unmount } = await renderApp();
     const result = await app.finishTrip("trip-1");
     expect(result.pendingPlannedFreights).toBe(1);
+    expect(result.validationMessage).toMatch(/trechos não iniciados/i);
 
     const trip = dbState.trips.find((t) => t.id === "trip-1");
     expect(trip?.status).toBe("open");
@@ -426,6 +433,7 @@ describe("AppContext trip mutations", () => {
 
     const { app, unmount } = await renderApp();
     const result = await app.finishTrip("trip-1", { arrivalKm: -1 });
+    expect(result.validationMessage).toMatch(/KM inválido/i);
 
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
@@ -489,6 +497,7 @@ describe("AppContext trip mutations", () => {
     // vehicle current_km is 500, trying arrivalKm=50 should fail (below minOperationalKm)
     const { app, unmount } = await renderApp();
     const result = await app.finishTrip("trip-1", { arrivalKm: 50 });
+    expect(result.validationMessage).toMatch(/não pode ficar abaixo/i);
 
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
@@ -706,4 +715,54 @@ describe("AppContext trip mutations", () => {
     expect(offlineState.queue[0].payload.finalTripDistance).toBe(250);
     unmount();
   });
+
+  it("não encerra viagem nem anuncia sucesso se a atualização do frete falha", async () => {
+    const { app, unmount } = await renderApp();
+    mutationFailure.table = "freights";
+    const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
+    expect(result.blocked).toBe(true);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(dbState.freights[0].status).toBe("in_progress");
+    expect(sharedMocks.toastMock.mock.calls.some(([value]) => value.title === "Viagem finalizada")).toBe(false);
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).not.toContain("internal SQL detail");
+    unmount();
+  });
+
+  it("não anuncia encerramento integral quando a viagem grava mas o odômetro falha", async () => {
+    const { app, unmount } = await renderApp();
+    mutationFailure.table = "vehicles";
+    const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
+    expect(result).toEqual({ blocked: true, odometerUnconfirmed: true });
+    expect(dbState.trips[0].status).toBe("finished");
+    expect(dbState.vehicles[0].current_km).toBe(500);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({
+      title: "Viagem encerrada, KM não confirmado",
+    }));
+    expect(sharedMocks.toastMock.mock.calls.some(([value]) => value.title === "Viagem finalizada")).toBe(false);
+    unmount();
+  });
+
+
+  it("não repete finalização de viagem já encerrada", async () => {
+    dbState.trips[0].status = "finished";
+    dbState.trips[0].finished_at = now;
+    const { app, unmount } = await renderApp();
+    expect(await app.finishTrip("trip-1", { arrivalKm: 900 })).toEqual({ blocked: true, alreadyFinished: true });
+    expect(dbState.trips[0].finished_at).toBe(now);
+    expect(dbState.freights[0].status).toBe("in_progress");
+    expect(dbState.vehicles[0].current_km).toBe(500);
+    unmount();
+  });
+
+  it("não anuncia sucesso se a viagem falha após a conclusão do frete", async () => {
+    const { app, unmount } = await renderApp();
+    mutationFailure.table = "trips";
+    expect((await app.finishTrip("trip-1", { arrivalKm: 900 })).blocked).toBe(true);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(dbState.freights[0].status).toBe("completed");
+    expect(dbState.vehicles[0].current_km).toBe(500);
+    expect(sharedMocks.toastMock.mock.calls.some(([value]) => value.title === "Viagem finalizada")).toBe(false);
+    unmount();
+  });
+
 });

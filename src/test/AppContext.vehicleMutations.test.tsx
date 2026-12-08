@@ -491,9 +491,30 @@ describe("AppContext vehicle mutations", () => {
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({
         variant: "destructive",
-        description: "Falha ao atualizar o KM do veículo.",
+        description: "Falha ao atualizar o KM do veículo. Confira a leitura antes de tentar novamente.",
       }),
     );
     unmount();
   });
+
+  it("não confirma atualização de KM quando nenhuma linha foi afetada", async () => {
+    const { app, unmount } = await renderApp();
+    await expect(app.updateVehicleKm("missing", 500)).resolves.toBe(false);
+    expect(maintenanceMocks.checkAndNotifyMaintenance).not.toHaveBeenCalled();
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+    unmount();
+  });
+
+
+  it("preserva leitura mais recente de outra sessão e não confirma o KM antigo", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.vehicles[0].current_km = 1200;
+    await expect(app.updateVehicleKm("vehicle-1", 900)).resolves.toBe(false);
+    expect(dbState.vehicles[0].current_km).toBe(1200);
+    expect(maintenanceMocks.checkAndNotifyMaintenance).not.toHaveBeenCalled();
+    unmount();
+  });
+
 });

@@ -18,6 +18,7 @@ export interface FreightUpdateResult {
 export interface StartFreightResult {
   status: "started" | "blocked_active_freight";
   activeFreightId?: string;
+  pendingSync?: true;
 }
 
 export interface AppContextType {
@@ -28,7 +29,7 @@ export interface AppContextType {
   addVehicle: (v: Omit<Vehicle, "id">) => Promise<void>;
   updateVehicle: (id: string, v: Partial<Omit<Vehicle, "id">>) => Promise<void>;
   deleteVehicle: (id: string) => Promise<void>;
-  updateVehicleKm: (vehicleId: string, km: number) => Promise<void>;
+  updateVehicleKm: (vehicleId: string, km: number) => Promise<boolean>;
   addTrip: (vehicleId: string) => Promise<Trip>;
   finishTrip: (
     id: string,
@@ -39,6 +40,10 @@ export interface AppContextType {
   ) => Promise<{
     autoCompletedFreightId?: string | null;
     pendingPlannedFreights?: number;
+    blocked?: true;
+    odometerUnconfirmed?: true;
+    validationMessage?: string;
+    alreadyFinished?: true;
   }>;
   deleteTrip: (id: string) => Promise<void>;
   getActiveTrips: () => Trip[];
@@ -48,6 +53,7 @@ export interface AppContextType {
       Freight,
       "id" | "tripId" | "commissionValue" | "status" | "estimatedDistance" | "createdAt"
     >,
+    recordId?: string,
   ) => Promise<{ freightId?: string }>;
   updateFreight: (
     tripId: string,
@@ -59,12 +65,13 @@ export interface AppContextType {
     options?: { forceRouteRefresh?: boolean; suppressSuccessToast?: boolean },
   ) => Promise<FreightUpdateResult>;
   deleteFreight: (tripId: string, freightId: string) => Promise<void>;
-  startFreight: (tripId: string, freightId: string) => Promise<StartFreightResult>;
+  startFreight: (tripId: string, freightId: string, options?: { afterConfirmedHandOff?: boolean }) => Promise<StartFreightResult>;
   completeFreight: (
     tripId: string,
     freightId: string,
     option?: "complete_only" | "start_next_if_planned",
-  ) => Promise<{ promotedFreightId?: string | null }>;
+    options?: { expectedNextFreightId?: string },
+  ) => Promise<{ promotedFreightId?: string | null; pendingSync?: true; promotionUnconfirmed?: true }>;
   addFueling: (
     tripId: string,
     f: Omit<Fueling, "id" | "tripId" | "pricePerLiter" | "average">,

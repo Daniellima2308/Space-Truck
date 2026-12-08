@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { TripFinishDialog } from "@/components/TripFinishDialog";
 import { useApp } from "@/context/app-context";
 import { useNavigate } from "react-router-dom";
 import { getCurrentFreight } from "@/lib/freightStatus";
@@ -38,6 +40,7 @@ function sortTripsByPriority(trips: Trip[]): Trip[] {
 
 const OperationPage = () => {
   const { data, loading } = useApp();
+  const [finishTarget, setFinishTarget] = useState<Trip | null>(null);
   const navigate = useNavigate();
 
   const activeTrips = data.trips.filter((t) => t.status === "open");
@@ -68,6 +71,7 @@ const OperationPage = () => {
 
   return (
     <div className="min-h-screen bg-background pb-24">
+      {finishTarget && <TripFinishDialog key={finishTarget.id} trip={finishTarget} onClose={() => setFinishTarget(null)} />}
       {/* ── Header ── */}
       <header className="px-4 pt-6 pb-3">
         <h1 className="text-2xl font-black tracking-tight">Operação</h1>
@@ -98,13 +102,11 @@ const OperationPage = () => {
         />
 
         {/* ── Atenção agora — in single-trip mode only shows pending_planned (Hero covers the rest) ── */}
-        {activeTrips.length > 0 && (
-          <OperationAlerts
-            activeTrips={sortedActiveTrips}
-            vehicles={data.vehicles}
-            singleTripMode={isSingleTrip}
-          />
-        )}
+        <OperationAlerts
+          activeTrips={sortedActiveTrips}
+          vehicles={data.vehicles}
+          singleTripMode={isSingleTrip}
+        />
 
         {/* ── Viagens em andamento — hidden in single-trip mode (Hero IS the card) ── */}
         {!isSingleTrip && (
@@ -118,7 +120,7 @@ const OperationPage = () => {
                 <div className="flex-1 h-px bg-border/50" />
               </div>
               {sortedActiveTrips.map((trip) => (
-                <OperationTripCard key={trip.id} trip={trip} />
+                <OperationTripCard key={trip.id} trip={trip} onRequestFinish={setFinishTarget} />
               ))}
             </section>
           ) : (
