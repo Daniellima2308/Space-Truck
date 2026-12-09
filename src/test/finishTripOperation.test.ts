@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearFinishTripOperationId,
   getFinishTripOperationId,
@@ -76,6 +76,27 @@ describe("idempotência persistente do encerramento de viagem", () => {
     expect(() => getFinishTripOperationId("user-1", "trip-1", snapshot())).toThrow(/ilegível/i);
     localStorage.setItem(key, JSON.stringify({ operationId: 42, fingerprint: "x" }));
     expect(() => getFinishTripOperationId("user-1", "trip-1", snapshot())).toThrow(/inválida/i);
+  });
+
+  it("trata falhas de leitura e gravação do armazenamento local sem perder a tentativa", () => {
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("storage unavailable");
+    });
+    expect(() => getFinishTripOperationId("user-1", "trip-1", snapshot())).toThrow(/preservar/i);
+    getItem.mockRestore();
+
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota exceeded");
+    });
+    expect(() => getFinishTripOperationId("user-1", "trip-1", snapshot())).toThrow(/preservar/i);
+    setItem.mockRestore();
+  });
+
+  it("mantém estado ilegível ao tentar limpar uma operação", () => {
+    const key = "space-truck:finish-trip-operation:v1:user-1:trip-1";
+    localStorage.setItem(key, "{");
+    expect(() => clearFinishTripOperationId("user-1", "trip-1", "operation")).not.toThrow();
+    expect(localStorage.getItem(key)).toBe("{");
   });
 
   it("isola a chave por usuário e viagem", () => {
