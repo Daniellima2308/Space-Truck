@@ -140,3 +140,36 @@ describe("ExpenseTab - ações offline pendentes", () => {
     expect(screen.queryByText("Exclusão pendente: Original")).not.toBeInTheDocument();
   });
 });
+
+describe("ExpenseTab - inclusão offline", () => {
+  it("mostra o lançamento novo e depois o registro confirmado sem duplicar", () => {
+    const expense = {id:"new-expense",tripId:"trip-1",category:"pedagio" as const,description:"Pedágio local",value:75,date:"2026-12-09"};
+    const pending = pendingExpenseChanges([{id:"q-add",type:"addExpense",createdAt:"2026-12-09",payload:{id:expense.id,trip_id:expense.tripId,category:expense.category,description:expense.description,value:expense.value,date:expense.date,receipt_url:"data:image/png;base64,AAAA"}}]);
+    const props = {trip:tripBase,isOpen:true,showForm:false,setShowForm:vi.fn(),addExpense:vi.fn(),updateExpense:vi.fn(),deleteExpense:vi.fn()};
+    const view = render(<ExpenseTab {...props} pendingChanges={pending}/>);
+    expect(screen.getByText("Pedágio local")).toBeInTheDocument();
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Editar despesa"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Excluir despesa"})).toBeDisabled();
+    expect(JSON.stringify(pending)).not.toContain("base64");
+    const confirmed = {...tripBase,expenses:[expense]};
+    view.rerender(<ExpenseTab {...props} trip={confirmed} pendingChanges={pending}/>);
+    expect(screen.getAllByText("Pedágio local")).toHaveLength(1);
+    view.rerender(<ExpenseTab {...props} trip={confirmed} pendingChanges={[]}/>);
+    expect(screen.getAllByText("Pedágio local")).toHaveLength(1);
+    expect(screen.queryByText("Inclusão pendente de sincronização")).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Editar despesa"})).toBeEnabled();
+  });
+
+  it("não envia duas inclusões durante a mesma gravação", async () => {
+    let finish!: () => void;
+    const addExpense = vi.fn(() => new Promise<void>(resolve => {finish=resolve;}));
+    render(<ExpenseTab trip={tripBase} isOpen showForm setShowForm={vi.fn()} addExpense={addExpense} updateExpense={vi.fn()} deleteExpense={vi.fn()}/>);
+    fireEvent.change(screen.getByPlaceholderText("Valor (R$)"),{target:{value:"7500"}});
+    const form = screen.getByRole("button",{name:"Salvar despesa"}).closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(addExpense).toHaveBeenCalledTimes(1);
+    await act(async()=>{finish();});
+  });
+});

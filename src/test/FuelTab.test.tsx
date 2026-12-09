@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { FuelTab } from "@/components/trip/FuelTab";
 import { Trip } from "@/types";
+import { pendingFuelingCreations } from "@/lib/pendingExpenseChanges";
 
 vi.mock("@/components/ReceiptUpload", () => ({
   ReceiptUpload: ({ onChange }: { onChange: (value?: string) => void }) => (
@@ -89,5 +90,43 @@ describe("FuelTab", () => {
     await waitFor(() => {
       expect(addFueling).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("FuelTab - inclusão offline", () => {
+  it("mostra item pendente, não inventa média e não duplica quando chega o registro confirmado", () => {
+    const pending = pendingFuelingCreations([{id:"q-fuel",type:"addFueling",createdAt:"2026-12-09",payload:{id:"f-new",trip_id:"trip-1",station:"Posto local",total_value:300,liters:50,price_per_liter:6,km_current:1234,full_tank:true,date:"2026-12-09",receipt_url:"data:image/png;base64,AAAA"}}]);
+    const props = {trip:tripBase,isOpen:true,addFueling:vi.fn(),updateFueling:vi.fn(),deleteFueling:vi.fn()};
+    const view = render(<FuelTab {...props} pendingCreations={pending}/>);
+    expect(screen.getByText("Posto local")).toBeInTheDocument();
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    expect(screen.queryByText("Marco Zero")).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Editar abastecimento"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Excluir abastecimento"})).toBeDisabled();
+    expect(JSON.stringify(pending)).not.toContain("base64");
+    const trip = {...tripBase,fuelings:[{...pending[0].fueling,average:5}]};
+    view.rerender(<FuelTab {...props} trip={trip} pendingCreations={pending}/>);
+    expect(screen.getAllByText("Posto local")).toHaveLength(1);
+    view.rerender(<FuelTab {...props} trip={trip} pendingCreations={[]}/>);
+    expect(screen.getAllByText("Posto local")).toHaveLength(1);
+    expect(screen.queryByText("Inclusão pendente de sincronização")).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Editar abastecimento"})).toBeEnabled();
+    expect(screen.getByText(/Média: 5/)).toBeInTheDocument();
+  });
+
+  it("não envia duas inclusões durante a mesma gravação", async () => {
+    let finish!: () => void;
+    const addFueling = vi.fn(() => new Promise<void>(resolve => {finish=resolve;}));
+    render(<FuelTab trip={tripBase} isOpen addFueling={addFueling} updateFueling={vi.fn()} deleteFueling={vi.fn()}/>);
+    fireEvent.click(screen.getByRole("button",{name:"Adicionar abastecimento"}));
+    fireEvent.change(screen.getByPlaceholderText("Nome do Posto"),{target:{value:"Posto local"}});
+    fireEvent.change(screen.getByPlaceholderText("Valor Total (R$)"),{target:{value:"30000"}});
+    fireEvent.change(screen.getByPlaceholderText("Litros"),{target:{value:"50"}});
+    fireEvent.change(screen.getByPlaceholderText("Odômetro Atual (KM)"),{target:{value:"1234"}});
+    const form = screen.getByRole("button",{name:"Salvar abastecimento"}).closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(addFueling).toHaveBeenCalledTimes(1);
+    await act(async()=>{finish();});
   });
 });

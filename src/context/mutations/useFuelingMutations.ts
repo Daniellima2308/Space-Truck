@@ -74,20 +74,20 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       if (!isOnline()) {
         try {
           await addToOfflineQueue({
-          type: "addFueling",
-          payload: {
-            id: fuelingId,
-            trip_id: tripId,
-            station: f.stationName,
-            total_value: f.totalValue,
-            liters: f.liters,
-            price_per_liter: pricePerLiter,
-            km_current: f.kmCurrent,
-            full_tank: f.fullTank,
-            average: 0,
-            date: f.date,
-            receipt_url: f.receiptUrl || null,
-          },
+            type: "addFueling",
+            payload: {
+              id: fuelingId,
+              trip_id: tripId,
+              station: f.stationName,
+              total_value: f.totalValue,
+              liters: f.liters,
+              price_per_liter: pricePerLiter,
+              km_current: f.kmCurrent,
+              full_tank: f.fullTank,
+              average: 0,
+              date: f.date,
+              receipt_url: f.receiptUrl || null,
+            },
           }, user?.id);
         } catch (error) {
           showActionError("Não foi possível salvar o abastecimento offline", "Seus dados foram preservados no formulário. Tente novamente.");

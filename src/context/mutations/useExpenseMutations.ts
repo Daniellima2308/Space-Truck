@@ -99,15 +99,15 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       if (!isOnline()) {
         try {
           await addToOfflineQueue({
-          type: "addExpense",
-          payload: {
-            trip_id: tripId,
-            category: e.category,
-            description: e.description,
-            value: e.value,
-            date: e.date,
-            receipt_url: e.receiptUrl || null,
-          },
+            type: "addExpense",
+            payload: {
+              trip_id: tripId,
+              category: e.category,
+              description: e.description,
+              value: e.value,
+              date: e.date,
+              receipt_url: e.receiptUrl || null,
+            },
           }, user?.id);
         } catch (error) {
           showOperationalFailure("Não foi possível salvar a despesa offline");

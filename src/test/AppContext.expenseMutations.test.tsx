@@ -72,9 +72,11 @@ vi.mock("@/lib/offlineQueue", () => ({
     offlineState.queue.push({
       ...action,
       id: `queued-${offlineState.queue.length + 1}`,
+      payload: action.type === "addExpense" ? {...action.payload,id:`record-${offlineState.queue.length + 1}`} : action.payload,
     });
     window.dispatchEvent(new CustomEvent("copiloto-offline-queue-enqueued", { detail: "user-1" }));
   },
+  ensureOfflineRecordId: async (action: {payload: Record<string,unknown>}) => String(action.payload.id),
   removeFromQueue: (id: string) => {
     offlineState.queue = offlineState.queue.filter((a) => a.id !== id);
   },
@@ -350,6 +352,28 @@ describe("AppContext expense mutations", () => {
     expect(offlineState.queue).toHaveLength(1);
     expect(offlineState.queue[0].type).toBe("addExpense");
     unmount();
+  });
+
+  it("mostra inclusão imediatamente, reconcilia pelo mesmo ID e não duplica no replay", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.addExpense("trip-1",expensePayload()); });
+    const id = offlineState.queue[0].payload.id;
+    const trip = view.app.data.trips.find(t => t.id === "trip-1")!;
+    const pending = projectExpenseChanges(trip.expenses,view.app.pendingExpenseChanges ?? [],trip.id);
+    expect(pending.visible).toHaveLength(2);
+    expect(pending.visible.find(e => e.id === id)?.description).toBe("Pedágio SP");
+    expect(pending.addedIds.has(String(id))).toBe(true);
+    expect(dbState.expenses).toHaveLength(1);
+    expect(projectExpenseChanges([],view.app.pendingExpenseChanges ?? [],"other-trip").visible).toEqual([]);
+    offlineState.online = true;
+    await act(async () => {window.dispatchEvent(new Event("online"));});
+    await waitFor(() => expect(view.app.pendingExpenseChanges).toHaveLength(0));
+    const confirmed = view.app.data.trips.find(t => t.id === "trip-1")!.expenses;
+    expect(confirmed.filter(e => e.id === id)).toHaveLength(1);
+    expect(dbState.expenses.filter(e => e.id === id)).toHaveLength(1);
+    expect(confirmed).toHaveLength(2);
+    view.unmount();
   });
 
   it("addExpense online persiste e mostra sucesso", async () => {

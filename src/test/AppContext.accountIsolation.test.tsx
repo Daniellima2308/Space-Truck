@@ -14,8 +14,8 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 function Probe() {
-  const { data, pendingExpenseChanges } = useApp();
-  return <><div data-testid="vehicles">{data.vehicles.map(vehicle => vehicle.id).join(",")}</div><div data-testid="pending-expenses">{pendingExpenseChanges?.map(change => change.expenseId).join(",")}</div></>;
+  const { data, pendingExpenseChanges, pendingFuelingCreations } = useApp();
+  return <><div data-testid="vehicles">{data.vehicles.map(vehicle => vehicle.id).join(",")}</div><div data-testid="pending-expenses">{pendingExpenseChanges?.map(change => change.expenseId).join(",")}</div><div data-testid="pending-fuelings">{pendingFuelingCreations?.map(change => change.fueling.id).join(",")}</div></>;
 }
 
 function app(userId: string | null) {
@@ -71,6 +71,22 @@ describe("AppProvider: isolamento entre contas", () => {
     view.rerender(app("user-a"));
     expect(screen.getByTestId("pending-expenses")).toHaveTextContent("expense-a");
     expect(screen.getByTestId("pending-expenses")).not.toHaveTextContent("expense-b");
+    expect(mocks.from).not.toHaveBeenCalled();
+  });
+
+  it("restaura novas despesas e abastecimentos da fila persistida apenas na conta original", async () => {
+    await addToOfflineQueue({type:"addExpense",payload:{trip_id:"trip-a",category:"pedagio",description:"Local",value:12,date:"2026-12-09"}},"user-a");
+    await addToOfflineQueue({type:"addFueling",payload:{id:"fuel-a",trip_id:"trip-a",station:"Posto",total_value:100,liters:20,price_per_liter:5,km_current:100,date:"2026-12-09",full_tank:true}},"user-a");
+    const id = getOfflineQueue("user-a")[0].payload.id;
+    const view = render(app("user-a"));
+    expect(screen.getByTestId("pending-expenses")).toHaveTextContent(id);
+    expect(screen.getByTestId("pending-fuelings")).toHaveTextContent("fuel-a");
+    view.rerender(app("user-b"));
+    expect(screen.getByTestId("pending-expenses")).toBeEmptyDOMElement();
+    expect(screen.getByTestId("pending-fuelings")).toBeEmptyDOMElement();
+    view.rerender(app("user-a"));
+    expect(screen.getByTestId("pending-expenses")).toHaveTextContent(id);
+    expect(screen.getByTestId("pending-fuelings")).toHaveTextContent("fuel-a");
     expect(mocks.from).not.toHaveBeenCalled();
   });
 
