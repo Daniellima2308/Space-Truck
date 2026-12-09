@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { projectExpenseChanges, type PendingExpenseChange } from "@/lib/pendingExpenseChanges";
 import { Trip, Expense, ExpenseCategory, EXPENSE_CATEGORY_LABELS } from "@/types";
 import { formatCurrency, formatDate } from "@/lib/calculations";
 import { ReceiptUpload } from "@/components/ReceiptUpload";
@@ -7,6 +8,7 @@ import { FontAwesomeIcon, iconLoader2, iconPencil, iconPlus, iconTrash2 } from "
 
 interface ExpenseTabProps {
   trip: Trip;
+  pendingChanges?: readonly PendingExpenseChange[];
   isOpen: boolean;
   showForm: boolean;
   setShowForm: (v: boolean) => void;
@@ -34,6 +36,7 @@ function ExpenseForm({
   const [value, setValue] = useState(initial?.value != null ? formatCurrency(initial.value) : "");
   const [date, setDate] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(initial?.receiptUrl);
+  const [receiptBusy, setReceiptBusy] = useState(false);
 
   useEffect(() => {
     setCat(initial?.category ?? "pedagio");
@@ -65,9 +68,12 @@ function ExpenseForm({
     return formatCurrency(Number(digitsOnly) / 100);
   };
 
+  const submitLabel = isEdit ? "Atualizar despesa" : "Salvar despesa";
+  const pendingLabel = isEdit ? "Atualizando..." : "Salvando...";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!value || isSubmitting) return;
+    if (!value || isSubmitting || receiptBusy) return;
     const expenseValue = parseCurrencyInputValue(value);
     if (!(expenseValue > 0)) return;
     const finalDesc = desc.trim() || EXPENSE_CATEGORY_LABELS[cat];
@@ -106,49 +112,72 @@ function ExpenseForm({
         />
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="input-field" disabled={isSubmitting} />
       </div>
-      <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} />
+      <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} onBusyChange={setReceiptBusy} disabled={isSubmitting} />
       <div className="flex gap-2">
-        <button type="submit" disabled={isSubmitting} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting ? <><FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" /> {isEdit ? "Atualizando..." : "Salvando..."}</> : isEdit ? "Atualizar despesa" : "Salvar despesa"}</button>
+        <button type="submit" disabled={isSubmitting || receiptBusy} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
         <button type="button" onClick={onCancel} disabled={isSubmitting} className="px-4 py-2.5 bg-secondary rounded-lg text-sm font-medium min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed">Cancelar</button>
       </div>
     </form>
   );
 }
 
-export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, updateExpense, deleteExpense }: ExpenseTabProps) {
+export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, updateExpense, deleteExpense, pendingChanges = [] }: Readonly<ExpenseTabProps>) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
   const [expenseToDelete, setExpenseToDelete] = useState<Expense | null>(null);
   const [isDeletingExpense, setIsDeletingExpense] = useState(false);
+  const busyExpenses = useRef(new Set<string>());
+  const addingExpense = useRef(false);
+  const { visible, deleted, pendingIds, addedIds } = projectExpenseChanges(trip.expenses, pendingChanges, trip.id);
+  const hasPending = deleted.length > 0 || visible.some(expense => pendingIds.has(expense.id));
 
   const handleAdd = async (data: Omit<Expense, "id" | "tripId">) => {
+    if (addingExpense.current) return;
+    addingExpense.current = true;
     try {
       setSubmittingKey("new");
       await addExpense(trip.id, data);
       setShowForm(false);
+    } catch {
+      // A mutação já exibiu o erro; manter formulário e comprovante para recuperação.
     } finally {
+      addingExpense.current = false;
       setSubmittingKey(null);
     }
   };
 
   const handleUpdate = async (expenseId: string, data: Omit<Expense, "id" | "tripId">) => {
+    if (pendingIds.has(expenseId) || busyExpenses.current.has(expenseId)) return;
+    busyExpenses.current.add(expenseId);
     try {
       setSubmittingKey(expenseId);
       await updateExpense(trip.id, expenseId, data);
       setExpandedId(null);
+    } catch {
+      // A mutação já exibiu o erro; manter formulário e comprovante para recuperação.
     } finally {
+      busyExpenses.current.delete(expenseId);
       setSubmittingKey(null);
     }
   };
 
   const handleDelete = async () => {
     if (!expenseToDelete || isDeletingExpense) return;
-
+    const expenseId = expenseToDelete.id;
+    if (pendingIds.has(expenseId)) {
+      setExpenseToDelete(null);
+      return;
+    }
+    if (busyExpenses.current.has(expenseId)) return;
+    busyExpenses.current.add(expenseId);
     try {
       setIsDeletingExpense(true);
-      await deleteExpense(trip.id, expenseToDelete.id);
+      await deleteExpense(trip.id, expenseId);
       setExpenseToDelete(null);
+    } catch {
+      // A fila não confirmou a gravação; manter a confirmação aberta.
     } finally {
+      busyExpenses.current.delete(expenseId);
       setIsDeletingExpense(false);
     }
   };
@@ -156,7 +185,13 @@ export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, up
   return (
     <>
     <div className="space-y-2">
-      {trip.expenses.length === 0 && (
+      {hasPending && (
+        <output className="block text-xs text-muted-foreground rounded-lg border border-border p-3">Alterações salvas no celular. Aguardando confirmação da sincronização. Os totais da viagem serão atualizados após a confirmação.</output>
+      )}
+      {deleted.map(expense => (
+        <p key={expense.id} className="text-xs text-muted-foreground px-3 py-2 rounded-lg border border-dashed border-border">Exclusão pendente: {expense.description}</p>
+      ))}
+      {visible.length === 0 && deleted.length === 0 && (
         <div className="gradient-card rounded-xl border border-dashed border-border/70 p-4">
           <p className="text-sm font-semibold text-foreground">Ainda não há despesa lançada.</p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
@@ -165,24 +200,25 @@ export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, up
         </div>
       )}
 
-      {trip.expenses.map((e: Expense) => (
+      {visible.map((e: Expense) => (
         <div key={e.id} className="space-y-0">
           <div className={`gradient-card rounded-lg p-3 flex items-center justify-between ${expandedId === e.id ? "rounded-b-none" : ""}`}>
             <div>
               <p className="text-sm font-medium">{e.description}</p>
+              {pendingIds.has(e.id) && <p className="text-xs text-muted-foreground">{addedIds.has(e.id) ? "Inclusão pendente de sincronização" : "Edição pendente de sincronização"}</p>}
               <p className="text-xs text-muted-foreground">{EXPENSE_CATEGORY_LABELS[e.category as ExpenseCategory]} • {formatDate(e.date)}</p>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-sm font-bold font-mono text-expense">{formatCurrency(e.value)}</span>
               {isOpen && (
                 <>
-                  <button onClick={() => setExpandedId(expandedId === e.id ? null : e.id)} className="p-1" aria-label="Editar despesa"><FontAwesomeIcon icon={iconPencil} className="w-3.5 h-3.5 text-muted-foreground hover:text-foreground" /></button>
-                  <button onClick={() => setExpenseToDelete(e)} className="p-1" aria-label="Excluir despesa"><FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" /></button>
+                  <button onClick={() => setExpandedId(expandedId === e.id ? null : e.id)} disabled={pendingIds.has(e.id) || submittingKey === e.id || isDeletingExpense} className="p-1 disabled:opacity-50" aria-label="Editar despesa"><FontAwesomeIcon icon={iconPencil} className="w-3.5 h-3.5 text-muted-foreground hover:text-foreground" /></button>
+                  <button onClick={() => setExpenseToDelete(e)} disabled={pendingIds.has(e.id) || submittingKey === e.id || isDeletingExpense} className="p-1 disabled:opacity-50" aria-label="Excluir despesa"><FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" /></button>
                 </>
               )}
             </div>
           </div>
-          {expandedId === e.id && (
+          {expandedId === e.id && !pendingIds.has(e.id) && (
             <div className="border border-t-0 border-border rounded-b-lg overflow-hidden">
               <ExpenseForm
                 initial={e}

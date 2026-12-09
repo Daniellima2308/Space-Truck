@@ -1,3 +1,4 @@
+import { persistReceipt } from "@/lib/receiptStorage";
 import { supabase } from "@/integrations/supabase/client";
 import { hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
 import { ensureOfflinePromotionTarget, ensureOfflineRecordId, getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
@@ -581,13 +582,20 @@ async function replayQueue(queue: OfflineAction[], context: SyncContext) {
     }
 
     try {
-      await applyOfflineAction(action, context);
+      let prepared = action;
+      if (["addExpense", "updateExpense", "addFueling", "updateFueling"].includes(action.type) && action.payload.receipt_url) {
+        const receipt_url = await persistReceipt(action.payload.receipt_url, context.userId, context.isCancelled);
+        if (context.isCancelled()) throw new Error("Sincronização interrompida.");
+        prepared = { ...action, payload: { ...action.payload, receipt_url } };
+      }
+      await applyOfflineAction(prepared, context);
       // A confirmação local pertence à conta original, mesmo após desmontagem.
       await removeFromQueue(action.id, context.userId);
     } catch (error) {
       // Preserva a ordem do registro sem impedir o avanço dos demais.
       orderKeys.forEach((key) => blockedRecords.add(key));
-      console.error("Failed to sync action:", action, error);
+      // Never log receipt contents or queued personal data.
+      console.error("Failed to sync action:", action.type, error instanceof Error ? error.name : "Error");
       errors++;
     }
   });

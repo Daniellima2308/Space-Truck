@@ -126,6 +126,26 @@ describe("armazenamento offline por conta", () => {
     expect(localStorage).toHaveLength(0);
   });
 
+  it("bloqueia edição/exclusão concorrente da mesma despesa na mesma conta", async () => {
+    const first = {type:"updateExpense",payload:{id:"e1",value:20}};
+    const attempts = await Promise.allSettled([
+      addToOfflineQueue(first,"user-a"),
+      addToOfflineQueue({type:"deleteExpense",payload:{id:"e1"}},"user-a"),
+      addToOfflineQueue(first,"user-a"),
+    ]);
+    expect(attempts.map(a => a.status)).toEqual(["fulfilled","rejected","rejected"]);
+    expect(getOfflineQueue("user-a")).toHaveLength(1);
+    expect(getOfflineQueue("user-a")[0].payload.value).toBe(20);
+    await addToOfflineQueue({type:"deleteExpense",payload:{id:"e1"}},"user-b");
+    await addToOfflineQueue({type:"deleteExpense",payload:{id:"e2"}},"user-a");
+    await addToOfflineQueue({type:"updatePersonalExpense",payload:{id:"e1"}},"user-a");
+    expect(getOfflineQueue("user-b")).toHaveLength(1);
+    expect(getOfflineQueue("user-a")).toHaveLength(3);
+    await removeFromQueue(getOfflineQueue("user-a")[0].id,"user-a");
+    await addToOfflineQueue(first,"user-a");
+    expect(getOfflineQueue("user-a")).toHaveLength(3);
+  });
+
   it("não sobrescreve fila corrompida", async () => {
     const key = "copiloto-offline-queue:v2:user-a";
     localStorage.setItem(key, "invalid");

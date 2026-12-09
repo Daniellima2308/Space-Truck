@@ -1,3 +1,4 @@
+import { persistReceipt } from "@/lib/receiptStorage";
 import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -42,6 +43,15 @@ function validateFuelingInputs(f: {
   return true;
 }
 
+// Preserve the existing receipt-specific recovery contract for both mutations.
+function reportFuelingWriteFailure(title: string, receiptUrl: string | undefined, error: unknown) {
+  if (receiptUrl) {
+    showActionError(title, "Confira os dados e a conexão antes de tentar novamente.");
+    throw new Error("Não foi possível confirmar o abastecimento.");
+  }
+  showActionError(title, error instanceof Error ? error.message : "Tenta novamente.");
+}
+
 interface FuelingMutationsParams {
   user: User | null;
   data: AppData;
@@ -62,22 +72,27 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       const pricePerLiter = calculateFuelingPricePerLiter(f.totalValue, f.liters);
 
       if (!isOnline()) {
-        await addToOfflineQueue({
-          type: "addFueling",
-          payload: {
-            id: fuelingId,
-            trip_id: tripId,
-            station: f.stationName,
-            total_value: f.totalValue,
-            liters: f.liters,
-            price_per_liter: pricePerLiter,
-            km_current: f.kmCurrent,
-            full_tank: f.fullTank,
-            average: 0,
-            date: f.date,
-            receipt_url: f.receiptUrl || null,
-          },
-        }, user?.id);
+        try {
+          await addToOfflineQueue({
+            type: "addFueling",
+            payload: {
+              id: fuelingId,
+              trip_id: tripId,
+              station: f.stationName,
+              total_value: f.totalValue,
+              liters: f.liters,
+              price_per_liter: pricePerLiter,
+              km_current: f.kmCurrent,
+              full_tank: f.fullTank,
+              average: 0,
+              date: f.date,
+              receipt_url: f.receiptUrl || null,
+            },
+          }, user?.id);
+        } catch (error) {
+          showActionError("Não foi possível salvar o abastecimento offline", "Seus dados foram preservados no formulário. Tente novamente.");
+          throw error;
+        }
         showOfflineSaved("Abastecimento salvo");
         return;
       }
@@ -111,6 +126,13 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
         }),
       );
 
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(f.receiptUrl, user.id);
+      } catch {
+        showActionError("Não foi possível confirmar o comprovante", "Seus dados foram preservados.");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
       try {
         const calculated = await persistFuelingAdd({
           userId: user.id,
@@ -123,7 +145,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             kmCurrent: f.kmCurrent,
             date: f.date,
             fullTank: f.fullTank,
-            receiptUrl: f.receiptUrl,
+            receiptUrl: receipt ?? undefined,
           },
         });
         await fetchData();
@@ -133,10 +155,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
           "O custo, a média e os rateios ligados a este tanque foram revisados.",
         );
       } catch (error) {
-        showActionError(
-          "Não foi possível salvar o abastecimento",
-          error instanceof Error ? error.message : "Tenta novamente.",
-        );
+        reportFuelingWriteFailure("Não foi possível salvar o abastecimento", f.receiptUrl, error);
       }
     },
     [user, data.trips, fetchData],
@@ -203,6 +222,13 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
         return;
       }
 
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(f.receiptUrl, user.id);
+      } catch {
+        showActionError("Não foi possível confirmar o comprovante", "Seus dados foram preservados.");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
       try {
         const calculated = await persistFuelingUpdate({
           userId: user.id,
@@ -215,7 +241,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             kmCurrent: f.kmCurrent,
             date: f.date,
             fullTank: f.fullTank,
-            receiptUrl: f.receiptUrl,
+            receiptUrl: receipt ?? undefined,
           },
         });
         await fetchData();
@@ -225,10 +251,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
           "O sistema refez média, rateio e impacto financeiro deste abastecimento.",
         );
       } catch (error) {
-        showActionError(
-          "Não foi possível atualizar o abastecimento",
-          error instanceof Error ? error.message : "Tenta novamente.",
-        );
+        reportFuelingWriteFailure("Não foi possível atualizar o abastecimento", f.receiptUrl, error);
       }
     },
     [user, data.trips, fetchData],

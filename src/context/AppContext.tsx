@@ -10,7 +10,8 @@ import {
 } from "@/lib/offlineQueue";
 import { toast } from "@/hooks/use-toast";
 import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
-import { OFFLINE_QUEUE_ENQUEUED_EVENT } from "@/lib/offlineStorageKeys";
+import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "@/lib/offlineStorageKeys";
+import { mergePendingExpenseChanges, pendingTripChanges } from "@/lib/pendingExpenseChanges";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
 import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
 
@@ -55,11 +56,13 @@ const AccountAppProvider: React.FC<{
         maintenanceServices: [],
       },
   );
+  const [pendingTripActions, setPendingTripActions] = useState(() => pendingTripChanges(getOfflineQueue(userId)));
   const [loading, setLoading] = useState(true);
   const [personalExpensesEnabled, setPersonalExpensesEnabledState] =
     useState(false);
 
   const latestRefresh = useRef(0);
+  const tripReconcileNeeded = useRef(pendingTripActions.length > 0);
   const fetchData = useCallback(
     async (options?: { throwOnError?: boolean }) => {
       const requestId = ++latestRefresh.current;
@@ -72,10 +75,12 @@ const AccountAppProvider: React.FC<{
       if (!isOnline()) {
         const cached = getCachedData<AppData>(userId);
         if (cached) setData(cached);
+        setPendingTripActions(previous => mergePendingExpenseChanges(previous, pendingTripChanges(getOfflineQueue(userId))));
         setLoading(false);
         return;
       }
 
+      const queuedAtStart = pendingTripChanges(getOfflineQueue(userId));
       try {
         const [
           vehiclesRes,
@@ -170,6 +175,13 @@ const AccountAppProvider: React.FC<{
 
         const appData = { vehicles, trips, maintenanceServices };
         setData(appData);
+        // Keep actions that were pending when this read began, even if replay
+        // removed them meanwhile. A subsequent successful refresh reconciles them.
+        if (!hasUnreadableOfflineQueue(userId)) {
+          const remaining = mergePendingExpenseChanges(queuedAtStart, pendingTripChanges(getOfflineQueue(userId)));
+          tripReconcileNeeded.current = remaining.length > 0;
+          setPendingTripActions(remaining);
+        }
         try {
           setCachedData(appData, userId);
         } catch (cacheError) {
@@ -234,7 +246,12 @@ const AccountAppProvider: React.FC<{
         await runOfflineSyncExclusive(userId, async () => {
           if (cancelled || !isOnline()) return;
           const result = await syncOfflineQueue(userId, () => cancelled);
-          if (cancelled || !result) return;
+          if (cancelled) return;
+          if (!result) {
+            // A different tab may have drained the queue while this one was offline.
+            if (tripReconcileNeeded.current) await fetchData();
+            return;
+          }
           const { errors: syncErrors, routeFailures, unreadable } = result;
           if (unreadable) {
             showActionNotice("Fila offline ilegível", "Os registros foram preservados. Procure suporte antes de tentar recuperar a fila.");
@@ -273,16 +290,35 @@ const AccountAppProvider: React.FC<{
     };
 
     const handleOnline = () => { void syncQueue(); };
+    const readPendingTripActions = () => {
+      const current = pendingTripChanges(getOfflineQueue(userId));
+      if (current.length > 0) tripReconcileNeeded.current = true;
+      if (tripReconcileNeeded.current) {
+        setPendingTripActions(previous => mergePendingExpenseChanges(previous, current));
+      }
+    };
     const handleEnqueued = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail === userId) void syncQueue();
+      if (event instanceof CustomEvent && event.detail === userId) {
+        readPendingTripActions();
+        void syncQueue();
+      }
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (!userId || (event.key !== null && event.key !== scopedOfflineKey(OFFLINE_QUEUE_KEY, userId))) return;
+      readPendingTripActions();
+      // In another tab, a confirmed replay can remove an action. Refresh before
+      // dropping its visual projection; on failure, retain the pending view.
+      if (tripReconcileNeeded.current && isOnline()) void fetchData();
     };
     window.addEventListener("online", handleOnline);
     window.addEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
+    window.addEventListener("storage", handleStorage);
     if (isOnline()) void syncQueue();
     return () => {
       cancelled = true;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
+      window.removeEventListener("storage", handleStorage);
     };
   }, [userId, fetchData]);
 
@@ -328,6 +364,8 @@ const AccountAppProvider: React.FC<{
     <AppContext.Provider
       value={{
         data,
+        pendingExpenseChanges: pendingTripActions.filter(change => change.type !== "addFueling"),
+        pendingFuelingCreations: pendingTripActions.filter(change => change.type === "addFueling"),
         loading,
         personalExpensesEnabled,
         setPersonalExpensesEnabled,
