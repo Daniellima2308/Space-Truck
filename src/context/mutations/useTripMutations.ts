@@ -202,6 +202,11 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
       }
 
       const snapshot = {
+        finishedAt: new Date().toISOString(),
+        finalTripDistance:
+          arrivalKm != null && tripStartKm != null
+            ? Math.max(arrivalKm - tripStartKm, 0)
+            : trip.estimatedDistance || 0,
         tripRevision: trip.revision ?? 0,
         vehicleRevision: vehicle.revision ?? 0,
         vehicleKm: vehicle.currentKm || 0,
@@ -219,13 +224,12 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
             type: "finishTrip",
             payload: {
               tripId: id,
+              finishedAt: snapshot.finishedAt,
               arrivalKm,
               vehicleId: trip.vehicleId,
               activeFreightId: activeFreight?.id ?? null,
               finalTripDistance:
-                arrivalKm != null && tripStartKm != null
-                  ? Math.max(arrivalKm - tripStartKm, 0)
-                  : trip.estimatedDistance,
+                snapshot.finalTripDistance,
               expectedTripRevision: snapshot.tripRevision,
               expectedVehicleRevision: snapshot.vehicleRevision,
               expectedVehicleKm: snapshot.vehicleKm,
@@ -272,6 +276,8 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
         p_expected_vehicle_revision: snapshot.vehicleRevision,
         p_expected_vehicle_km: snapshot.vehicleKm,
         p_expected_trip_distance: snapshot.tripDistance,
+        p_final_trip_distance: snapshot.finalTripDistance,
+        p_finished_at: snapshot.finishedAt,
         p_expected_start_km: snapshot.startKm,
         p_expected_max_km: snapshot.maxKm,
         p_arrival_km: arrivalKm,
