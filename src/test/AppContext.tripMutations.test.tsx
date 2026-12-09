@@ -17,6 +17,7 @@ const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
   rpcMock: vi.fn(),
+  user: { id: "user-1" } as { id: string } | null,
 }));
 
 const fieldValidationMocks = vi.hoisted(() => ({
@@ -33,7 +34,7 @@ vi.mock("@/hooks/use-toast", () => ({
 
 vi.mock("@/context/auth-context", () => ({
   useAuth: () => ({
-    user: { id: "user-1" },
+    user: sharedMocks.user,
     session: null,
     loading: false,
     signOut: vi.fn(),
@@ -321,6 +322,40 @@ describe("AppContext trip mutations", () => {
   afterEach(() => {
     vi.clearAllMocks();
     cleanup();
+  });
+
+  it("finishTrip sem sessão não chama a RPC e retorna sem concluir", async () => {
+    sharedMocks.user = null;
+    const { app, unmount } = await renderApp();
+    const result = await app.finishTrip("trip-1");
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    expect(sharedMocks.toastMock).toHaveBeenCalled();
+    unmount();
+    sharedMocks.user = { id: "user-1" };
+  });
+
+  it("finishTrip sem veículo associado não chama a RPC", async () => {
+    dbState.vehicles = [];
+    const { app, unmount } = await renderApp();
+    const result = await app.finishTrip("trip-1");
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("finishTrip preserva tentativa quando a RPC retorna conflito transitório", async () => {
+    sharedMocks.rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "P0001", message: "operation_conflict" },
+    });
+    const { app, unmount } = await renderApp();
+    const result = await app.finishTrip("trip-1");
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).toHaveBeenCalledTimes(1);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(sharedMocks.toastMock).toHaveBeenCalled();
+    unmount();
   });
 
   it("finishTrip sem frete lança erro", async () => {
