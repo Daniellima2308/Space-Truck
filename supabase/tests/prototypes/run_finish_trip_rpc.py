@@ -113,8 +113,8 @@ def main():
     sql("ALTER TABLE public.vehicles DROP CONSTRAINT st245_rpc_injected_failure;")
     invoke(43,22,active=33,arrival=1800)
     invoke(44,24,account=1,error="42501",active=35)
-    invoke(45,22,account=0,error="42501",active=33)
-    print("PASS: final-write rollback, retry, cross-account isolation and anonymous rejection",flush=True)
+    invoke(45,22,account=2,error="42501",active=33)
+    print("PASS: final-write rollback, retry, cross-account isolation in both directions and rejection of a valid non-owner identity",flush=True)
 
     same=race(46,46,23,34)
     assert same["status"]=="applied" and snapshot(23,13,34)["receipts"]==1
