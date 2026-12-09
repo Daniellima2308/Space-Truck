@@ -109,12 +109,7 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
           "Não foi possível finalizar a viagem",
           "Adicione pelo menos 1 frete antes de finalizar a viagem.",
         );
-        return {
-          completed: false,
-          queued: false,
-          autoCompletedFreightId: null,
-          pendingPlannedFreights: 0,
-        };
+        throw new Error("Trip must have at least 1 freight");
       }
 
       const activeFreight =
