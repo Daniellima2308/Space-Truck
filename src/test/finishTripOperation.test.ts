@@ -30,6 +30,23 @@ describe("idempotência persistente do encerramento de viagem", () => {
     expect(retry).toBe(first);
   });
 
+  it("gera UUID v4 quando crypto.randomUUID não está disponível", () => {
+    const originalCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {
+      getRandomValues: (bytes: Uint8Array) => {
+        bytes.fill(0);
+        return bytes;
+      },
+    });
+
+    try {
+      expect(getFinishTripOperationId("user-1", "trip-1", snapshot()))
+        .toBe("00000000-0000-4000-8000-000000000000");
+    } finally {
+      vi.stubGlobal("crypto", originalCrypto);
+    }
+  });
+
   it("ordena IDs de trechos antes de calcular o fingerprint", () => {
     const first = getFinishTripOperationId("user-1", "trip-1", snapshot());
     const reordered = getFinishTripOperationId("user-1", "trip-1", {
@@ -116,5 +133,9 @@ describe("idempotência persistente do encerramento de viagem", () => {
     clearFinishTripOperationId("user-1", "trip-1", first);
     const next = getFinishTripOperationId("user-1", "trip-1", snapshot());
     expect(next).not.toBe(first);
+  });
+
+  it("não falha ao limpar uma tentativa que já não existe", () => {
+    expect(() => clearFinishTripOperationId("user-1", "trip-1", "missing")).not.toThrow();
   });
 });
