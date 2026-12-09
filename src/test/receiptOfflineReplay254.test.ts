@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
   persistFuelingUpdate: vi.fn(),
   removeFromQueue: vi.fn(),
   insert: vi.fn(),
+  update: vi.fn(),
 }));
 
 vi.mock("@/lib/offlineQueue", () => ({
@@ -33,7 +34,7 @@ vi.mock("@/lib/receiptStorage", () => ({
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
-    from: vi.fn(() => ({ insert: state.insert })),
+    from: vi.fn(() => ({ insert: state.insert, update: state.update })),
   },
 }));
 
@@ -97,6 +98,8 @@ describe("replay offline de comprovantes", () => {
   beforeEach(() => {
     state.actions = [queuedExpense()];
     state.inserted = [];
+    const chain = { eq: () => chain, select: () => Promise.resolve({ error: null, data: [{ id: "expense-1" }] }) };
+    state.update.mockReset().mockReturnValue(chain);
     state.persistReceipt.mockReset().mockResolvedValue("user-1/receipt.jpg");
     state.persistFuelingAdd.mockReset().mockResolvedValue(undefined);
     state.persistFuelingUpdate.mockReset().mockResolvedValue(undefined);
@@ -153,6 +156,26 @@ describe("replay offline de comprovantes", () => {
     }));
     expect(state.removeFromQueue).toHaveBeenCalledWith("queue-fueling", "user-1");
     expect(result?.errors).toBe(0);
+  });
+
+  it("converte comprovante na edição de despesa sem alterar a fila original", async () => {
+    state.actions = [{ ...queuedExpense(), type: "updateExpense" }];
+    const result = await syncOfflineQueue("user-1", () => false);
+    expect(state.update).toHaveBeenCalledWith(expect.objectContaining({ receipt_url: "user-1/receipt.jpg" }));
+    expect(state.actions[0].payload.receipt_url).toBe(receipt);
+    expect(state.removeFromQueue).toHaveBeenCalledWith("queue-expense", "user-1");
+    expect(result?.errors).toBe(0);
+  });
+
+  it("interrompe replay se a conta muda durante a persistência do comprovante", async () => {
+    let cancelled = false;
+    state.persistReceipt.mockImplementationOnce(async () => {
+      cancelled = true;
+      return "user-1/receipt.jpg";
+    });
+    await syncOfflineQueue("user-1", () => cancelled);
+    expect(state.insert).not.toHaveBeenCalled();
+    expect(state.removeFromQueue).not.toHaveBeenCalled();
   });
 
   it("preserva a operação na fila quando o upload do comprovante falha", async () => {
