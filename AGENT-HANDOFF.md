@@ -50,6 +50,18 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 - Critérios de aceite: S0 inventário e revisão complementar realizados, revisão independente não confirmada. S1 convergência, navegador, privacidade/isolamento, compatibilidade/recuperação sintética, suporte e contratos de autorização de handlers aprovados. Restam runtime Edge isolado, limites de uso, revisão de privilégios, autorização de convites futuros e plano de transição aplicável. PX: serviço e migração sintética aprovados; reprodução em dispositivo não ensaiada. S0/S1 não encerrados; não avançar S2 antes dos critérios. Não mesclar laboratórios ou alterar produção.
 - Muse: revisar invariantes, inventário e critérios de aceite sem editar simultaneamente os arquivos do laboratório. Nenhuma autoria nova confirmada. Detalhes sensíveis e estratégia no contexto privado autorizado.
 
+## S2 — checkpoint 09/12/2026 (Brasília)
+
+- **Agente:** ChatGPT. **Escopo:** continuação da issue #245, fatia 2; início verificado em PR #263, branch `s2/245-finish-trip-rpc`, head anterior `e3fead6f`.
+- **PR #262 / fatia 1:** head `7564415`, base `main` em `d4fb771`; draft e mergeable. 26 check-runs: 23 success, 1 skipped, 1 cancelled, 1 neutral; zero falhas. Revisão independente Muse aprovada, conforme informação do Daniel.
+- **PR #263 / fatia 2:** correção de `invalid_odometer` de `23514` para `22023` no teste de mutações (commit `ff2c9b9`). O `23514` do teste de rollback por CHECK constraint foi mantido. Adicionado cenário PostgreSQL descartável que valida `22023` e ausência de escrita (commit `f743ac7`).
+- **Evidência SQL atual:** run [48222345079](https://github.com/Daniellima2308/Space-Truck/actions/runs/48222345079), head `f743ac7`, success. Supabase local descartável, sem credenciais remotas; pgTAP 17 asserções aprovadas e cinco grupos do runner aprovados: atomicidade/replay, `invalid_odometer` 22023, rollback 23514/retry/isolamento, concorrência e encerramento sem KM.
+- **Gates #263 no head `f743ac7`:** 21 check-runs — 18 success, 2 skipped, 1 neutral, zero falhas. CI, Verify, Playwright, Lighthouse, UI health, Chromatic, SonarQube, Actionlint, Codecov, Codacy, Snyk, DeepScan, Socket e GitGuardian passaram. Preview Vercel READY; status agregado Vercel pending. UI Tests pending, sem alteração visual. PR segue draft/mergeable; sem aprovação formal registrada pelo GitHub; Octopus neutral por draft.
+- **Revisão independente:** Muse reportado pelo Daniel como #262 APROVADA e #263 APROVADA COM RESSALVAS (R-1 a R-5).
+- **Preflight de produção (somente leitura):** 28 migrations remotas até `20260504233000`; 29 locais, exatamente uma pendente (`20261209001252`). Schema `private`, role/tabela/funções da RPC e colunas `st245_revision` ausentes; sete políticas esperadas presentes nas tabelas públicas e atualmente `TO public`. Nenhuma escrita, DDL, migration ou mudança de grants foi aplicada em produção.
+- **Riscos:** R-1 exige migration antes de publicar o cliente novo (sem fallback); R-2 permanece como lacuna de recuperação sem autoatendimento; R-3 corrigido; R-4 preflight passou, repetir antes de aplicar; R-5 recibos sem TTL. Risco adicional: workflow de migrations usa Supabase CLI `latest` e `db push --linked` sem `--yes`; CLI v3 exige `--yes` para mudanças hospedadas em CI e depreca `--linked`. Ajustar em mudança operacional separada antes de depender de deploy automático futuro.
+- **Próximo passo:** concluir revisão documental, atualizar o corpo da PR #263 e reavaliar os gates; preparar, mas não executar, o plano de migration. Não aplicar em produção, não fazer merge e não avançar para a fatia 3 sem autorização específica.
+
 ## Modelo de registro para qualquer agente
 
 Copie para a issue/PR correspondente:
