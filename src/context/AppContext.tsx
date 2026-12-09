@@ -62,6 +62,7 @@ const AccountAppProvider: React.FC<{
     useState(false);
 
   const latestRefresh = useRef(0);
+  const expenseReconcileNeeded = useRef(pendingExpenses.length > 0);
   const fetchData = useCallback(
     async (options?: { throwOnError?: boolean }) => {
       const requestId = ++latestRefresh.current;
@@ -176,7 +177,11 @@ const AccountAppProvider: React.FC<{
         setData(appData);
         // Keep actions that were pending when this read began, even if replay
         // removed them meanwhile. A subsequent successful refresh reconciles them.
-        setPendingExpenses(mergePendingExpenseChanges(queuedAtStart, pendingExpenseChanges(getOfflineQueue(userId))));
+        if (!hasUnreadableOfflineQueue(userId)) {
+          const remaining = mergePendingExpenseChanges(queuedAtStart, pendingExpenseChanges(getOfflineQueue(userId)));
+          expenseReconcileNeeded.current = remaining.length > 0;
+          setPendingExpenses(remaining);
+        }
         try {
           setCachedData(appData, userId);
         } catch (cacheError) {
@@ -241,7 +246,12 @@ const AccountAppProvider: React.FC<{
         await runOfflineSyncExclusive(userId, async () => {
           if (cancelled || !isOnline()) return;
           const result = await syncOfflineQueue(userId, () => cancelled);
-          if (cancelled || !result) return;
+          if (cancelled) return;
+          if (!result) {
+            // A different tab may have drained the queue while this one was offline.
+            if (expenseReconcileNeeded.current) await fetchData();
+            return;
+          }
           const { errors: syncErrors, routeFailures, unreadable } = result;
           if (unreadable) {
             showActionNotice("Fila offline ilegível", "Os registros foram preservados. Procure suporte antes de tentar recuperar a fila.");
@@ -281,7 +291,11 @@ const AccountAppProvider: React.FC<{
 
     const handleOnline = () => { void syncQueue(); };
     const readPendingExpenses = () => {
-      setPendingExpenses(previous => mergePendingExpenseChanges(previous, pendingExpenseChanges(getOfflineQueue(userId))));
+      const current = pendingExpenseChanges(getOfflineQueue(userId));
+      if (current.length > 0) expenseReconcileNeeded.current = true;
+      if (expenseReconcileNeeded.current) {
+        setPendingExpenses(previous => mergePendingExpenseChanges(previous, current));
+      }
     };
     const handleEnqueued = (event: Event) => {
       if (event instanceof CustomEvent && event.detail === userId) {
@@ -294,7 +308,7 @@ const AccountAppProvider: React.FC<{
       readPendingExpenses();
       // In another tab, a confirmed replay can remove an action. Refresh before
       // dropping its visual projection; on failure, retain the pending view.
-      if (isOnline()) void fetchData();
+      if (expenseReconcileNeeded.current && isOnline()) void fetchData();
     };
     window.addEventListener("online", handleOnline);
     window.addEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);

@@ -182,7 +182,7 @@ export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, up
     <>
     <div className="space-y-2">
       {hasPending && (
-        <p role="status" className="text-xs text-muted-foreground rounded-lg border border-border p-3">Alterações salvas no celular. Aguardando sincronização. Os totais da viagem serão atualizados após a confirmação.</p>
+        <output className="block text-xs text-muted-foreground rounded-lg border border-border p-3">Alterações salvas no celular. Aguardando confirmação da sincronização. Os totais da viagem serão atualizados após a confirmação.</output>
       )}
       {deleted.map(expense => (
         <p key={expense.id} className="text-xs text-muted-foreground px-3 py-2 rounded-lg border border-dashed border-border">Exclusão pendente: {expense.description}</p>

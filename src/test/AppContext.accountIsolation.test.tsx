@@ -5,7 +5,7 @@ import type { User } from "@supabase/supabase-js";
 import { AppProvider } from "@/context/AppContext";
 import { AuthContext } from "@/context/auth-context";
 import { useApp } from "@/context/app-context";
-import { addToOfflineQueue, getOfflineQueue, setCachedData } from "@/lib/offlineQueue";
+import { addToOfflineQueue, getOfflineQueue, removeFromQueue, setCachedData } from "@/lib/offlineQueue";
 import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";
 
 const mocks = vi.hoisted(() => ({ from: vi.fn() }));
@@ -14,8 +14,8 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 function Probe() {
-  const { data } = useApp();
-  return <div data-testid="vehicles">{data.vehicles.map(vehicle => vehicle.id).join(",")}</div>;
+  const { data, pendingExpenseChanges } = useApp();
+  return <><div data-testid="vehicles">{data.vehicles.map(vehicle => vehicle.id).join(",")}</div><div data-testid="pending-expenses">{pendingExpenseChanges?.map(change => change.expenseId).join(",")}</div></>;
 }
 
 function app(userId: string | null) {
@@ -56,6 +56,45 @@ describe("AppProvider: isolamento entre contas", () => {
     view.rerender(app("user-a"));
     expect(screen.getByTestId("vehicles")).toHaveTextContent("vehicle-a");
     expect(mocks.from).not.toHaveBeenCalled();
+  });
+
+  it("restaura pendências de despesa na reabertura e não as expõe a outra conta", async () => {
+    await addToOfflineQueue({type:"updateExpense",payload:{id:"expense-a",category:"pedagio",description:"Editada",value:12,date:"2026-12-09",receipt_url:"data:image/png;base64,AAAA"}},"user-a");
+    const view = render(app("user-a"));
+    expect(screen.getByTestId("pending-expenses")).toHaveTextContent("expense-a");
+    view.rerender(app("user-b"));
+    expect(screen.getByTestId("pending-expenses")).toBeEmptyDOMElement();
+    await act(async () => { await addToOfflineQueue({type:"deleteExpense",payload:{id:"expense-b"}},"user-b"); });
+    expect(screen.getByTestId("pending-expenses")).toHaveTextContent("expense-b");
+    view.rerender(app(null));
+    expect(screen.getByTestId("pending-expenses")).toBeEmptyDOMElement();
+    view.rerender(app("user-a"));
+    expect(screen.getByTestId("pending-expenses")).toHaveTextContent("expense-a");
+    expect(screen.getByTestId("pending-expenses")).not.toHaveTextContent("expense-b");
+    expect(mocks.from).not.toHaveBeenCalled();
+  });
+
+  it("reconcilia pendência removida em outra aba quando volta a ter rede", async () => {
+    await addToOfflineQueue({type:"deleteExpense",payload:{id:"expense-a"}},"user-a");
+    const read = {
+      select: () => read,
+      eq: () => read,
+      order: async () => ({data:[],error:null}),
+      single: async () => ({data:null,error:null}),
+    };
+    mocks.from.mockReturnValue(read);
+    render(app("user-a"));
+    expect(screen.getByTestId("pending-expenses")).toHaveTextContent("expense-a");
+    await act(async () => {
+      await removeFromQueue(getOfflineQueue("user-a")[0].id,"user-a");
+      window.dispatchEvent(new StorageEvent("storage",{key:"copiloto-offline-queue:v2:user-a"}));
+    });
+    expect(screen.getByTestId("pending-expenses")).toHaveTextContent("expense-a");
+    await act(async () => {
+      vi.spyOn(navigator,"onLine","get").mockReturnValue(true);
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(screen.getByTestId("pending-expenses")).toBeEmptyDOMElement());
   });
 
   it("não envia fila legada válida nem a atribui à conta durante uma reconexão", async () => {
