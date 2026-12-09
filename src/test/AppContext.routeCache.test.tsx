@@ -939,10 +939,10 @@ describe("AppContext route cache flows", () => {
         payload: { freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned" },
       },
       {
-        id: "finish", type: "finishTrip",
+        id: "00000000-0000-4000-8000-000000000010", type: "finishTrip",
         payload: {
           tripId: "trip-1", activeFreightId: "freight-2", vehicleId: "vehicle-1",
-          arrivalKm: 0, finalTripDistance: 400,
+          arrivalKm: 0, finalTripDistance: 400, plannedFreightIds: [],
         },
       },
     ];
@@ -953,7 +953,7 @@ describe("AppContext route cache flows", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(operations.updates.filter(({ table }) => table === "freights")
-      .map(({ values }) => values.status)).toEqual(["in_progress", "completed", "in_progress", "completed"]);
+      .map(({ values }) => values.status)).toEqual(["in_progress", "completed", "in_progress"]);
     expect(dbState.trips[0]).toMatchObject({ status: "finished", estimated_distance: 400 });
     expect(dbState.vehicles[0].current_km).toBe(105);
     expect(offlineState.queue).toHaveLength(0);
@@ -1059,8 +1059,8 @@ describe("AppContext route cache flows", () => {
   it("não reduz uma leitura mais recente ao repetir encerramento offline antigo", async () => {
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1500 }];
     offlineState.queue = [{
-      id: "finish-old", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
-      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+      id: "00000000-0000-4000-8000-000000000011", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200, plannedFreightIds: ["freight-1"] },
     }];
     const result = await syncOfflineQueue("user-1", () => false);
     expect(result?.errors).toBe(0);
@@ -1071,8 +1071,8 @@ describe("AppContext route cache flows", () => {
   it("preserva encerramento pendente se não puder confirmar o veículo", async () => {
     dbState.vehicles = [];
     offlineState.queue = [{
-      id: "finish-missing", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
-      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+      id: "00000000-0000-4000-8000-000000000012", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200, plannedFreightIds: ["freight-1"] },
     }];
     const result = await syncOfflineQueue("user-1", () => false);
     expect(result?.errors).toBe(1);
@@ -1084,11 +1084,12 @@ describe("AppContext route cache flows", () => {
     offlineState.failOdometerUpdate = true;
     const finishedAt = "2026-12-03T10:00:00.000Z";
     offlineState.queue = [{
-      id: "finish-time", type: "finishTrip", createdAt: finishedAt,
-      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+      id: "00000000-0000-4000-8000-000000000013", type: "finishTrip", createdAt: finishedAt,
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200, plannedFreightIds: ["freight-1"] },
     }];
     await syncOfflineQueue("user-1", () => false);
-    expect(dbState.trips[0].finished_at).toBe(finishedAt);
+    expect(dbState.trips[0].finished_at).toBeNull();
+    expect(dbState.trips[0].status).toBe("open");
     expect(offlineState.queue).toHaveLength(1);
     offlineState.failOdometerUpdate = false;
     await syncOfflineQueue("user-1", () => false);
@@ -1102,11 +1103,11 @@ describe("AppContext route cache flows", () => {
     offlineState.failOdometerUpdate = true;
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 100 }];
     offlineState.queue = [1200, 1300].map((arrivalKm) => ({
-      id: `finish-${arrivalKm}`,
+      id: arrivalKm === 1200 ? "00000000-0000-4000-8000-000000000014" : "00000000-0000-4000-8000-000000000015",
       type: "finishTrip",
       payload: {
         tripId: "trip-1", vehicleId: "vehicle-1",
-        arrivalKm, finalTripDistance: arrivalKm - 100,
+        arrivalKm, finalTripDistance: arrivalKm - 100, plannedFreightIds: ["freight-1"],
       },
     }));
     const { unmount } = await renderApp();
@@ -1116,16 +1117,21 @@ describe("AppContext route cache flows", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(offlineState.odometerUpdateAttempts).toBe(1);
-    expect(offlineState.queue.map(({ id }) => id)).toEqual(["finish-1200", "finish-1300"]);
-    expect(dbState.trips[0].estimated_distance).toBe(1100);
+    expect(offlineState.queue.map(({ id }) => id)).toEqual([
+      "00000000-0000-4000-8000-000000000014",
+      "00000000-0000-4000-8000-000000000015",
+    ]);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(dbState.trips[0].estimated_distance).toBe(0);
 
     await act(async () => {
       offlineState.failOdometerUpdate = false;
       window.dispatchEvent(new Event("online"));
     });
-    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
-    expect(dbState.trips[0].estimated_distance).toBe(1200);
-    expect(dbState.vehicles[0].current_km).toBe(1300);
+    await waitFor(() => expect(offlineState.queue).toHaveLength(1));
+    expect(dbState.trips[0].status).toBe("finished");
+    expect(dbState.trips[0].estimated_distance).toBe(1100);
+    expect(dbState.vehicles[0].current_km).toBe(1200);
     unmount();
   });
 
