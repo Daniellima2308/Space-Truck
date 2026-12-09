@@ -54,7 +54,7 @@ jobs:
       MIGRATION_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.migration_ref || github.sha }}
       # Pushes to main are preview-only. A hosted write requires a manual dispatch.
       DRY_RUN: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run == 'true' }}
-      CONFIRM_PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && github.actor == 'Daniellima2308' && inputs.confirm_production == 'APPLY' }}
+      CONFIRM_PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && github.actor == 'Daniellima2308' && github.triggering_actor == 'Daniellima2308' && inputs.confirm_production == 'APPLY' }}
 
     steps:
       - name: Setup Supabase CLI
@@ -86,7 +86,7 @@ jobs:
         if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION != 'true'
         shell: bash
         run: |
-          echo "::error::Production deployment requires a manual dispatch from main by Daniellima2308 with dry_run=false and confirm_production=APPLY."
+          echo "::error::Production deployment requires a manual dispatch from main by Daniellima2308 (including any rerun) with dry_run=false and confirm_production=APPLY."
           exit 1
 
       - name: Require immutable migration source for production
