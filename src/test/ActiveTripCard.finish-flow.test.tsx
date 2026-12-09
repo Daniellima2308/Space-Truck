@@ -99,7 +99,7 @@ describe("ActiveTripCard finish flow", () => {
   it("navega para a viagem ao clicar no cartão", () => {
     renderCard();
 
-    fireEvent.click(screen.getByText("Último destino:").parentElement!);
+    fireEvent.click(screen.getByText("Viagem Ativa"));
 
     expect(screen.getByText("Detalhes da viagem")).toBeInTheDocument();
   });
