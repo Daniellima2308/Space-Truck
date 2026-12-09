@@ -35,7 +35,6 @@ jobs:
           version: '3.4.0'
 
       - name: Prepare isolated local Supabase workspace
-        if: steps.scaffold.outputs.created != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -62,7 +61,6 @@ jobs:
           echo "::warning::Replay local de route_cache usa guarda de catálogo; não altera histórico rastreado."
 
       - name: Apply migrations and run pgTAP
-        if: steps.scaffold.outputs.created != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -77,7 +75,6 @@ jobs:
           supabase test db
 
       - name: Test RPC concurrency and rollback in isolated PostgreSQL
-        if: steps.scaffold.outputs.created != 'true'
         shell: bash
         run: |
           set -euo pipefail
