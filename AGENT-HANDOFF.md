@@ -39,7 +39,7 @@ A [#248](https://github.com/Daniellima2308/Space-Truck/pull/248) (merge `47bc745
 - Próxima etapa à época: integração e autorização complementar (ver resultado no checkpoint vigente). Não mesclar a branch descartável. #245/#246 preservadas; não ampliar escopos concorrentes. Produção requer autorização separada.
 - Muse: revisão independente do mapa e dos critérios de aceite S0/S1, sem alterar simultaneamente o laboratório. Não foi confirmada nova contribuição atribuível ao Muse.
 
-## S0/S1 — integração e autorização (checkpoint vigente, 08/12/2026)
+## S0/S1 — integração e autorização (checkpoint histórico de 08/12/2026; substituído pelo checkpoint S2 de 09/12/2026)
 
 - ChatGPT: #258 mesclada em `ae5c79c`, #259 em `4895232`. Checkpoints anteriores são históricos. Não repetir tarefas comprovadas.
 - Histórico desta etapa: #256 (`567f08d`) e #257 (`b660220`) mescladas. Comprovantes `test/254-receipts-integration`: [run 48071665902](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071665902) e `7a17076`, [run 48074655382](https://github.com/Daniellima2308/Space-Truck/actions/runs/48074655382), aprovados. Autorização `test/254-authorization-disposable`: [run 48071525816](https://github.com/Daniellima2308/Space-Truck/actions/runs/48071525816) e `6f680c9`, [run 48075314221](https://github.com/Daniellima2308/Space-Truck/actions/runs/48075314221), aprovados. Ensaio original `c176125` cancelado, substituído pelo combinado.
