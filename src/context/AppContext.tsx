@@ -10,7 +10,8 @@ import {
 } from "@/lib/offlineQueue";
 import { toast } from "@/hooks/use-toast";
 import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
-import { OFFLINE_QUEUE_ENQUEUED_EVENT } from "@/lib/offlineStorageKeys";
+import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "@/lib/offlineStorageKeys";
+import { mergePendingExpenseChanges, pendingExpenseChanges } from "@/lib/pendingExpenseChanges";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
 import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
 
@@ -55,6 +56,7 @@ const AccountAppProvider: React.FC<{
         maintenanceServices: [],
       },
   );
+  const [pendingExpenses, setPendingExpenses] = useState(() => pendingExpenseChanges(getOfflineQueue(userId)));
   const [loading, setLoading] = useState(true);
   const [personalExpensesEnabled, setPersonalExpensesEnabledState] =
     useState(false);
@@ -76,6 +78,7 @@ const AccountAppProvider: React.FC<{
         return;
       }
 
+      const queuedAtStart = pendingExpenseChanges(getOfflineQueue(userId));
       try {
         const [
           vehiclesRes,
@@ -170,6 +173,9 @@ const AccountAppProvider: React.FC<{
 
         const appData = { vehicles, trips, maintenanceServices };
         setData(appData);
+        // Keep actions that were pending when this read began, even if replay
+        // removed them meanwhile. A subsequent successful refresh reconciles them.
+        setPendingExpenses(mergePendingExpenseChanges(queuedAtStart, pendingExpenseChanges(getOfflineQueue(userId))));
         try {
           setCachedData(appData, userId);
         } catch (cacheError) {
@@ -273,16 +279,31 @@ const AccountAppProvider: React.FC<{
     };
 
     const handleOnline = () => { void syncQueue(); };
+    const readPendingExpenses = () => {
+      setPendingExpenses(previous => mergePendingExpenseChanges(previous, pendingExpenseChanges(getOfflineQueue(userId))));
+    };
     const handleEnqueued = (event: Event) => {
-      if (event instanceof CustomEvent && event.detail === userId) void syncQueue();
+      if (event instanceof CustomEvent && event.detail === userId) {
+        readPendingExpenses();
+        void syncQueue();
+      }
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (!userId || (event.key !== null && event.key !== scopedOfflineKey(OFFLINE_QUEUE_KEY, userId))) return;
+      readPendingExpenses();
+      // In another tab, a confirmed replay can remove an action. Refresh before
+      // dropping its visual projection; on failure, retain the pending view.
+      if (isOnline()) void fetchData();
     };
     window.addEventListener("online", handleOnline);
     window.addEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
+    window.addEventListener("storage", handleStorage);
     if (isOnline()) void syncQueue();
     return () => {
       cancelled = true;
       window.removeEventListener("online", handleOnline);
       window.removeEventListener(OFFLINE_QUEUE_ENQUEUED_EVENT, handleEnqueued);
+      window.removeEventListener("storage", handleStorage);
     };
   }, [userId, fetchData]);
 
@@ -328,6 +349,7 @@ const AccountAppProvider: React.FC<{
     <AppContext.Provider
       value={{
         data,
+        pendingExpenseChanges: pendingExpenses,
         loading,
         personalExpensesEnabled,
         setPersonalExpensesEnabled,

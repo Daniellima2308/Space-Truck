@@ -1,6 +1,7 @@
 import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
 import { parseOfflineQueue } from "./offlineStorageStatus";
 import { runOfflineQueueWriteExclusive } from "./offlineQueueWriteLock";
+import { isExpenseChange, PendingExpenseChangeError } from "./pendingExpenseChanges";
 
 // As chaves legadas são preservadas: não é possível identificar seu proprietário.
 // Apenas os dados v2 vinculados à conta são carregados ou sincronizados.
@@ -40,6 +41,12 @@ export async function addToOfflineQueue(
   await runOfflineQueueWriteExclusive(key, () => {
     // Não sobrescrever uma fila corrompida com uma lista vazia.
     const queue = parseOfflineQueue(localStorage.getItem(key));
+    // Refuse a second edit/delete of the same expense while the first is queued.
+    // The check and append share the existing cross-tab write lock.
+    if (isExpenseChange(action.type) && typeof action.payload.id === "string" &&
+        queue.some(entry => isExpenseChange(entry.type) && entry.payload.id === action.payload.id)) {
+      throw new PendingExpenseChangeError();
+    }
     const id = crypto.randomUUID();
     const needsRecordId = ["addFreight", "addExpense", "addPersonalExpense"].includes(action.type);
     queue.push({

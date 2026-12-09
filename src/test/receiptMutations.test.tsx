@@ -16,7 +16,7 @@ const state=vi.hoisted(()=>({
   success:vi.fn(),
 }));
 vi.mock("@/lib/receiptStorage",()=>({persistReceipt:state.persist}));
-vi.mock("@/lib/offlineQueue",()=>({isOnline:()=>state.online,addToOfflineQueue:state.queue}));
+vi.mock("@/lib/offlineQueue",()=>({isOnline:()=>state.online,addToOfflineQueue:state.queue,getOfflineQueue:()=>[]}));
 vi.mock("@/integrations/supabase/client",()=>({supabase:{from:()=>({insert:state.insert,update:state.update})}}));
 vi.mock("@/lib/operationalFeedback",()=>({confirmOperationalWrite:state.confirm,showOperationalFailure:state.failure}));
 vi.mock("@/context/mutations/helpers",()=>({

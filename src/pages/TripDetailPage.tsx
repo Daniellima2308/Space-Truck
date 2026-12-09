@@ -177,6 +177,7 @@ const TripDetailPage = () => {
     addExpense,
     updateExpense,
     deleteExpense,
+    pendingExpenseChanges,
   } = useApp();
   const trip = data.trips.find((t) => t.id === id);
   const [tab, setTab] = useState<Tab>("freights");
@@ -1058,6 +1059,7 @@ const TripDetailPage = () => {
             addExpense={addExpense}
             updateExpense={updateExpense}
             deleteExpense={deleteExpense}
+            pendingChanges={pendingExpenseChanges}
           />
         )}
       </div>

@@ -1,4 +1,5 @@
 import { persistReceipt } from "@/lib/receiptStorage";
+import { isExpenseChange, PendingExpenseChangeError } from "@/lib/pendingExpenseChanges";
 import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -6,6 +7,7 @@ import { AppData, Expense, PersonalExpense } from "@/types";
 import {
   isOnline,
   addToOfflineQueue,
+  getOfflineQueue,
 } from "@/lib/offlineQueue";
 import {
   getNumericWarnings,
@@ -56,6 +58,28 @@ async function handleExpenseDelete(
     return;
   }
   await fetchData();
+}
+
+function rejectPendingExpense(id: string, userId: string | undefined) {
+  if (getOfflineQueue(userId).some(action => isExpenseChange(action.type) && action.payload.id === id)) {
+    showActionError("Despesa pendente", "Aguarde a sincronização antes de alterar esta despesa novamente.");
+    throw new PendingExpenseChangeError();
+  }
+}
+
+async function queueExpenseChange(
+  type: "updateExpense" | "deleteExpense", payload: Record<string, unknown>, userId: string | undefined,
+) {
+  try {
+    await addToOfflineQueue({ type, payload }, userId);
+  } catch (error) {
+    if (error instanceof PendingExpenseChangeError) {
+      showActionError("Despesa pendente", error.message);
+    } else {
+      showOperationalFailure("Não foi possível salvar a alteração offline");
+    }
+    throw error;
+  }
 }
 
 interface ExpenseMutationsParams {
@@ -117,6 +141,12 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
 
   const deleteExpense = useCallback(
     async (_tripId: string, expenseId: string) => {
+      if (!isOnline()) {
+        await queueExpenseChange("deleteExpense", { id: expenseId }, user?.id);
+        showOfflineSaved("Despesa excluída");
+        return;
+      }
+      rejectPendingExpense(expenseId, user?.id);
       await handleExpenseDelete(
         "deleteExpense",
         { id: expenseId },
@@ -141,21 +171,19 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        await addToOfflineQueue({
-          type: "updateExpense",
-          payload: {
-            id: expenseId,
-            category: e.category,
-            description: e.description,
-            value: e.value,
-            date: e.date,
-            receipt_url: e.receiptUrl || null,
-          },
+        await queueExpenseChange("updateExpense", {
+          id: expenseId,
+          category: e.category,
+          description: e.description,
+          value: e.value,
+          date: e.date,
+          receipt_url: e.receiptUrl || null,
         }, user?.id);
         showOfflineSaved("Despesa atualizada");
         return;
       }
 
+      rejectPendingExpense(expenseId, user?.id);
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
       let receipt: string | null;
       try {
