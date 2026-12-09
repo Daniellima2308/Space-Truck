@@ -1,6 +1,8 @@
 const STORAGE_PREFIX = "space-truck:finish-trip-operation:v1:";
 
 export interface FinishTripOperationSnapshot {
+  finishedAt: string;
+  finalTripDistance: number;
   tripRevision: number;
   vehicleRevision: number;
   vehicleKm: number;
@@ -23,6 +25,8 @@ function storageKey(userId: string, tripId: string): string {
 
 function fingerprint(snapshot: FinishTripOperationSnapshot): string {
   return JSON.stringify({
+    finishedAt: snapshot.finishedAt,
+    finalTripDistance: snapshot.finalTripDistance,
     tripRevision: snapshot.tripRevision,
     vehicleRevision: snapshot.vehicleRevision,
     vehicleKm: snapshot.vehicleKm,
