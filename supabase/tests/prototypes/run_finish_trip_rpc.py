@@ -25,10 +25,13 @@ def auth(account=1):
             f"SET LOCAL request.jwt.claims='{claims}';")
 def rpc(op,trip,active=None,planned=(),arrival=1200,trip_distance=0):
     a="NULL" if arrival is None else str(arrival)
+    final_distance = max(arrival - 1000, 0) if arrival is not None else trip_distance
+    finished_at = "2026-12-09T00:00:00+00:00"
     active_sql="NULL" if active is None else f"'{uid(active)}'::uuid"
     planned_sql="ARRAY["+",".join(f"'{uid(x)}'::uuid" for x in planned)+"]::uuid[]"
     return (f"SELECT public.finish_trip('{uid(op)}','{uid(trip)}',0,0,1000,"
-            f"{trip_distance},1000,1000,{a},{active_sql},{planned_sql});")
+            f"{trip_distance},{final_distance},'{finished_at}'::timestamptz,"
+            f"1000,1000,{a},{active_sql},{planned_sql});")
 def invoke(op,trip,account=1,error=None,**kw):
     return sql(auth(account)+rpc(op,trip,**kw)+"COMMIT;",error=error)
 def snapshot(trip,vehicle,freight):
