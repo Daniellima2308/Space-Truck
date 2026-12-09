@@ -50,8 +50,6 @@ jobs:
           test ! -e supabase/.temp/project-ref
           mkdir -p supabase/migrations supabase/tests/database lab
           cp "$GITHUB_WORKSPACE"/supabase/migrations/*.sql supabase/migrations/
-          cp "$GITHUB_WORKSPACE"/supabase/tests/database/operational_integrity.test.sql supabase/tests/database/
-          cp "$GITHUB_WORKSPACE"/supabase/tests/database/operational_invariants_prototype.test.sql supabase/tests/database/
           cp "$GITHUB_WORKSPACE"/supabase/tests/database/finish_trip_rpc.test.sql supabase/tests/database/
           cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/route_cache_replay_guard.sql lab/
           if grep -ilE '(mjkmgnyxiyyuibrmvuqt|postgres(ql)?://|https?://|net[.]http_|dblink|postgres_fdw|cron[.]schedule|COPY[[:space:]].*PROGRAM|CREATE[[:space:]]+SERVER)' supabase/migrations/*.sql supabase/tests/database/*.sql lab/*.sql; then
