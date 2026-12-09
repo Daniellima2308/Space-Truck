@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { ActiveTripCard } from "@/components/ActiveTripCard";
@@ -93,7 +93,9 @@ describe("ActiveTripCard finish flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento mock" }));
 
     expect(finishTrip).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: "Confirmar encerramento mock" })).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Confirmar encerramento mock" })).not.toBeInTheDocument();
+    });
   });
 
   it("navega para a viagem ao clicar no cartão", () => {
