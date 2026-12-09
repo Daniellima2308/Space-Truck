@@ -303,10 +303,10 @@ describe("AppContext trip mutations", () => {
       const arrivalKm = args.p_arrival_km;
       const startKm = args.p_expected_start_km;
       trip.status = "finished";
-      trip.finished_at = now;
+      trip.finished_at = args.p_finished_at;
       trip.estimated_distance = typeof arrivalKm === "number" && typeof startKm === "number"
         ? Math.max(arrivalKm - startKm, 0)
-        : args.p_expected_trip_distance;
+        : args.p_final_trip_distance;
       trip.st245_revision = Number(trip.st245_revision ?? 0) + 1;
       if (typeof arrivalKm === "number") {
         vehicle.current_km = arrivalKm;
