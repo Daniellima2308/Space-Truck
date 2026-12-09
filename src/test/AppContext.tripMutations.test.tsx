@@ -285,6 +285,7 @@ async function renderApp() {
 
 describe("AppContext trip mutations", () => {
   beforeEach(() => {
+    localStorage.clear();
     seedDb();
     offlineState.queue = [];
     offlineState.online = true;
