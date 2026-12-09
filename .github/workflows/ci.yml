@@ -7,6 +7,7 @@ on:
   pull_request:
     branches:
       - main
+      - s2/245-transactional-finish-trip
 
 permissions:
   contents: read
