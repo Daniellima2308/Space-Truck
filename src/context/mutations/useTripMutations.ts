@@ -98,6 +98,19 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
       autoCompletedFreightId?: string | null;
       pendingPlannedFreights: number;
     }> => {
+      if (!user) {
+        showActionError(
+          "Não foi possível finalizar a viagem",
+          "Sua sessão não está disponível. Entre novamente para tentar.",
+        );
+        return {
+          completed: false,
+          queued: false,
+          autoCompletedFreightId: null,
+          pendingPlannedFreights: 0,
+        };
+      }
+
       const trip = data.trips.find((item) => item.id === id);
       const arrivalKm = options?.arrivalKm ?? null;
       const allowPendingPlanned = options?.allowPendingPlanned ?? false;
@@ -132,14 +145,6 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
           pendingPlannedFreights.length === 1
             ? "Revise esse trecho antes de fechar ou confirme que ele deve ficar fora do consolidado final."
             : `Existem ${pendingPlannedFreights.length} trechos não iniciados. Confirme o fechamento para deixar esses trechos fora do consolidado final.`,
-        );
-        return notCompleted;
-      }
-
-      if (!user) {
-        showActionError(
-          "Não foi possível finalizar a viagem",
-          "Sua sessão não está disponível. Entre novamente para tentar.",
         );
         return notCompleted;
       }
