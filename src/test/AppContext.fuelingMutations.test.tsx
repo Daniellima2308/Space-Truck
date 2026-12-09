@@ -429,6 +429,22 @@ describe("AppContext fueling mutations", () => {
     unmount();
   });
 
+  it("updateFueling online de registro inexistente não confirma a atualização", async () => {
+    const { app, unmount } = await renderApp();
+
+    await app.updateFueling("trip-1", "fueling-inexistente", fuelingPayload());
+
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        variant: "destructive",
+        title: expect.stringMatching(/Não foi possível atualizar/i),
+      }),
+    );
+    expect(dbState.fuelings).toHaveLength(1);
+    expect(dbState.fuelings[0].id).toBe("fueling-1");
+    unmount();
+  });
+
   it("deleteFueling online com erro na persistência mostra toast de erro", async () => {
     const { app, unmount } = await renderApp();
     // Remove the trip so getTripVehicleId fails inside persistFuelingDelete
