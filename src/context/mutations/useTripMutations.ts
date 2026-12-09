@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
+import { getFinishTripOperationId, clearFinishTripOperationId } from "@/lib/finishTripOperation";
 import { AppData, Trip } from "@/types";
 import {
   isOnline,
@@ -44,10 +45,9 @@ interface TripMutationsParams {
   user: User | null;
   data: AppData;
   fetchData: (options?: { throwOnError?: boolean }) => Promise<void>;
-  updateVehicleKm: (vehicleId: string, km: number) => Promise<void>;
 }
 
-export function useTripMutations({ user, data, fetchData, updateVehicleKm }: TripMutationsParams) {
+export function useTripMutations({ user, data, fetchData }: TripMutationsParams) {
   const addTrip = useCallback(
     async (vehicleId: string): Promise<Trip> => {
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
@@ -93,29 +93,43 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         allowPendingPlanned?: boolean;
       },
     ): Promise<{
+      completed: boolean;
+      queued: boolean;
       autoCompletedFreightId?: string | null;
-      pendingPlannedFreights?: number;
+      pendingPlannedFreights: number;
     }> => {
-      const trip = data.trips.find((t) => t.id === id);
-      const arrivalKm = options?.arrivalKm;
+      const trip = data.trips.find((item) => item.id === id);
+      const arrivalKm = options?.arrivalKm ?? null;
       const allowPendingPlanned = options?.allowPendingPlanned ?? false;
 
-      if (!trip) {
-        throw new Error("Trip not found");
-      }
+      if (!trip) throw new Error("Trip not found");
 
       if (trip.freights.length === 0) {
         showActionError(
           "Não foi possível finalizar a viagem",
           "Adicione pelo menos 1 frete antes de finalizar a viagem.",
         );
-        throw new Error("Trip must have at least 1 freight");
+        return {
+          completed: false,
+          queued: false,
+          autoCompletedFreightId: null,
+          pendingPlannedFreights: 0,
+        };
       }
 
       const activeFreight =
-        trip.freights.find((freight) => freight.status === "in_progress") ??
-        null;
+        trip.freights.find((freight) => freight.status === "in_progress") ?? null;
       const pendingPlannedFreights = getTripPendingPlannedFreights(trip);
+      const pendingPlannedFreightIds = pendingPlannedFreights
+        .map((freight) => freight.id)
+        .sort();
+
+      const notCompleted = {
+        completed: false,
+        queued: false,
+        autoCompletedFreightId: activeFreight?.id ?? null,
+        pendingPlannedFreights: pendingPlannedFreights.length,
+      };
 
       if (pendingPlannedFreights.length > 0 && !allowPendingPlanned) {
         showActionNotice(
@@ -124,14 +138,27 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
             ? "Revise esse trecho antes de fechar ou confirme que ele deve ficar fora do consolidado final."
             : `Existem ${pendingPlannedFreights.length} trechos não iniciados. Confirme o fechamento para deixar esses trechos fora do consolidado final.`,
         );
-        return {
-          autoCompletedFreightId: activeFreight?.id ?? null,
-          pendingPlannedFreights: pendingPlannedFreights.length,
-        };
+        return notCompleted;
+      }
+
+      if (!user) {
+        showActionError(
+          "Não foi possível finalizar a viagem",
+          "Sua sessão não está disponível. Entre novamente para tentar.",
+        );
+        return notCompleted;
       }
 
       const vehicle = data.vehicles.find((item) => item.id === trip.vehicleId);
-      const minOperationalKm = getTripMaxRealKm(trip, vehicle?.currentKm || 0);
+      if (!vehicle) {
+        showActionError(
+          "Não foi possível finalizar a viagem",
+          "O veículo desta viagem não foi encontrado. Atualize os dados e tente novamente.",
+        );
+        return notCompleted;
+      }
+
+      const minOperationalKm = getTripMaxRealKm(trip, vehicle.currentKm || 0);
       const tripStartKm = getTripStartKm(trip);
 
       if (arrivalKm != null) {
@@ -145,25 +172,19 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
             "Não foi possível finalizar a viagem",
             arrivalValidation.message,
           );
-          return {
-            autoCompletedFreightId: activeFreight?.id ?? null,
-            pendingPlannedFreights: pendingPlannedFreights.length,
-          };
+          return notCompleted;
         }
 
         if (arrivalKm < minOperationalKm) {
           const referenceLabel =
-            minOperationalKm === (vehicle?.currentKm || 0)
+            minOperationalKm === (vehicle.currentKm || 0)
               ? "odômetro atual do veículo"
               : "maior KM real já lançado nesta operação";
           showActionError(
             "Não foi possível finalizar a viagem",
             `O KM de chegada não pode ficar abaixo de ${minOperationalKm.toLocaleString("pt-BR")} km, que é o ${referenceLabel}.`,
           );
-          return {
-            autoCompletedFreightId: activeFreight?.id ?? null,
-            pendingPlannedFreights: pendingPlannedFreights.length,
-          };
+          return notCompleted;
         }
 
         const vehicleTimelineKms = await getVehicleTimelineKms(trip.vehicleId);
@@ -177,10 +198,7 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
             "Não foi possível finalizar a viagem",
             kmContextValidation.message,
           );
-          return {
-            autoCompletedFreightId: activeFreight?.id ?? null,
-            pendingPlannedFreights: pendingPlannedFreights.length,
-          };
+          return notCompleted;
         }
 
         if (kmContextValidation.warnings.length > 0) {
@@ -188,65 +206,141 @@ export function useTripMutations({ user, data, fetchData, updateVehicleKm }: Tri
         }
       }
 
+      const snapshot = {
+        tripRevision: trip.revision ?? 0,
+        vehicleRevision: vehicle.revision ?? 0,
+        vehicleKm: vehicle.currentKm || 0,
+        tripDistance: trip.estimatedDistance || 0,
+        startKm: tripStartKm,
+        maxKm: minOperationalKm,
+        arrivalKm,
+        activeFreightId: activeFreight?.id ?? null,
+        plannedFreightIds: pendingPlannedFreightIds,
+      };
+
       if (!isOnline()) {
-        await addToOfflineQueue({
-          type: "finishTrip",
-          payload: {
-            tripId: id,
-            arrivalKm,
-            vehicleId: trip.vehicleId,
-            activeFreightId: activeFreight?.id ?? null,
-            finalTripDistance:
-              arrivalKm != null && tripStartKm != null
-                ? Math.max(arrivalKm - tripStartKm, 0)
-                : trip.estimatedDistance,
-          },
-        }, user?.id);
+        try {
+          await addToOfflineQueue({
+            type: "finishTrip",
+            payload: {
+              tripId: id,
+              arrivalKm,
+              vehicleId: trip.vehicleId,
+              activeFreightId: activeFreight?.id ?? null,
+              finalTripDistance:
+                arrivalKm != null && tripStartKm != null
+                  ? Math.max(arrivalKm - tripStartKm, 0)
+                  : trip.estimatedDistance,
+              expectedTripRevision: snapshot.tripRevision,
+              expectedVehicleRevision: snapshot.vehicleRevision,
+              expectedVehicleKm: snapshot.vehicleKm,
+              expectedTripDistance: snapshot.tripDistance,
+              expectedStartKm: snapshot.startKm,
+              expectedMaxKm: snapshot.maxKm,
+              plannedFreightIds: pendingPlannedFreightIds,
+            },
+          }, user.id);
+        } catch {
+          showActionError(
+            "Não foi possível guardar o encerramento",
+            "A tentativa não foi adicionada à fila offline. Verifique o armazenamento do aplicativo e tente novamente.",
+          );
+          return notCompleted;
+        }
+
         showOfflineSaved("Viagem finalizada");
         return {
+          completed: true,
+          queued: true,
           autoCompletedFreightId: activeFreight?.id ?? null,
           pendingPlannedFreights: pendingPlannedFreights.length,
         };
       }
 
-      if (activeFreight?.id) {
-        await supabase
-          .from("freights")
-          .update({ status: "completed" })
-          .eq("id", activeFreight.id);
+      let operationId: string;
+      try {
+        operationId = getFinishTripOperationId(user.id, id, snapshot);
+      } catch (error) {
+        showActionError(
+          "Não foi possível finalizar a viagem",
+          error instanceof Error
+            ? error.message
+            : "Não foi possível preservar a tentativa de encerramento. Seus dados foram mantidos.",
+        );
+        return notCompleted;
       }
 
-      const finalTripDistance =
-        arrivalKm != null && tripStartKm != null
-          ? Math.max(arrivalKm - tripStartKm, 0)
-          : trip.estimatedDistance;
+      const { data: rpcResult, error } = await supabase.rpc("finish_trip", {
+        p_operation_id: operationId,
+        p_trip_id: id,
+        p_expected_trip_revision: snapshot.tripRevision,
+        p_expected_vehicle_revision: snapshot.vehicleRevision,
+        p_expected_vehicle_km: snapshot.vehicleKm,
+        p_expected_trip_distance: snapshot.tripDistance,
+        p_expected_start_km: snapshot.startKm,
+        p_expected_max_km: snapshot.maxKm,
+        p_arrival_km: arrivalKm,
+        p_active_freight_id: snapshot.activeFreightId,
+        p_planned_freight_ids: pendingPlannedFreightIds,
+      });
 
-      await supabase
-        .from("trips")
-        .update({
-          status: "finished",
-          finished_at: new Date().toISOString(),
-          estimated_distance: finalTripDistance,
-        })
-        .eq("id", id);
-      if (arrivalKm != null) {
-        await updateVehicleKm(trip.vehicleId, arrivalKm);
-      } else {
+      if (error || !rpcResult || typeof rpcResult !== "object" || Array.isArray(rpcResult) || rpcResult.status !== "applied") {
+        const message = error?.message ?? "";
+        const definitiveRollback =
+          error?.code === "22023" ||
+          error?.code === "42501" ||
+          error?.code === "23514" ||
+          (error?.code === "P0001" && !message.includes("operation_conflict"));
+
+        if (definitiveRollback) {
+          clearFinishTripOperationId(user.id, id, operationId);
+        }
+
+        let description = "A gravação não foi confirmada. A tentativa foi preservada para uma nova verificação; não repita a operação com dados diferentes.";
+        if (message.includes("operation_conflict")) {
+          description = "Já existe uma tentativa de encerramento com outra informação. Atualize a viagem e procure suporte antes de repetir.";
+        } else if (message.includes("revision_conflict")) {
+          description = "A viagem ou o odômetro mudou em outro dispositivo. Atualize os dados e tente novamente.";
+        } else if (message.includes("planned_freight_conflict")) {
+          description = "A lista de trechos planejados mudou. Atualize a viagem e confirme novamente o fechamento.";
+        } else if (message.includes("active_freight_conflict")) {
+          description = "O frete em andamento mudou. Atualize a viagem antes de finalizar.";
+        } else if (message.includes("invalid_odometer")) {
+          description = "O KM de chegada não corresponde aos registros atuais da operação.";
+        } else if (message.includes("unauthorized")) {
+          description = "Não foi possível confirmar a propriedade da viagem. Atualize sua sessão e tente novamente.";
+        }
+
+        showActionError("Não foi possível finalizar a viagem", description);
+        return notCompleted;
+      }
+
+      clearFinishTripOperationId(user.id, id, operationId);
+
+      try {
         await fetchData();
+        showActionSuccess(
+          "Viagem finalizada",
+          getFinishTripDescription(
+            pendingPlannedFreights.length > 0,
+            Boolean(activeFreight?.id),
+          ),
+        );
+      } catch {
+        showActionNotice(
+          "Viagem finalizada",
+          "A gravação foi confirmada, mas a tela não conseguiu atualizar. Reabra a viagem para conferir os dados.",
+        );
       }
-      showActionSuccess(
-        "Viagem finalizada",
-        getFinishTripDescription(
-          pendingPlannedFreights.length > 0,
-          Boolean(activeFreight?.id),
-        ),
-      );
+
       return {
+        completed: true,
+        queued: false,
         autoCompletedFreightId: activeFreight?.id ?? null,
         pendingPlannedFreights: pendingPlannedFreights.length,
       };
     },
-    [data.trips, data.vehicles, fetchData, updateVehicleKm, user],
+    [data.trips, data.vehicles, fetchData, user],
   );
 
   const deleteTrip = useCallback(
