@@ -288,9 +288,15 @@ describe("AppContext trip mutations", () => {
     seedDb();
     offlineState.queue = [];
     offlineState.online = true;
+    sharedMocks.user = { id: "user-1" };
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
     sharedMocks.rpcMock.mockReset();
+    fieldValidationMocks.validatePositiveNumber.mockReset().mockReturnValue({ isValid: true });
+    fieldValidationMocks.validateKmByContext.mockReset().mockReturnValue({ isValid: true, warnings: [] });
+    fieldValidationMocks.getKmBounds.mockReset().mockImplementation((kms: unknown) => kms);
+    fieldValidationMocks.getNumericWarnings.mockReset().mockReturnValue([]);
+    fieldValidationMocks.validatePercent.mockReset().mockReturnValue({ isValid: true });
     sharedMocks.rpcMock.mockImplementation(async (_functionName: string, args: Record<string, unknown>) => {
       const trip = dbState.trips.find(row => row.id === args.p_trip_id);
       const vehicle = dbState.vehicles.find(row => row.id === trip?.vehicle_id);
@@ -330,9 +336,9 @@ describe("AppContext trip mutations", () => {
     const result = await app.finishTrip("trip-1");
     expect(result).toMatchObject({ completed: false, queued: false });
     expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    expect(sharedMocks.fromMock).not.toHaveBeenCalled();
     expect(sharedMocks.toastMock).toHaveBeenCalled();
     unmount();
-    sharedMocks.user = { id: "user-1" };
   });
 
   it("finishTrip sem veículo associado não chama a RPC", async () => {
