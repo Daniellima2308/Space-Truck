@@ -118,6 +118,8 @@ CREATE FUNCTION public.finish_trip(
   p_expected_vehicle_revision bigint,
   p_expected_vehicle_km double precision,
   p_expected_trip_distance double precision,
+  p_final_trip_distance double precision,
+  p_finished_at timestamptz,
   p_expected_start_km double precision,
   p_expected_max_km double precision,
   p_arrival_km double precision,
@@ -161,6 +163,9 @@ BEGIN
      OR NOT (p_expected_vehicle_km >= 0 AND p_expected_vehicle_km <= 1000000000)
      OR p_expected_trip_distance IS NULL
      OR NOT (p_expected_trip_distance >= 0 AND p_expected_trip_distance <= 1000000000)
+     OR p_final_trip_distance IS NULL
+     OR NOT (p_final_trip_distance >= 0 AND p_final_trip_distance <= 1000000000)
+     OR p_finished_at IS NULL
      OR (p_expected_start_km IS NOT NULL
          AND NOT (p_expected_start_km >= 0 AND p_expected_start_km <= 1000000000))
      OR p_expected_max_km IS NULL
@@ -184,6 +189,8 @@ BEGIN
     'vehicle_revision', p_expected_vehicle_revision,
     'vehicle_km', p_expected_vehicle_km,
     'trip_distance', p_expected_trip_distance,
+    'final_trip_distance', p_final_trip_distance,
+    'finished_at', p_finished_at,
     'start_km', p_expected_start_km,
     'max_km', p_expected_max_km,
     'arrival_km', p_arrival_km,
@@ -325,7 +332,7 @@ BEGIN
   IF p_arrival_km IS NOT NULL AND actual_start_km IS NOT NULL THEN
     final_distance := GREATEST(p_arrival_km - actual_start_km, 0);
   ELSE
-    final_distance := p_expected_trip_distance;
+    final_distance := p_final_trip_distance;
   END IF;
 
   IF p_active_freight_id IS NOT NULL THEN
@@ -344,7 +351,7 @@ BEGIN
 
   UPDATE public.trips
   SET status = 'finished',
-      finished_at = clock_timestamp(),
+      finished_at = p_finished_at,
       estimated_distance = final_distance,
       st245_revision = st245_revision + 1
   WHERE id = p_trip_id
