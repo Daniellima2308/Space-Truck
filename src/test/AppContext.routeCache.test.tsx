@@ -32,6 +32,7 @@ const sharedMocks = vi.hoisted(() => ({
   getRouteDistanceDiagnosticWithCacheMock: vi.fn(),
   refreshRouteDistanceCacheMock: vi.fn(),
   fromMock: vi.fn(),
+  rpcMock: vi.fn(),
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
@@ -351,6 +352,7 @@ sharedMocks.fromMock.mockImplementation((table: TableName) =>
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: sharedMocks.fromMock,
+    rpc: sharedMocks.rpcMock,
   },
 }));
 
@@ -402,6 +404,60 @@ describe("AppContext route cache flows", () => {
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockReset();
     sharedMocks.refreshRouteDistanceCacheMock.mockReset();
     sharedMocks.fromMock.mockClear();
+    sharedMocks.rpcMock.mockReset();
+    sharedMocks.rpcMock.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      const trip = dbState.trips.find(row => row.id === args.p_trip_id);
+      const vehicle = dbState.vehicles.find(row => row.id === trip?.vehicle_id);
+      if (!trip || !vehicle || trip.status !== "open") {
+        return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+      }
+      const freights = dbState.freights.filter(row => row.trip_id === trip.id);
+      const activeIds = freights.filter(row => row.status === "in_progress").map(row => row.id).sort();
+      const plannedIds = freights.filter(row => row.status === "planned").map(row => row.id).sort();
+      const expectedPlanned = [...(args.p_planned_freight_ids as string[])].sort();
+      const checkpoints = [
+        ...dbState.fuelings.filter(row => row.trip_id === trip.id).map(row => row.km_current),
+        ...freights.filter(row => row.status === "in_progress" || row.status === "completed").map(row => row.km_initial),
+      ].filter((km): km is number => typeof km === "number" && Number.isFinite(km) && km >= 0);
+      const startKm = checkpoints.length ? Math.min(...checkpoints) : null;
+      const maxKm = Math.max(Number(vehicle.current_km ?? 0), ...checkpoints);
+      if (
+        Number(trip.st245_revision ?? 0) !== args.p_expected_trip_revision ||
+        Number(vehicle.st245_revision ?? 0) !== args.p_expected_vehicle_revision ||
+        Number(vehicle.current_km ?? 0) !== args.p_expected_vehicle_km ||
+        Number(trip.estimated_distance ?? 0) !== args.p_expected_trip_distance ||
+        startKm !== args.p_expected_start_km ||
+        maxKm !== args.p_expected_max_km ||
+        JSON.stringify(activeIds) !== JSON.stringify(args.p_active_freight_id ? [args.p_active_freight_id] : []) ||
+        JSON.stringify(plannedIds) !== JSON.stringify(expectedPlanned)
+      ) {
+        return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+      }
+      if (typeof args.p_arrival_km === "number" && args.p_arrival_km < maxKm) {
+        return { data: null, error: { code: "22023", message: "invalid_odometer" } };
+      }
+      if (typeof args.p_arrival_km === "number") {
+        offlineState.odometerUpdateAttempts++;
+        if (offlineState.failOdometerUpdate) {
+          return { data: null, error: { code: "P0001", message: "Falha simulada no odômetro" } };
+        }
+      }
+      if (typeof args.p_active_freight_id === "string") {
+        const active = freights.find(row => row.id === args.p_active_freight_id);
+        if (active) active.status = "completed";
+      }
+      trip.status = "finished";
+      trip.finished_at = args.p_finished_at;
+      trip.estimated_distance = typeof args.p_arrival_km === "number" && startKm !== null
+        ? Math.max(args.p_arrival_km - startKm, 0)
+        : args.p_final_trip_distance;
+      trip.st245_revision = Number(trip.st245_revision ?? 0) + 1;
+      if (typeof args.p_arrival_km === "number") {
+        vehicle.current_km = args.p_arrival_km;
+        vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
+      }
+      return { data: { status: "applied" }, error: null };
+    });
     sharedMocks.toastMock.mockReset();
   });
 
