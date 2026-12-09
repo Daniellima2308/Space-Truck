@@ -89,6 +89,17 @@ jobs:
           echo "::error::Production deployment requires a manual dispatch from main with dry_run=false and confirm_production=APPLY."
           exit 1
 
+      - name: Require immutable migration source for production
+        if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION == 'true'
+        shell: bash
+        env:
+          MIGRATION_REF: ${{ inputs.migration_ref }}
+        run: |
+          if [[ ! "$MIGRATION_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Production deployment requires migration_ref to be an immutable 40-character commit SHA."
+            exit 1
+          fi
+
       - name: Checkout migration source
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
@@ -101,7 +112,12 @@ jobs:
         working-directory: migration-source
         run: |
           echo "Migration source ref: $MIGRATION_REF"
-          git rev-parse HEAD
+          resolved_sha="$(git rev-parse HEAD)"
+          echo "Resolved migration source SHA: $resolved_sha"
+          if [[ "$MIGRATION_REF" =~ ^[0-9a-f]{40}$ && "$resolved_sha" != "$MIGRATION_REF" ]]; then
+            echo "::error::Checked out migration source does not match the requested immutable SHA."
+            exit 1
+          fi
 
       - name: Link Supabase project
         shell: bash
