@@ -20,6 +20,8 @@ const sharedMocks = vi.hoisted(() => ({
 
 const dbErrors = vi.hoisted(() => ({
   trips_delete: null as string | null,
+  expenses_insert: null as string | null,
+  personal_expenses_insert: null as string | null,
   expenses_update: null as string | null,
   personal_expenses_update: null as string | null,
 }));
@@ -225,6 +227,12 @@ function makeBuilder(table: TableName) {
   const builder = {
     select: vi.fn(() => builder),
     insert: vi.fn(async (values: Row | Row[]) => {
+      if (table === "expenses" && dbErrors.expenses_insert) {
+        return { data: [], error: { message: dbErrors.expenses_insert } };
+      }
+      if (table === "personal_expenses" && dbErrors.personal_expenses_insert) {
+        return { data: [], error: { message: dbErrors.personal_expenses_insert } };
+      }
       const arr = (Array.isArray(values) ? values : [values]).map((v, i) => ({
         id: v.id ?? `${table}-${dbState[table].length + i + 1}`,
         created_at: v.created_at ?? now,
@@ -322,6 +330,8 @@ describe("AppContext expense mutations", () => {
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
     dbErrors.trips_delete = null;
+    dbErrors.expenses_insert = null;
+    dbErrors.personal_expenses_insert = null;
     dbErrors.expenses_update = null;
     dbErrors.personal_expenses_update = null;
   });
@@ -346,6 +356,26 @@ describe("AppContext expense mutations", () => {
     await app.addExpense("trip-1", expensePayload());
     expect(dbState.expenses.length).toBeGreaterThan(beforeCount);
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Despesa salva" }),
+    );
+    unmount();
+  });
+
+  it("addExpense online com erro do Supabase não anuncia sucesso", async () => {
+    dbErrors.expenses_insert = "RLS bloqueou";
+    const beforeCount = dbState.expenses.length;
+    const { app, unmount } = await renderApp();
+
+    await app.addExpense("trip-1", expensePayload());
+
+    expect(dbState.expenses.length).toBe(beforeCount);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Não foi possível salvar a despesa",
+        variant: "destructive",
+      }),
+    );
+    expect(sharedMocks.toastMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ title: "Despesa salva" }),
     );
     unmount();
@@ -537,6 +567,31 @@ describe("AppContext expense mutations", () => {
     unmount();
   });
 
+  it("addPersonalExpense online com erro do Supabase não anuncia sucesso", async () => {
+    dbErrors.personal_expenses_insert = "RLS bloqueou";
+    const before = dbState.personal_expenses.length;
+    const { app, unmount } = await renderApp();
+
+    await app.addPersonalExpense("trip-1", {
+      category: "banho",
+      description: "Banho no posto",
+      value: 30,
+      date: "2026-03-22",
+    });
+
+    expect(dbState.personal_expenses.length).toBe(before);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Não foi possível salvar o gasto pessoal",
+        variant: "destructive",
+      }),
+    );
+    expect(sharedMocks.toastMock).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Gasto pessoal salvo" }),
+    );
+    unmount();
+  });
+
   it("addPersonalExpense com valor inválido mostra erro e não persiste", async () => {
     const { validatePositiveNumber } = await import("@/lib/fieldValidation");
     vi.mocked(validatePositiveNumber).mockReturnValueOnce({
@@ -592,6 +647,22 @@ describe("AppContext expense mutations", () => {
     const { app, unmount } = await renderApp();
     await app.deletePersonalExpense("trip-1", "pe-del");
     expect(dbState.personal_expenses.find((p) => p.id === "pe-del")).toBeUndefined();
+    unmount();
+  });
+
+  it("deletePersonalExpense online de registro inexistente mostra toast de falha", async () => {
+    const before = dbState.personal_expenses.length;
+    const { app, unmount } = await renderApp();
+
+    await app.deletePersonalExpense("trip-1", "personal-expense-inexistente");
+
+    expect(dbState.personal_expenses.length).toBe(before);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Não foi possível excluir o gasto pessoal",
+        variant: "destructive",
+      }),
+    );
     unmount();
   });
 
