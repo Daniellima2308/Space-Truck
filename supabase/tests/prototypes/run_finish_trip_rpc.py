@@ -28,7 +28,7 @@ def rpc(op,trip,active=None,planned=(),arrival=1200,trip_distance=0):
     active_sql="NULL" if active is None else f"'{uid(active)}'::uuid"
     planned_sql="ARRAY["+",".join(f"'{uid(x)}'::uuid" for x in planned)+"]::uuid[]"
     return (f"SELECT public.finish_trip('{uid(op)}','{uid(trip)}',0,0,1000,"
-            f"{trip_distance},1000,1100,{a},{active_sql},{planned_sql});")
+            f"{trip_distance},1000,1000,{a},{active_sql},{planned_sql});")
 def invoke(op,trip,account=1,error=None,**kw):
     return sql(auth(account)+rpc(op,trip,**kw)+"COMMIT;",error=error)
 def snapshot(trip,vehicle,freight):
