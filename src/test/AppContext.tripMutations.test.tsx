@@ -369,9 +369,9 @@ describe("AppContext trip mutations", () => {
   });
 
   it("não anuncia sucesso quando o encerramento não pode entrar na fila offline", async () => {
+    const { app, unmount } = await renderApp();
     offlineState.online = false;
     offlineState.failEnqueue = true;
-    const { app, unmount } = await renderApp();
 
     const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
 
