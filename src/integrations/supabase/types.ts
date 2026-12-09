@@ -733,6 +733,8 @@ export type Database = {
           p_expected_max_km: number
           p_expected_start_km: number | null
           p_expected_trip_distance: number
+          p_final_trip_distance: number
+          p_finished_at: string
           p_expected_trip_revision: number
           p_expected_vehicle_km: number
           p_expected_vehicle_revision: number
