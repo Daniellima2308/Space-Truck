@@ -4,11 +4,11 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
 const viteCli = join(dirname(require.resolve("vite/package.json")), "bin/vite.js");
-const configPath = fileURLToPath(new URL("../../vite.config.ts", import.meta.url));
+// npm test runs at the repository root; do not resolve through the jsdom URL.
+const configPath = resolve(process.cwd(), "vite.config.ts");
 const variable = "VITE_RECEIPT_REFERENCE_FORMAT";
 const diagnostic = "VITE_RECEIPT_REFERENCE_FORMAT inválido";
 const workspaces: string[] = [];
