@@ -110,6 +110,10 @@ def main():
     invoke(42,21,error="revision_conflict",active=31,planned=(32,))
     print("PASS: atomic completion, planned freight preservation, idempotent replay and payload conflict",flush=True)
 
+    invoke(50,22,error="22023",active=33,arrival=900)
+    assert snapshot(22,12,33)=={"trip":"open","freight":"in_progress","km":1000,"tr":0,"vr":0,"distance":0,"receipts":0}
+    print("PASS: invalid odometer SQLSTATE 22023 rejects before any trip, freight, odometer or receipt write",flush=True)
+
     sql(f"ALTER TABLE public.vehicles ADD CONSTRAINT st245_rpc_injected_failure CHECK (current_km <> 1777);")
     invoke(43,22,error="23514",active=33,arrival=1777)
     assert snapshot(22,12,33)=={"trip":"open","freight":"in_progress","km":1000,"tr":0,"vr":0,"distance":0,"receipts":0}
