@@ -130,7 +130,7 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
       const pendingPlannedFreights = getTripPendingPlannedFreights(trip);
       const pendingPlannedFreightIds = pendingPlannedFreights
         .map((freight) => freight.id)
-        .sort();
+        .sort((a, b) => a.localeCompare(b, "en"));
 
       const notCompleted = {
         completed: false,
