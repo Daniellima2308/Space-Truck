@@ -74,6 +74,7 @@ const AccountAppProvider: React.FC<{
       if (!isOnline()) {
         const cached = getCachedData<AppData>(userId);
         if (cached) setData(cached);
+        setPendingExpenses(previous => mergePendingExpenseChanges(previous, pendingExpenseChanges(getOfflineQueue(userId))));
         setLoading(false);
         return;
       }

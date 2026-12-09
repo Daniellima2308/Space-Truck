@@ -1,8 +1,9 @@
 import React from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/context/AppContext";
 import { useApp } from "@/context/app-context";
+import { projectExpenseChanges } from "@/lib/pendingExpenseChanges";
 
 const offlineState = vi.hoisted(() => ({
   queue: [] as Array<{
@@ -72,6 +73,7 @@ vi.mock("@/lib/offlineQueue", () => ({
       ...action,
       id: `queued-${offlineState.queue.length + 1}`,
     });
+    window.dispatchEvent(new CustomEvent("copiloto-offline-queue-enqueued", { detail: "user-1" }));
   },
   removeFromQueue: (id: string) => {
     offlineState.queue = offlineState.queue.filter((a) => a.id !== id);
@@ -312,7 +314,7 @@ async function renderApp() {
     </AppProvider>,
   );
   await waitFor(() => expect(captured?.loading).toBe(false));
-  return { app: captured!, unmount: rendered.unmount };
+  return { get app() { return captured!; }, unmount: rendered.unmount };
 }
 
 const expensePayload = () => ({
@@ -388,6 +390,53 @@ describe("AppContext expense mutations", () => {
     expect(offlineState.queue).toHaveLength(1);
     expect(offlineState.queue[0].type).toBe("updateExpense");
     unmount();
+  });
+
+  it("publica edição pendente imediatamente, mantém dados confirmados e reconcilia após replay", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.updateExpense("trip-1", "expense-1", expensePayload()); });
+    const confirmed = view.app.data.trips.find(t => t.id === "trip-1")!.expenses;
+    expect(confirmed[0].value).toBe(100);
+    expect(projectExpenseChanges(confirmed, view.app.pendingExpenseChanges ?? []).visible[0].value).toBe(50);
+    expect(view.app.pendingExpenseChanges).toHaveLength(1);
+    expect(dbState.expenses[0].value).toBe(100);
+
+    offlineState.online = true;
+    await expect(view.app.deleteExpense("trip-1", "expense-1")).rejects.toThrow("aguardando sincronização");
+    expect(offlineState.queue).toHaveLength(1);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(view.app.pendingExpenseChanges).toHaveLength(0));
+    expect(view.app.data.trips.find(t => t.id === "trip-1")!.expenses[0].value).toBe(50);
+    expect(dbState.expenses[0].value).toBe(50);
+  });
+
+  it("remove despesa da lista após enfileirar e só libera projeção após atualização confirmada", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.deleteExpense("trip-1", "expense-1"); });
+    const trip = view.app.data.trips.find(t => t.id === "trip-1")!;
+    const projection = projectExpenseChanges(trip.expenses, view.app.pendingExpenseChanges ?? []);
+    expect(projection.visible).toHaveLength(0);
+    expect(projection.deleted.map(e => e.id)).toEqual(["expense-1"]);
+    expect(dbState.expenses).toHaveLength(1);
+    offlineState.online = true;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(view.app.pendingExpenseChanges).toHaveLength(0));
+    expect(view.app.data.trips.find(t => t.id === "trip-1")!.expenses).toHaveLength(0);
+  });
+
+  it("preserva a edição pendente quando o replay falha", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.updateExpense("trip-1", "expense-1", expensePayload()); });
+    dbErrors.expenses_update = "RLS bloqueou";
+    offlineState.online = true;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({title:"Sincronização parcial"})));
+    expect(offlineState.queue).toHaveLength(1);
+    expect(view.app.pendingExpenseChanges).toHaveLength(1);
+    expect(dbState.expenses[0].value).toBe(100);
   });
 
   it("updateExpense com erro do Supabase mostra toast de erro", async () => {
