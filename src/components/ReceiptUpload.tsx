@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { useAuth } from "@/context/auth-context";
 import { compressImage } from "@/lib/imageCompression";
 import { toast } from "@/hooks/use-toast";
@@ -16,31 +16,37 @@ export function ReceiptUpload({value,onChange,onBusyChange,disabled}: ReceiptUpl
   const {user} = useAuth();
   const owner = user?.id;
   const [uploading,setUploading] = useState(false);
-  const [preview,setPreview] = useState<{owner:string; value:string; src:string} | null>(null);
-  const [failed,setFailed] = useState(false);
+  const [preview,setPreview] = useState<{request: {owner:string; value:string; retry:number}; src?:string} | null>(null);
   const [retry,setRetry] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
-  const currentOwner = useRef(owner);
-  currentOwner.current = owner;
-  const alive = useRef(true);
-  useEffect(() => { alive.current=true; return () => {alive.current=false;}; },[]);
+  const scopeRef = useRef<AbortController | null>(null);
+  const alive = useRef(false);
+  const request = useMemo(() => owner && value ? {owner,value,retry} : null,[owner,value,retry]);
+  useLayoutEffect(() => {
+    alive.current=true;
+    return () => {alive.current=false;};
+  },[]);
+  useLayoutEffect(() => {
+    const scope=new AbortController();
+    scopeRef.current=scope;
+    return () => {scope.abort();scopeRef.current=null;};
+  },[owner]);
   useEffect(() => {
-    setPreview(null);
-    setFailed(false);
-    if(!value || !owner) return;
+    if(!request) return;
     let active=true;
     let revoke: (()=>void)|undefined;
-    loadReceipt(value,owner).then(result=>{
+    loadReceipt(request.value,request.owner).then(result=>{
       if(!active){result.revoke();return;}
       revoke=result.revoke;
-      setPreview({owner,value,src:result.src});
-    }).catch(()=>{if(active)setFailed(true);});
+      setPreview({request,src:result.src});
+    }).catch(()=>{if(active)setPreview({request});});
     return ()=>{active=false;revoke?.();};
-  },[value,owner,retry]);
+  },[request]);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file=e.target.files?.[0];
-    if(!file || !owner || uploading || disabled) return;
+    const scope=scopeRef.current;
+    if(!file || !owner || !scope || scope.signal.aborted || uploading || disabled) return;
     if(file.size>5*1024*1024){toast({title:"Imagem muito grande",description:"Máximo 5MB.",variant:"destructive"});return;}
     setUploading(true);
     onBusyChange?.(true);
@@ -53,18 +59,20 @@ export function ReceiptUpload({value,onChange,onBusyChange,disabled}: ReceiptUpl
         reader.onabort=()=>reject(new Error("Leitura interrompida."));
         reader.readAsDataURL(compressed);
       });
-      if(alive.current && currentOwner.current===owner){
+      if(alive.current && !scope.signal.aborted){
         onChange(data);
         toast({title:"Comprovante selecionado",description:"Salve o registro para confirmar o anexo."});
       }
     } catch {
-      if(alive.current && currentOwner.current===owner)toast({title:"Não foi possível anexar a imagem",description:"Tente selecionar novamente.",variant:"destructive"});
+      if(alive.current && !scope.signal.aborted)toast({title:"Não foi possível anexar a imagem",description:"Tente selecionar novamente.",variant:"destructive"});
     } finally {
       if(alive.current){setUploading(false);onBusyChange?.(false);}
       if(fileRef.current)fileRef.current.value="";
     }
   };
-  const visible=preview?.owner===owner && preview?.value===value ? preview.src : undefined;
+  const currentPreview=preview?.request===request?preview:null;
+  const visible=currentPreview?.src;
+  const failed=Boolean(value && (!owner || (currentPreview && !visible)));
   return (
     <div className="space-y-2">
       <input ref={fileRef} type="file" accept="image/*" className="hidden" disabled={disabled||uploading} onChange={handleUpload}/>
