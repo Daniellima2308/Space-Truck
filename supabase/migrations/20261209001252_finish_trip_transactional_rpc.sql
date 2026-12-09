@@ -401,7 +401,8 @@ GRANT CREATE ON SCHEMA public TO st245_finish_writer;
 GRANT st245_finish_writer TO CURRENT_USER WITH SET TRUE;
 ALTER FUNCTION public.finish_trip(
   uuid, uuid, bigint, bigint, double precision, double precision,
-  double precision, double precision, double precision, uuid, uuid[]
+  double precision, timestamptz, double precision, double precision,
+  double precision, uuid, uuid[]
 ) OWNER TO st245_finish_writer;
 
 -- Depois da transferência, o novo owner passa a ser o grantor do ACL.
@@ -409,11 +410,13 @@ ALTER FUNCTION public.finish_trip(
 SET ROLE st245_finish_writer;
 REVOKE ALL ON FUNCTION public.finish_trip(
   uuid, uuid, bigint, bigint, double precision, double precision,
-  double precision, double precision, double precision, uuid, uuid[]
+  double precision, timestamptz, double precision, double precision,
+  double precision, uuid, uuid[]
 ) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.finish_trip(
   uuid, uuid, bigint, bigint, double precision, double precision,
-  double precision, double precision, double precision, uuid, uuid[]
+  double precision, timestamptz, double precision, double precision,
+  double precision, uuid, uuid[]
 ) TO authenticated;
 RESET ROLE;
 
