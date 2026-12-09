@@ -35,7 +35,7 @@ function fingerprint(snapshot: FinishTripOperationSnapshot): string {
     maxKm: snapshot.maxKm,
     arrivalKm: snapshot.arrivalKm,
     activeFreightId: snapshot.activeFreightId,
-    plannedFreightIds: [...snapshot.plannedFreightIds].sort(),
+    plannedFreightIds: [...snapshot.plannedFreightIds].sort((a, b) => a.localeCompare(b, "en")),
   });
 }
 
