@@ -632,6 +632,7 @@ export type Database = {
           finished_at: string | null
           id: string
           status: string
+          st245_revision: number
           user_id: string
           vehicle_id: string
         }
@@ -641,6 +642,7 @@ export type Database = {
           finished_at?: string | null
           id?: string
           status?: string
+          st245_revision?: number
           user_id: string
           vehicle_id: string
         }
@@ -650,6 +652,7 @@ export type Database = {
           finished_at?: string | null
           id?: string
           status?: string
+          st245_revision?: number
           user_id?: string
           vehicle_id?: string
         }
@@ -676,6 +679,7 @@ export type Database = {
           model: string
           operation_profile: string
           plate: string
+          st245_revision: number
           user_id: string
           year: number
         }
@@ -691,6 +695,7 @@ export type Database = {
           model: string
           operation_profile?: string
           plate: string
+          st245_revision?: number
           user_id: string
           year: number
         }
@@ -706,6 +711,7 @@ export type Database = {
           model?: string
           operation_profile?: string
           plate?: string
+          st245_revision?: number
           user_id?: string
           year?: number
         }
@@ -719,6 +725,22 @@ export type Database = {
       increment_post_likes: {
         Args: { amount: number; post_id: string }
         Returns: undefined
+      }
+      finish_trip: {
+        Args: {
+          p_active_freight_id: string | null
+          p_arrival_km: number | null
+          p_expected_max_km: number
+          p_expected_start_km: number | null
+          p_expected_trip_distance: number
+          p_expected_trip_revision: number
+          p_expected_vehicle_km: number
+          p_expected_vehicle_revision: number
+          p_operation_id: string
+          p_planned_freight_ids: string[]
+          p_trip_id: string
+        }
+        Returns: Json
       }
     }
     Enums: {
