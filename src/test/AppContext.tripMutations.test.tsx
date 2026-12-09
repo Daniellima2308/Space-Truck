@@ -16,6 +16,7 @@ const offlineState = vi.hoisted(() => ({
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
+  rpcMock: vi.fn(),
 }));
 
 const fieldValidationMocks = vi.hoisted(() => ({
@@ -258,6 +259,7 @@ sharedMocks.fromMock.mockImplementation((table: TableName) => makeBuilder(table)
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: sharedMocks.fromMock,
+    rpc: sharedMocks.rpcMock,
   },
 }));
 
@@ -287,6 +289,31 @@ describe("AppContext trip mutations", () => {
     offlineState.online = true;
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
+    sharedMocks.rpcMock.mockReset();
+    sharedMocks.rpcMock.mockImplementation(async (_functionName: string, args: Record<string, unknown>) => {
+      const trip = dbState.trips.find(row => row.id === args.p_trip_id);
+      const vehicle = dbState.vehicles.find(row => row.id === trip?.vehicle_id);
+      if (!trip || !vehicle || trip.status !== "open") {
+        return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+      }
+      if (typeof args.p_active_freight_id === "string") {
+        const freight = dbState.freights.find(row => row.id === args.p_active_freight_id);
+        if (freight) freight.status = "completed";
+      }
+      const arrivalKm = args.p_arrival_km;
+      const startKm = args.p_expected_start_km;
+      trip.status = "finished";
+      trip.finished_at = now;
+      trip.estimated_distance = typeof arrivalKm === "number" && typeof startKm === "number"
+        ? Math.max(arrivalKm - startKm, 0)
+        : args.p_expected_trip_distance;
+      trip.st245_revision = Number(trip.st245_revision ?? 0) + 1;
+      if (typeof arrivalKm === "number") {
+        vehicle.current_km = arrivalKm;
+        vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
+      }
+      return { data: { status: "applied" }, error: null };
+    });
     fieldValidationMocks.validatePositiveNumber.mockReturnValue({ isValid: true });
     fieldValidationMocks.validateKmByContext.mockReturnValue({ isValid: true, warnings: [] });
   });
