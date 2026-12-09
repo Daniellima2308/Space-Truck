@@ -34,9 +34,16 @@ Decisões desta fatia:
 
 Critério de aceite da fatia 1: `npm run build`, `npm run lint`, `npm test` verdes; testes novos `src/test/operationalFeedback.test.ts` e casos de confirmação em `AppContext.expenseMutations` / `AppContext.maintenanceMutations` passando; CI da PR verde.
 
-### Fatia 2 — promoção da RPC `finish_trip` (B-7, B-8)
+### Fatia 2 — promoção da RPC `finish_trip` (B-7, B-8) — implementação em validação
 
-Portar `finish_trip_lab.sql` (schema `st245_lab`, role dedicada, recibo `(user_id, operation_id)`, `st245_revision`, lock veículo → viagem → fretes por id) para implementação de produção: decidir nome de schema/role, grants, RLS da tabela de recibos e integração no cliente (chamar a RPC com fallback explícito, nunca escrita direta paralela). **Exige Postgres descartável com pgTAP** — não há Postgres local nesta sessão; validar via workflow de CI ("Test prototypes") antes de qualquer revisão de merge. Não aplicar migration em produção sem autorização específica.
+- Branch isolada: `s2/245-finish-trip-rpc`; PR draft #263 empilhada sobre a branch da fatia 1 (#262).
+- Migration candidata: `20261209001252_finish_trip_transactional_rpc.sql`. Cria `private.finish_trip_receipts`, role `st245_finish_writer` sem login/BYPASSRLS, políticas RLS próprias, grants por coluna e RPC `public.finish_trip` SECURITY DEFINER com `search_path=pg_catalog`.
+- O RPC valida identidade, snapshot de viagem/veículo/odômetro, conjunto exato de trechos planejados e ativo, grava recibo idempotente, bloqueia na ordem veículo → viagem → fretes, e atualiza viagem/frete/odômetro atomicamente. Sem arrival KM, preserva odômetro e distância já registrada.
+- Cliente online e replay offline chamam a mesma RPC; a fila preserva o ID da operação e o snapshot para retry. Erros não confirmados preservam a tentativa; mensagens são operacionais e não expõem detalhes SQL.
+- A migration **não revoga DML legado**. Nenhuma decisão B-9 foi tomada; a fatia 4 continua bloqueada por decisão explícita do Daniel antes de qualquer revogação.
+- Testes pgTAP verificam role, ownership, SECURITY DEFINER, ACL, RLS, isolamento do schema privado, grants mínimos e preservação de DML legado. Runner Python acrescenta cenários de atomicidade, replay, conflito de chave, rollback, isolamento, concorrência e encerramento sem KM de chegada.
+- Workflow dedicado executa em Supabase local descartável, sem credenciais remotas. Primeira execução revelou cópias de testes inexistentes e duas asserções pgTAP incorretas; workflow e asserções foram corrigidos. Execução seguinte: run `48198925621`, ainda em andamento no último snapshot. **A fatia 2 não está validada nem pronta para merge até o run concluir e todos os testes passarem.**
+- PR #263 permanece draft e não pode ser mesclada sem CI verde, revisão e autorização específica. Nenhuma migration foi aplicada em produção.
 
 ### Fatia 3 — chaves de idempotência nas demais mutações online
 
