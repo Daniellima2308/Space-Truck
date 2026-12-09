@@ -1,3 +1,4 @@
+import { persistReceipt } from "@/lib/receiptStorage";
 import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -111,6 +112,13 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
         }),
       );
 
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(f.receiptUrl, user.id);
+      } catch {
+        showActionError("Não foi possível confirmar o comprovante", "Seus dados foram preservados.");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
       try {
         const calculated = await persistFuelingAdd({
           userId: user.id,
@@ -123,7 +131,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             kmCurrent: f.kmCurrent,
             date: f.date,
             fullTank: f.fullTank,
-            receiptUrl: f.receiptUrl,
+            receiptUrl: receipt ?? undefined,
           },
         });
         await fetchData();
@@ -135,8 +143,9 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       } catch (error) {
         showActionError(
           "Não foi possível salvar o abastecimento",
-          error instanceof Error ? error.message : "Tenta novamente.",
+          f.receiptUrl ? "Confira os dados e a conexão antes de tentar novamente." : error instanceof Error ? error.message : "Tenta novamente.",
         );
+        if (f.receiptUrl) throw new Error("Não foi possível confirmar o abastecimento.");
       }
     },
     [user, data.trips, fetchData],
@@ -203,6 +212,13 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
         return;
       }
 
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(f.receiptUrl, user.id);
+      } catch {
+        showActionError("Não foi possível confirmar o comprovante", "Seus dados foram preservados.");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
       try {
         const calculated = await persistFuelingUpdate({
           userId: user.id,
@@ -215,7 +231,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             kmCurrent: f.kmCurrent,
             date: f.date,
             fullTank: f.fullTank,
-            receiptUrl: f.receiptUrl,
+            receiptUrl: receipt ?? undefined,
           },
         });
         await fetchData();
@@ -227,8 +243,9 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       } catch (error) {
         showActionError(
           "Não foi possível atualizar o abastecimento",
-          error instanceof Error ? error.message : "Tenta novamente.",
+          f.receiptUrl ? "Confira os dados e a conexão antes de tentar novamente." : error instanceof Error ? error.message : "Tenta novamente.",
         );
+        if (f.receiptUrl) throw new Error("Não foi possível confirmar o abastecimento.");
       }
     },
     [user, data.trips, fetchData],

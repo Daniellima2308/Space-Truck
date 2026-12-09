@@ -44,6 +44,7 @@ function FuelForm({
   const [date, setDate] = useState(initial?.date || new Date().toISOString().slice(0, 10));
   const [fullTank, setFullTank] = useState(initial?.fullTank ?? true);
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(initial?.receiptUrl);
+  const [receiptBusy, setReceiptBusy] = useState(false);
 
   const moveCaretToEnd = (inputRef: React.RefObject<HTMLInputElement | null>) => {
     const input = inputRef.current;
@@ -107,7 +108,7 @@ function FuelForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!station || !value || !liters || !kmCur || isSubmitting) return;
+    if (!station || !value || !liters || !kmCur || isSubmitting || receiptBusy) return;
 
     const totalValue = parseCurrencyInputValue(value);
     const litersValue = parseDecimalPtBrValue(liters);
@@ -181,9 +182,9 @@ function FuelForm({
         <Switch id={`fullTank-${isEdit ? 'edit' : 'new'}`} checked={fullTank} onCheckedChange={setFullTank} disabled={isSubmitting} />
         <Label htmlFor={`fullTank-${isEdit ? 'edit' : 'new'}`} className="text-sm font-medium cursor-pointer">Foi tanque cheio?</Label>
       </div>
-      <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} />
+      <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} onBusyChange={setReceiptBusy} disabled={isSubmitting} />
       <div className="flex gap-2">
-        <button type="submit" disabled={isSubmitting} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting ? <><FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" /> {isEdit ? 'Atualizando...' : 'Salvando...'}</> : isEdit ? "Atualizar abastecimento" : "Salvar abastecimento"}</button>
+        <button type="submit" disabled={isSubmitting || receiptBusy} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting ? <><FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" /> {isEdit ? 'Atualizando...' : 'Salvando...'}</> : isEdit ? "Atualizar abastecimento" : "Salvar abastecimento"}</button>
         <button type="button" onClick={onCancel} disabled={isSubmitting} className="px-4 py-2.5 bg-secondary rounded-lg text-sm font-medium min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed">Cancelar</button>
       </div>
     </form>
@@ -202,6 +203,8 @@ export function FuelTab({ trip, isOpen, addFueling, updateFueling, deleteFueling
       setSubmittingKey("new");
       await addFueling(trip.id, data);
       setShowNewForm(false);
+    } catch {
+      // A mutação já exibiu o erro; manter formulário e comprovante para recuperação.
     } finally {
       setSubmittingKey(null);
     }
@@ -212,6 +215,8 @@ export function FuelTab({ trip, isOpen, addFueling, updateFueling, deleteFueling
       setSubmittingKey(fuelingId);
       await updateFueling(trip.id, fuelingId, data);
       setExpandedId(null);
+    } catch {
+      // A mutação já exibiu o erro; manter formulário e comprovante para recuperação.
     } finally {
       setSubmittingKey(null);
     }

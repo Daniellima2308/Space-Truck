@@ -1,3 +1,4 @@
+import { persistReceipt } from "@/lib/receiptStorage";
 import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -87,6 +88,13 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         return;
       }
 
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(e.receiptUrl, user.id);
+      } catch {
+        showOperationalFailure("Não foi possível confirmar o comprovante");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
       const { error: addExpenseError } = await supabase.from("expenses").insert({
         trip_id: tripId,
         user_id: user.id,
@@ -94,10 +102,11 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         description: e.description,
         value: e.value,
         date: e.date,
-        receipt_url: e.receiptUrl || null,
+        receipt_url: receipt,
       });
       if (addExpenseError) {
         showOperationalFailure("Não foi possível salvar a despesa");
+        if (e.receiptUrl) throw new Error("Não foi possível confirmar a despesa.");
         return;
       }
       await fetchData();
@@ -148,6 +157,13 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       }
 
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(e.receiptUrl, user.id);
+      } catch {
+        showOperationalFailure("Não foi possível confirmar o comprovante");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
       try {
         await confirmOperationalWrite(
           supabase
@@ -157,7 +173,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
               description: e.description,
               value: e.value,
               date: e.date,
-              receipt_url: e.receiptUrl || null,
+              receipt_url: receipt,
             })
             .eq("id", expenseId)
             .eq("user_id", user.id)
@@ -166,6 +182,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         );
       } catch {
         showOperationalFailure("Não foi possível atualizar a despesa");
+        if (e.receiptUrl) throw new Error("Não foi possível confirmar a despesa.");
         return;
       }
       await fetchData();
