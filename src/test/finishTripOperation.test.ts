@@ -1,0 +1,68 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  clearFinishTripOperationId,
+  getFinishTripOperationId,
+  type FinishTripOperationSnapshot,
+} from "@/lib/finishTripOperation";
+
+const snapshot = (): FinishTripOperationSnapshot => ({
+  tripRevision: 0,
+  vehicleRevision: 0,
+  vehicleKm: 1000,
+  tripDistance: 350,
+  startKm: 1000,
+  maxKm: 1000,
+  arrivalKm: 1350,
+  activeFreightId: "freight-1",
+  plannedFreightIds: ["freight-3", "freight-2"],
+});
+
+describe("idempotência persistente do encerramento de viagem", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("reutiliza a mesma chave para o mesmo payload após nova invocação", () => {
+    const first = getFinishTripOperationId("user-1", "trip-1", snapshot());
+    const retry = getFinishTripOperationId("user-1", "trip-1", snapshot());
+
+    expect(first).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(retry).toBe(first);
+  });
+
+  it("ordena IDs de trechos antes de calcular o fingerprint", () => {
+    const first = getFinishTripOperationId("user-1", "trip-1", snapshot());
+    const reordered = getFinishTripOperationId("user-1", "trip-1", {
+      ...snapshot(),
+      plannedFreightIds: ["freight-2", "freight-3"],
+    });
+
+    expect(reordered).toBe(first);
+  });
+
+  it("não reutiliza uma chave quando o payload muda após tentativa inconclusiva", () => {
+    getFinishTripOperationId("user-1", "trip-1", snapshot());
+
+    expect(() => getFinishTripOperationId("user-1", "trip-1", {
+      ...snapshot(),
+      arrivalKm: 1400,
+    })).toThrow(/dados diferentes/i);
+  });
+
+  it("isola a chave por usuário e viagem", () => {
+    const first = getFinishTripOperationId("user-1", "trip-1", snapshot());
+    const otherUser = getFinishTripOperationId("user-2", "trip-1", snapshot());
+    const otherTrip = getFinishTripOperationId("user-1", "trip-2", snapshot());
+
+    expect(new Set([first, otherUser, otherTrip]).size).toBe(3);
+  });
+
+  it("limpa somente a chave confirmada pelo servidor", () => {
+    const first = getFinishTripOperationId("user-1", "trip-1", snapshot());
+
+    clearFinishTripOperationId("user-1", "trip-1", "outro-operation-id");
+    expect(getFinishTripOperationId("user-1", "trip-1", snapshot())).toBe(first);
+
+    clearFinishTripOperationId("user-1", "trip-1", first);
+    const next = getFinishTripOperationId("user-1", "trip-1", snapshot());
+    expect(next).not.toBe(first);
+  });
+});
