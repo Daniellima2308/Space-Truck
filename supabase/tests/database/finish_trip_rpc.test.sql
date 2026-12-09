@@ -42,6 +42,18 @@ SELECT ok(
   'authenticated can execute finish_trip'
 );
 
+SELECT diag(
+  'finish_trip ACL=' || COALESCE((
+    SELECT p.proacl::text FROM pg_proc p
+    WHERE p.oid = 'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])'::regprocedure
+  ), 'NULL')
+  || '; anon_inherits_authenticated=' || pg_has_role('anon','authenticated','USAGE')::text
+  || '; anon_execute=' || has_function_privilege(
+    'anon',
+    'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])',
+    'EXECUTE'
+  )::text
+);
 SELECT ok(
   NOT has_function_privilege(
     'anon',
@@ -120,8 +132,8 @@ SELECT ok(
 );
 
 SELECT ok(
-  has_column('public', 'trips', 'st245_revision')
-  AND has_column('public', 'vehicles', 'st245_revision'),
+  EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='trips' AND column_name='st245_revision')
+  AND EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='vehicles' AND column_name='st245_revision'),
   'revision columns are present on trips and vehicles'
 );
 
