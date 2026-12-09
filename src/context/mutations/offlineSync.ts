@@ -408,7 +408,7 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
   // Uma fila antiga não pode rebaixar um odômetro que já avançou em outro
   // dispositivo. Nesse caso, encerra sem nova escrita de KM e preserva o
   // valor atual, mas mantém o snapshot da viagem e o distance informado na fila.
-  const staleArrival = queuedArrivalKm !== null && queuedArrivalKm < (vehicle.current_km || 0);
+  const staleArrival = queuedArrivalKm !== null && queuedArrivalKm < computedMaxKm;
   const arrivalKm = staleArrival ? null : queuedArrivalKm;
   const rpcExpectedVehicleRevision = staleArrival
     ? vehicle.st245_revision ?? 0
