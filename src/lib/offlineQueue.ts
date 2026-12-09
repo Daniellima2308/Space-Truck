@@ -44,7 +44,7 @@ export async function addToOfflineQueue(
     // Refuse a second edit/delete of the same expense while the first is queued.
     // The check and append share the existing cross-tab write lock.
     if (isExpenseChange(action.type) && typeof action.payload.id === "string" &&
-        queue.some(entry => isExpenseChange(entry.type) && entry.payload.id === action.payload.id)) {
+        queue.some(entry => (isExpenseChange(entry.type) || entry.type === "addExpense") && entry.payload.id === action.payload.id)) {
       throw new PendingExpenseChangeError();
     }
     const id = crypto.randomUUID();

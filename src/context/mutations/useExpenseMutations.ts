@@ -61,7 +61,7 @@ async function handleExpenseDelete(
 }
 
 function rejectPendingExpense(id: string, userId: string | undefined) {
-  if (getOfflineQueue(userId).some(action => isExpenseChange(action.type) && action.payload.id === id)) {
+  if (getOfflineQueue(userId).some(action => (isExpenseChange(action.type) || action.type === "addExpense") && action.payload.id === id)) {
     showActionError("Despesa pendente", "Aguarde a sincronização antes de alterar esta despesa novamente.");
     throw new PendingExpenseChangeError();
   }
@@ -97,7 +97,8 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        await addToOfflineQueue({
+        try {
+          await addToOfflineQueue({
           type: "addExpense",
           payload: {
             trip_id: tripId,
@@ -107,7 +108,11 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
             date: e.date,
             receipt_url: e.receiptUrl || null,
           },
-        }, user?.id);
+          }, user?.id);
+        } catch (error) {
+          showOperationalFailure("Não foi possível salvar a despesa offline");
+          throw error;
+        }
         showOfflineSaved("Despesa salva");
         return;
       }

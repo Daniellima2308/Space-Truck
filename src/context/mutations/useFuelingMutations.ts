@@ -72,7 +72,8 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
       const pricePerLiter = calculateFuelingPricePerLiter(f.totalValue, f.liters);
 
       if (!isOnline()) {
-        await addToOfflineQueue({
+        try {
+          await addToOfflineQueue({
           type: "addFueling",
           payload: {
             id: fuelingId,
@@ -87,7 +88,11 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
             date: f.date,
             receipt_url: f.receiptUrl || null,
           },
-        }, user?.id);
+          }, user?.id);
+        } catch (error) {
+          showActionError("Não foi possível salvar o abastecimento offline", "Seus dados foram preservados no formulário. Tente novamente.");
+          throw error;
+        }
         showOfflineSaved("Abastecimento salvo");
         return;
       }

@@ -121,16 +121,19 @@ function ExpenseForm({
   );
 }
 
-export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, updateExpense, deleteExpense, pendingChanges = [] }: ExpenseTabProps) {
+export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, updateExpense, deleteExpense, pendingChanges = [] }: Readonly<ExpenseTabProps>) {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
   const [expenseToDelete, setExpenseToDelete] = useState<Expense | null>(null);
   const [isDeletingExpense, setIsDeletingExpense] = useState(false);
   const busyExpenses = useRef(new Set<string>());
-  const { visible, deleted, pendingIds } = projectExpenseChanges(trip.expenses, pendingChanges);
-  const hasPending = trip.expenses.some(expense => pendingIds.has(expense.id));
+  const addingExpense = useRef(false);
+  const { visible, deleted, pendingIds, addedIds } = projectExpenseChanges(trip.expenses, pendingChanges, trip.id);
+  const hasPending = deleted.length > 0 || visible.some(expense => pendingIds.has(expense.id));
 
   const handleAdd = async (data: Omit<Expense, "id" | "tripId">) => {
+    if (addingExpense.current) return;
+    addingExpense.current = true;
     try {
       setSubmittingKey("new");
       await addExpense(trip.id, data);
@@ -138,6 +141,7 @@ export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, up
     } catch {
       // A mutação já exibiu o erro; manter formulário e comprovante para recuperação.
     } finally {
+      addingExpense.current = false;
       setSubmittingKey(null);
     }
   };
@@ -201,7 +205,7 @@ export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, up
           <div className={`gradient-card rounded-lg p-3 flex items-center justify-between ${expandedId === e.id ? "rounded-b-none" : ""}`}>
             <div>
               <p className="text-sm font-medium">{e.description}</p>
-              {pendingIds.has(e.id) && <p className="text-xs text-muted-foreground">Edição pendente de sincronização</p>}
+              {pendingIds.has(e.id) && <p className="text-xs text-muted-foreground">{addedIds.has(e.id) ? "Inclusão pendente de sincronização" : "Edição pendente de sincronização"}</p>}
               <p className="text-xs text-muted-foreground">{EXPENSE_CATEGORY_LABELS[e.category as ExpenseCategory]} • {formatDate(e.date)}</p>
             </div>
             <div className="flex items-center gap-2">
