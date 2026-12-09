@@ -424,9 +424,7 @@ const TripDetailPage = () => {
         arrivalKm: km,
         allowPendingPlanned,
       });
-      if (result.pendingPlannedFreights && !allowPendingPlanned) {
-        return;
-      }
+      if (!result.completed) return;
       setShowFinishModal(false);
       navigate("/");
     } finally {
