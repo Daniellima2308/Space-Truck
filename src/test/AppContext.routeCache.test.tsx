@@ -179,7 +179,7 @@ function seedDb() {
 function makeFinishTripAction(
   id = "00000000-0000-4000-8000-000000000020",
   overrides: Record<string, unknown> = {},
-) {
+): { id: string; type: string; createdAt: string; payload: Record<string, unknown> } {
   return {
     id,
     type: "finishTrip",
