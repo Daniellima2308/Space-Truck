@@ -18,7 +18,15 @@ vi.mock("@/lib/exportPdf", () => ({
 }));
 
 vi.mock("@/components/FinishTripModal", () => ({
-  FinishTripModal: () => null,
+  FinishTripModal: ({
+    open,
+    onConfirm,
+  }: {
+    open: boolean;
+    onConfirm: (params: { km: number; allowPendingPlanned: boolean }) => Promise<void>;
+  }) => open
+    ? <button onClick={() => void onConfirm({ km: 1200, allowPendingPlanned: false })}>Confirmar encerramento mock</button>
+    : null,
 }));
 
 vi.mock("@/components/TripHeroCard", () => ({
@@ -160,5 +168,33 @@ describe("TripDetailPage KM basis", () => {
     expect(
       screen.getByText(/4\.177 km previstos da viagem inteira/i),
     ).toBeInTheDocument();
+  });
+
+  it("mantém o modal aberto quando a RPC não confirma e navega só após conclusão", async () => {
+    const context = buildContext();
+    const finishTrip = vi.fn()
+      .mockResolvedValueOnce({ completed: false, queued: false, pendingPlannedFreights: 0 })
+      .mockResolvedValueOnce({ completed: true, queued: false, pendingPlannedFreights: 0 });
+    context.finishTrip = finishTrip;
+    appContextMock.useApp.mockReturnValue(context);
+
+    render(
+      <MemoryRouter initialEntries={["/trip/trip-1"]}>
+        <Routes>
+          <Route path="/trip/:id" element={<TripDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Finalizar viagem" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento mock" }));
+
+    expect(finishTrip).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Confirmar encerramento mock" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento mock" }));
+
+    expect(finishTrip).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Confirmar encerramento mock" })).not.toBeInTheDocument();
   });
 });
