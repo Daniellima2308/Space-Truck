@@ -1,0 +1,115 @@
+name: SQL finish trip RPC disposable
+
+on:
+  push:
+    branches:
+      - s2/245-finish-trip-rpc
+    paths:
+      - supabase/tests/prototypes/run_finish_trip_rpc.py
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sql-finish-trip-rpc-disposable
+  cancel-in-progress: true
+
+jobs:
+  database:
+    name: Supabase local pgTAP and RPC concurrency
+    if: github.repository == 'Daniellima2308/Space-Truck' && github.ref == 'refs/heads/s2/245-finish-trip-rpc'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: true
+
+      - name: Install pinned Supabase CLI
+        uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
+        with:
+          version: '3.4.0'
+
+      - name: Generate migration filename with Supabase CLI
+        id: scaffold
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! find supabase/migrations -maxdepth 1 -name '*_finish_trip_transactional_rpc.sql' -print -quit | grep -q .; then
+            supabase migration new finish_trip_transactional_rpc
+            file="$(find supabase/migrations -maxdepth 1 -name '*_finish_trip_transactional_rpc.sql' -print -quit)"
+            test -n "$file"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$file"
+            git commit -m "chore: scaffold finish trip RPC migration"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Prepare isolated local Supabase workspace
+        if: steps.scaffold.outputs.created != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          test -z "${DOCKER_HOST:-}"
+          docker info --format '{{.ServerVersion}}'
+          supabase --version
+          work="$(mktemp -d "$RUNNER_TEMP/finish-trip-rpc-XXXXXX")"
+          echo "SQL_LOCAL_WORK=$work" >> "$GITHUB_ENV"
+          cd "$work"
+          supabase init
+          test ! -e supabase/.temp/project-ref
+          mkdir -p supabase/migrations supabase/tests/database lab
+          cp "$GITHUB_WORKSPACE"/supabase/migrations/*.sql supabase/migrations/
+          cp "$GITHUB_WORKSPACE"/supabase/tests/database/operational_integrity.test.sql supabase/tests/database/
+          cp "$GITHUB_WORKSPACE"/supabase/tests/database/operational_invariants_prototype.test.sql supabase/tests/database/
+          cp "$GITHUB_WORKSPACE"/supabase/tests/database/finish_trip_rpc.test.sql supabase/tests/database/
+          cp "$GITHUB_WORKSPACE"/supabase/tests/prototypes/route_cache_replay_guard.sql lab/
+          if grep -ilE '(mjkmgnyxiyyuibrmvuqt|postgres(ql)?://|https?://|net[.]http_|dblink|postgres_fdw|cron[.]schedule|COPY[[:space:]].*PROGRAM|CREATE[[:space:]]+SERVER)' supabase/migrations/*.sql supabase/tests/database/*.sql lab/*.sql; then
+            echo "::error::Referência externa potencial; revisar antes de executar"
+            exit 1
+          fi
+          duplicate='supabase/migrations/20260318224305_f40dfa52-ae47-436d-9d81-0a9b9d71a8b3.sql'
+          test "$(git -C "$GITHUB_WORKSPACE" hash-object "$GITHUB_WORKSPACE/$duplicate")" = 'b16db790183d3b61fb2fbed77d9ac8dd4efb41d6'
+          cp lab/route_cache_replay_guard.sql "$duplicate"
+          echo "::warning::Replay local de route_cache usa guarda de catálogo; não altera histórico rastreado."
+
+      - name: Apply migrations and run pgTAP
+        if: steps.scaffold.outputs.created != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          cd "$SQL_LOCAL_WORK"
+          supabase start --exclude gotrue,realtime,storage-api,imgproxy,kong,mailpit,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor > "$RUNNER_TEMP/finish-trip-start.log" 2>&1 || {
+            echo "::error::Falha ao iniciar stack local"
+            grep -iE 'error|failed|SQLSTATE|migration' "$RUNNER_TEMP/finish-trip-start.log" | grep -viE 'password|token|secret|key|postgres(ql)?://|https?://' | tail -n 40 || true
+            exit 1
+          }
+          test ! -e supabase/.temp/project-ref
+          supabase test db
+
+      - name: Test RPC concurrency and rollback in isolated PostgreSQL
+        if: steps.scaffold.outputs.created != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          cd "$SQL_LOCAL_WORK"
+          mapfile -t dbs < <(docker ps --format '{{.Names}}' | grep '^supabase_db_')
+          test "${#dbs[@]}" -eq 1
+          export ST245_LOCAL_DB_CONTAINER="${dbs[0]}"
+          python3 "$GITHUB_WORKSPACE/supabase/tests/prototypes/run_finish_trip_rpc.py"
+
+      - name: Stop only the disposable stack
+        if: always() && env.SQL_LOCAL_WORK != ''
+        shell: bash
+        run: |
+          unset SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_ID SUPABASE_DB_URL DATABASE_URL
+          cd "$SQL_LOCAL_WORK"
+          supabase stop --no-backup >/dev/null 2>&1
