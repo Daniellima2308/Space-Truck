@@ -401,7 +401,7 @@ describe("AppContext trip mutations", () => {
     ["revision_conflict", "P0001", "A viagem ou o odômetro mudou em outro dispositivo."],
     ["planned_freight_conflict", "P0001", "A lista de trechos planejados mudou."],
     ["active_freight_conflict", "P0001", "O frete em andamento mudou."],
-    ["invalid_odometer", "23514", "O KM de chegada não corresponde aos registros atuais"],
+    ["invalid_odometer", "22023", "O KM de chegada não corresponde aos registros atuais"],
     ["unauthorized", "42501", "Não foi possível confirmar a propriedade da viagem."],
   ])("traduz o erro transacional %s sem manter uma tentativa já revertida", async (message, code, description) => {
     sharedMocks.rpcMock.mockResolvedValue({
