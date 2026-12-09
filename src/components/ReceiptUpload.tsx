@@ -12,7 +12,7 @@ interface ReceiptUploadProps {
   disabled?: boolean;
 }
 
-export function ReceiptUpload({value,onChange,onBusyChange,disabled}: ReceiptUploadProps) {
+export function ReceiptUpload({value,onChange,onBusyChange,disabled}: Readonly<ReceiptUploadProps>) {
   const {user} = useAuth();
   const owner = user?.id;
   const [uploading,setUploading] = useState(false);
@@ -78,7 +78,7 @@ export function ReceiptUpload({value,onChange,onBusyChange,disabled}: ReceiptUpl
       <input ref={fileRef} type="file" accept="image/*" className="hidden" disabled={disabled||uploading} onChange={handleUpload}/>
       {value ? <div className="relative inline-block">
         {visible ? <img src={visible} alt="Recibo" className="w-20 h-20 rounded-lg object-cover border border-border"/> :
-          <div className="text-xs text-muted-foreground" role="status">{failed?"Comprovante indisponível.":"Carregando comprovante..."}</div>}
+          <output className="block text-xs text-muted-foreground">{failed?"Comprovante indisponível.":"Carregando comprovante..."}</output>}
         {failed && <button type="button" disabled={disabled} onClick={()=>setRetry(n=>n+1)} className="text-xs underline">Tentar novamente</button>}
         <button type="button" aria-label="Remover comprovante" disabled={disabled||uploading} onClick={()=>onChange(undefined)}
           className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-expense flex items-center justify-center">

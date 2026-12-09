@@ -106,6 +106,9 @@ function FuelForm({
     return "";
   };
 
+  const submitLabel = isEdit ? "Atualizar abastecimento" : "Salvar abastecimento";
+  const pendingLabel = isEdit ? "Atualizando..." : "Salvando...";
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!station || !value || !liters || !kmCur || isSubmitting || receiptBusy) return;
@@ -184,7 +187,7 @@ function FuelForm({
       </div>
       <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} onBusyChange={setReceiptBusy} disabled={isSubmitting} />
       <div className="flex gap-2">
-        <button type="submit" disabled={isSubmitting || receiptBusy} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting ? <><FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" /> {isEdit ? 'Atualizando...' : 'Salvando...'}</> : isEdit ? "Atualizar abastecimento" : "Salvar abastecimento"}</button>
+        <button type="submit" disabled={isSubmitting || receiptBusy} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
         <button type="button" onClick={onCancel} disabled={isSubmitting} className="px-4 py-2.5 bg-secondary rounded-lg text-sm font-medium min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed">Cancelar</button>
       </div>
     </form>

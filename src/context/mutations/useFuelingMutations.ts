@@ -43,6 +43,15 @@ function validateFuelingInputs(f: {
   return true;
 }
 
+// Preserve the existing receipt-specific recovery contract for both mutations.
+function reportFuelingWriteFailure(title: string, receiptUrl: string | undefined, error: unknown) {
+  if (receiptUrl) {
+    showActionError(title, "Confira os dados e a conexão antes de tentar novamente.");
+    throw new Error("Não foi possível confirmar o abastecimento.");
+  }
+  showActionError(title, error instanceof Error ? error.message : "Tenta novamente.");
+}
+
 interface FuelingMutationsParams {
   user: User | null;
   data: AppData;
@@ -141,11 +150,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
           "O custo, a média e os rateios ligados a este tanque foram revisados.",
         );
       } catch (error) {
-        showActionError(
-          "Não foi possível salvar o abastecimento",
-          f.receiptUrl ? "Confira os dados e a conexão antes de tentar novamente." : error instanceof Error ? error.message : "Tenta novamente.",
-        );
-        if (f.receiptUrl) throw new Error("Não foi possível confirmar o abastecimento.");
+        reportFuelingWriteFailure("Não foi possível salvar o abastecimento", f.receiptUrl, error);
       }
     },
     [user, data.trips, fetchData],
@@ -241,11 +246,7 @@ export function useFuelingMutations({ user, data, fetchData }: FuelingMutationsP
           "O sistema refez média, rateio e impacto financeiro deste abastecimento.",
         );
       } catch (error) {
-        showActionError(
-          "Não foi possível atualizar o abastecimento",
-          f.receiptUrl ? "Confira os dados e a conexão antes de tentar novamente." : error instanceof Error ? error.message : "Tenta novamente.",
-        );
-        if (f.receiptUrl) throw new Error("Não foi possível confirmar o abastecimento.");
+        reportFuelingWriteFailure("Não foi possível atualizar o abastecimento", f.receiptUrl, error);
       }
     },
     [user, data.trips, fetchData],
