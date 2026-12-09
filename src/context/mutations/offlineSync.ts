@@ -398,7 +398,7 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
     throw new Error("O snapshot de encerramento offline está incompleto; a fila foi preservada.");
   }
 
-  const queuedArrivalKm = payload.arrivalKm == null ? null : payload.arrivalKm;
+  const queuedArrivalKm = payload.arrivalKm == null || payload.arrivalKm === 0 ? null : payload.arrivalKm;
   if (queuedArrivalKm !== null && (
     typeof queuedArrivalKm !== "number" || !Number.isFinite(queuedArrivalKm) || queuedArrivalKm <= 0
   )) {
