@@ -329,18 +329,18 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
   const plannedNow = freights
     .filter(freight => freight.status === "planned")
     .map(freight => freight.id)
-    .sort();
+    .sort((a, b) => a.localeCompare(b, "en"));
   const activeNow = freights
     .filter(freight => freight.status === "in_progress")
     .map(freight => freight.id)
-    .sort();
+    .sort((a, b) => a.localeCompare(b, "en"));
 
   const hasQueuedPlannedIds = Array.isArray(payload.plannedFreightIds);
   if (!hasQueuedPlannedIds && plannedNow.length > 0) {
     throw new Error("A fila antiga não registra a confirmação dos trechos pendentes. Abra a viagem e confirme novamente; a fila foi preservada.");
   }
   const plannedFreightIds = hasQueuedPlannedIds
-    ? [...payload.plannedFreightIds].filter((id): id is string => typeof id === "string").sort()
+    ? [...payload.plannedFreightIds].filter((id): id is string => typeof id === "string").sort((a, b) => a.localeCompare(b, "en"))
     : [];
 
   if (hasQueuedPlannedIds && plannedFreightIds.length !== payload.plannedFreightIds.length) {
