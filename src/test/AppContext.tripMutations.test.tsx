@@ -11,6 +11,7 @@ const offlineState = vi.hoisted(() => ({
     payload: Record<string, unknown>;
   }>,
   online: true,
+  failEnqueue: false,
 }));
 
 const sharedMocks = vi.hoisted(() => ({
@@ -64,6 +65,7 @@ vi.mock("@/lib/offlineQueue", () => ({
   isOnline: () => offlineState.online,
   getOfflineQueue: () => offlineState.queue,
   addToOfflineQueue: (action: { type: string; payload: Record<string, unknown> }) => {
+    if (offlineState.failEnqueue) throw new Error("Falha simulada ao guardar na fila");
     offlineState.queue.push({
       ...action,
       id: `queued-${offlineState.queue.length + 1}`,
@@ -289,6 +291,7 @@ describe("AppContext trip mutations", () => {
     seedDb();
     offlineState.queue = [];
     offlineState.online = true;
+    offlineState.failEnqueue = false;
     sharedMocks.user = { id: "user-1" };
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
@@ -362,6 +365,77 @@ describe("AppContext trip mutations", () => {
     expect(sharedMocks.rpcMock).toHaveBeenCalledTimes(1);
     expect(dbState.trips[0].status).toBe("open");
     expect(sharedMocks.toastMock).toHaveBeenCalled();
+    unmount();
+  });
+
+  it("não anuncia sucesso quando o encerramento não pode entrar na fila offline", async () => {
+    offlineState.online = false;
+    offlineState.failEnqueue = true;
+    const { app, unmount } = await renderApp();
+
+    const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
+
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(offlineState.queue).toHaveLength(0);
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain("não foi adicionada à fila offline");
+    unmount();
+  });
+
+  it("não chama a RPC quando não consegue persistir a chave de idempotência", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota exceeded");
+    });
+    const { app, unmount } = await renderApp();
+
+    const result = await app.finishTrip("trip-1");
+
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain("preservar a tentativa");
+    setItem.mockRestore();
+    unmount();
+  });
+
+  it.each([
+    ["revision_conflict", "P0001", "A viagem ou o odômetro mudou em outro dispositivo."],
+    ["planned_freight_conflict", "P0001", "A lista de trechos planejados mudou."],
+    ["active_freight_conflict", "P0001", "O frete em andamento mudou."],
+    ["invalid_odometer", "23514", "O KM de chegada não corresponde aos registros atuais"],
+    ["unauthorized", "42501", "Não foi possível confirmar a propriedade da viagem."],
+  ])("traduz o erro transacional %s sem manter uma tentativa já revertida", async (message, code, description) => {
+    sharedMocks.rpcMock.mockResolvedValue({
+      data: null,
+      error: { code, message },
+    });
+    const { app, unmount } = await renderApp();
+
+    const result = await app.finishTrip("trip-1");
+
+    expect(result.completed).toBe(false);
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain(description);
+    expect(localStorage.getItem("space-truck:finish-trip-operation:v1:user-1:trip-1")).toBeNull();
+    expect(dbState.trips[0].status).toBe("open");
+    unmount();
+  });
+
+  it("usa a mensagem padrão quando não há frete ativo nem trecho planejado", async () => {
+    dbState.freights[0].status = "completed";
+    const { app, unmount } = await renderApp();
+
+    const result = await app.finishTrip("trip-1");
+
+    expect(result.completed).toBe(true);
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain("Fechamento concluído com o consolidado final da viagem.");
+    unmount();
+  });
+
+  it("exige sessão antes de criar uma viagem", async () => {
+    sharedMocks.user = null;
+    const { app, unmount } = await renderApp();
+
+    await expect(app.addTrip("vehicle-1")).rejects.toThrow(/não autenticado/i);
+    expect(sharedMocks.fromMock).not.toHaveBeenCalled();
     unmount();
   });
 
