@@ -6,6 +6,8 @@ import {
 } from "@/lib/finishTripOperation";
 
 const snapshot = (): FinishTripOperationSnapshot => ({
+  finishedAt: "2026-12-09T00:00:00.000Z",
+  finalTripDistance: 350,
   tripRevision: 0,
   vehicleRevision: 0,
   vehicleKm: 1000,
@@ -45,6 +47,35 @@ describe("idempotência persistente do encerramento de viagem", () => {
       ...snapshot(),
       arrivalKm: 1400,
     })).toThrow(/dados diferentes/i);
+  });
+
+  it("não reutiliza a chave quando o horário ou a distância final mudam", () => {
+    const first = getFinishTripOperationId("user-1", "trip-1", snapshot());
+
+    expect(() => getFinishTripOperationId("user-1", "trip-1", {
+      ...snapshot(),
+      finishedAt: "2026-12-09T00:01:00.000Z",
+    })).toThrow(/dados diferentes/i);
+
+    clearFinishTripOperationId("user-1", "trip-1", first);
+    getFinishTripOperationId("user-1", "trip-1", snapshot());
+    expect(() => getFinishTripOperationId("user-1", "trip-1", {
+      ...snapshot(),
+      finalTripDistance: 351,
+    })).toThrow(/dados diferentes/i);
+  });
+
+  it("rejeita usuário ou viagem ausentes", () => {
+    expect(() => getFinishTripOperationId("", "trip-1", snapshot())).toThrow(/identificar/i);
+    expect(() => getFinishTripOperationId("user-1", "", snapshot())).toThrow(/identificar/i);
+  });
+
+  it("não sobrescreve JSON de tentativa ilegível ou inválida", () => {
+    const key = "space-truck:finish-trip-operation:v1:user-1:trip-1";
+    localStorage.setItem(key, "{");
+    expect(() => getFinishTripOperationId("user-1", "trip-1", snapshot())).toThrow(/ilegível/i);
+    localStorage.setItem(key, JSON.stringify({ operationId: 42, fingerprint: "x" }));
+    expect(() => getFinishTripOperationId("user-1", "trip-1", snapshot())).toThrow(/inválida/i);
   });
 
   it("isola a chave por usuário e viagem", () => {
