@@ -10,6 +10,11 @@ on:
       - '.github/workflows/deploy-supabase-migrations.yml'
   workflow_dispatch:
     inputs:
+      migration_ref:
+        description: 'Branch, tag or commit containing the migrations to inspect/apply'
+        required: true
+        default: 'main'
+        type: string
       dry_run:
         description: 'Only preview pending migrations without applying them'
         required: true
@@ -37,6 +42,8 @@ concurrency:
 jobs:
   deploy:
     name: Preview or deploy migrations
+    # Run the trusted workflow definition from main. The migration source is
+    # checked out separately, so a feature branch cannot replace this workflow.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -44,16 +51,12 @@ jobs:
 
     env:
       SUPABASE_PROJECT_ID: mjkmgnyxiyyuibrmvuqt
+      MIGRATION_REF: ${{ github.event_name == 'workflow_dispatch' && inputs.migration_ref || github.sha }}
       # Pushes to main are preview-only. A hosted write requires a manual dispatch.
       DRY_RUN: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run == 'true' }}
-      CONFIRM_PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_production == 'APPLY' }}
+      CONFIRM_PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_production == 'APPLY' }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        with:
-          persist-credentials: false
-
       - name: Setup Supabase CLI
         uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13 # v3.2.0
         with:
@@ -86,8 +89,23 @@ jobs:
           echo "::error::Production deployment requires a manual dispatch from main with dry_run=false and confirm_production=APPLY."
           exit 1
 
+      - name: Checkout migration source
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.migration_ref || github.sha }}
+          path: migration-source
+          persist-credentials: false
+
+      - name: Verify migration source revision
+        shell: bash
+        working-directory: migration-source
+        run: |
+          echo "Migration source ref: $MIGRATION_REF"
+          git rev-parse HEAD
+
       - name: Link Supabase project
         shell: bash
+        working-directory: migration-source
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -95,6 +113,7 @@ jobs:
 
       - name: Show pending migrations
         shell: bash
+        working-directory: migration-source
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -102,6 +121,7 @@ jobs:
 
       - name: Preview pending migrations
         shell: bash
+        working-directory: migration-source
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
@@ -110,6 +130,7 @@ jobs:
       - name: Deploy Supabase migrations
         if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION == 'true'
         shell: bash
+        working-directory: migration-source
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
