@@ -398,22 +398,49 @@ async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
     throw new Error("O snapshot de encerramento offline está incompleto; a fila foi preservada.");
   }
 
-  const arrivalKm = payload.arrivalKm == null ? null : payload.arrivalKm;
-  if (arrivalKm !== null && (
-    typeof arrivalKm !== "number" || !Number.isFinite(arrivalKm) || arrivalKm <= 0
+  const queuedArrivalKm = payload.arrivalKm == null ? null : payload.arrivalKm;
+  if (queuedArrivalKm !== null && (
+    typeof queuedArrivalKm !== "number" || !Number.isFinite(queuedArrivalKm) || queuedArrivalKm <= 0
   )) {
     throw new Error("O KM de chegada da fila offline está inválido; a fila foi preservada.");
   }
+
+  // Uma fila antiga não pode rebaixar um odômetro que já avançou em outro
+  // dispositivo. Nesse caso, encerra sem nova escrita de KM e preserva o
+  // valor atual, mas mantém o snapshot da viagem e o distance informado na fila.
+  const staleArrival = queuedArrivalKm !== null && queuedArrivalKm < (vehicle.current_km || 0);
+  const arrivalKm = staleArrival ? null : queuedArrivalKm;
+  const rpcExpectedVehicleRevision = staleArrival
+    ? vehicle.st245_revision ?? 0
+    : expectedVehicleRevision;
+  const rpcExpectedVehicleKm = staleArrival
+    ? vehicle.current_km || 0
+    : expectedVehicleKm;
+  const rpcExpectedMaxKm = staleArrival ? computedMaxKm : expectedMaxKm;
+  const finalTripDistance =
+    typeof payload.finalTripDistance === "number"
+      ? payload.finalTripDistance
+      : arrivalKm !== null && expectedStartKm !== null
+        ? Math.max(arrivalKm - expectedStartKm, 0)
+        : expectedTripDistance;
+  const finishedAt =
+    typeof payload.finishedAt === "string" && Number.isFinite(Date.parse(payload.finishedAt))
+      ? payload.finishedAt
+      : typeof action.createdAt === "string" && Number.isFinite(Date.parse(action.createdAt))
+        ? action.createdAt
+        : new Date().toISOString();
 
   const { data: result } = await checked(() => supabase.rpc("finish_trip", {
     p_operation_id: action.id,
     p_trip_id: tripId,
     p_expected_trip_revision: expectedTripRevision,
-    p_expected_vehicle_revision: expectedVehicleRevision,
-    p_expected_vehicle_km: expectedVehicleKm,
+    p_expected_vehicle_revision: rpcExpectedVehicleRevision,
+    p_expected_vehicle_km: rpcExpectedVehicleKm,
     p_expected_trip_distance: expectedTripDistance,
+    p_final_trip_distance: finalTripDistance,
+    p_finished_at: finishedAt,
     p_expected_start_km: expectedStartKm,
-    p_expected_max_km: expectedMaxKm,
+    p_expected_max_km: rpcExpectedMaxKm,
     p_arrival_km: arrivalKm,
     p_active_freight_id: activeFreightId,
     p_planned_freight_ids: plannedFreightIds,
