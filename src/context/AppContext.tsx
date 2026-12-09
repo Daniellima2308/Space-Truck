@@ -303,7 +303,7 @@ const AccountAppProvider: React.FC<{
     useVehicleMutations({ user, data, fetchData });
 
   const { addTrip, finishTrip, deleteTrip, getActiveTrips } =
-    useTripMutations({ user, data, fetchData, updateVehicleKm });
+    useTripMutations({ user, data, fetchData });
 
   const { addFreight, updateFreight, deleteFreight, startFreight, completeFreight } =
     useFreightMutations({ user, data, fetchData });
