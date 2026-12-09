@@ -403,16 +403,21 @@ ALTER FUNCTION public.finish_trip(
   uuid, uuid, bigint, bigint, double precision, double precision,
   double precision, double precision, double precision, uuid, uuid[]
 ) OWNER TO st245_finish_writer;
-REVOKE CREATE ON SCHEMA public FROM st245_finish_writer;
-REVOKE st245_finish_writer FROM CURRENT_USER;
 
+-- Depois da transferência, o novo owner passa a ser o grantor do ACL.
+-- Revogar como postgres não remove grants concedidos pelo owner anterior.
+SET ROLE st245_finish_writer;
 REVOKE ALL ON FUNCTION public.finish_trip(
   uuid, uuid, bigint, bigint, double precision, double precision,
   double precision, double precision, double precision, uuid, uuid[]
-) FROM PUBLIC, anon;
+) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.finish_trip(
   uuid, uuid, bigint, bigint, double precision, double precision,
   double precision, double precision, double precision, uuid, uuid[]
 ) TO authenticated;
+RESET ROLE;
+
+REVOKE CREATE ON SCHEMA public FROM st245_finish_writer;
+REVOKE st245_finish_writer FROM CURRENT_USER;
 
 COMMIT;
