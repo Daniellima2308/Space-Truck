@@ -32,6 +32,7 @@ const sharedMocks = vi.hoisted(() => ({
   getRouteDistanceDiagnosticWithCacheMock: vi.fn(),
   refreshRouteDistanceCacheMock: vi.fn(),
   fromMock: vi.fn(),
+  rpcMock: vi.fn(),
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
@@ -173,6 +174,35 @@ function seedDb() {
   dbState.profiles = [{ user_id: "user-1", personal_expenses_enabled: false }];
   operations.inserts = [];
   operations.updates = [];
+}
+
+function makeFinishTripAction(
+  id = "00000000-0000-4000-8000-000000000020",
+  overrides: Record<string, unknown> = {},
+): { id: string; type: string; createdAt: string; payload: Record<string, unknown> } {
+  return {
+    id,
+    type: "finishTrip",
+    createdAt: "2026-12-03T10:00:00.000Z",
+    payload: {
+      tripId: "trip-1",
+      vehicleId: "vehicle-1",
+      arrivalKm: 1300,
+      finalTripDistance: 1200,
+      plannedFreightIds: ["freight-1"],
+      activeFreightId: null,
+      ...overrides,
+    },
+  };
+}
+
+function seedFinishTripVehicle() {
+  dbState.vehicles = [{
+    id: "vehicle-1",
+    user_id: "user-1",
+    current_km: 100,
+    st245_revision: 0,
+  }];
 }
 
 function applyFilters(
@@ -351,6 +381,7 @@ sharedMocks.fromMock.mockImplementation((table: TableName) =>
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: sharedMocks.fromMock,
+    rpc: sharedMocks.rpcMock,
   },
 }));
 
@@ -402,6 +433,60 @@ describe("AppContext route cache flows", () => {
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockReset();
     sharedMocks.refreshRouteDistanceCacheMock.mockReset();
     sharedMocks.fromMock.mockClear();
+    sharedMocks.rpcMock.mockReset();
+    sharedMocks.rpcMock.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      const trip = dbState.trips.find(row => row.id === args.p_trip_id);
+      const vehicle = dbState.vehicles.find(row => row.id === trip?.vehicle_id);
+      if (!trip || !vehicle || trip.status !== "open") {
+        return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+      }
+      const freights = dbState.freights.filter(row => row.trip_id === trip.id);
+      const activeIds = freights.filter(row => row.status === "in_progress").map(row => row.id).sort();
+      const plannedIds = freights.filter(row => row.status === "planned").map(row => row.id).sort();
+      const expectedPlanned = [...(args.p_planned_freight_ids as string[])].sort();
+      const checkpoints = [
+        ...dbState.fuelings.filter(row => row.trip_id === trip.id).map(row => row.km_current),
+        ...freights.filter(row => row.status === "in_progress" || row.status === "completed").map(row => row.km_initial),
+      ].filter((km): km is number => typeof km === "number" && Number.isFinite(km) && km >= 0);
+      const startKm = checkpoints.length ? Math.min(...checkpoints) : null;
+      const maxKm = Math.max(Number(vehicle.current_km ?? 0), ...checkpoints);
+      if (
+        Number(trip.st245_revision ?? 0) !== args.p_expected_trip_revision ||
+        Number(vehicle.st245_revision ?? 0) !== args.p_expected_vehicle_revision ||
+        Number(vehicle.current_km ?? 0) !== args.p_expected_vehicle_km ||
+        Number(trip.estimated_distance ?? 0) !== args.p_expected_trip_distance ||
+        startKm !== args.p_expected_start_km ||
+        maxKm !== args.p_expected_max_km ||
+        JSON.stringify(activeIds) !== JSON.stringify(args.p_active_freight_id ? [args.p_active_freight_id] : []) ||
+        JSON.stringify(plannedIds) !== JSON.stringify(expectedPlanned)
+      ) {
+        return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+      }
+      if (typeof args.p_arrival_km === "number" && args.p_arrival_km < maxKm) {
+        return { data: null, error: { code: "22023", message: "invalid_odometer" } };
+      }
+      if (typeof args.p_arrival_km === "number") {
+        offlineState.odometerUpdateAttempts++;
+        if (offlineState.failOdometerUpdate) {
+          return { data: null, error: { code: "P0001", message: "Falha simulada no odômetro" } };
+        }
+      }
+      if (typeof args.p_active_freight_id === "string") {
+        const active = freights.find(row => row.id === args.p_active_freight_id);
+        if (active) active.status = "completed";
+      }
+      trip.status = "finished";
+      trip.finished_at = args.p_finished_at;
+      trip.estimated_distance = typeof args.p_arrival_km === "number" && startKm !== null
+        ? Math.max(args.p_arrival_km - startKm, 0)
+        : args.p_final_trip_distance;
+      trip.st245_revision = Number(trip.st245_revision ?? 0) + 1;
+      if (typeof args.p_arrival_km === "number") {
+        vehicle.current_km = args.p_arrival_km;
+        vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
+      }
+      return { data: { status: "applied" }, error: null };
+    });
     sharedMocks.toastMock.mockReset();
   });
 
@@ -883,10 +968,10 @@ describe("AppContext route cache flows", () => {
         payload: { freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned" },
       },
       {
-        id: "finish", type: "finishTrip",
+        id: "00000000-0000-4000-8000-000000000010", type: "finishTrip",
         payload: {
           tripId: "trip-1", activeFreightId: "freight-2", vehicleId: "vehicle-1",
-          arrivalKm: 0, finalTripDistance: 400,
+          arrivalKm: 0, finalTripDistance: 400, plannedFreightIds: [],
         },
       },
     ];
@@ -897,7 +982,7 @@ describe("AppContext route cache flows", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(operations.updates.filter(({ table }) => table === "freights")
-      .map(({ values }) => values.status)).toEqual(["in_progress", "completed", "in_progress", "completed"]);
+      .map(({ values }) => values.status)).toEqual(["in_progress", "completed", "in_progress"]);
     expect(dbState.trips[0]).toMatchObject({ status: "finished", estimated_distance: 400 });
     expect(dbState.vehicles[0].current_km).toBe(105);
     expect(offlineState.queue).toHaveLength(0);
@@ -1003,8 +1088,8 @@ describe("AppContext route cache flows", () => {
   it("não reduz uma leitura mais recente ao repetir encerramento offline antigo", async () => {
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1500 }];
     offlineState.queue = [{
-      id: "finish-old", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
-      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+      id: "00000000-0000-4000-8000-000000000011", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200, plannedFreightIds: ["freight-1"] },
     }];
     const result = await syncOfflineQueue("user-1", () => false);
     expect(result?.errors).toBe(0);
@@ -1015,12 +1100,128 @@ describe("AppContext route cache flows", () => {
   it("preserva encerramento pendente se não puder confirmar o veículo", async () => {
     dbState.vehicles = [];
     offlineState.queue = [{
-      id: "finish-missing", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
-      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+      id: "00000000-0000-4000-8000-000000000012", type: "finishTrip", createdAt: "2026-12-03T10:00:00.000Z",
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200, plannedFreightIds: ["freight-1"] },
     }];
     const result = await syncOfflineQueue("user-1", () => false);
     expect(result?.errors).toBe(1);
     expect(offlineState.queue).toHaveLength(1);
+  });
+
+  it("preserva encerramento sem tripId antes de consultar o banco", async () => {
+    offlineState.queue = [makeFinishTripAction("00000000-0000-4000-8000-000000000021", { tripId: "" })];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(1);
+    expect(sharedMocks.fromMock).not.toHaveBeenCalled();
+    expect(offlineState.queue).toHaveLength(1);
+  });
+
+  it("preserva encerramento com chave offline inválida", async () => {
+    offlineState.queue = [makeFinishTripAction("not-a-uuid")];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(1);
+    expect(sharedMocks.fromMock).not.toHaveBeenCalled();
+    expect(offlineState.queue).toHaveLength(1);
+  });
+
+  it("preserva encerramento se o veículo da viagem mudou", async () => {
+    seedFinishTripVehicle();
+    offlineState.queue = [makeFinishTripAction("00000000-0000-4000-8000-000000000022", { vehicleId: "vehicle-other" })];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("não reproduz fila antiga sem confirmação dos trechos planejados", async () => {
+    seedFinishTripVehicle();
+    const action = makeFinishTripAction("00000000-0000-4000-8000-000000000023");
+    delete action.payload.plannedFreightIds;
+    offlineState.queue = [action];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("rejeita lista de trechos planejados com identificadores inválidos", async () => {
+    seedFinishTripVehicle();
+    offlineState.queue = [makeFinishTripAction("00000000-0000-4000-8000-000000000024", { plannedFreightIds: [42] })];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("não reproduz fila antiga sem identificação do frete ativo", async () => {
+    seedFinishTripVehicle();
+    dbState.freights[0].status = "in_progress";
+    const action = makeFinishTripAction("00000000-0000-4000-8000-000000000025");
+    delete action.payload.activeFreightId;
+    offlineState.queue = [action];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("preserva encerramento com snapshot incompleto ou KM inválido", async () => {
+    seedFinishTripVehicle();
+    offlineState.queue = [makeFinishTripAction("00000000-0000-4000-8000-000000000026", { expectedStartKm: "invalid" })];
+
+    const incomplete = await syncOfflineQueue("user-1", () => false);
+    expect(incomplete?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+
+    offlineState.queue = [makeFinishTripAction("00000000-0000-4000-8000-000000000027", { arrivalKm: "invalid" })];
+    const invalidKm = await syncOfflineQueue("user-1", () => false);
+    expect(invalidKm?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+  });
+
+  it("mantém encerramento na fila quando a RPC não confirma status aplicado", async () => {
+    seedFinishTripVehicle();
+    sharedMocks.rpcMock.mockResolvedValue({ data: { status: "conflict" }, error: null });
+    offlineState.queue = [makeFinishTripAction("00000000-0000-4000-8000-000000000028")];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+
+    expect(result?.errors).toBe(1);
+    expect(offlineState.queue).toHaveLength(1);
+    expect(sharedMocks.rpcMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("calcula a distância final e reaproveita createdAt quando a fila não tem snapshot completo", async () => {
+    seedFinishTripVehicle();
+    dbState.freights[0].status = "in_progress";
+    sharedMocks.rpcMock.mockResolvedValue({ data: { status: "applied" }, error: null });
+    offlineState.queue = [makeFinishTripAction("00000000-0000-4000-8000-000000000029", {
+      plannedFreightIds: [],
+      activeFreightId: "freight-1",
+      finalTripDistance: undefined,
+      finishedAt: undefined,
+    })];
+
+    const result = await syncOfflineQueue("user-1", () => false);
+    const args = sharedMocks.rpcMock.mock.calls[0][1] as Record<string, unknown>;
+
+    expect(result?.errors).toBe(0);
+    expect(args.p_final_trip_distance).toBe(1200);
+    expect(args.p_finished_at).toBe("2026-12-03T10:00:00.000Z");
+    expect(offlineState.queue).toHaveLength(0);
   });
 
   it("mantém o instante original do encerramento após falha de odômetro", async () => {
@@ -1028,11 +1229,12 @@ describe("AppContext route cache flows", () => {
     offlineState.failOdometerUpdate = true;
     const finishedAt = "2026-12-03T10:00:00.000Z";
     offlineState.queue = [{
-      id: "finish-time", type: "finishTrip", createdAt: finishedAt,
-      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200 },
+      id: "00000000-0000-4000-8000-000000000013", type: "finishTrip", createdAt: finishedAt,
+      payload: { tripId: "trip-1", vehicleId: "vehicle-1", arrivalKm: 1300, finalTripDistance: 1200, plannedFreightIds: ["freight-1"] },
     }];
     await syncOfflineQueue("user-1", () => false);
-    expect(dbState.trips[0].finished_at).toBe(finishedAt);
+    expect(dbState.trips[0].finished_at).toBeNull();
+    expect(dbState.trips[0].status).toBe("open");
     expect(offlineState.queue).toHaveLength(1);
     offlineState.failOdometerUpdate = false;
     await syncOfflineQueue("user-1", () => false);
@@ -1046,11 +1248,11 @@ describe("AppContext route cache flows", () => {
     offlineState.failOdometerUpdate = true;
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 100 }];
     offlineState.queue = [1200, 1300].map((arrivalKm) => ({
-      id: `finish-${arrivalKm}`,
+      id: arrivalKm === 1200 ? "00000000-0000-4000-8000-000000000014" : "00000000-0000-4000-8000-000000000015",
       type: "finishTrip",
       payload: {
         tripId: "trip-1", vehicleId: "vehicle-1",
-        arrivalKm, finalTripDistance: arrivalKm - 100,
+        arrivalKm, finalTripDistance: arrivalKm - 100, plannedFreightIds: ["freight-1"],
       },
     }));
     const { unmount } = await renderApp();
@@ -1060,16 +1262,21 @@ describe("AppContext route cache flows", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(offlineState.odometerUpdateAttempts).toBe(1);
-    expect(offlineState.queue.map(({ id }) => id)).toEqual(["finish-1200", "finish-1300"]);
-    expect(dbState.trips[0].estimated_distance).toBe(1100);
+    expect(offlineState.queue.map(({ id }) => id)).toEqual([
+      "00000000-0000-4000-8000-000000000014",
+      "00000000-0000-4000-8000-000000000015",
+    ]);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(dbState.trips[0].estimated_distance).toBe(0);
 
     await act(async () => {
       offlineState.failOdometerUpdate = false;
       window.dispatchEvent(new Event("online"));
     });
-    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
-    expect(dbState.trips[0].estimated_distance).toBe(1200);
-    expect(dbState.vehicles[0].current_km).toBe(1300);
+    await waitFor(() => expect(offlineState.queue).toHaveLength(1));
+    expect(dbState.trips[0].status).toBe("finished");
+    expect(dbState.trips[0].estimated_distance).toBe(1100);
+    expect(dbState.vehicles[0].current_km).toBe(1200);
     unmount();
   });
 
