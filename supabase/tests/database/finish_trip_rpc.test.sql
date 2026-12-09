@@ -21,7 +21,7 @@ SELECT ok(
 SELECT is(
   (SELECT pg_get_userbyid(p.proowner)
    FROM pg_proc p
-   WHERE p.oid = 'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])'::regprocedure),
+   WHERE p.oid = 'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,timestamptz,double precision,double precision,double precision,uuid,uuid[])'::regprocedure),
   'st245_finish_writer',
   'finish_trip is owned by the dedicated writer role'
 );
@@ -29,14 +29,14 @@ SELECT is(
 SELECT ok(
   (SELECT p.prosecdef
    FROM pg_proc p
-   WHERE p.oid = 'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])'::regprocedure),
+   WHERE p.oid = 'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,timestamptz,double precision,double precision,double precision,uuid,uuid[])'::regprocedure),
   'finish_trip is SECURITY DEFINER'
 );
 
 SELECT ok(
   has_function_privilege(
     'authenticated',
-    'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])',
+    'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,timestamptz,double precision,double precision,double precision,uuid,uuid[])',
     'EXECUTE'
   ),
   'authenticated can execute finish_trip'
@@ -45,19 +45,19 @@ SELECT ok(
 SELECT diag(
   'finish_trip ACL=' || COALESCE((
     SELECT p.proacl::text FROM pg_proc p
-    WHERE p.oid = 'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])'::regprocedure
+    WHERE p.oid = 'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,timestamptz,double precision,double precision,double precision,uuid,uuid[])'::regprocedure
   ), 'NULL')
   || '; anon_inherits_authenticated=' || pg_has_role('anon','authenticated','USAGE')::text
   || '; anon_execute=' || has_function_privilege(
     'anon',
-    'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])',
+    'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,timestamptz,double precision,double precision,double precision,uuid,uuid[])',
     'EXECUTE'
   )::text
 );
 SELECT ok(
   NOT has_function_privilege(
     'anon',
-    'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,double precision,double precision,uuid,uuid[])',
+    'public.finish_trip(uuid,uuid,bigint,bigint,double precision,double precision,double precision,timestamptz,double precision,double precision,double precision,uuid,uuid[])',
     'EXECUTE'
   ),
   'anon cannot execute finish_trip'
