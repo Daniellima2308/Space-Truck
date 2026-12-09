@@ -5,10 +5,13 @@ on:
     branches:
       - s2/245-finish-trip-rpc
     paths:
-      - supabase/tests/prototypes/run_finish_trip_rpc.py
+      - 'supabase/migrations/**'
+      - 'supabase/tests/database/**'
+      - 'supabase/tests/prototypes/run_finish_trip_rpc.py'
+      - '.github/workflows/sql-finish-trip-rpc-disposable.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sql-finish-trip-rpc-disposable
@@ -30,25 +33,6 @@ jobs:
         uses: supabase/setup-cli@689adcfb80d947100a1eab127289b97d1fb07b13
         with:
           version: '3.4.0'
-
-      - name: Generate migration filename with Supabase CLI
-        id: scaffold
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! find supabase/migrations -maxdepth 1 -name '*_finish_trip_transactional_rpc.sql' -print -quit | grep -q .; then
-            supabase migration new finish_trip_transactional_rpc
-            file="$(find supabase/migrations -maxdepth 1 -name '*_finish_trip_transactional_rpc.sql' -print -quit)"
-            test -n "$file"
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add "$file"
-            git commit -m "chore: scaffold finish trip RPC migration"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-            echo "created=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "created=false" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Prepare isolated local Supabase workspace
         if: steps.scaffold.outputs.created != 'true'
