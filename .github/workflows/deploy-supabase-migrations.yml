@@ -37,17 +37,16 @@ concurrency:
 jobs:
   deploy:
     name: Preview or deploy migrations
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
 
     env:
       SUPABASE_PROJECT_ID: mjkmgnyxiyyuibrmvuqt
-      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
       # Pushes to main are preview-only. A hosted write requires a manual dispatch.
       DRY_RUN: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run == 'true' }}
-      CONFIRM_PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && inputs.confirm_production == 'APPLY' }}
+      CONFIRM_PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.confirm_production == 'APPLY' }}
 
     steps:
       - name: Checkout repository
@@ -62,11 +61,13 @@ jobs:
 
       - name: Verify Supabase CLI version
         shell: bash
-        run: |
-          supabase --version
+        run: supabase --version
 
       - name: Validate required secrets
         shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
           if [ -z "$SUPABASE_ACCESS_TOKEN" ]; then
             echo "::error::Missing SUPABASE_ACCESS_TOKEN secret."
@@ -79,28 +80,39 @@ jobs:
           fi
 
       - name: Require explicit production confirmation
-        if: env.DRY_RUN != 'true' && env.CONFIRM_PRODUCTION != 'true'
+        if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION != 'true'
         shell: bash
         run: |
-          echo "::error::Production deployment requires workflow_dispatch with dry_run=false and confirm_production=APPLY."
+          echo "::error::Production deployment requires a manual dispatch from main with dry_run=false and confirm_production=APPLY."
           exit 1
 
       - name: Link Supabase project
         shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: supabase link --project-ref "$SUPABASE_PROJECT_ID"
 
       - name: Show pending migrations
         shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: supabase migration list --remote
 
       - name: Preview pending migrations
-        if: env.DRY_RUN == 'true'
         shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: supabase db push --dry-run --remote
 
       - name: Deploy Supabase migrations
         if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION == 'true'
         shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: supabase db push --yes --remote
 
       - name: Dry run completed
