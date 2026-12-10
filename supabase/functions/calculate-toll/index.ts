@@ -1,9 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
-  buildRateLimitMessage,
-  checkEdgeFunctionRateLimit,
-  type RateLimitRpcClient,
+  enforceEdgeFunctionRateLimit,
+  type RateLimitAuthClient,
 } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
@@ -15,59 +14,30 @@ const corsHeaders = {
 const TOLLGURU_API_URL = "https://apis.tollguru.com/toll/v2/origin-destination-waypoints";
 
 /**
- * Aplica a quota diária desta função antes de qualquer chamada ao TollGuru.
- * Retorna a resposta 429 quando o limite estoura, ou `null` quando a
- * chamada pode seguir (incluindo fail-open se a checagem falhar).
+ * Adapta o cliente Supabase (jsr) para o formato que o módulo de quota
+ * espera. É só cola da borda Deno/jsr — a lógica vive em
+ * `../_shared/rateLimit.ts`.
  */
-async function enforceRateLimit(req: Request): Promise<Response | null> {
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!supabaseUrl || !supabaseAnonKey) {
-    console.error("[calculate-toll] rate_limit_env_missing");
-    return null;
-  }
-
-  const authHeader = req.headers.get("Authorization");
-  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+function makeRateLimitClient(
+  url: string,
+  key: string,
+  authHeader: string | null,
+): RateLimitAuthClient {
+  const supabase = createClient(url, key, {
     global: { headers: authHeader ? { Authorization: authHeader } : {} },
   });
-
-  let userId: string | null = null;
-  try {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    userId = user?.id ?? null;
-  } catch (error) {
-    // Sem usuário identificável a chamada cai no balde compartilhado
-    // anônimo (bem mais restrito); nunca trava o fluxo por aqui.
-    console.error("[calculate-toll] rate_limit_get_user_failed", { error });
-  }
-
-  const rpcClient: RateLimitRpcClient = {
+  return {
+    getUserId: async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      return user?.id ?? null;
+    },
     rpc: async (fn, args) => {
       const { data, error } = await supabase.rpc(fn, args);
       return { data, error };
     },
   };
-
-  const check = await checkEdgeFunctionRateLimit(
-    rpcClient,
-    "calculate-toll",
-    userId,
-  );
-  if (check.allowed) return null;
-
-  return new Response(
-    JSON.stringify({
-      error: buildRateLimitMessage("calculate-toll", check.limit),
-      reasonCode: "rate_limit_exceeded",
-    }),
-    {
-      status: 429,
-      headers: { ...corsHeaders, "Content-Type": "application/json" },
-    },
-  );
 }
 
 serve(async (req) => {
@@ -93,7 +63,24 @@ serve(async (req) => {
     // Quota provisória (ver `../_shared/rateLimit.ts`): barra o abuso da anon
     // key antes de gastar TollGuru. Fail-open: se a checagem falhar, o fluxo
     // normal continua.
-    const rateLimitResponse = await enforceRateLimit(req);
+    const rateLimitResponse = await enforceEdgeFunctionRateLimit({
+      request: req,
+      functionName: "calculate-toll",
+      supabaseUrl: Deno.env.get("SUPABASE_URL"),
+      supabaseAnonKey: Deno.env.get("SUPABASE_ANON_KEY"),
+      createClient: makeRateLimitClient,
+      buildExceededResponse: (message) =>
+        new Response(
+          JSON.stringify({
+            error: message,
+            reasonCode: "rate_limit_exceeded",
+          }),
+          {
+            status: 429,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        ),
+    });
     if (rateLimitResponse) return rateLimitResponse;
 
     // Map axle count to TollGuru vehicle type

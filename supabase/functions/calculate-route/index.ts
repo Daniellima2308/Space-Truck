@@ -1,9 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
-  buildRateLimitMessage,
-  checkEdgeFunctionRateLimit,
-  type RateLimitRpcClient,
+  enforceEdgeFunctionRateLimit,
+  type RateLimitAuthClient,
 } from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
@@ -23,61 +22,30 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 /**
- * Aplica a quota diária desta função antes de qualquer chamada ao TomTom.
- * Retorna a resposta 429 quando o limite estoura, ou `null` quando a
- * chamada pode seguir (incluindo fail-open se a checagem falhar).
+ * Adapta o cliente Supabase (jsr) para o formato que o módulo de quota
+ * espera. É só cola da borda Deno/jsr — a lógica vive em
+ * `../_shared/rateLimit.ts`.
  */
-async function enforceRateLimit(req: Request): Promise<Response | null> {
-  const supabaseUrl = Deno.env.get("SUPABASE_URL");
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!supabaseUrl || !supabaseAnonKey) {
-    console.error("[calculate-route] rate_limit_env_missing");
-    return null;
-  }
-
-  const authHeader = req.headers.get("Authorization");
-  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+function makeRateLimitClient(
+  url: string,
+  key: string,
+  authHeader: string | null,
+): RateLimitAuthClient {
+  const supabase = createClient(url, key, {
     global: { headers: authHeader ? { Authorization: authHeader } : {} },
   });
-
-  let userId: string | null = null;
-  try {
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-    userId = user?.id ?? null;
-  } catch (error) {
-    // Sem usuário identificável a chamada cai no balde compartilhado
-    // anônimo (bem mais restrito); nunca trava o fluxo por aqui.
-    console.error("[calculate-route] rate_limit_get_user_failed", { error });
-  }
-
-  const rpcClient: RateLimitRpcClient = {
+  return {
+    getUserId: async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      return user?.id ?? null;
+    },
     rpc: async (fn, args) => {
       const { data, error } = await supabase.rpc(fn, args);
       return { data, error };
     },
   };
-
-  const check = await checkEdgeFunctionRateLimit(
-    rpcClient,
-    "calculate-route",
-    userId,
-  );
-  if (check.allowed) return null;
-
-  return jsonResponse(
-    {
-      distanceKm: null,
-      originCoords: null,
-      destCoords: null,
-      routePath: [],
-      routeSegments: [],
-      reason: buildRateLimitMessage("calculate-route", check.limit),
-      reasonCode: "rate_limit_exceeded",
-    } satisfies RouteFunctionPayload,
-    429,
-  );
 }
 
 const TOMTOM_SEARCH_URL = "https://api.tomtom.com/search/2/geocode";
@@ -437,7 +405,26 @@ serve(async (req) => {
   // Quota provisória (ver `../_shared/rateLimit.ts`): barra o abuso da anon
   // key antes de gastar TomTom. Fail-open: se a checagem falhar, o fluxo
   // normal continua.
-  const rateLimitResponse = await enforceRateLimit(req);
+  const rateLimitResponse = await enforceEdgeFunctionRateLimit({
+    request: req,
+    functionName: "calculate-route",
+    supabaseUrl: Deno.env.get("SUPABASE_URL"),
+    supabaseAnonKey: Deno.env.get("SUPABASE_ANON_KEY"),
+    createClient: makeRateLimitClient,
+    buildExceededResponse: (message) =>
+      jsonResponse(
+        {
+          distanceKm: null,
+          originCoords: null,
+          destCoords: null,
+          routePath: [],
+          routeSegments: [],
+          reason: message,
+          reasonCode: "rate_limit_exceeded",
+        } satisfies RouteFunctionPayload,
+        429,
+      ),
+  });
   if (rateLimitResponse) return rateLimitResponse;
 
   try {

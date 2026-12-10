@@ -13,7 +13,13 @@ export default defineConfig({
       provider: "v8",
       reporter: ["lcov", "text", "json-summary"],
       reportsDirectory: "coverage",
-      include: ["src/**/*.{ts,tsx}"],
+      include: [
+        "src/**/*.{ts,tsx}",
+        // Módulo de quota das Edge Functions: é TS puro e testado pelo
+        // Vitest, mas vive fora de src/ — sem esta linha a cobertura dele
+        // não entra no relatório e o Sonar/Codecov o contam como 0%.
+        "supabase/functions/_shared/rateLimit.ts",
+      ],
       exclude: [
         "src/**/*.{test,spec}.{ts,tsx}",
         "src/test/**",

@@ -6,6 +6,7 @@ import {
   DAILY_LIMIT_PER_USER_PER_FUNCTION,
   buildRateLimitMessage,
   checkEdgeFunctionRateLimit,
+  enforceEdgeFunctionRateLimit,
   parseRateLimitRpcResult,
   resolveRateLimitBucket,
 } from "../../supabase/functions/_shared/rateLimit";
@@ -177,5 +178,106 @@ describe("edge rate limit", () => {
 
     expect(result.allowed).toBe(true);
     expect(result.currentCount).toBeNull();
+  });
+
+  describe("enforceEdgeFunctionRateLimit", () => {
+    function makeEnforceOptions(overrides: Record<string, unknown> = {}) {
+      const rpc = vi.fn().mockResolvedValue({
+        data: [{ allowed: true, current_count: 1, limit_value: 100 }],
+        error: null,
+      });
+      const getUserId = vi.fn().mockResolvedValue("user-1");
+      const createClient = vi.fn().mockReturnValue({ getUserId, rpc });
+      const buildExceededResponse = vi.fn(
+        (message: string) =>
+          ({ status: 429, message }) as unknown as Response,
+      );
+      const request = {
+        headers: { get: () => null },
+      } as unknown as Request;
+      return {
+        options: {
+          request,
+          functionName: "calculate-route",
+          supabaseUrl: "https://example.supabase.co",
+          supabaseAnonKey: "anon-key",
+          createClient,
+          buildExceededResponse,
+          ...overrides,
+        },
+        rpc,
+        getUserId,
+        createClient,
+        buildExceededResponse,
+      };
+    }
+
+    it("libera quando está dentro do limite", async () => {
+      const { options, rpc } = makeEnforceOptions();
+
+      const result = await enforceEdgeFunctionRateLimit(options);
+
+      expect(result).toBeNull();
+      expect(rpc).toHaveBeenCalledWith("check_edge_function_rate_limit", {
+        p_function_name: "calculate-route",
+        p_user_id: "user-1",
+        p_limit: 100,
+      });
+    });
+
+    it("devolve 429 quando estourou o limite", async () => {
+      const { options, rpc, buildExceededResponse } = makeEnforceOptions();
+      rpc.mockResolvedValue({
+        data: [{ allowed: false, current_count: 101, limit_value: 100 }],
+        error: null,
+      });
+
+      const result = await enforceEdgeFunctionRateLimit(options);
+
+      expect(result?.status).toBe(429);
+      expect(buildExceededResponse).toHaveBeenCalledWith(
+        expect.stringContaining("100"),
+      );
+    });
+
+    it("fail-open sem variáveis de ambiente", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { options, createClient } = makeEnforceOptions({
+        supabaseUrl: undefined,
+      });
+
+      const result = await enforceEdgeFunctionRateLimit(options);
+
+      expect(result).toBeNull();
+      expect(createClient).not.toHaveBeenCalled();
+    });
+
+    it("usuário não identificável cai no balde anônimo", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { options, rpc, getUserId } = makeEnforceOptions();
+      getUserId.mockRejectedValue(new Error("sessão inválida"));
+
+      const result = await enforceEdgeFunctionRateLimit(options);
+
+      expect(result).toBeNull();
+      expect(rpc).toHaveBeenCalledWith("check_edge_function_rate_limit", {
+        p_function_name: "calculate-route",
+        p_user_id: ANONYMOUS_BUCKET_USER_ID,
+        p_limit: 20,
+      });
+    });
+
+    it("fail-open quando a RPC falha", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { options, rpc } = makeEnforceOptions();
+      rpc.mockResolvedValue({
+        data: null,
+        error: { message: "banco fora do ar" },
+      });
+
+      const result = await enforceEdgeFunctionRateLimit(options);
+
+      expect(result).toBeNull();
+    });
   });
 });

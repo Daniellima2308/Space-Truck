@@ -184,3 +184,66 @@ export async function checkEdgeFunctionRateLimit(
     };
   }
 }
+
+export interface RateLimitAuthClient extends RateLimitRpcClient {
+  getUserId: () => Promise<string | null>;
+}
+
+export type RateLimitClientFactory = (
+  supabaseUrl: string,
+  supabaseAnonKey: string,
+  authHeader: string | null,
+) => RateLimitAuthClient;
+
+export interface EnforceRateLimitOptions {
+  request: Request;
+  functionName: string;
+  supabaseUrl: string | undefined;
+  supabaseAnonKey: string | undefined;
+  createClient: RateLimitClientFactory;
+  buildExceededResponse: (message: string) => Response;
+}
+
+/**
+ * Orquestra a quota de uma Edge Function: identifica o usuário (ou cai no
+ * balde anônimo), consulta a RPC e, se estourou, devolve a resposta 429.
+ * Devolve `null` quando a chamada pode seguir — incluindo fail-open quando
+ * faltam variáveis de ambiente ou a checagem falha.
+ *
+ * A criação do cliente Supabase fica por conta de quem chama (a Edge
+ * Function importa o `createClient` do jsr); este módulo continua sem
+ * nenhuma dependência do Deno para poder ser testado no Vitest.
+ */
+export async function enforceEdgeFunctionRateLimit(
+  options: EnforceRateLimitOptions,
+): Promise<Response | null> {
+  const { request, functionName, supabaseUrl, supabaseAnonKey } = options;
+
+  if (!supabaseUrl || !supabaseAnonKey) {
+    console.error(`[${functionName}] rate_limit_env_missing`);
+    return null;
+  }
+
+  const authHeader = request.headers.get("Authorization");
+  const client = options.createClient(
+    supabaseUrl,
+    supabaseAnonKey,
+    authHeader,
+  );
+
+  let userId: string | null = null;
+  try {
+    userId = await client.getUserId();
+  } catch (error) {
+    // Sem usuário identificável a chamada cai no balde compartilhado
+    // anônimo (bem mais restrito); nunca trava o fluxo por aqui.
+    console.error(`[${functionName}] rate_limit_get_user_failed`, { error });
+  }
+
+  const check = await checkEdgeFunctionRateLimit(client, functionName, userId);
+  if (check.allowed) return null;
+
+  return options.buildExceededResponse(
+    buildRateLimitMessage(functionName, check.limit),
+  );
+}
