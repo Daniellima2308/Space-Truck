@@ -4,7 +4,7 @@ import { useAuth } from "@/context/auth-context";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { toast } from "@/hooks/use-toast";
 import AudioPlayer from "@/components/px/AudioPlayer";
-import { FontAwesomeIcon, iconSend, iconMic, iconMicOff, iconArrowLeft, iconSearch, iconUsers, iconVolume2, iconInfo } from "@/lib/icons";
+import { FontAwesomeIcon, iconSend, iconMic, iconMicOff, iconArrowLeft, iconSearch, iconUsers, iconVolume2, iconInfo, iconPlus } from "@/lib/icons";
 
 interface PxChannel {
   id: string;
@@ -37,10 +37,18 @@ const PXDigitalPage = () => {
   const [recording, setRecording] = useState(false);
   const [displayName, setDisplayName] = useState("Motorista");
   const [activeTab, setActiveTab] = useState<Tab>("conversa");
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [newChannelName, setNewChannelName] = useState("");
+  const [isCreatingChannel, setIsCreatingChannel] = useState(false);
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  // Trava síncrona contra Enter repetido: o estado isCreatingChannel só
+  // desativa o botão depois do próximo render, mas o Enter do input chama
+  // createChannel direto — sem este ref, dois Enters criariam duas
+  // comunidades com o mesmo nome (a tabela não tem unique em name).
+  const creatingChannelRef = useRef(false);
 
   const activeChannelId = selectedChannel?.id;
 
@@ -65,7 +73,16 @@ const PXDigitalPage = () => {
         .select("*")
         .order("created_at", { ascending: true });
       if (data) {
-        setChannels(data as unknown as PxChannel[]);
+        const fetched = data as unknown as PxChannel[];
+        setChannels((prev) => {
+          // Mescla em vez de substituir: o fetch inicial pode ser lento e
+          // resolver depois de o usuário já ter criado uma comunidade
+          // (o SELECT partiu antes do insert e não traz o canal novo).
+          // Substituir a lista apagaria o canal recém-criado da tela.
+          const seen = new Set(fetched.map((c) => c.id));
+          const localOnly = prev.filter((c) => !seen.has(c.id));
+          return [...fetched, ...localOnly];
+        });
         const inviteId = sessionStorage.getItem("px_invite_channel");
         if (inviteId) {
           sessionStorage.removeItem("px_invite_channel");
@@ -78,6 +95,57 @@ const PXDigitalPage = () => {
     };
     fetchChannels();
   }, []);
+
+  // Criar comunidade (B2): o PX nascia vazio e não havia como criar canal.
+  const createChannel = async () => {
+    // Trava de reentrada síncrona (ref, não estado): cobre o Enter do
+    // input e o botão Criar, que podem disparar juntos em rede lenta.
+    if (creatingChannelRef.current) return;
+    const name = newChannelName.trim();
+    if (!name) {
+      toast({
+        title: "Dê um nome para a comunidade.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (!user) {
+      toast({
+        title: "Faça login novamente para criar uma comunidade.",
+        variant: "destructive",
+      });
+      return;
+    }
+    creatingChannelRef.current = true;
+    setIsCreatingChannel(true);
+    try {
+      const { data: created, error } = await supabase
+        .from("px_channels")
+        .insert({ name, type: "public", creator_id: user.id })
+        .select("*")
+        .single();
+      if (error || !created) {
+        // Não exponha a mensagem crua do Supabase/Postgres ao motorista.
+        console.error("Falha ao criar comunidade PX", error);
+        toast({
+          title: "Não deu para criar a comunidade",
+          description: "Verifique sua conexão e tente novamente.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const channel = created as unknown as PxChannel;
+      setChannels((prev) => [...prev, channel]);
+      setNewChannelName("");
+      setShowCreateForm(false);
+      setSelectedChannel(channel);
+      setActiveTab("conversa");
+      toast({ title: "Comunidade criada." });
+    } finally {
+      creatingChannelRef.current = false;
+      setIsCreatingChannel(false);
+    }
+  };
 
   // Fetch messages for active channel
   useEffect(() => {
@@ -235,13 +303,44 @@ const PXDigitalPage = () => {
 
           {/* Communities list */}
           <section>
-            <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest mb-3">
-              Comunidades
-            </h2>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest">
+                Comunidades
+              </h2>
+              <button
+                onClick={() => setShowCreateForm((v) => !v)}
+                className="flex items-center gap-1.5 text-xs font-semibold text-primary"
+              >
+                <FontAwesomeIcon icon={iconPlus} className="w-3.5 h-3.5" />
+                Criar comunidade
+              </button>
+            </div>
+
+            {showCreateForm && (
+              <div className="bg-card rounded-xl p-3 border border-border/50 mb-3 flex items-center gap-2">
+                <input
+                  value={newChannelName}
+                  onChange={(e) => setNewChannelName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && void createChannel()}
+                  placeholder="Nome da comunidade..."
+                  maxLength={60}
+                  className="flex-1 input-field py-2.5 text-sm min-w-0"
+                />
+                <button
+                  onClick={() => void createChannel()}
+                  disabled={isCreatingChannel}
+                  className="px-3 py-2.5 rounded-lg gradient-profit text-primary-foreground text-sm font-semibold flex-shrink-0 disabled:opacity-50"
+                >
+                  Criar
+                </button>
+              </div>
+            )}
+
             {channels.length === 0 ? (
               <div className="text-center py-12 text-muted-foreground">
                 <FontAwesomeIcon icon={iconUsers} className="w-10 h-10 mx-auto mb-3 opacity-30" />
                 <p className="text-sm">Nenhuma comunidade disponível</p>
+                <p className="text-xs mt-1">Crie a primeira comunidade no botão acima.</p>
               </div>
             ) : (
               <div className="space-y-2">
