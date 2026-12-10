@@ -10,9 +10,15 @@
 -- Resultado: todo banco que rodou as duas migrations ficou com 0 canais
 -- e o PX 100% vazio, sem nenhuma forma de criar um canal pela UI.
 --
--- Esta migration é idempotente: só insere os canais cujos nomes ainda não
--- existem, então pode rodar com segurança em qualquer ambiente (não duplica
--- canais criados por usuários nem os que já foram re-semeados).
+-- Esta migration é idempotente quanto aos canais de sistema: só insere um
+-- canal padrão quando ainda não existe um canal PÚBLICO DE SISTEMA com
+-- aquele nome (creator_id IS NULL). Um canal privado homônimo não impede
+-- o re-seed do público, e um canal público criado por um usuário também
+-- não impede — o canal padrão volta como canal de sistema (sem dono, e
+-- portanto sem ninguém que possa apagá-lo pela policy "Creators can delete
+-- own channels"). Caso raro: se um usuário já criou um canal público com
+-- o nome de um padrão, haverá dois canais com o mesmo nome na lista; o de
+-- sistema é o canônico e não pode ser apagado.
 --
 -- A criação de canal pela UI (PR desta branch) já permite que usuários
 -- criem comunidades mesmo sem esta migration; ela só devolve os 12 canais
@@ -38,4 +44,6 @@ from (values
 where not exists (
   select 1 from public.px_channels existing
   where existing.name = seed.name
+    and existing.type = 'public'
+    and existing.creator_id is null
 );
