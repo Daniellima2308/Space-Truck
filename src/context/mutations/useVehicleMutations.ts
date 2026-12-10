@@ -108,7 +108,32 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
   );
 
   const deleteVehicle = useCallback(
-    async (id: string) => {
+    async (id: string, options?: { allowFinishedTrips?: boolean }) => {
+      // Guarda contra perda de dados por cascata (B1): trips.vehicle_id tem
+      // ON DELETE CASCADE, então apagar o veículo apagaria as viagens dele
+      // (aberta e finalizadas) com fretes, abastecimentos e despesas.
+      // A checagem é remota para não depender do cache local.
+      const { data: trips, error: tripsError } = await supabase
+        .from("trips")
+        .select("id,status")
+        .eq("vehicle_id", id);
+      if (tripsError) {
+        throw new Error(
+          "Não foi possível verificar as viagens do veículo. Tente novamente.",
+        );
+      }
+      const vehicleTrips = trips ?? [];
+      if (vehicleTrips.some((trip) => trip.status === "open")) {
+        throw new Error(
+          "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
+        );
+      }
+      if (vehicleTrips.length > 0 && !options?.allowFinishedTrips) {
+        throw new Error(
+          "Este veículo tem viagens finalizadas no histórico. Excluir o veículo apagaria esse histórico.",
+        );
+      }
+
       const { error } = await supabase.from("vehicles").delete().eq("id", id);
       if (error)
         throw new Error(error.message || "Falha ao excluir o veículo.");

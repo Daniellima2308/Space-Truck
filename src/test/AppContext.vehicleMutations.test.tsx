@@ -35,6 +35,7 @@ const dbErrors = vi.hoisted(() => ({
   vehicles_insert: null as string | null | { message: string },
   vehicles_update: null as string | null | { message: string },
   vehicles_delete: null as string | null | { message: string },
+  trips_select: null as string | null | { message: string },
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
@@ -159,6 +160,12 @@ function makeBuilder(table: TableName) {
   };
 
   const executeSelect = async () => {
+    if (table === "trips" && dbErrors.trips_select != null) {
+      return {
+        data: [],
+        error: { message: extractErrorMsg(dbErrors.trips_select) },
+      };
+    }
     let rows = applyFilters(dbState[table], state.filters);
     if (state.order) {
       const { column, ascending } = state.order;
@@ -318,6 +325,7 @@ describe("AppContext vehicle mutations", () => {
     dbErrors.vehicles_insert = null;
     dbErrors.vehicles_update = null;
     dbErrors.vehicles_delete = null;
+    dbErrors.trips_select = null;
   });
 
   afterEach(() => {
@@ -401,6 +409,83 @@ describe("AppContext vehicle mutations", () => {
     await expect(app.deleteVehicle("vehicle-1")).rejects.toThrow(
       "Falha ao deletar veículo",
     );
+    unmount();
+  });
+
+  it("deleteVehicle com viagem ativa barra a exclusão e mantém o veículo", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.trips.push({
+      id: "trip-1",
+      user_id: "user-1",
+      vehicle_id: "vehicle-1",
+      status: "open",
+      created_at: now,
+    });
+    await expect(app.deleteVehicle("vehicle-1")).rejects.toThrow(
+      "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
+    );
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeDefined();
+    unmount();
+  });
+
+  it("deleteVehicle com viagem ativa barra mesmo com allowFinishedTrips", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.trips.push({
+      id: "trip-1",
+      user_id: "user-1",
+      vehicle_id: "vehicle-1",
+      status: "open",
+      created_at: now,
+    });
+    await expect(
+      app.deleteVehicle("vehicle-1", { allowFinishedTrips: true }),
+    ).rejects.toThrow("viagem ativa");
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeDefined();
+    unmount();
+  });
+
+  it("deleteVehicle com só viagens finalizadas barra sem confirmação explícita", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.trips.push({
+      id: "trip-1",
+      user_id: "user-1",
+      vehicle_id: "vehicle-1",
+      status: "finished",
+      created_at: now,
+    });
+    await expect(app.deleteVehicle("vehicle-1")).rejects.toThrow(
+      "Este veículo tem viagens finalizadas no histórico. Excluir o veículo apagaria esse histórico.",
+    );
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeDefined();
+    unmount();
+  });
+
+  it("deleteVehicle com só viagens finalizadas exclui com allowFinishedTrips", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.trips.push({
+      id: "trip-1",
+      user_id: "user-1",
+      vehicle_id: "vehicle-1",
+      status: "finished",
+      created_at: now,
+    });
+    await app.deleteVehicle("vehicle-1", { allowFinishedTrips: true });
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeUndefined();
+    unmount();
+  });
+
+  it("deleteVehicle sem conseguir verificar as viagens não exclui (fail closed)", async () => {
+    const { app, unmount } = await renderApp();
+    dbErrors.trips_select = "Falha ao ler viagens";
+    await expect(app.deleteVehicle("vehicle-1")).rejects.toThrow(
+      "Não foi possível verificar as viagens do veículo. Tente novamente.",
+    );
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeDefined();
     unmount();
   });
 

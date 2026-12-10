@@ -202,11 +202,41 @@ const VehiclesPage = () => {
   };
 
   const handleDeleteVehicle = async (vehicleId: string) => {
-    if (!confirm("Excluir veículo?")) return;
+    // Aviso imediato com os dados locais; a mutação faz a checagem remota
+    // e é ela que barra de verdade (o cache local pode estar desatualizado).
+    const tripsOfVehicle = data.trips.filter(
+      (t) => t.vehicleId === vehicleId,
+    );
+    if (tripsOfVehicle.some((t) => t.status === "open")) {
+      toast({
+        title: "Não deu para excluir",
+        description:
+          "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const finishedTripsCount = tripsOfVehicle.filter(
+      (t) => t.status === "finished",
+    ).length;
+    const allowFinishedTrips = finishedTripsCount > 0;
+    if (allowFinishedTrips) {
+      if (
+        !confirm(
+          `Este veículo tem ${finishedTripsCount} ${finishedTripsCount === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?`,
+        )
+      )
+        return;
+    } else if (!confirm("Excluir veículo?")) {
+      return;
+    }
 
     setIsDeletingVehicleId(vehicleId);
     try {
-      await deleteVehicle(vehicleId);
+      await deleteVehicle(
+        vehicleId,
+        allowFinishedTrips ? { allowFinishedTrips: true } : undefined,
+      );
       toast({ title: "Veículo excluído com sucesso." });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Tente novamente em instantes.";
