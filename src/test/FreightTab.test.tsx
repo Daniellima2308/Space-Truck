@@ -2584,4 +2584,87 @@ describe("FreightTab", () => {
     expect(screen.getByRole("button", { name: "Iniciar trecho" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Editar KM inicial" })).toBeDisabled();
   });
+
+  it("botão Concluir fica desabilitado em frete pendente em andamento (B4)", () => {
+    // O primeiro frete criado offline já nasce in_progress (não há outro
+    // trecho rodando), então o "Concluir" apareceria habilitado sem o bloqueio.
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "in_progress" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null });
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        completeFreight={completeFreight}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Concluir" })).toBeDisabled();
+    expect(completeFreight).not.toHaveBeenCalled();
+  });
+
+  it("botão Recebi o saldo fica desabilitado em frete pendente concluído (B4)", () => {
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 4500,
+      commissionPercent: 17,
+      commissionValue: 765,
+      status: "completed" as const,
+      estimatedDistance: 400,
+      receivableMode: "complete" as const,
+      receivablePlanType: "advance_value" as const,
+      amountReceived: 3600,
+      advanceAmount: 3600,
+      payerName: "Embarcador XPTO",
+      balanceReleaseMode: "none" as const,
+      createdAt: new Date().toISOString(),
+    };
+    const updateFreight = vi.fn().mockResolvedValue({ status: "updated" });
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        updateFreight={updateFreight}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    // Saldo restante (R$ 900) faz o botão aparecer nas ações de baixo.
+    expect(screen.getByRole("button", { name: "Recebi o saldo" })).toBeDisabled();
+    expect(updateFreight).not.toHaveBeenCalled();
+  });
 });

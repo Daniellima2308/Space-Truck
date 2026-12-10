@@ -288,10 +288,11 @@ export function FreightTab({
   // Fretes criados offline (B4): entram na lista com selo de pendente, como
   // despesas e abastecimentos. Sem isso o motorista não vê o frete, acha que
   // falhou e cria de novo — e o sync grava dois fretes idênticos.
-  const { visible: visibleFreights, pendingIds } = projectFreightCreations(
-    trip.freights,
-    pendingCreations,
-    trip.id,
+  // Memoizada: projectFreightCreations cria array e Set novos a cada chamada,
+  // e sem useMemo derrotaria o useMemo de sortedFreights e activeFreight.
+  const { visible: visibleFreights, pendingIds } = useMemo(
+    () => projectFreightCreations(trip.freights, pendingCreations, trip.id),
+    [trip.freights, pendingCreations, trip.id],
   );
 
   const setFreightSettlingState = (freightId: string, isSettling: boolean) => {
@@ -738,6 +739,17 @@ export function FreightTab({
 
   const handleConfirmFreightHandOff = async () => {
     if (!startBlockedFreight || !activeFreight || isHandingOffFreight) return;
+    // O frete ativo ainda está pendente de sincronização: ele não existe no
+    // banco, e concluí-lo mostraria um resultado falso ao motorista.
+    if (pendingIds.has(activeFreight.id)) {
+      toast({
+        title: "Aguarde a sincronização",
+        description:
+          "O frete atual ainda está aguardando sincronização e não pode ser concluído agora.",
+        variant: "notice",
+      });
+      return;
+    }
 
     try {
       setIsHandingOffFreight(true);
@@ -768,6 +780,9 @@ export function FreightTab({
     option: "complete_only" | "start_next_if_planned",
   ) => {
     if (!finishingFreight || isFinishingFreight) return;
+    // Frete pendente de sincronização não pode ser concluído: ele ainda não
+    // existe no banco, e concluir mostraria um resultado falso ao motorista.
+    if (pendingIds.has(finishingFreight.id)) return;
     try {
       setIsFinishingFreight(true);
       const { promotedFreightId } = await completeFreight(
@@ -1307,6 +1322,9 @@ export function FreightTab({
   const handleMarkRemainingAsPaid = async (freight: Freight, options?: { requireConfirm?: boolean }) => {
     if (isSavingReceivable) return;
     if (settlingFreightIdsRef.current.size > 0) return;
+    // Frete pendente de sincronização não pode ter o saldo quitado: ele ainda
+    // não existe no banco, e quitar mostraria um resultado falso ao motorista.
+    if (pendingIds.has(freight.id)) return;
     const latestFreight = getLatestFreight(freight.id) ?? freight;
     const remainingBalance = getFreightRemainingBalance(latestFreight);
     if (remainingBalance <= 0) return;
@@ -1681,7 +1699,7 @@ export function FreightTab({
                       {canSettleRemaining && (
                         <button
                           onClick={() => void handleMarkRemainingAsPaid(f)}
-                          disabled={isSettlingAnyFreight}
+                          disabled={isPending || isSettlingAnyFreight}
                           className="inline-flex min-h-[44px] items-center rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-60"
                         >
                           {isSettlingThisFreight ? "Quitando..." : "Marcar saldo como pago"}
@@ -1876,7 +1894,7 @@ export function FreightTab({
                           onChangeAmount={setQuickAdjustmentAmount}
                           adjustmentNote={quickAdjustmentNote}
                           onChangeNote={setQuickAdjustmentNote}
-                          disabled={isSavingReceivable}
+                          disabled={isSavingReceivable || isPending}
                           showOptionalTitle
                         />
                       )}
@@ -2014,7 +2032,8 @@ export function FreightTab({
               {f.status === "in_progress" && (
                 <button
                   onClick={() => setFinishingFreight(f)}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold hover:bg-secondary"
+                  disabled={isPending}
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold hover:bg-secondary disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   <FontAwesomeIcon icon={iconCheckCircle2} className="w-3.5 h-3.5" /> Concluir
                 </button>
@@ -2024,7 +2043,7 @@ export function FreightTab({
                   {canSettleRemaining && (
                     <button
                       onClick={() => void handleMarkRemainingAsPaid(f)}
-                      disabled={isSettlingAnyFreight}
+                      disabled={isPending || isSettlingAnyFreight}
                       className="inline-flex min-h-[44px] items-center gap-1 rounded-md bg-primary px-2.5 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-60"
                     >
                       {isSettlingThisFreight ? "Quitando..." : "Recebi o saldo"}
@@ -2431,6 +2450,11 @@ export function FreightTab({
               onChangeAmount={setCompletionQuickAdjustmentAmount}
               adjustmentNote={completionQuickAdjustmentNote}
               onChangeNote={setCompletionQuickAdjustmentNote}
+              disabled={
+                postCompletionForecastFreight
+                  ? pendingIds.has(postCompletionForecastFreight.id)
+                  : false
+              }
             />
           </div>
           <DialogFooter className="flex-col gap-2 sm:flex-col">
