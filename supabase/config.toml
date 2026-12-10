@@ -1,9 +1,9 @@
 project_id = "mjkmgnyxiyyuibrmvuqt"
 [functions.calculate-route]
-verify_jwt = false
+verify_jwt = true
 
 [functions.calculate-toll]
-verify_jwt = false
+verify_jwt = true
 
 [functions.send-contact-email]
 verify_jwt = false
