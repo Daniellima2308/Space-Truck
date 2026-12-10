@@ -552,6 +552,52 @@ describe("AppContext vehicle mutations", () => {
     unmount();
   });
 
+  it("getVehicleTripCounts retorna a contagem remota de viagens", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.trips.push(
+      {
+        id: "trip-1",
+        user_id: "user-1",
+        vehicle_id: "vehicle-1",
+        status: "open",
+        created_at: now,
+      },
+      {
+        id: "trip-2",
+        user_id: "user-1",
+        vehicle_id: "vehicle-1",
+        status: "finished",
+        created_at: now,
+      },
+      {
+        id: "trip-3",
+        user_id: "user-1",
+        vehicle_id: "vehicle-1",
+        status: "finished",
+        created_at: now,
+      },
+    );
+    const counts = await app.getVehicleTripCounts("vehicle-1");
+    expect(counts).toEqual({ openCount: 1, finishedCount: 2 });
+    unmount();
+  });
+
+  it("getVehicleTripCounts sem viagens retorna zeros", async () => {
+    const { app, unmount } = await renderApp();
+    const counts = await app.getVehicleTripCounts("vehicle-1");
+    expect(counts).toEqual({ openCount: 0, finishedCount: 0 });
+    unmount();
+  });
+
+  it("getVehicleTripCounts com erro lança mensagem amigável", async () => {
+    dbErrors.trips_select = "Falha ao ler viagens";
+    const { app, unmount } = await renderApp();
+    await expect(app.getVehicleTripCounts("vehicle-1")).rejects.toThrow(
+      "Não foi possível verificar as viagens do veículo. Tente novamente.",
+    );
+    unmount();
+  });
+
   // ─── updateVehicleKm ─────────────────────────────────────────────────────
 
   it("updateVehicleKm com KM inválido mostra toast destrutivo e não persiste", async () => {

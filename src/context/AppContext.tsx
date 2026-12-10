@@ -335,8 +335,13 @@ const AccountAppProvider: React.FC<{
   );
 
   // Domain mutation hooks
-  const { addVehicle, updateVehicle, deleteVehicle, updateVehicleKm } =
-    useVehicleMutations({ user, data, fetchData });
+  const {
+    addVehicle,
+    updateVehicle,
+    deleteVehicle,
+    updateVehicleKm,
+    getVehicleTripCounts,
+  } = useVehicleMutations({ user, data, fetchData });
 
   const { addTrip, finishTrip, deleteTrip, getActiveTrips } =
     useTripMutations({ user, data, fetchData });
@@ -372,6 +377,7 @@ const AccountAppProvider: React.FC<{
         addVehicle,
         updateVehicle,
         deleteVehicle,
+        getVehicleTripCounts,
         updateVehicleKm,
         addTrip,
         finishTrip,

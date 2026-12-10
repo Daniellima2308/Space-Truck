@@ -34,6 +34,9 @@ export interface AppContextType {
     id: string,
     options?: { allowFinishedTrips?: boolean },
   ) => Promise<void>;
+  getVehicleTripCounts: (
+    vehicleId: string,
+  ) => Promise<{ openCount: number; finishedCount: number }>;
   updateVehicleKm: (vehicleId: string, km: number) => Promise<void>;
   addTrip: (vehicleId: string) => Promise<Trip>;
   finishTrip: (

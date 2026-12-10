@@ -107,6 +107,27 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
     [data.vehicles, fetchData],
   );
 
+  // Contagem remota de viagens do veículo (B1). A tela usa esta contagem na
+  // confirmação de exclusão em vez do cache local, que pode estar
+  // desatualizado e mostrar menos viagens finalizadas do que o banco tem.
+  const getVehicleTripCounts = useCallback(async (vehicleId: string) => {
+    const { data: trips, error: tripsError } = await supabase
+      .from("trips")
+      .select("id,status")
+      .eq("vehicle_id", vehicleId);
+    if (tripsError) {
+      throw new Error(
+        "Não foi possível verificar as viagens do veículo. Tente novamente.",
+      );
+    }
+    const vehicleTrips = trips ?? [];
+    return {
+      openCount: vehicleTrips.filter((trip) => trip.status === "open").length,
+      finishedCount: vehicleTrips.filter((trip) => trip.status === "finished")
+        .length,
+    };
+  }, []);
+
   const deleteVehicle = useCallback(
     async (id: string, options?: { allowFinishedTrips?: boolean }) => {
       // Guarda contra perda de dados por cascata (B1): trips.vehicle_id tem
@@ -114,40 +135,34 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
       // (aberta e finalizadas) com fretes, abastecimentos e despesas.
       // A checagem é remota para não depender do cache local.
       const assertDeletable = async () => {
-        const { data: trips, error: tripsError } = await supabase
-          .from("trips")
-          .select("id,status")
-          .eq("vehicle_id", id);
-        if (tripsError) {
-          throw new Error(
-            "Não foi possível verificar as viagens do veículo. Tente novamente.",
-          );
-        }
-        const vehicleTrips = trips ?? [];
-        if (vehicleTrips.some((trip) => trip.status === "open")) {
+        const { openCount, finishedCount } = await getVehicleTripCounts(id);
+        if (openCount > 0) {
           throw new Error(
             "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
           );
         }
-        if (vehicleTrips.length > 0 && !options?.allowFinishedTrips) {
+        if (finishedCount > 0 && !options?.allowFinishedTrips) {
           const error = new Error(
             "Este veículo tem viagens finalizadas no histórico. Excluir o veículo apagaria esse histórico.",
           );
           // A tela usa a contagem remota quando o cache local está
           // desatualizado e a exclusão foi barrada sem confirmação.
           (error as Error & { finishedTripsCount?: number }).finishedTripsCount =
-            vehicleTrips.length;
+            finishedCount;
           throw error;
         }
       };
 
-      // Checagem remota antes do delete. Repete-se logo antes do delete para
-      // estreitar a janela de corrida (TOCTOU): entre a checagem e o delete,
-      // outro cliente poderia criar uma viagem ativa que seria apagada em
-      // cascata. Isso MITIGA, não elimina, a corrida — a correção definitiva
-      // é a migration RESTRICT (20261210033000), que o banco aplica
-      // atomicamente e precisa de decisão do Daniel para ir a produção.
-      await assertDeletable();
+      // Checagem remota única antes do delete. ATENÇÃO: ela NÃO elimina a
+      // corrida (TOCTOU) — entre a checagem e o delete, outro cliente pode
+      // criar uma viagem que seria apagada em cascata. A checagem só barra
+      // o fluxo normal (viagem ativa, histórico sem confirmação). A correção
+      // definitiva é a migration RESTRICT (20261210033000), aplicada
+      // atomicamente pelo banco, que depende de decisão do Daniel para ir a
+      // produção. Não apresente esta guarda como "TOCTOU corrigido".
+      // (Um segundo assertDeletable() aqui não estreitaria a janela: as duas
+      // checagens rodam uma logo após a outra, e o intervalo até o delete
+      // seria o mesmo de uma única checagem.)
       await assertDeletable();
 
       const { error } = await supabase.from("vehicles").delete().eq("id", id);
@@ -164,7 +179,7 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
 
       await fetchData({ throwOnError: true });
     },
-    [fetchData],
+    [fetchData, getVehicleTripCounts],
   );
 
   const updateVehicleKm = useCallback(
@@ -206,5 +221,11 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
     [data.vehicles, data.maintenanceServices, fetchData],
   );
 
-  return { addVehicle, updateVehicle, deleteVehicle, updateVehicleKm };
+  return {
+    addVehicle,
+    updateVehicle,
+    deleteVehicle,
+    updateVehicleKm,
+    getVehicleTripCounts,
+  };
 }

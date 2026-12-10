@@ -38,7 +38,8 @@ const DRIVER_BOND_LABELS: Record<DriverBond, string> = {
 const formatPercentLabel = (val: number) => `${Number(val.toFixed(1))}%`;
 
 const VehiclesPage = () => {
-  const { data, addVehicle, updateVehicle, deleteVehicle, refreshData } = useApp();
+  const { data, addVehicle, updateVehicle, deleteVehicle, getVehicleTripCounts, refreshData } =
+    useApp();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [showForm, setShowForm] = useState(false);
@@ -202,12 +203,23 @@ const VehiclesPage = () => {
   };
 
   const handleDeleteVehicle = async (vehicleId: string) => {
-    // Aviso imediato com os dados locais; a mutação faz a checagem remota
-    // e é ela que barra de verdade (o cache local pode estar desatualizado).
-    const tripsOfVehicle = data.trips.filter(
-      (t) => t.vehicleId === vehicleId,
-    );
-    if (tripsOfVehicle.some((t) => t.status === "open")) {
+    // A confirmação usa a contagem REMOTA (não o cache local). O cache pode
+    // estar desatualizado e mostrar menos viagens finalizadas do que o banco
+    // tem — o motorista confirmaria apagar menos histórico do que seria
+    // apagado de fato. Se a leitura remota falhar, não confirma nada.
+    let remoteCounts: { openCount: number; finishedCount: number };
+    try {
+      remoteCounts = await getVehicleTripCounts(vehicleId);
+    } catch {
+      toast({
+        title: "Não deu para excluir",
+        description:
+          "Não foi possível verificar as viagens do veículo. Tente novamente.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (remoteCounts.openCount > 0) {
       toast({
         title: "Não deu para excluir",
         description:
@@ -216,9 +228,7 @@ const VehiclesPage = () => {
       });
       return;
     }
-    const finishedTripsCount = tripsOfVehicle.filter(
-      (t) => t.status === "finished",
-    ).length;
+    const finishedTripsCount = remoteCounts.finishedCount;
     const allowFinishedTrips = finishedTripsCount > 0;
     if (allowFinishedTrips) {
       if (
