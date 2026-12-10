@@ -44,6 +44,11 @@ const PXDigitalPage = () => {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  // Trava síncrona contra Enter repetido: o estado isCreatingChannel só
+  // desativa o botão depois do próximo render, mas o Enter do input chama
+  // createChannel direto — sem este ref, dois Enters criariam duas
+  // comunidades com o mesmo nome (a tabela não tem unique em name).
+  const creatingChannelRef = useRef(false);
 
   const activeChannelId = selectedChannel?.id;
 
@@ -68,7 +73,16 @@ const PXDigitalPage = () => {
         .select("*")
         .order("created_at", { ascending: true });
       if (data) {
-        setChannels(data as unknown as PxChannel[]);
+        const fetched = data as unknown as PxChannel[];
+        setChannels((prev) => {
+          // Mescla em vez de substituir: o fetch inicial pode ser lento e
+          // resolver depois de o usuário já ter criado uma comunidade
+          // (o SELECT partiu antes do insert e não traz o canal novo).
+          // Substituir a lista apagaria o canal recém-criado da tela.
+          const seen = new Set(fetched.map((c) => c.id));
+          const localOnly = prev.filter((c) => !seen.has(c.id));
+          return [...fetched, ...localOnly];
+        });
         const inviteId = sessionStorage.getItem("px_invite_channel");
         if (inviteId) {
           sessionStorage.removeItem("px_invite_channel");
@@ -84,6 +98,9 @@ const PXDigitalPage = () => {
 
   // Criar comunidade (B2): o PX nascia vazio e não havia como criar canal.
   const createChannel = async () => {
+    // Trava de reentrada síncrona (ref, não estado): cobre o Enter do
+    // input e o botão Criar, que podem disparar juntos em rede lenta.
+    if (creatingChannelRef.current) return;
     const name = newChannelName.trim();
     if (!name) {
       toast({
@@ -99,28 +116,35 @@ const PXDigitalPage = () => {
       });
       return;
     }
+    creatingChannelRef.current = true;
     setIsCreatingChannel(true);
-    const { data: created, error } = await supabase
-      .from("px_channels")
-      .insert({ name, type: "public", creator_id: user.id })
-      .select("*")
-      .single();
-    setIsCreatingChannel(false);
-    if (error || !created) {
-      toast({
-        title: "Não deu para criar a comunidade",
-        description: error?.message || "Tente novamente em instantes.",
-        variant: "destructive",
-      });
-      return;
+    try {
+      const { data: created, error } = await supabase
+        .from("px_channels")
+        .insert({ name, type: "public", creator_id: user.id })
+        .select("*")
+        .single();
+      if (error || !created) {
+        // Não exponha a mensagem crua do Supabase/Postgres ao motorista.
+        console.error("Falha ao criar comunidade PX", error);
+        toast({
+          title: "Não deu para criar a comunidade",
+          description: "Verifique sua conexão e tente novamente.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const channel = created as unknown as PxChannel;
+      setChannels((prev) => [...prev, channel]);
+      setNewChannelName("");
+      setShowCreateForm(false);
+      setSelectedChannel(channel);
+      setActiveTab("conversa");
+      toast({ title: "Comunidade criada." });
+    } finally {
+      creatingChannelRef.current = false;
+      setIsCreatingChannel(false);
     }
-    const channel = created as unknown as PxChannel;
-    setChannels((prev) => [...prev, channel]);
-    setNewChannelName("");
-    setShowCreateForm(false);
-    setSelectedChannel(channel);
-    setActiveTab("conversa");
-    toast({ title: "Comunidade criada." });
   };
 
   // Fetch messages for active channel
