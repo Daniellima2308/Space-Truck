@@ -26,8 +26,13 @@ import HistoryPage from "./pages/HistoryPage";
 import ProfilePage from "./pages/ProfilePage";
 import MaintenancePage from "./pages/MaintenancePage";
 import PersonalExpensesPage from "./pages/PersonalExpensesPage";
-import PXDigitalPage from "./pages/PXDigitalPage";
 import PXInvitePage from "./pages/PXInvitePage";
+import SpacePXLayout from "./pages/space-px/SpacePXLayout";
+import SpacePXHomePage from "./pages/space-px/SpacePXHomePage";
+import SpacePXNoticesPage from "./pages/space-px/SpacePXNoticesPage";
+import SpacePXCommunitiesPage from "./pages/space-px/SpacePXCommunitiesPage";
+import SpacePXMarketPage from "./pages/space-px/SpacePXMarketPage";
+import SpacePXProfilePage from "./pages/space-px/SpacePXProfilePage";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import ForgotPasswordPage from "./pages/ForgotPasswordPage";
@@ -109,7 +114,13 @@ function ProtectedApp() {
           <Route path={nestedRoutePath("/menu")} element={<ProfilePage />} />
           <Route path={nestedRoutePath("/maintenance")} element={<MaintenancePage />} />
           <Route path={nestedRoutePath("/personal-expenses")} element={<PersonalExpensesPage />} />
-          <Route path={nestedRoutePath("/px")} element={<PXDigitalPage />} />
+          <Route path={nestedRoutePath("/px")} element={<SpacePXLayout />}>
+            <Route index element={<SpacePXHomePage />} />
+            <Route path="avisos" element={<SpacePXNoticesPage />} />
+            <Route path="comunidades" element={<SpacePXCommunitiesPage />} />
+            <Route path="mercado" element={<SpacePXMarketPage />} />
+            <Route path="perfil" element={<SpacePXProfilePage />} />
+          </Route>
           <Route path={nestedRoutePath("/px/convite/:channelId")} element={<PXInvitePage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

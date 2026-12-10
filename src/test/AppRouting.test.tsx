@@ -68,7 +68,11 @@ vi.mock("@/pages/HistoryPage", () => ({ default: () => <div>History page</div> }
 vi.mock("@/pages/ProfilePage", () => ({ default: () => <div>Profile page</div> }));
 vi.mock("@/pages/MaintenancePage", () => ({ default: () => <div>Maintenance page</div> }));
 vi.mock("@/pages/PersonalExpensesPage", () => ({ default: () => <div>Personal expenses page</div> }));
-vi.mock("@/pages/PXDigitalPage", () => ({ default: () => <div>PX digital page</div> }));
+vi.mock("@/pages/space-px/SpacePXHomePage", () => ({ default: () => <div>Space PX home page</div> }));
+vi.mock("@/pages/space-px/SpacePXNoticesPage", () => ({ default: () => <div>Space PX notices page</div> }));
+vi.mock("@/pages/space-px/SpacePXCommunitiesPage", () => ({ default: () => <div>Space PX communities page</div> }));
+vi.mock("@/pages/space-px/SpacePXMarketPage", () => ({ default: () => <div>Space PX market page</div> }));
+vi.mock("@/pages/space-px/SpacePXProfilePage", () => ({ default: () => <div>Space PX profile page</div> }));
 vi.mock("@/pages/PXInvitePage", () => ({ default: () => <div>PX invite page</div> }));
 vi.mock("@/pages/LoginPage", () => ({ default: () => <div>Login page</div> }));
 vi.mock("@/pages/RegisterPage", () => ({ default: () => <div>Register page</div> }));
@@ -179,6 +183,45 @@ describe("App route namespace wiring", () => {
       expect(screen.getByText("Trip detail page")).toBeInTheDocument();
     });
     expect(window.location.pathname).toBe("/app/trip/abc123");
+  });
+
+  it("renders the Space PX home tab under /app/px with the internal tab bar", () => {
+    setRoute("/app/px");
+
+    render(<App />);
+
+    expect(screen.getByText("Space PX home page")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Navegação do Space PX" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Comunidades/i })).toBeInTheDocument();
+    expect(screen.getByText("Bottom navigation")).toBeInTheDocument();
+  });
+
+  it("renders each Space PX tab route", async () => {
+    const cases: Array<[string, string]> = [
+      ["/app/px/avisos", "Space PX notices page"],
+      ["/app/px/comunidades", "Space PX communities page"],
+      ["/app/px/mercado", "Space PX market page"],
+      ["/app/px/perfil", "Space PX profile page"],
+    ];
+
+    for (const [path, text] of cases) {
+      setRoute(path);
+      const { unmount } = render(<App />);
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(screen.getByRole("navigation", { name: "Navegação do Space PX" })).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("redirects the legacy /px route to the Space PX home", async () => {
+    setRoute("/px");
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Space PX home page")).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe("/app/px");
   });
 
   it("renders the top-level not found page for unknown public routes", () => {

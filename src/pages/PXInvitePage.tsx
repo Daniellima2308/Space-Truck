@@ -8,10 +8,10 @@ const PXInvitePage = () => {
 
   useEffect(() => {
     if (channelId) {
-      toast({ title: "Entrando no canal...", description: "Redirecionando para o PX Digital." });
-      // Store the channel ID so PXDigitalPage can pick it up
+      toast({ title: "Entrando no canal...", description: "Redirecionando para o Space PX." });
+      // Store the channel ID so SpacePXCommunitiesPage can pick it up
       sessionStorage.setItem("px_invite_channel", channelId);
-      navigate("/px", { replace: true });
+      navigate("/px/comunidades", { replace: true });
     }
   }, [channelId, navigate]);
 
