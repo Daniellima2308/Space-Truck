@@ -8,8 +8,21 @@
 --
 -- A correção principal já está na camada do app (PR desta branch):
 -- deleteVehicle barra a exclusão quando o veículo tem viagens, e a tela
--- de Veículos avisa antes de confirmar. O app funciona corretamente com
--- ou sem esta migration.
+-- de Veículos avisa antes de confirmar. A guarda do app estreita a janela
+-- de corrida (TOCTOU) com uma re-checagem antes do delete, mas só o banco
+-- elimina a corrida de vez — por isso esta migration existe.
+--
+-- ATENÇÃO — CONFLITO COM A EXCLUSÃO CONFIRMADA DE HISTÓRICO: o app permite
+-- excluir um veículo que só tem viagens finalizadas, com confirmação
+-- explícita do motorista (allowFinishedTrips). Com RESTRICT aplicado, o
+-- Postgres recusa TODA exclusão de veículo que ainda tem viagens,
+-- finalizadas inclusive (erro 23503), então essa confirmação vira um beco
+-- sem saída: o motorista confirma e o banco recusa. O app traduz o 23503
+-- em mensagem amigável, mas a exclusão não acontece. Antes de aplicar,
+-- o Daniel precisa decidir: (a) aplicar o RESTRICT e passar a bloquear
+-- qualquer exclusão de veículo com viagens (remover o allowFinishedTrips);
+-- ou (b) manter a exclusão confirmada de histórico e aceitar a janela de
+-- corrida residual da guarda do app. Não aplique sem essa decisão.
 --
 -- O que esta migration faz: troca o CASCADE por RESTRICT, para que o
 -- próprio banco recuse apagar um veículo que ainda tem viagens, mesmo

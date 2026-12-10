@@ -34,7 +34,7 @@ const fieldValidationMocks = vi.hoisted(() => ({
 const dbErrors = vi.hoisted(() => ({
   vehicles_insert: null as string | null | { message: string },
   vehicles_update: null as string | null | { message: string },
-  vehicles_delete: null as string | null | { message: string },
+  vehicles_delete: null as string | null | { message: string; code?: string },
   trips_select: null as string | null | { message: string },
 }));
 
@@ -195,7 +195,14 @@ function makeBuilder(table: TableName) {
       return { data: [], error: { message: extractErrorMsg(dbErrors.vehicles_update) } };
     }
     if (state.mode === "delete" && table === "vehicles" && dbErrors.vehicles_delete != null) {
-      return { data: [], error: { message: extractErrorMsg(dbErrors.vehicles_delete) } };
+      const err = dbErrors.vehicles_delete;
+      return {
+        data: [],
+        error: {
+          message: extractErrorMsg(err),
+          code: typeof err === "object" ? err.code : undefined,
+        },
+      };
     }
 
     const rows = applyFilters(dbState[table], state.filters);
@@ -403,12 +410,14 @@ describe("AppContext vehicle mutations", () => {
     unmount();
   });
 
-  it("deleteVehicle com erro do Supabase lança exceção", async () => {
+  it("deleteVehicle com erro do Supabase lança exceção amigável e mantém o veículo", async () => {
     dbErrors.vehicles_delete = "Falha ao deletar veículo";
     const { app, unmount } = await renderApp();
     await expect(app.deleteVehicle("vehicle-1")).rejects.toThrow(
-      "Falha ao deletar veículo",
+      "Falha ao excluir o veículo. Tente novamente.",
     );
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeDefined();
     unmount();
   });
 
@@ -486,6 +495,60 @@ describe("AppContext vehicle mutations", () => {
     );
     const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
     expect(v).toBeDefined();
+    unmount();
+  });
+
+  it("deleteVehicle com erro ao excluir mostra mensagem amigável (sem SQL cru)", async () => {
+    const { app, unmount } = await renderApp();
+    dbErrors.vehicles_delete = "update or delete on table vehicles violates foreign key";
+    await expect(app.deleteVehicle("vehicle-1")).rejects.toThrow(
+      "Falha ao excluir o veículo. Tente novamente.",
+    );
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeDefined();
+    unmount();
+  });
+
+  it("deleteVehicle com violação de FK 23503 avisa que há viagens vinculadas", async () => {
+    const { app, unmount } = await renderApp();
+    dbErrors.vehicles_delete = {
+      message: 'update or delete on table "vehicles" violates foreign key constraint',
+      code: "23503",
+    };
+    await expect(app.deleteVehicle("vehicle-1")).rejects.toThrow(
+      "Este veículo ainda tem viagens vinculadas e não pode ser excluído.",
+    );
+    const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
+    expect(v).toBeDefined();
+    unmount();
+  });
+
+  it("deleteVehicle expõe a contagem de viagens finalizadas no erro", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.trips.push({
+      id: "trip-1",
+      user_id: "user-1",
+      vehicle_id: "vehicle-1",
+      status: "finished",
+      created_at: now,
+    });
+    dbState.trips.push({
+      id: "trip-2",
+      user_id: "user-1",
+      vehicle_id: "vehicle-1",
+      status: "finished",
+      created_at: now,
+    });
+    let caught: unknown;
+    try {
+      await app.deleteVehicle("vehicle-1");
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Error);
+    expect(
+      (caught as { finishedTripsCount?: number }).finishedTripsCount,
+    ).toBe(2);
     unmount();
   });
 

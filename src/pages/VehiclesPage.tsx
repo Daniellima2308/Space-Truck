@@ -38,7 +38,7 @@ const DRIVER_BOND_LABELS: Record<DriverBond, string> = {
 const formatPercentLabel = (val: number) => `${Number(val.toFixed(1))}%`;
 
 const VehiclesPage = () => {
-  const { data, addVehicle, updateVehicle, deleteVehicle } = useApp();
+  const { data, addVehicle, updateVehicle, deleteVehicle, refreshData } = useApp();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [showForm, setShowForm] = useState(false);
@@ -239,6 +239,37 @@ const VehiclesPage = () => {
       );
       toast({ title: "Veículo excluído com sucesso." });
     } catch (error) {
+      // Cache local desatualizado: o banco tem viagens finalizadas que o
+      // cache não mostrava, então a mutação barrou sem confirmação.
+      // Atualiza os dados e oferece a confirmação com a contagem remota,
+      // em vez de deixar o motorista preso no mesmo erro.
+      const remoteFinishedCount = (
+        error as { finishedTripsCount?: number } | null
+      )?.finishedTripsCount;
+      if (typeof remoteFinishedCount === "number" && remoteFinishedCount > 0) {
+        await refreshData();
+        if (
+          confirm(
+            `Este veículo tem ${remoteFinishedCount} ${remoteFinishedCount === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?`,
+          )
+        ) {
+          try {
+            await deleteVehicle(vehicleId, { allowFinishedTrips: true });
+            toast({ title: "Veículo excluído com sucesso." });
+          } catch (retryError) {
+            const retryMessage =
+              retryError instanceof Error
+                ? retryError.message
+                : "Tente novamente em instantes.";
+            toast({
+              title: "Não deu para excluir",
+              description: retryMessage,
+              variant: "destructive",
+            });
+          }
+        }
+        return;
+      }
       const message = error instanceof Error ? error.message : "Tente novamente em instantes.";
       toast({ title: "Não deu para excluir", description: message, variant: "destructive" });
     } finally {

@@ -113,30 +113,54 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
       // ON DELETE CASCADE, então apagar o veículo apagaria as viagens dele
       // (aberta e finalizadas) com fretes, abastecimentos e despesas.
       // A checagem é remota para não depender do cache local.
-      const { data: trips, error: tripsError } = await supabase
-        .from("trips")
-        .select("id,status")
-        .eq("vehicle_id", id);
-      if (tripsError) {
-        throw new Error(
-          "Não foi possível verificar as viagens do veículo. Tente novamente.",
-        );
-      }
-      const vehicleTrips = trips ?? [];
-      if (vehicleTrips.some((trip) => trip.status === "open")) {
-        throw new Error(
-          "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
-        );
-      }
-      if (vehicleTrips.length > 0 && !options?.allowFinishedTrips) {
-        throw new Error(
-          "Este veículo tem viagens finalizadas no histórico. Excluir o veículo apagaria esse histórico.",
-        );
-      }
+      const assertDeletable = async () => {
+        const { data: trips, error: tripsError } = await supabase
+          .from("trips")
+          .select("id,status")
+          .eq("vehicle_id", id);
+        if (tripsError) {
+          throw new Error(
+            "Não foi possível verificar as viagens do veículo. Tente novamente.",
+          );
+        }
+        const vehicleTrips = trips ?? [];
+        if (vehicleTrips.some((trip) => trip.status === "open")) {
+          throw new Error(
+            "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
+          );
+        }
+        if (vehicleTrips.length > 0 && !options?.allowFinishedTrips) {
+          const error = new Error(
+            "Este veículo tem viagens finalizadas no histórico. Excluir o veículo apagaria esse histórico.",
+          );
+          // A tela usa a contagem remota quando o cache local está
+          // desatualizado e a exclusão foi barrada sem confirmação.
+          (error as Error & { finishedTripsCount?: number }).finishedTripsCount =
+            vehicleTrips.length;
+          throw error;
+        }
+      };
+
+      // Checagem remota antes do delete. Repete-se logo antes do delete para
+      // estreitar a janela de corrida (TOCTOU): entre a checagem e o delete,
+      // outro cliente poderia criar uma viagem ativa que seria apagada em
+      // cascata. Isso MITIGA, não elimina, a corrida — a correção definitiva
+      // é a migration RESTRICT (20261210033000), que o banco aplica
+      // atomicamente e precisa de decisão do Daniel para ir a produção.
+      await assertDeletable();
+      await assertDeletable();
 
       const { error } = await supabase.from("vehicles").delete().eq("id", id);
-      if (error)
-        throw new Error(error.message || "Falha ao excluir o veículo.");
+      if (error) {
+        // Não exponha a mensagem crua do banco (ex.: violação de FK 23503
+        // quando a migration RESTRICT estiver aplicada).
+        if (error.code === "23503") {
+          throw new Error(
+            "Este veículo ainda tem viagens vinculadas e não pode ser excluído.",
+          );
+        }
+        throw new Error("Falha ao excluir o veículo. Tente novamente.");
+      }
 
       await fetchData({ throwOnError: true });
     },
