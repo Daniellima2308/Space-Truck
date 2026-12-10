@@ -889,4 +889,48 @@ describe("AppContext freight flow", () => {
     );
     unmount();
   });
+
+  it("expõe criações de frete pendentes no contexto sem misturar com despesas (B4)", async () => {
+    // A fila offline alimenta o contexto no mount: o frete vai para
+    // pendingFreightCreations e a despesa para pendingExpenseChanges — o
+    // frete não pode vazar para as despesas (o filtro antigo aceitava
+    // qualquer ação que não fosse addFueling).
+    offlineState.queue = [
+      {
+        id: "queued-1",
+        type: "addFreight",
+        payload: {
+          id: "freight-pending-1",
+          trip_id: "trip-1",
+          origin: "Osório",
+          destination: "Florianópolis",
+          km_initial: 100500,
+          gross_value: 3000,
+          commission_percent: 17,
+          commission_value: 510,
+          status: "planned",
+        },
+      },
+      {
+        id: "queued-2",
+        type: "addExpense",
+        payload: {
+          id: "expense-pending-1",
+          trip_id: "trip-1",
+          category: "alimentacao",
+          description: "Almoço na estrada",
+          value: 45.9,
+          date: now,
+        },
+      },
+    ];
+
+    const { app, unmount } = await renderApp();
+
+    expect(app.pendingFreightCreations).toHaveLength(1);
+    expect(app.pendingFreightCreations?.[0].freight.id).toBe("freight-pending-1");
+    expect(app.pendingExpenseChanges).toHaveLength(1);
+    expect(app.pendingExpenseChanges?.[0].expenseId).toBe("expense-pending-1");
+    unmount();
+  });
 });

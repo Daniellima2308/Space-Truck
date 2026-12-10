@@ -101,6 +101,56 @@ describe("pendingFreightCreations (B4)", () => {
     expect(pendingIds.has("freight-pending-1")).toBe(true);
   });
 
+  it("projeta ajustes de saldo válidos do frete offline", () => {
+    const creations = pendingFreightCreations([
+      makeAddFreightAction({
+        balance_adjustments: [
+          { type: "discount", amount: 100, note: "Desconto combinado" },
+          { type: "increase", amount: 50 },
+        ],
+      }),
+    ]);
+    expect(creations).toHaveLength(1);
+    expect(creations[0].freight.balanceAdjustments).toEqual([
+      { type: "discount", amount: 100, note: "Desconto combinado" },
+      { type: "increase", amount: 50 },
+    ]);
+  });
+
+  it("descarta itens inválidos de ajustes de saldo e mantém só os válidos", () => {
+    const creations = pendingFreightCreations([
+      makeAddFreightAction({
+        balance_adjustments: [
+          { type: "discount", amount: 100 },
+          null,
+          { type: "outro", amount: 10 },
+          { type: "increase", amount: "cinquenta" },
+          { type: "discount" },
+        ],
+      }),
+    ]);
+    expect(creations).toHaveLength(1);
+    expect(creations[0].freight.balanceAdjustments).toEqual([
+      { type: "discount", amount: 100 },
+    ]);
+  });
+
+  it("sem ajustes válidos o frete projetado não tem balanceAdjustments", () => {
+    const empty = pendingFreightCreations([
+      makeAddFreightAction({ balance_adjustments: [] }),
+    ]);
+    expect(empty).toHaveLength(1);
+    expect(empty[0].freight.balanceAdjustments).toBeUndefined();
+
+    const onlyInvalid = pendingFreightCreations([
+      makeAddFreightAction({
+        balance_adjustments: [{ type: "outro", amount: 10 }],
+      }),
+    ]);
+    expect(onlyInvalid).toHaveLength(1);
+    expect(onlyInvalid[0].freight.balanceAdjustments).toBeUndefined();
+  });
+
   it("pendingTripChanges inclui criações de frete", () => {
     const changes = pendingTripChanges([makeAddFreightAction()]);
     expect(changes.some((c) => c.type === "addFreight")).toBe(true);
