@@ -356,4 +356,69 @@ describe("PXDigitalPage — criação de comunidade (B2)", () => {
       screen.queryByText("Nenhuma comunidade disponível"),
     ).not.toBeInTheDocument();
   });
+
+  it("a tela do canal deixa o campo de mensagem acima da BottomNav (B3)", async () => {
+    dbState.channels.push({
+      id: "channel-1",
+      name: "CH Geral",
+      type: "public",
+      category: "global",
+      region: null,
+      creator_id: null,
+      expires_at: null,
+      created_at: "2026-03-01T00:00:00.000Z",
+    });
+    const { container } = render(<PXDigitalPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+    // A raiz da tela do canal (h-screen flex flex-col) precisa do pb-24 para
+    // o campo de mensagem não ficar sob a BottomNav fixa (64px).
+    expect(container.firstChild).toHaveClass("pb-24");
+  });
+
+  it("o composer de mensagem existe só na aba Conversa, por desenho (B3)", async () => {
+    dbState.channels.push({
+      id: "channel-1",
+      name: "CH Geral",
+      type: "public",
+      category: "global",
+      region: null,
+      creator_id: null,
+      expires_at: null,
+      created_at: "2026-03-01T00:00:00.000Z",
+    });
+    const { container } = render(<PXDigitalPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+
+    // Conversa: o composer existe e a raiz tem pb-24.
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+    expect(container.firstChild).toHaveClass("pb-24");
+
+    // Áudios: não há composer (a aba é só para ouvir); a raiz continua
+    // com pb-24.
+    fireEvent.click(screen.getByRole("button", { name: "Áudios" }));
+    expect(
+      await screen.findByText("Nenhum áudio neste canal"),
+    ).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Mensagem...")).not.toBeInTheDocument();
+    expect(container.firstChild).toHaveClass("pb-24");
+
+    // Sobre: não há composer (a aba é só informação do canal).
+    fireEvent.click(screen.getByRole("button", { name: "Sobre" }));
+    expect(
+      await screen.findByText("Mensagens ficam disponíveis por 2 horas."),
+    ).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Mensagem...")).not.toBeInTheDocument();
+    expect(container.firstChild).toHaveClass("pb-24");
+
+    // De volta à Conversa: o composer volta a existir.
+    fireEvent.click(screen.getByRole("button", { name: "Conversa" }));
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+  });
 });
