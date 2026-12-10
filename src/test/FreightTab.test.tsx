@@ -2543,4 +2543,45 @@ describe("FreightTab", () => {
     expect(screen.queryByRole("button", { name: "Editar KM inicial" })).not.toBeInTheDocument();
     expect(screen.getByText("Histórico travado")).toBeInTheDocument();
   });
+
+  it("mostra frete criado offline com selo de pendente e ações bloqueadas (B4)", () => {
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "planned" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    // O frete pendente aparece na lista, mesmo sem nenhum frete confirmado.
+    expect(screen.queryByText("Ainda não há frete nesta viagem.")).not.toBeInTheDocument();
+    expect(screen.getByText("Osório → Florianópolis")).toBeInTheDocument();
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    // Ações bloqueadas enquanto o frete aguarda sincronização.
+    expect(screen.getByRole("button", { name: "Excluir frete" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Iniciar trecho" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Editar KM inicial" })).toBeDisabled();
+  });
 });

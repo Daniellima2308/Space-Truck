@@ -34,6 +34,7 @@ import {
 import { DeleteConfirmDialog } from "@/components/trip/DeleteConfirmDialog";
 import { FreightUpdateResult, StartFreightResult } from "@/context/app-context";
 import type { FreightEditableInput } from "@/context/mutations/useFreightMutations";
+import { projectFreightCreations, type PendingFreightCreation } from "@/lib/pendingExpenseChanges";
 import { FontAwesomeIcon, iconCheck, iconCheckCircle2, iconChevronDown, iconClock3, iconLoader2, iconMapPin, iconPlayCircle, iconPlus, iconReceipt, iconTrash2, iconRuler, iconWallet, iconPencil } from "@/lib/icons";
 
 interface QuickBalanceAdjustmentSectionProps {
@@ -185,6 +186,7 @@ interface FreightTabProps {
     option?: "complete_only" | "start_next_if_planned",
   ) => Promise<{ promotedFreightId?: string | null }>;
   onRequestOpenFreightForm?: () => void;
+  pendingCreations?: readonly PendingFreightCreation[];
 }
 
 type ReceivableUiPlan = "undefined" | "advance_and_balance" | "paid_in_full" | "paid_on_delivery";
@@ -211,6 +213,7 @@ export function FreightTab({
   startFreight,
   completeFreight,
   onRequestOpenFreightForm,
+  pendingCreations = [],
 }: FreightTabProps) {
   const [origin, setOrigin] = useState("");
   const [dest, setDest] = useState("");
@@ -281,6 +284,15 @@ export function FreightTab({
   const advanceAmountInputRef = useRef<HTMLInputElement | null>(null);
   const kmInputRef = useRef<HTMLInputElement | null>(null);
   const grossInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Fretes criados offline (B4): entram na lista com selo de pendente, como
+  // despesas e abastecimentos. Sem isso o motorista não vê o frete, acha que
+  // falhou e cria de novo — e o sync grava dois fretes idênticos.
+  const { visible: visibleFreights, pendingIds } = projectFreightCreations(
+    trip.freights,
+    pendingCreations,
+    trip.id,
+  );
 
   const setFreightSettlingState = (freightId: string, isSettling: boolean) => {
     const current = settlingFreightIdsRef.current;
@@ -710,7 +722,7 @@ export function FreightTab({
   };
 
   const handleStartFreight = async (freightId: string) => {
-    if (pendingStartId) return;
+    if (pendingStartId || pendingIds.has(freightId)) return;
     try {
       setPendingStartId(freightId);
       const result = await startFreight(trip.id, freightId);
@@ -912,11 +924,13 @@ export function FreightTab({
   };
 
   const openEditKmDialog = (freight: Freight) => {
+    if (pendingIds.has(freight.id)) return;
     setEditingKmFreight(freight);
     setEditKmInitial(String(freight.kmInitial));
   };
 
   const openRouteReviewDialog = (freight: Freight) => {
+    if (pendingIds.has(freight.id)) return;
     setRouteReviewFreight(freight);
     setEditOrigin(freight.origin);
     setEditDestination(freight.destination);
@@ -1024,6 +1038,7 @@ export function FreightTab({
   };
 
   const openReceivableDialog = (freight: Freight) => {
+    if (pendingIds.has(freight.id)) return;
     if (editingReceivableFreight?.id === freight.id) {
       setEditingReceivableFreight(null);
       return;
@@ -1340,21 +1355,21 @@ export function FreightTab({
     }
   };
 
-  const hasPlannedFreight = trip.freights.some(
+  const hasPlannedFreight = visibleFreights.some(
     (freight) => freight.status === "planned",
   );
-  const hasInProgressFreight = trip.freights.some(
+  const hasInProgressFreight = visibleFreights.some(
     (freight) => freight.status === "in_progress",
   );
 
   const sortedFreights = useMemo(
-    () => sortFreightsByOperationalPriority(trip.freights),
-    [trip.freights],
+    () => sortFreightsByOperationalPriority(visibleFreights),
+    [visibleFreights],
   );
 
   const activeFreight = useMemo(
-    () => trip.freights.find((freight) => freight.status === "in_progress") ?? null,
-    [trip.freights],
+    () => visibleFreights.find((freight) => freight.status === "in_progress") ?? null,
+    [visibleFreights],
   );
 
   const deleteDialogCopy = useMemo(() => {
@@ -1403,7 +1418,7 @@ export function FreightTab({
   };
 
   const handleDeleteFreight = async () => {
-    if (!freightToDelete || isDeletingFreight) return;
+    if (!freightToDelete || isDeletingFreight || pendingIds.has(freightToDelete.id)) return;
 
     try {
       setIsDeletingFreight(true);
@@ -1417,7 +1432,8 @@ export function FreightTab({
   return (
     <>
       <div className="space-y-2">
-        {trip.freights.length === 0 && (
+        {pendingIds.size > 0 && <output className="block text-xs text-muted-foreground rounded-lg border border-border p-3">Fretes salvos no celular. Aguardando sincronização. Distância, odômetro e totais serão atualizados após a confirmação.</output>}
+        {visibleFreights.length === 0 && (
           <div className="gradient-card rounded-xl border border-dashed border-border/70 p-4">
             <p className="text-sm font-semibold text-foreground">
               Ainda não há frete nesta viagem.
@@ -1428,7 +1444,7 @@ export function FreightTab({
           </div>
         )}
 
-        {trip.freights.length > 0 && !hasInProgressFreight && (
+        {visibleFreights.length > 0 && !hasInProgressFreight && (
           <div className="rounded-xl border border-border/70 bg-secondary/35 p-3">
             <p className="text-xs font-semibold text-foreground">
               {hasPlannedFreight
@@ -1468,6 +1484,7 @@ export function FreightTab({
             hasMailReminder,
           );
           const paymentContextLine = getPaymentContextLine(f, remainingBalance);
+          const isPending = pendingIds.has(f.id);
 
           return (
           <div key={f.id} className="gradient-card rounded-xl p-3 space-y-2">
@@ -1489,11 +1506,13 @@ export function FreightTab({
                   {freightStatusCopy[f.status]}
                 </p>
               </div>
+              {isPending && <p className="text-xs text-muted-foreground">Inclusão pendente de sincronização</p>}
             </div>
             {isOpen && (
               <button
                 onClick={() => setFreightToDelete(f)}
-                className="p-1"
+                disabled={isPending}
+                className="p-1 disabled:opacity-50"
                 aria-label="Excluir frete"
               >
                 <FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" />
@@ -1531,7 +1550,8 @@ export function FreightTab({
                 {isOpen && f.status !== "completed" && (
                   <button
                     onClick={() => openEditKmDialog(f)}
-                    className="p-1 text-muted-foreground hover:text-foreground"
+                    disabled={isPending}
+                    className="p-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
                     aria-label="Editar KM inicial"
                   >
                     <FontAwesomeIcon icon={iconPencil} className="w-3.5 h-3.5" />
@@ -1565,7 +1585,8 @@ export function FreightTab({
               <button
                 type="button"
                 onClick={() => openRouteReviewDialog(f)}
-                className="mt-2 inline-flex min-h-[44px] items-center rounded-lg border border-border/70 px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-background"
+                disabled={isPending}
+                className="mt-2 inline-flex min-h-[44px] items-center rounded-lg border border-border/70 px-3 py-2 text-xs font-semibold text-foreground transition-colors hover:bg-background disabled:opacity-50"
               >
                 Revisar origem e destino
               </button>
@@ -1652,7 +1673,8 @@ export function FreightTab({
                     <div className="mt-1 flex flex-wrap gap-2">
                       <button
                         onClick={() => openReceivableDialog(f)}
-                        className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-border/70 px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-secondary"
+                        disabled={isPending}
+                        className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-border/70 px-2.5 py-1.5 text-xs font-semibold text-foreground hover:bg-secondary disabled:opacity-50"
                       >
                         <FontAwesomeIcon icon={iconPencil} className="w-3.5 h-3.5" /> {editingReceivableFreight?.id === f.id ? "Fechar edição" : (receivableMode === "basic" ? "Registrar recebimento" : "Editar recebimento")}
                       </button>
@@ -1978,7 +2000,7 @@ export function FreightTab({
               {f.status !== "in_progress" && f.status !== "completed" && (
                 <button
                   onClick={() => handleStartFreight(f.id)}
-                  disabled={pendingStartId === f.id}
+                  disabled={pendingStartId === f.id || isPending}
                   className="inline-flex min-h-[44px] items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold hover:bg-secondary disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {pendingStartId === f.id ? (
