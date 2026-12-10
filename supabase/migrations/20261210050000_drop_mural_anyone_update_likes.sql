@@ -1,0 +1,11 @@
+-- B-1 (P0, #254): remove the overly permissive policy that allowed any
+-- authenticated user to UPDATE any row of public.mural_posts — any column,
+-- including likes, caption and user_id. Only the post owner may UPDATE
+-- their own post (policy "Users can update own posts").
+--
+-- The mural UI is currently dead code (src/components/px/legacy-radio/
+-- FeedDoTrecho.tsx has no callers), so no live flow depends on this policy.
+-- If the mural is revived, likes must go through public.mural_likes
+-- (one row per user/post, with its own owner-scoped policies), never via
+-- direct column updates on mural_posts.
+DROP POLICY IF EXISTS "Anyone can update likes" ON public.mural_posts;
