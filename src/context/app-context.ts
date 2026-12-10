@@ -30,7 +30,13 @@ export interface AppContextType {
   setPersonalExpensesEnabled: (v: boolean) => Promise<void>;
   addVehicle: (v: Omit<Vehicle, "id">) => Promise<void>;
   updateVehicle: (id: string, v: Partial<Omit<Vehicle, "id">>) => Promise<void>;
-  deleteVehicle: (id: string) => Promise<void>;
+  deleteVehicle: (
+    id: string,
+    options?: { allowFinishedTrips?: boolean },
+  ) => Promise<void>;
+  getVehicleTripCounts: (
+    vehicleId: string,
+  ) => Promise<{ openCount: number; finishedCount: number }>;
   updateVehicleKm: (vehicleId: string, km: number) => Promise<void>;
   addTrip: (vehicleId: string) => Promise<Trip>;
   finishTrip: (

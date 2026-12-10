@@ -38,7 +38,8 @@ const DRIVER_BOND_LABELS: Record<DriverBond, string> = {
 const formatPercentLabel = (val: number) => `${Number(val.toFixed(1))}%`;
 
 const VehiclesPage = () => {
-  const { data, addVehicle, updateVehicle, deleteVehicle } = useApp();
+  const { data, addVehicle, updateVehicle, deleteVehicle, getVehicleTripCounts, refreshData } =
+    useApp();
   const navigate = useNavigate();
   const { toast } = useToast();
   const [showForm, setShowForm] = useState(false);
@@ -202,13 +203,83 @@ const VehiclesPage = () => {
   };
 
   const handleDeleteVehicle = async (vehicleId: string) => {
-    if (!confirm("Excluir veículo?")) return;
+    // A confirmação usa a contagem REMOTA (não o cache local). O cache pode
+    // estar desatualizado e mostrar menos viagens finalizadas do que o banco
+    // tem — o motorista confirmaria apagar menos histórico do que seria
+    // apagado de fato. Se a leitura remota falhar, não confirma nada.
+    let remoteCounts: { openCount: number; finishedCount: number };
+    try {
+      remoteCounts = await getVehicleTripCounts(vehicleId);
+    } catch {
+      toast({
+        title: "Não deu para excluir",
+        description:
+          "Não foi possível verificar as viagens do veículo. Tente novamente.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (remoteCounts.openCount > 0) {
+      toast({
+        title: "Não deu para excluir",
+        description:
+          "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
+        variant: "destructive",
+      });
+      return;
+    }
+    const finishedTripsCount = remoteCounts.finishedCount;
+    const allowFinishedTrips = finishedTripsCount > 0;
+    if (allowFinishedTrips) {
+      if (
+        !confirm(
+          `Este veículo tem ${finishedTripsCount} ${finishedTripsCount === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?`,
+        )
+      )
+        return;
+    } else if (!confirm("Excluir veículo?")) {
+      return;
+    }
 
     setIsDeletingVehicleId(vehicleId);
     try {
-      await deleteVehicle(vehicleId);
+      await deleteVehicle(
+        vehicleId,
+        allowFinishedTrips ? { allowFinishedTrips: true } : undefined,
+      );
       toast({ title: "Veículo excluído com sucesso." });
     } catch (error) {
+      // Cache local desatualizado: o banco tem viagens finalizadas que o
+      // cache não mostrava, então a mutação barrou sem confirmação.
+      // Atualiza os dados e oferece a confirmação com a contagem remota,
+      // em vez de deixar o motorista preso no mesmo erro.
+      const remoteFinishedCount = (
+        error as { finishedTripsCount?: number } | null
+      )?.finishedTripsCount;
+      if (typeof remoteFinishedCount === "number" && remoteFinishedCount > 0) {
+        await refreshData();
+        if (
+          confirm(
+            `Este veículo tem ${remoteFinishedCount} ${remoteFinishedCount === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?`,
+          )
+        ) {
+          try {
+            await deleteVehicle(vehicleId, { allowFinishedTrips: true });
+            toast({ title: "Veículo excluído com sucesso." });
+          } catch (retryError) {
+            const retryMessage =
+              retryError instanceof Error
+                ? retryError.message
+                : "Tente novamente em instantes.";
+            toast({
+              title: "Não deu para excluir",
+              description: retryMessage,
+              variant: "destructive",
+            });
+          }
+        }
+        return;
+      }
       const message = error instanceof Error ? error.message : "Tente novamente em instantes.";
       toast({ title: "Não deu para excluir", description: message, variant: "destructive" });
     } finally {
