@@ -1,10 +1,10 @@
-**SPACE PX**
+SPACE PX
 
-**Space PX — Desenho Completo**
+# Space PX — Desenho Completo
 
 A comunidade do Space-Truck, desenhada por inteiro: o que ela é, como funciona, quais são as regras e o que precisa existir quando for construída.
 
-> **Em uma frase: **o Space PX é o PX — o rádio que todo caminhoneiro conhece — transformado em comunidade digital: avisos da estrada em tempo real, ajuda entre caminhoneiros, comunidades por assunto, mural de frete e mercado de veículos e produtos, tudo alimentado pela própria galera.
+> **Em uma frase:** o Space PX é o PX — o rádio que todo caminhoneiro conhece — transformado em comunidade digital: avisos da estrada em tempo real, ajuda entre caminhoneiros, comunidades por assunto, mural de frete e mercado de veículos e produtos, tudo alimentado pela própria galera.
 
 Este documento reúne, de forma organizada e detalhada, todas as decisões tomadas no questionário de 25 perguntas respondido por Daniel em 10 de dezembro de 2026. Ele é a referência para a construção: quando surgir uma dúvida sobre como o Space PX deve funcionar, a resposta deve ser procurada aqui primeiro. A tabela completa das 25 decisões está no capítulo 24, para conferência rápida.
 
@@ -66,13 +66,13 @@ Este documento reúne, de forma organizada e detalhada, todas as decisões tomad
   - [16.11 Tela Salvos](#1611-tela-salvos)
   - [16.12 Tela Conversas (privado)](#1612-tela-conversas-privado)
 - [17. Fluxos principais, passo a passo](#17-fluxos-principais-passo-a-passo)
-  - [Fluxo A — Avisar um perigo na estrada](#fluxo-a-avisar-um-perigo-na-estrada)
-  - [Fluxo B — Confirmar e encerrar um aviso](#fluxo-b-confirmar-e-encerrar-um-aviso)
-  - [Fluxo C — Postar numa comunidade](#fluxo-c-postar-numa-comunidade)
-  - [Fluxo D — Vender um veículo ou produto](#fluxo-d-vender-um-veículo-ou-produto)
-  - [Fluxo E — Denunciar e bloquear](#fluxo-e-denunciar-e-bloquear)
-  - [Fluxo F — Pedir uma comunidade](#fluxo-f-pedir-uma-comunidade)
-  - [Fluxo G — Voltar o sinal e sincronizar (offline)](#fluxo-g-voltar-o-sinal-e-sincronizar-offline)
+  - [Fluxo A — Avisar um perigo na estrada](#fluxo-a--avisar-um-perigo-na-estrada)
+  - [Fluxo B — Confirmar e encerrar um aviso](#fluxo-b--confirmar-e-encerrar-um-aviso)
+  - [Fluxo C — Postar numa comunidade](#fluxo-c--postar-numa-comunidade)
+  - [Fluxo D — Vender um veículo ou produto](#fluxo-d--vender-um-veículo-ou-produto)
+  - [Fluxo E — Denunciar e bloquear](#fluxo-e--denunciar-e-bloquear)
+  - [Fluxo F — Pedir uma comunidade](#fluxo-f--pedir-uma-comunidade)
+  - [Fluxo G — Voltar o sinal e sincronizar (offline)](#fluxo-g--voltar-o-sinal-e-sincronizar-offline)
 - [18. Conceitos e regras de comportamento do sistema](#18-conceitos-e-regras-de-comportamento-do-sistema)
 - [19. Design para a estrada: como tudo deve parecer e responder](#19-design-para-a-estrada-como-tudo-deve-parecer-e-responder)
 - [20. Moderação pelo Bino: como deve funcionar](#20-moderação-pelo-bino-como-deve-funcionar)
@@ -91,28 +91,28 @@ A ambição registrada é clara: o Space PX deve ser bem pensado, com código pe
 
 ## As partes que formam o todo
 
-- **Comunidade: **troca de conversa e experiência entre caminhoneiros, organizada por assunto.
-- **Ajuda na estrada: **quem está na estrada ajuda quem vem atrás, com informação e confirmação.
-- **Rede social: **perfil, seguir pessoas, rotas e comunidades, salvar posts e conversar no privado.
-- **Mural de frete: **ofertas de carga dentro da própria comunidade.
-- **Mercado: **anúncios de veículos e de produtos para vender e comprar.
-- **Avisos em tempo real: **polícia, fila, buraco, assalto e outros perigos e problemas da rodovia, atualizados em minutos.
+- **Comunidade:** troca de conversa e experiência entre caminhoneiros, organizada por assunto.
+- **Ajuda na estrada:** quem está na estrada ajuda quem vem atrás, com informação e confirmação.
+- **Rede social:** perfil, seguir pessoas, rotas e comunidades, salvar posts e conversar no privado.
+- **Mural de frete:** ofertas de carga dentro da própria comunidade.
+- **Mercado:** anúncios de veículos e de produtos para vender e comprar.
+- **Avisos em tempo real:** polícia, fila, buraco, assalto e outros perigos e problemas da rodovia, atualizados em minutos.
 
 # 2. Princípios que guiam todas as decisões
 
 Cinco princípios aparecem em quase todas as respostas do questionário. Eles valem como regra de desempate: quando duas soluções parecerem boas durante a construção, vence a que respeitar melhor estes princípios.
 
-**1. Dinâmico. **a estrada muda rápido, então aviso, feed e confirmação precisam acompanhar esse ritmo. Informação velha não pode parecer atual.
+**1. Dinâmico.** a estrada muda rápido, então aviso, feed e confirmação precisam acompanhar esse ritmo. Informação velha não pode parecer atual.
 
-**2. Autoalimentado. **quase tudo é alimentado pelos próprios caminhoneiros. O sistema precisa facilitar ao máximo quem informa, confirma e corrige.
+**2. Autoalimentado.** quase tudo é alimentado pelos próprios caminhoneiros. O sistema precisa facilitar ao máximo quem informa, confirma e corrige.
 
-**3. Rápido e fácil. **informar e procurar informação têm que ser fáceis e rápidos, sem ocupar o tempo do usuário. Marcar um local, por exemplo, precisa ser uma ação de segundos.
+**3. Rápido e fácil.** informar e procurar informação têm que ser fáceis e rápidos, sem ocupar o tempo do usuário. Marcar um local, por exemplo, precisa ser uma ação de segundos.
 
-**4. Simples para qualquer idade. **tem que funcionar para o caminhoneiro mais velho e para quem tem pouca intimidade com aplicativo. Poucos botões, textos claros e nada que precise ser aprendido.
+**4. Simples para qualquer idade.** tem que funcionar para o caminhoneiro mais velho e para quem tem pouca intimidade com aplicativo. Poucos botões, textos claros e nada que precise ser aprendido.
 
-**5. Tudo feito junto. **Daniel decidiu que tudo vai sendo feito junto, para nada faltar ou ser esquecido. As partes dependem umas das outras: o aviso precisa da comunidade para ser confirmado, a comunidade precisa do aviso para ter movimento e o anúncio precisa da galera para ter quem compre.
+**5. Tudo feito junto.** Daniel decidiu que tudo vai sendo feito junto, para nada faltar ou ser esquecido. As partes dependem umas das outras: o aviso precisa da comunidade para ser confirmado, a comunidade precisa do aviso para ter movimento e o anúncio precisa da galera para ter quem compre.
 
-> **Consequência prática: **não existe uma “primeira peça única” do Space PX. O desenho é de um conjunto: feed, avisos, comunidades, mercado, perfil, moderação e painel nascem como partes do mesmo produto.
+> **Consequência prática:** não existe uma “primeira peça única” do Space PX. O desenho é de um conjunto: feed, avisos, comunidades, mercado, perfil, moderação e painel nascem como partes do mesmo produto.
 
 # 3. Quem pode usar e como a pessoa aparece
 
@@ -122,11 +122,11 @@ O Space PX é aberto a todos os usuários, não apenas a caminhoneiros. Isso amp
 
 O perfil mostra quem a pessoa é na estrada. Ele é composto por:
 
-- **Foto: **a foto da pessoa.
-- **Nome: **o nome real, moderado pelo Bino para impedir nomes ofensivos ou idiotas. A moderação do nome acontece porque o perfil é a identidade pública da pessoa na comunidade.
-- **Apelido (opcional): **um apelido, se a pessoa quiser usar um. É opcional.
-- **Caminhão: **o caminhão da pessoa, que ajuda os outros a reconhecerem quem está falando e dá contexto às dicas e aos anúncios.
-- **Rota: **a rota da pessoa, que conecta o perfil ao feed por rota e aos avisos do trecho que ela percorre.
+- **Foto:** a foto da pessoa.
+- **Nome:** o nome real, moderado pelo Bino para impedir nomes ofensivos ou idiotas. A moderação do nome acontece porque o perfil é a identidade pública da pessoa na comunidade.
+- **Apelido (opcional):** um apelido, se a pessoa quiser usar um. É opcional.
+- **Caminhão:** o caminhão da pessoa, que ajuda os outros a reconhecerem quem está falando e dá contexto às dicas e aos anúncios.
+- **Rota:** a rota da pessoa, que conecta o perfil ao feed por rota e aos avisos do trecho que ela percorre.
 | **Campo do perfil** | **Obrigatório?** | **Observação** |
 | --- | --- | --- |
 | **Foto** | Sim | Identifica a pessoa na comunidade |
@@ -139,15 +139,15 @@ O perfil mostra quem a pessoa é na estrada. Ele é composto por:
 
 O Space PX combina duas organizações ao mesmo tempo, porque ele tem dois tipos de conteúdo com urgências diferentes: o aviso, que é urgente e depende da rota, e a conversa, que se organiza melhor por assunto.
 
-- **Por rota e região: **é a organização principal dos avisos. O caminhoneiro vê primeiro o que está acontecendo na rota e na região onde ele está ou para onde vai.
-- **Por comunidade: **a conversa se organiza em comunidades por assunto, no modelo do Reddit. Cada assunto tem o seu espaço, em vez de tudo ficar misturado numa timeline única.
-- **Com filtro: **dentro do feed, a pessoa filtra por assunto, por rota e por região, combinando os filtros conforme a necessidade do momento.
+- **Por rota e região:** é a organização principal dos avisos. O caminhoneiro vê primeiro o que está acontecendo na rota e na região onde ele está ou para onde vai.
+- **Por comunidade:** a conversa se organiza em comunidades por assunto, no modelo do Reddit. Cada assunto tem o seu espaço, em vez de tudo ficar misturado numa timeline única.
+- **Com filtro:** dentro do feed, a pessoa filtra por assunto, por rota e por região, combinando os filtros conforme a necessidade do momento.
 
 ## A ordem dos posts
 
 Os posts aparecem do mais novo para o mais velho. Para o caminhoneiro, o novo vale mais do que o mais curtido: um aviso de blitz de duas horas atrás já não serve, e um preço ou uma fila de ontem já mudaram. Ordenar por curtidas enterraria avisos novos debaixo de posts antigos que fizeram sucesso.
 
-> **Exceção que fica no topo: **o aviso urgente não se perde no meio do feed. Polícia, assalto, pista bloqueada e situações graves equivalentes ficam fixos no topo até saírem ou expirarem.
+> **Exceção que fica no topo:** o aviso urgente não se perde no meio do feed. Polícia, assalto, pista bloqueada e situações graves equivalentes ficam fixos no topo até saírem ou expirarem.
 
 # 5. Comunidades: as que nascem e como surgem as novas
 
@@ -165,11 +165,11 @@ No lançamento, o Space PX já nasce com cinco comunidades. Elas foram escolhida
 
 Qualquer usuário pode pedir uma comunidade nova, mas ela não é criada na hora. O pedido passa por aprovação, e esse controle existe para a comunidade não se fragmentar em dezenas de espaços vazios ou duplicados.
 
-**1. **o usuário faz o pedido da comunidade, com o assunto que propõe.
+**1.** o usuário faz o pedido da comunidade, com o assunto que propõe.
 
-**2. **o Bino aprova o pedido — ou Daniel aprova diretamente.
+**2.** o Bino aprova o pedido — ou Daniel aprova diretamente.
 
-**3. **Daniel também pode excluir ou editar uma comunidade, e o Bino também pode.
+**3.** Daniel também pode excluir ou editar uma comunidade, e o Bino também pode.
 
 Comunidades sobre outros assuntos — por exemplo, comida e descanso — não foram excluídas: elas entram depois, quando a galera pedir, pelo mesmo caminho de pedido e aprovação.
 
@@ -179,13 +179,13 @@ O sistema de avisos é a parte que pode tornar o Space PX indispensável. Ele pr
 
 ## Como o aviso funciona, passo a passo
 
-**1. Marcação rápida. **quem viu o problema informa no feed da rota, com marcação de local facilitada e rápida. A ação foi desenhada para não ocupar o tempo do usuário: poucos toques, local sugerido pelo próprio app e envio imediato.
+**1. Marcação rápida.** quem viu o problema informa no feed da rota, com marcação de local facilitada e rápida. A ação foi desenhada para não ocupar o tempo do usuário: poucos toques, local sugerido pelo próprio app e envio imediato.
 
-**2. Aparece na rota certa. **o aviso aparece para quem segue aquela rota ou está naquela região, e o aviso urgente fica no topo do feed.
+**2. Aparece na rota certa.** o aviso aparece para quem segue aquela rota ou está naquela região, e o aviso urgente fica no topo do feed.
 
-**3. A galera confirma. **quem passa pelo local confirma se o problema continua ou se já acabou, usando os botões “Ainda tá lá” e “Já saiu” (capítulo 7). O contador de confirmações mostra na hora quanta gente confirmou.
+**3. A galera confirma.** quem passa pelo local confirma se o problema continua ou se já acabou, usando os botões “Ainda tá lá” e “Já saiu” (capítulo 7). O contador de confirmações mostra na hora quanta gente confirmou.
 
-**4. Expira sozinho. **se ninguém confirmar que o problema continua por um tempo, o aviso morre sozinho. A lógica é simples: se a blitz ainda estivesse lá, alguém confirmaria. Assim, aviso velho não polui o feed.
+**4. Expira sozinho.** se ninguém confirmar que o problema continua por um tempo, o aviso morre sozinho. A lógica é simples: se a blitz ainda estivesse lá, alguém confirmaria. Assim, aviso velho não polui o feed.
 
 ## Tipos de aviso
 
@@ -250,20 +250,20 @@ O Space PX tem mercado próprio: anúncio de veículo para vender, anúncio de p
 
 Anunciar é grátis, com um limite por mês. Para ter mais limite, a pessoa entra nos planos do Space-Truck (capítulo 12). Esse modelo foi escolhido porque resolve três problemas ao mesmo tempo:
 
-- **Entrada livre: **todo mundo consegue anunciar, então o mercado nasce cheio — e mercado vazio não atrai ninguém.
-- **Controle de abuso: **o limite mensal segura o spam e impede que poucos anúncios dominem o espaço de todos.
-- **Receita justa: **quem vende muito é quem mais ganha com o mercado, e é essa pessoa que tem motivo para pagar por mais limite, destaque e selo de verificado.
+- **Entrada livre:** todo mundo consegue anunciar, então o mercado nasce cheio — e mercado vazio não atrai ninguém.
+- **Controle de abuso:** o limite mensal segura o spam e impede que poucos anúncios dominem o espaço de todos.
+- **Receita justa:** quem vende muito é quem mais ganha com o mercado, e é essa pessoa que tem motivo para pagar por mais limite, destaque e selo de verificado.
 No capítulo 12 estão os benefícios completos dos planos dentro do Space PX: mais anúncios, destaque (o anúncio aparecendo com mais visibilidade) e selo de verificado.
 
 # 10. Sem internet: o Space PX na estrada de verdade
 
 Caminhoneiro passa por trecho sem sinal toda hora — serra, interior, rodovia afastada. Um aplicativo que morre sem internet não serve justamente onde ele é mais necessário. Por isso, o comportamento offline foi desenhado com três funções juntas:
 
-**1. Mostrar o que carregou. **o que já foi carregado continua na tela. O aviso de blitz que a pessoa já recebeu não some quando o sinal cai.
+**1. Mostrar o que carregou.** o que já foi carregado continua na tela. O aviso de blitz que a pessoa já recebeu não some quando o sinal cai.
 
-**2. Postar na fila. **a pessoa consegue postar e confirmar avisos mesmo sem sinal: o conteúdo fica guardado na fila e é enviado sozinho quando o sinal volta. Nada se perde.
+**2. Postar na fila.** a pessoa consegue postar e confirmar avisos mesmo sem sinal: o conteúdo fica guardado na fila e é enviado sozinho quando o sinal volta. Nada se perde.
 
-**3. Baixar o aviso da rota. **antes de perder o sinal, o app baixa os avisos da rota da viagem, para a pessoa saber o que tem pela frente mesmo no trecho sem cobertura.
+**3. Baixar o aviso da rota.** antes de perder o sinal, o app baixa os avisos da rota da viagem, para a pessoa saber o que tem pela frente mesmo no trecho sem cobertura.
 
 Esse comportamento segue o mesmo padrão do restante do Space-Truck, que já trabalha com fila offline para despesas, abastecimentos e fretes.
 
@@ -273,23 +273,23 @@ Comunidade aberta para todos só funciona com regra clara e moderação ativa. N
 
 ## O que não pode, de jeito nenhum
 
-- **Política e briga: **discussão política e briga. O Space PX é lugar de estrada e de ajuda, não de confronto.
-- **Golpe e anúncio falso: **anúncio falso e tentativa de golpe, especialmente no mercado e no mural de frete.
-- **Ofensa e preconceito: **ofensa, preconceito e desrespeito contra qualquer usuário.
+- **Política e briga:** discussão política e briga. O Space PX é lugar de estrada e de ajuda, não de confronto.
+- **Golpe e anúncio falso:** anúncio falso e tentativa de golpe, especialmente no mercado e no mural de frete.
+- **Ofensa e preconceito:** ofensa, preconceito e desrespeito contra qualquer usuário.
 
 ## O que o usuário faz quando vê um problema
 
-**1. **a pessoa denuncia o post ou o anúncio.
+**1.** a pessoa denuncia o post ou o anúncio.
 
-**2. **a pessoa bloqueia quem postou, e deixa de ver aquele usuário.
+**2.** a pessoa bloqueia quem postou, e deixa de ver aquele usuário.
 
-**3. **o Bino revisa a denúncia e toma a decisão sobre o conteúdo.
+**3.** o Bino revisa a denúncia e toma a decisão sobre o conteúdo.
 
 Denunciar e bloquear são ações do próprio usuário, rápidas e sem burocracia. A revisão do Bino é o passo seguinte, para a decisão não depender só de quem denunciou.
 
 # 12. Planos: são do Space-Truck inteiro, não só do Space PX
 
-> **Correção importante de Daniel: **quando os planos foram mencionados no questionário, a referência era ao app inteiro. Os planos não são uma coisa só do Space PX — eles valem para o Space-Truck todo.
+> **Correção importante de Daniel:** quando os planos foram mencionados no questionário, a referência era ao app inteiro. Os planos não são uma coisa só do Space PX — eles valem para o Space-Truck todo.
 
 A filosofia dos planos é a seguinte: o app é para todos. Todo mundo acessa, todo mundo pode fazer o básico e fazer aquilo que o app promete. O plano pago não tranca o básico: ele libera as ferramentas mais elaboradas — as coisas “TOP de verdade” que estão sendo construídas — ou dá acesso a mais coisas, mais vezes e mais quantidade.
 
@@ -302,9 +302,9 @@ A filosofia dos planos é a seguinte: o app é para todos. Todo mundo acessa, to
 
 ## O que o plano dá dentro do Space PX
 
-- **Mais anúncio: **limite maior de anúncios de veículos e produtos por mês.
-- **Destaque: **anúncios com mais visibilidade dentro do mercado e das comunidades.
-- **Selo de verificado: **o selo que identifica a conta verificada, aumentando a confiança de quem compra e de quem lê.
+- **Mais anúncio:** limite maior de anúncios de veículos e produtos por mês.
+- **Destaque:** anúncios com mais visibilidade dentro do mercado e das comunidades.
+- **Selo de verificado:** o selo que identifica a conta verificada, aumentando a confiança de quem compra e de quem lê.
 Os planos em si serão desenvolvidos futuramente, como parte do Space-Truck. Este documento registra a regra de desenho — básico livre para todos, TOP e quantidade maior nos planos — e não valores, nomes de planos ou limites exatos, que ainda não foram definidos.
 
 # 13. Painel de controle: só Daniel, com o Bino dentro
@@ -313,14 +313,14 @@ Futuramente, o Space-Truck vai precisar de um painel de controle onde só Daniel
 
 Daniel definiu o alcance com uma palavra: tudo. O painel precisa dar controle sobre, no mínimo:
 
-- **Moderação: **denúncias, posts, anúncios, comunidades (aprovar, excluir e editar) e usuários.
-- **Números: **os números do app e do Space PX — uso, crescimento e atividade.
-- **Dinheiro: **o dinheiro do app.
-- **Planos: **os planos, seus benefícios e quem está em cada um.
-- **Acessos: **quem acessa o quê, incluindo o próprio painel.
-- **IA do Bino: **o comportamento e as decisões da inteligência artificial que modera a comunidade.
-- **Etc.: **e o que mais surgir conforme o app crescer.
-> **Regra de acesso: **o painel é só de Daniel. Nenhum outro usuário do Space PX ou do Space-Truck acessa esse painel.
+- **Moderação:** denúncias, posts, anúncios, comunidades (aprovar, excluir e editar) e usuários.
+- **Números:** os números do app e do Space PX — uso, crescimento e atividade.
+- **Dinheiro:** o dinheiro do app.
+- **Planos:** os planos, seus benefícios e quem está em cada um.
+- **Acessos:** quem acessa o quê, incluindo o próprio painel.
+- **IA do Bino:** o comportamento e as decisões da inteligência artificial que modera a comunidade.
+- **Etc.:** e o que mais surgir conforme o app crescer.
+> **Regra de acesso:** o painel é só de Daniel. Nenhum outro usuário do Space PX ou do Space-Truck acessa esse painel.
 
 # 14. O nome: Space PX
 
@@ -336,9 +336,9 @@ Este capítulo e os seguintes transformam as decisões dos capítulos 1 a 14 em 
 
 Decidido: o Space PX é a comunidade do Space-Truck, não um aplicativo separado. A pessoa usa a mesma conta, o mesmo perfil e o mesmo plano do app inteiro.
 
-- **Proposta — entrada principal: **um item próprio e visível chamado “Space PX”, ao lado das demais áreas do Space-Truck (viagens, despesas, abastecimento e frete). Ele não fica escondido dentro de um menu de três pontos, porque é uma das áreas principais do app.
-- **Proposta — atalhos na Home do app: **atalhos do Space PX podem aparecer na tela inicial do app quando houver algo urgente: por exemplo, um aviso urgente na rota atual ou uma resposta a um post da pessoa. O atalho leva direto ao conteúdo, não só à tela inicial do Space PX.
-- **Proposta — presença durante a viagem: **avisos urgentes da rota podem aparecer como faixa no topo de outras telas do app durante uma viagem ativa, sem interromper o que a pessoa está fazendo. Tocar na faixa abre o aviso.
+- **Proposta — entrada principal:** um item próprio e visível chamado “Space PX”, ao lado das demais áreas do Space-Truck (viagens, despesas, abastecimento e frete). Ele não fica escondido dentro de um menu de três pontos, porque é uma das áreas principais do app.
+- **Proposta — atalhos na Home do app:** atalhos do Space PX podem aparecer na tela inicial do app quando houver algo urgente: por exemplo, um aviso urgente na rota atual ou uma resposta a um post da pessoa. O atalho leva direto ao conteúdo, não só à tela inicial do Space PX.
+- **Proposta — presença durante a viagem:** avisos urgentes da rota podem aparecer como faixa no topo de outras telas do app durante uma viagem ativa, sem interromper o que a pessoa está fazendo. Tocar na faixa abre o aviso.
 
 ## Navegação interna: cinco abas
 
@@ -352,9 +352,9 @@ Proposta: dentro do Space PX, a navegação é uma barra inferior com cinco dest
 | **Mercado** | Anúncios de veículos e produtos + mural de frete | Comprar, vender e achar carga no mesmo lugar |
 | **Perfil** | Perfil da pessoa, salvos, seguidos e configurações do Space PX | Tudo que é da pessoa, num lugar só |
 
-- **Botão de ação principal: **um botão central e maior, “Avisar / Postar”, presente nas abas Início e Avisos, porque informar é a ação mais importante e mais urgente do produto.
-- **Topo fixo: **busca e notificações ficam no topo de todas as abas, sempre no mesmo lugar, para a pessoa nunca precisar procurar.
-- **Memória de posição: **cada aba lembra onde a pessoa estava (rolagem e filtro) ao voltar para ela.
+- **Botão de ação principal:** um botão central e maior, “Avisar / Postar”, presente nas abas Início e Avisos, porque informar é a ação mais importante e mais urgente do produto.
+- **Topo fixo:** busca e notificações ficam no topo de todas as abas, sempre no mesmo lugar, para a pessoa nunca precisar procurar.
+- **Memória de posição:** cada aba lembra onde a pessoa estava (rolagem e filtro) ao voltar para ela.
 
 # 16. Especificação tela por tela
 
@@ -362,88 +362,88 @@ Cada tela abaixo segue o mesmo roteiro: objetivo, o que aparece, como se comport
 
 ## 16.1 Tela Início (feed)
 
-- **Objetivo: **mostrar, em segundos, o que está acontecendo agora na rota e nas comunidades da pessoa.
-- **Ordem na tela: **no topo, faixa de avisos urgentes ativos na rota atual (se houver), fixa enquanto o aviso estiver ativo; abaixo, o feed cronológico, do mais novo para o mais velho.
-- **Filtros: **chips de filtro no topo do feed: Tudo, Minha rota, Minha região, e as comunidades que a pessoa segue. O filtro escolhido fica salvo.
-- **Cartão de post: **foto e nome/apelido de quem postou, comunidade ou rota, há quanto tempo, texto, mídia (foto, vídeo ou áudio com player grande), botão inteligente de reação com contador, comentários e salvar.
-- **Estado vazio: **quem não segue nenhuma rota ainda vê um convite simples no topo: “Siga sua rota para ver os avisos dela aqui”, com botão para escolher a rota. O feed nunca fica em branco por falta de configuração.
+- **Objetivo:** mostrar, em segundos, o que está acontecendo agora na rota e nas comunidades da pessoa.
+- **Ordem na tela:** no topo, faixa de avisos urgentes ativos na rota atual (se houver), fixa enquanto o aviso estiver ativo; abaixo, o feed cronológico, do mais novo para o mais velho.
+- **Filtros:** chips de filtro no topo do feed: Tudo, Minha rota, Minha região, e as comunidades que a pessoa segue. O filtro escolhido fica salvo.
+- **Cartão de post:** foto e nome/apelido de quem postou, comunidade ou rota, há quanto tempo, texto, mídia (foto, vídeo ou áudio com player grande), botão inteligente de reação com contador, comentários e salvar.
+- **Estado vazio:** quem não segue nenhuma rota ainda vê um convite simples no topo: “Siga sua rota para ver os avisos dela aqui”, com botão para escolher a rota. O feed nunca fica em branco por falta de configuração.
 
 ## 16.2 Tela Avisos (mapa e lista)
 
-- **Objetivo: **ver os avisos da rota antes e durante a viagem, e informar um aviso novo em poucos segundos.
-- **Duas visões: **alternância simples entre Mapa e Lista, com a Lista como padrão para quem tem dificuldade com mapa. No mapa, cada aviso é um marcador com ícone do tipo (polícia, fila, buraco, assalto e outros).
-- **Cartão de aviso: **cada aviso mostra tipo, local (rodovia, km ou referência e cidade quando houver), há quanto tempo foi informado, quantos confirmaram “Ainda tá lá”, e os botões “Ainda tá lá” e “Já saiu”.
-- **Aviso encerrado: **avisos expirados ou marcados como encerrados saem da lista principal. Se a pessoa tinha o aviso salvo, ele aparece nos Salvos como encerrado (capítulo 8).
-- **Rota automática: **com viagem ativa no Space-Truck, a rota da viagem já vem selecionada. Sem viagem ativa, vale a última rota usada ou a rota do perfil.
+- **Objetivo:** ver os avisos da rota antes e durante a viagem, e informar um aviso novo em poucos segundos.
+- **Duas visões:** alternância simples entre Mapa e Lista, com a Lista como padrão para quem tem dificuldade com mapa. No mapa, cada aviso é um marcador com ícone do tipo (polícia, fila, buraco, assalto e outros).
+- **Cartão de aviso:** cada aviso mostra tipo, local (rodovia, km ou referência e cidade quando houver), há quanto tempo foi informado, quantos confirmaram “Ainda tá lá”, e os botões “Ainda tá lá” e “Já saiu”.
+- **Aviso encerrado:** avisos expirados ou marcados como encerrados saem da lista principal. Se a pessoa tinha o aviso salvo, ele aparece nos Salvos como encerrado (capítulo 8).
+- **Rota automática:** com viagem ativa no Space-Truck, a rota da viagem já vem selecionada. Sem viagem ativa, vale a última rota usada ou a rota do perfil.
 
 ## 16.3 Tela de informar um aviso (fluxo rápido)
 
 Esta é a tela mais importante do produto. Decidido: marcar local tem que ser facilitado e rápido, sem ocupar o tempo do usuário.
 
-**1. **a pessoa toca em “Avisar” e escolhe o tipo tocando num ícone grande (polícia, fila, buraco, assalto, outro). Sem digitar nada nesta etapa.
+**1.** a pessoa toca em “Avisar” e escolhe o tipo tocando num ícone grande (polícia, fila, buraco, assalto, outro). Sem digitar nada nesta etapa.
 
-**2. **o app sugere o local automaticamente pela posição e pela rodovia atual. A pessoa só confirma, ou ajusta tocando no mapa ou escolhendo uma referência. Nunca começa de um campo em branco.
+**2.** o app sugere o local automaticamente pela posição e pela rodovia atual. A pessoa só confirma, ou ajusta tocando no mapa ou escolhendo uma referência. Nunca começa de um campo em branco.
 
-**3. **observação é opcional: a pessoa pode enviar só o tipo e o local, e pode gravar um áudio em vez de escrever.
+**3.** observação é opcional: a pessoa pode enviar só o tipo e o local, e pode gravar um áudio em vez de escrever.
 
-**4. **ao tocar em “Enviar aviso”, o aviso entra no ar na hora — ou entra na fila offline, com a mensagem clara “Sem sinal: seu aviso fica guardado e é enviado sozinho quando o sinal voltar”.
+**4.** ao tocar em “Enviar aviso”, o aviso entra no ar na hora — ou entra na fila offline, com a mensagem clara “Sem sinal: seu aviso fica guardado e é enviado sozinho quando o sinal voltar”.
 
-- **Segurança: **o fluxo inteiro foi desenhado para caber em poucos toques, com alvos grandes, porque quem informa muitas vezes está parado por pouco tempo ou com atenção dividida. O app nunca deve incentivar o uso dirigindo: se o veículo estiver em movimento, a proposta é mostrar um lembrete para informar quando parar, mantendo o botão de áudio como caminho mais simples.
+- **Segurança:** o fluxo inteiro foi desenhado para caber em poucos toques, com alvos grandes, porque quem informa muitas vezes está parado por pouco tempo ou com atenção dividida. O app nunca deve incentivar o uso dirigindo: se o veículo estiver em movimento, a proposta é mostrar um lembrete para informar quando parar, mantendo o botão de áudio como caminho mais simples.
 
 ## 16.4 Tela Comunidades e tela de uma comunidade
 
-- **Lista de comunidades: **lista das comunidades que a pessoa segue primeiro, depois as demais, cada uma com nome, descrição curta, número de membros e atividade recente. No fim, o botão “Pedir nova comunidade”.
-- **Dentro da comunidade: **nome e descrição no topo, botão Seguir/Deixar de seguir, feed próprio (mais novo primeiro) e botão de postar já direcionado àquela comunidade.
-- **Quem não segue: **quem ainda não segue a comunidade consegue ler e, ao tentar postar ou reagir, recebe o convite para seguir. Proposta simples, sem tela de erro.
-- **Pedir nova comunidade: **formulário curto: nome sugerido, para que serve e por que ela ainda não existe. Ao enviar, a pessoa recebe “Pedido enviado. O Bino vai analisar.” O pedido não cria nada na hora (decidido). O resultado — aprovada, recusada ou ajustada — chega por notificação.
+- **Lista de comunidades:** lista das comunidades que a pessoa segue primeiro, depois as demais, cada uma com nome, descrição curta, número de membros e atividade recente. No fim, o botão “Pedir nova comunidade”.
+- **Dentro da comunidade:** nome e descrição no topo, botão Seguir/Deixar de seguir, feed próprio (mais novo primeiro) e botão de postar já direcionado àquela comunidade.
+- **Quem não segue:** quem ainda não segue a comunidade consegue ler e, ao tentar postar ou reagir, recebe o convite para seguir. Proposta simples, sem tela de erro.
+- **Pedir nova comunidade:** formulário curto: nome sugerido, para que serve e por que ela ainda não existe. Ao enviar, a pessoa recebe “Pedido enviado. O Bino vai analisar.” O pedido não cria nada na hora (decidido). O resultado — aprovada, recusada ou ajustada — chega por notificação.
 
 ## 16.5 Tela de criar post
 
-- **Composição: **escolha da comunidade (já vem preenchida se a pessoa entrou por dentro de uma comunidade), campo de texto grande, botões grandes para foto, vídeo e áudio, e botão “Postar”.
-- **Áudio: **áudio pode ser gravado segurando ou tocando para gravar/parar, com tempo visível e opção de ouvir antes de postar e de apagar e regravar.
-- **Sugestão inteligente: **se o conteúdo parecer aviso de estrada (por exemplo, menciona blitz ou buraco), o app sugere — sem obrigar — transformar em aviso, para o conteúdo urgente cair no fluxo certo. Proposta.
-- **Offline: **sem sinal, o post vai para a fila com o mesmo aviso claro da tela de avisos, e aparece no feed da pessoa marcado como “aguardando envio” até sincronizar.
+- **Composição:** escolha da comunidade (já vem preenchida se a pessoa entrou por dentro de uma comunidade), campo de texto grande, botões grandes para foto, vídeo e áudio, e botão “Postar”.
+- **Áudio:** áudio pode ser gravado segurando ou tocando para gravar/parar, com tempo visível e opção de ouvir antes de postar e de apagar e regravar.
+- **Sugestão inteligente:** se o conteúdo parecer aviso de estrada (por exemplo, menciona blitz ou buraco), o app sugere — sem obrigar — transformar em aviso, para o conteúdo urgente cair no fluxo certo. Proposta.
+- **Offline:** sem sinal, o post vai para a fila com o mesmo aviso claro da tela de avisos, e aparece no feed da pessoa marcado como “aguardando envio” até sincronizar.
 
 ## 16.6 Tela de um post (detalhe e comentários)
 
-- **Estrutura: **o post completo no topo, o botão inteligente de reação em destaque, a lista de comentários do mais antigo para o mais novo (conversa se lê em ordem) e o campo de comentário fixo embaixo, com opção de áudio.
-- **Menu do post: **no menu do post (três pontos): Salvar, Denunciar, Bloquear autor, Copiar texto quando fizer sentido, e — só para o autor — Editar e Excluir. Editar e excluir refletem nos salvos de todo mundo (decidido, capítulo 8).
-- **Comentários: **comentário também pode ser denunciado e o autor do comentário, bloqueado, pelas mesmas regras do post.
+- **Estrutura:** o post completo no topo, o botão inteligente de reação em destaque, a lista de comentários do mais antigo para o mais novo (conversa se lê em ordem) e o campo de comentário fixo embaixo, com opção de áudio.
+- **Menu do post:** no menu do post (três pontos): Salvar, Denunciar, Bloquear autor, Copiar texto quando fizer sentido, e — só para o autor — Editar e Excluir. Editar e excluir refletem nos salvos de todo mundo (decidido, capítulo 8).
+- **Comentários:** comentário também pode ser denunciado e o autor do comentário, bloqueado, pelas mesmas regras do post.
 
 ## 16.7 Tela Mercado e tela de um anúncio
 
-- **Mercado: **duas seções claras: Veículos e Produtos, além da entrada do Mural de Frete. Busca e filtro por cidade, rota e faixa de preço (proposta de filtros) no topo.
-- **Cartão de anúncio: **fotos grandes, título, preço, cidade, há quanto tempo foi anunciado, selo de verificado quando houver, e destaque visual para anúncios em destaque de quem tem plano — sem esconder os anúncios comuns.
-- **Detalhe do anúncio: **fotos, descrição, preço, cidade, quem anuncia (perfil com caminhão e rota), botão para iniciar conversa — que segue a regra de pedido e aprovação do capítulo 8 — e menu com Denunciar. O Space PX não processa o pagamento da venda: a negociação é entre as pessoas (proposta de limite do produto).
-- **Criar anúncio e limite: **ao criar, o app mostra quantos anúncios grátis restam no mês (“Você usou 1 de X anúncios grátis deste mês”). Ao atingir o limite, a tela explica o plano como caminho para anunciar mais, sem apagar rascunhos já criados.
-- **Mural de frete: **lista de ofertas de frete ligada às comunidades e rotas, com origem, destino e contato pelo mesmo caminho de conversa com aprovação.
+- **Mercado:** duas seções claras: Veículos e Produtos, além da entrada do Mural de Frete. Busca e filtro por cidade, rota e faixa de preço (proposta de filtros) no topo.
+- **Cartão de anúncio:** fotos grandes, título, preço, cidade, há quanto tempo foi anunciado, selo de verificado quando houver, e destaque visual para anúncios em destaque de quem tem plano — sem esconder os anúncios comuns.
+- **Detalhe do anúncio:** fotos, descrição, preço, cidade, quem anuncia (perfil com caminhão e rota), botão para iniciar conversa — que segue a regra de pedido e aprovação do capítulo 8 — e menu com Denunciar. O Space PX não processa o pagamento da venda: a negociação é entre as pessoas (proposta de limite do produto).
+- **Criar anúncio e limite:** ao criar, o app mostra quantos anúncios grátis restam no mês (“Você usou 1 de X anúncios grátis deste mês”). Ao atingir o limite, a tela explica o plano como caminho para anunciar mais, sem apagar rascunhos já criados.
+- **Mural de frete:** lista de ofertas de frete ligada às comunidades e rotas, com origem, destino e contato pelo mesmo caminho de conversa com aprovação.
 
 ## 16.8 Tela Busca
 
-- **Campo único: **um campo só, grande, no topo. A pessoa digita palavra, rota ou cidade — tudo junto, como decidido — e os resultados vêm agrupados por tipo: Avisos, Posts, Comunidades, Anúncios e Pessoas.
-- **Atalhos e vazio: **buscas recentes e rotas/cidades frequentes da pessoa aparecem antes de digitar, para resolver com um toque. Sem resultado, a tela sugere verificar a rota/cidade e mostra avisos recentes da região em vez de uma tela morta.
+- **Campo único:** um campo só, grande, no topo. A pessoa digita palavra, rota ou cidade — tudo junto, como decidido — e os resultados vêm agrupados por tipo: Avisos, Posts, Comunidades, Anúncios e Pessoas.
+- **Atalhos e vazio:** buscas recentes e rotas/cidades frequentes da pessoa aparecem antes de digitar, para resolver com um toque. Sem resultado, a tela sugere verificar a rota/cidade e mostra avisos recentes da região em vez de uma tela morta.
 
 ## 16.9 Tela Notificações
 
-- **Tipos: **lista do mais novo para o mais velho, agrupada por dia, com ícones diferentes para: aviso urgente na rota seguida, confirmação/encerramento de aviso da pessoa, comentário ou reação em post dela, pedido de conversa, resultado de pedido de comunidade e avisos de moderação que a afetem.
-- **Toque abre o conteúdo: **tocar na notificação abre o conteúdo exato (o aviso, o post, o pedido), já no ponto certo da tela.
-- **Configuração: **nas configurações do Space PX, interruptores simples por tipo de notificação. Decidido: o usuário escolhe o que quer receber. A proposta é que aviso urgente de rota seguida venha ligado por padrão e todo o resto possa ser desligado sem desligar o urgente por acidente — desligar o urgente pede confirmação.
+- **Tipos:** lista do mais novo para o mais velho, agrupada por dia, com ícones diferentes para: aviso urgente na rota seguida, confirmação/encerramento de aviso da pessoa, comentário ou reação em post dela, pedido de conversa, resultado de pedido de comunidade e avisos de moderação que a afetem.
+- **Toque abre o conteúdo:** tocar na notificação abre o conteúdo exato (o aviso, o post, o pedido), já no ponto certo da tela.
+- **Configuração:** nas configurações do Space PX, interruptores simples por tipo de notificação. Decidido: o usuário escolhe o que quer receber. A proposta é que aviso urgente de rota seguida venha ligado por padrão e todo o resto possa ser desligado sem desligar o urgente por acidente — desligar o urgente pede confirmação.
 
 ## 16.10 Tela Perfil (o meu e o de outra pessoa)
 
-- **Perfil de outra pessoa: **foto, nome, apelido quando houver, caminhão, rota, selo de verificado quando houver, botão Seguir e botão de pedir conversa. Abaixo, as abas: Posts da pessoa, Anúncios dela e Comunidades que ela segue.
-- **Meu perfil: **o mesmo conteúdo, mais: Editar perfil, Meus salvos, Seguindo (rotas, comunidades e pessoas), Minhas notificações (configuração), Meus anúncios e uso do limite do mês, e o estado do plano do Space-Truck.
-- **Editar perfil: **ao salvar foto, nome, apelido, caminhão ou rota, o nome passa pela moderação do Bino (decidido). Se o nome for recusado, a tela explica em linguagem simples e pede outro nome, sem punir a conta por uma primeira tentativa.
+- **Perfil de outra pessoa:** foto, nome, apelido quando houver, caminhão, rota, selo de verificado quando houver, botão Seguir e botão de pedir conversa. Abaixo, as abas: Posts da pessoa, Anúncios dela e Comunidades que ela segue.
+- **Meu perfil:** o mesmo conteúdo, mais: Editar perfil, Meus salvos, Seguindo (rotas, comunidades e pessoas), Minhas notificações (configuração), Meus anúncios e uso do limite do mês, e o estado do plano do Space-Truck.
+- **Editar perfil:** ao salvar foto, nome, apelido, caminhão ou rota, o nome passa pela moderação do Bino (decidido). Se o nome for recusado, a tela explica em linguagem simples e pede outro nome, sem punir a conta por uma primeira tentativa.
 
 ## 16.11 Tela Salvos
 
-- **Estrutura: **duas listas: Posts salvos e Avisos salvos, do salvo mais recente para o mais antigo. Aviso salvo encerrado aparece esmaecido, com o selo “Já saiu” ou “Expirado”, e pode ser removido da lista pela pessoa.
-- **Regra do atalho vivo: **post excluído some da lista (ou aparece uma única vez como removido e depois some, conforme a implementação). Post editado mostra sempre a versão atual, porque o salvo é atalho, não cópia (decidido).
+- **Estrutura:** duas listas: Posts salvos e Avisos salvos, do salvo mais recente para o mais antigo. Aviso salvo encerrado aparece esmaecido, com o selo “Já saiu” ou “Expirado”, e pode ser removido da lista pela pessoa.
+- **Regra do atalho vivo:** post excluído some da lista (ou aparece uma única vez como removido e depois some, conforme a implementação). Post editado mostra sempre a versão atual, porque o salvo é atalho, não cópia (decidido).
 
 ## 16.12 Tela Conversas (privado)
 
-- **Pedidos primeiro: **lista de conversas aceitas e, separada no topo, a lista de pedidos aguardando a decisão da pessoa, com Aceitar e Recusar. Pedido recusado não gera notificação agressiva para quem pediu; a conversa simplesmente não abre.
-- **Dentro da conversa: **dentro da conversa: mensagens em ordem, envio de texto e áudio, e menu com Bloquear e Denunciar, que funcionam também aqui dentro.
+- **Pedidos primeiro:** lista de conversas aceitas e, separada no topo, a lista de pedidos aguardando a decisão da pessoa, com Aceitar e Recusar. Pedido recusado não gera notificação agressiva para quem pediu; a conversa simplesmente não abre.
+- **Dentro da conversa:** dentro da conversa: mensagens em ordem, envio de texto e áudio, e menu com Bloquear e Denunciar, que funcionam também aqui dentro.
 
 # 17. Fluxos principais, passo a passo
 
@@ -494,37 +494,37 @@ Para quem for construir — pessoa ou outra inteligência artificial — estes s
 | **Denúncia** | Sinalização de conteúdo ou usuário para revisão do Bino | Moderação, painel |
 | **Pedido de comunidade** | Solicitação que aguarda aprovação do Bino ou de Daniel | Comunidades, painel |
 
-- **Regra do aviso: **aviso sem confirmação recente expira; aviso encerrado sai do feed e do mapa, mas continua legível nos salvos como encerrado.
-- **Regra do salvo: **editar ou excluir um post muda o que todo mundo vê, inclusive nos salvos.
-- **Regra do bloqueio x moderação: **bloquear é imediato e pessoal; remover conteúdo é decisão de moderação e vale para todos.
-- **Regra do limite: **limite grátis é por mês e por usuário; o plano do Space-Truck aumenta o limite e libera destaque e selo no Space PX.
-- **Regra da notificação: **notificação só é enviada dos tipos que o usuário deixou ligados nas configurações dele.
+- **Regra do aviso:** aviso sem confirmação recente expira; aviso encerrado sai do feed e do mapa, mas continua legível nos salvos como encerrado.
+- **Regra do salvo:** editar ou excluir um post muda o que todo mundo vê, inclusive nos salvos.
+- **Regra do bloqueio x moderação:** bloquear é imediato e pessoal; remover conteúdo é decisão de moderação e vale para todos.
+- **Regra do limite:** limite grátis é por mês e por usuário; o plano do Space-Truck aumenta o limite e libera destaque e selo no Space PX.
+- **Regra da notificação:** notificação só é enviada dos tipos que o usuário deixou ligados nas configurações dele.
 
 # 19. Design para a estrada: como tudo deve parecer e responder
 
 O Space PX é usado com uma mão só, com pressa, com sol na tela e, muitas vezes, com o celular no suporte. O design precisa respeitar esse contexto antes de qualquer preocupação estética.
 
-- **Alvos grandes: **botões e áreas de toque grandes, principalmente Avisar, Ainda tá lá, Já saiu, Postar e os ícones de tipo de aviso. Ação importante nunca fica num alvo pequeno ou colado em outra ação destrutiva.
-- **Resposta rápida ao toque: **toda ação responde na hora ao toque, mesmo que o envio termine depois (é o caso da fila offline). A pessoa nunca toca e fica sem saber se funcionou.
-- **Animação que não atrapalha: **animações curtas, que podem ser interrompidas por um novo toque, e que nascem do ponto tocado quando isso ajuda a entender o que abriu. Nada de animação longa segurando uma ação urgente.
-- **Linguagem simples: **textos curtos e diretos, em português simples, sem termo técnico. Erros explicam o que aconteceu e o que fazer: “Sem sinal. Seu aviso foi guardado e será enviado sozinho.”, nunca um código de erro.
-- **Leitura sob sol: **contraste forte para leitura sob sol, ícones acompanhados de texto (nunca só ícone) nos tipos de aviso e nas abas, e player de áudio com botão grande de tocar/pausar e barra de progresso visível.
-- **Hierarquia honesta: **cores e selos com significado estável: urgente sempre com o mesmo destaque visual, selo de verificado sempre igual, anúncio em destaque diferenciado sem imitar conteúdo urgente. Urgência nunca é usada como enfeite de venda.
-- **Nunca deixar a pessoa presa: **nenhuma tela do Space PX pode virar beco sem saída: toda tela vazia, erro ou limite atingido mostra o próximo passo possível.
+- **Alvos grandes:** botões e áreas de toque grandes, principalmente Avisar, Ainda tá lá, Já saiu, Postar e os ícones de tipo de aviso. Ação importante nunca fica num alvo pequeno ou colado em outra ação destrutiva.
+- **Resposta rápida ao toque:** toda ação responde na hora ao toque, mesmo que o envio termine depois (é o caso da fila offline). A pessoa nunca toca e fica sem saber se funcionou.
+- **Animação que não atrapalha:** animações curtas, que podem ser interrompidas por um novo toque, e que nascem do ponto tocado quando isso ajuda a entender o que abriu. Nada de animação longa segurando uma ação urgente.
+- **Linguagem simples:** textos curtos e diretos, em português simples, sem termo técnico. Erros explicam o que aconteceu e o que fazer: “Sem sinal. Seu aviso foi guardado e será enviado sozinho.”, nunca um código de erro.
+- **Leitura sob sol:** contraste forte para leitura sob sol, ícones acompanhados de texto (nunca só ícone) nos tipos de aviso e nas abas, e player de áudio com botão grande de tocar/pausar e barra de progresso visível.
+- **Hierarquia honesta:** cores e selos com significado estável: urgente sempre com o mesmo destaque visual, selo de verificado sempre igual, anúncio em destaque diferenciado sem imitar conteúdo urgente. Urgência nunca é usada como enfeite de venda.
+- **Nunca deixar a pessoa presa:** nenhuma tela do Space PX pode virar beco sem saída: toda tela vazia, erro ou limite atingido mostra o próximo passo possível.
 
 # 20. Moderação pelo Bino: como deve funcionar
 
 Decidido: no futuro, quem modera o Space PX no dia a dia é o Bino, a inteligência artificial do app, e Daniel mantém aprovação, exclusão e edição, além do controle pelo painel. Esta é a proposta de funcionamento dessa moderação:
 
-**1. Na entrada. **nomes de perfil e apelidos passam pela moderação do Bino antes de aparecer. Nome ofensivo é recusado com explicação simples e pedido de outro nome.
+**1. Na entrada.** nomes de perfil e apelidos passam pela moderação do Bino antes de aparecer. Nome ofensivo é recusado com explicação simples e pedido de outro nome.
 
-**2. Na denúncia. **posts, anúncios e comentários denunciados entram numa fila de revisão. O Bino decide os casos claros (golpe evidente, ofensa evidente, spam) e separa os casos de dúvida.
+**2. Na denúncia.** posts, anúncios e comentários denunciados entram numa fila de revisão. O Bino decide os casos claros (golpe evidente, ofensa evidente, spam) e separa os casos de dúvida.
 
-**3. Na dúvida, sobe. **casos de dúvida e recursos de quem foi moderado sobem para Daniel no painel. A palavra final em caso difícil é de Daniel.
+**3. Na dúvida, sobe.** casos de dúvida e recursos de quem foi moderado sobem para Daniel no painel. A palavra final em caso difícil é de Daniel.
 
-**4. Tudo registrado. **toda decisão de moderação fica registrada: o que foi decidido, sobre qual conteúdo, por qual motivo e quando. Sem registro, não há como Daniel auditar o Bino.
+**4. Tudo registrado.** toda decisão de moderação fica registrada: o que foi decidido, sobre qual conteúdo, por qual motivo e quando. Sem registro, não há como Daniel auditar o Bino.
 
-**5. Explicação para a pessoa. **quem é moderado recebe explicação simples do motivo e do que pode fazer (editar, pedir revisão). Moderação sem explicação gera revolta e abandono da comunidade.
+**5. Explicação para a pessoa.** quem é moderado recebe explicação simples do motivo e do que pode fazer (editar, pedir revisão). Moderação sem explicação gera revolta e abandono da comunidade.
 
 O Bino não decide sozinho sobre dinheiro, planos ou acessos: essas áreas são do painel de Daniel (capítulo 13), onde o Bino ajuda com números, alertas e sugestões.
 
@@ -543,8 +543,8 @@ O painel é uma área separada do aplicativo do usuário comum, acessível só p
 | **IA do Bino** | Como o Bino está moderando: decisões recentes, motivos mais comuns, ajustes de comportamento e o que ele separou para Daniel |
 | **Avisos do sistema** | Avisos urgentes fora do padrão, picos de denúncia e problemas que exigem atenção de Daniel |
 
-- **Segurança do painel: **toda ação destrutiva no painel (excluir comunidade, remover conteúdo, bloquear usuário) pede confirmação e fica registrada com data, hora e motivo.
-- **Painel no celular: **o painel precisa funcionar bem no celular, porque Daniel trabalha pelo celular: listas simples, botões grandes e busca por nome, comunidade e conteúdo.
+- **Segurança do painel:** toda ação destrutiva no painel (excluir comunidade, remover conteúdo, bloquear usuário) pede confirmação e fica registrada com data, hora e motivo.
+- **Painel no celular:** o painel precisa funcionar bem no celular, porque Daniel trabalha pelo celular: listas simples, botões grandes e busca por nome, comunidade e conteúdo.
 
 # 22. Modo offline: comportamento completo
 
@@ -562,9 +562,9 @@ Nenhum conteúdo pode sumir silenciosamente da fila. Se algo não foi enviado, a
 
 Os planos são do Space-Truck inteiro (capítulo 12), então a assinatura e a gestão do plano moram nas configurações gerais do app, não dentro do Space PX. Dentro do Space PX, o plano aparece só onde ele muda a experiência:
 
-- **Limite visível: **no Mercado, o contador de anúncios do mês mostra o limite atual e, ao atingir o limite, o caminho para o plano.
-- **Destaque e selo: **nos anúncios de quem tem plano, o destaque visual e, no perfil e nos anúncios, o selo de verificado.
-- **Básico nunca bloqueado: **em nenhum lugar o plano bloqueia o básico prometido: ler, postar, avisar, confirmar, seguir, salvar e anunciar dentro do limite grátis funcionam para todos.
+- **Limite visível:** no Mercado, o contador de anúncios do mês mostra o limite atual e, ao atingir o limite, o caminho para o plano.
+- **Destaque e selo:** nos anúncios de quem tem plano, o destaque visual e, no perfil e nos anúncios, o selo de verificado.
+- **Básico nunca bloqueado:** em nenhum lugar o plano bloqueia o básico prometido: ler, postar, avisar, confirmar, seguir, salvar e anunciar dentro do limite grátis funcionam para todos.
 
 # 24. Registro completo: as 25 decisões do questionário
 
