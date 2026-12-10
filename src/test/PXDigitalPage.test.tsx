@@ -186,4 +186,25 @@ describe("PXDigitalPage — criação de comunidade (B2)", () => {
     );
     expect(dbState.channels).toHaveLength(0);
   });
+
+  it("a tela do canal deixa o campo de mensagem acima da BottomNav (B3)", async () => {
+    dbState.channels.push({
+      id: "channel-1",
+      name: "CH Geral",
+      type: "public",
+      category: "global",
+      region: null,
+      creator_id: null,
+      expires_at: null,
+      created_at: "2026-03-01T00:00:00.000Z",
+    });
+    const { container } = render(<PXDigitalPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+    // A raiz da tela do canal (h-screen flex flex-col) precisa do pb-24 para
+    // o campo de mensagem não ficar sob a BottomNav fixa (64px).
+    expect(container.firstChild).toHaveClass("pb-24");
+  });
 });

@@ -356,8 +356,10 @@ const PXDigitalPage = () => {
   }
 
   // ── Community view ─────────────────────────────────────────────────────────
+  // pb-24: a BottomNav é fixa (64px) e cobria o campo de mensagem (B3).
+  // Mesmo padrão das outras páginas (ex.: Dashboard, Histórico).
   return (
-    <div className="h-screen flex flex-col bg-background">
+    <div className="h-screen flex flex-col bg-background pb-24">
       {/* Community header + tabs */}
       <header className="flex-shrink-0 px-4 pt-6 pb-3 border-b border-border/50">
         <div className="flex items-center gap-3">
