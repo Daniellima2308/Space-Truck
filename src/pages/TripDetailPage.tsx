@@ -179,6 +179,7 @@ const TripDetailPage = () => {
     deleteExpense,
     pendingExpenseChanges,
     pendingFuelingCreations,
+    pendingFreightCreations,
   } = useApp();
   const trip = data.trips.find((t) => t.id === id);
   const [tab, setTab] = useState<Tab>("freights");
@@ -1040,6 +1041,7 @@ const TripDetailPage = () => {
             startFreight={startFreight}
             completeFreight={completeFreight}
             onRequestOpenFreightForm={() => setShowForm(true)}
+            pendingCreations={pendingFreightCreations}
           />
         )}
         {tab === "fuel" && (

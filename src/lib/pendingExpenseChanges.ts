@@ -1,4 +1,4 @@
-import { EXPENSE_CATEGORY_LABELS, type Expense, type ExpenseCategory, type Fueling } from "@/types";
+import { EXPENSE_CATEGORY_LABELS, RECEIVABLE_PLAN_TYPES, type BalanceAdjustment, type BalanceReleaseMode, type DeliveryProofStatus, type Expense, type ExpenseCategory, type Freight, type FreightStatus, type Fueling, type ReceivableMode, type ReceivablePlanType } from "@/types";
 import type { OfflineAction } from "./offlineQueue";
 
 export type PendingExpenseChange = {
@@ -90,7 +90,7 @@ export interface PendingFuelingCreation {
   fueling: Fueling;
 }
 
-export type PendingTripChange = PendingExpenseChange | PendingFuelingCreation;
+export type PendingTripChange = PendingExpenseChange | PendingFuelingCreation | PendingFreightCreation;
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
@@ -116,7 +116,7 @@ export function pendingFuelingCreations(queue: readonly OfflineAction[]): Pendin
 }
 
 export function pendingTripChanges(queue: readonly OfflineAction[]): PendingTripChange[] {
-  return [...pendingExpenseChanges(queue), ...pendingFuelingCreations(queue)];
+  return [...pendingExpenseChanges(queue), ...pendingFuelingCreations(queue), ...pendingFreightCreations(queue)];
 }
 
 export function projectFuelingCreations(
@@ -128,6 +128,103 @@ export function projectFuelingCreations(
     if (fueling.tripId !== tripId) continue;
     pendingIds.add(fueling.id);
     if (!records.has(fueling.id)) records.set(fueling.id, fueling);
+  }
+  return { visible: [...records.values()], pendingIds };
+}
+
+// Only display raw, user-entered freight data while pending. Route estimate,
+// totals and odometer remain based on the confirmed snapshot — same rule as
+// fuelings. The replay itself is idempotent (ensureReplayInsert): the same
+// queued inclusion never creates a second row. Visibility is what prevents
+// the driver from creating the same freight twice (B4).
+export interface PendingFreightCreation {
+  actionId: string;
+  type: "addFreight";
+  freight: Freight;
+}
+
+const FREIGHT_STATUSES = new Set(["planned", "in_progress", "completed"]);
+const RECEIVABLE_MODES = new Set(["off", "basic", "complete"]);
+const DELIVERY_PROOF_STATUSES = new Set(["not_required", "pending_send", "sent", "confirmed"]);
+const BALANCE_RELEASE_MODES = new Set(["none", "proof_photo", "physical_proof", "agreed_deadline", "direct_delivery"]);
+
+function asFreightStatus(value: unknown): FreightStatus | null {
+  return typeof value === "string" && FREIGHT_STATUSES.has(value) ? (value as FreightStatus) : null;
+}
+
+function asReceivableMode(value: unknown): ReceivableMode {
+  return typeof value === "string" && RECEIVABLE_MODES.has(value) ? (value as ReceivableMode) : "off";
+}
+
+function asReceivablePlanType(value: unknown): ReceivablePlanType {
+  return typeof value === "string" && (RECEIVABLE_PLAN_TYPES as readonly string[]).includes(value)
+    ? (value as ReceivablePlanType)
+    : "undefined";
+}
+
+function asDeliveryProofStatus(value: unknown): DeliveryProofStatus {
+  return typeof value === "string" && DELIVERY_PROOF_STATUSES.has(value)
+    ? (value as DeliveryProofStatus)
+    : "not_required";
+}
+
+function asBalanceReleaseMode(value: unknown): BalanceReleaseMode {
+  return typeof value === "string" && BALANCE_RELEASE_MODES.has(value)
+    ? (value as BalanceReleaseMode)
+    : "none";
+}
+
+function asBalanceAdjustments(value: unknown): BalanceAdjustment[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const adjustments = value.filter(
+    (item): item is BalanceAdjustment =>
+      !!item && typeof item === "object" &&
+      ((item as { type?: unknown }).type === "discount" || (item as { type?: unknown }).type === "increase") &&
+      isFiniteNumber((item as { amount?: unknown }).amount),
+  );
+  return adjustments.length > 0 ? adjustments : undefined;
+}
+
+export function pendingFreightCreations(queue: readonly OfflineAction[]): PendingFreightCreation[] {
+  return queue.flatMap(({ id: actionId, type, payload, createdAt }) => {
+    const status = asFreightStatus(payload?.status);
+    if (type !== "addFreight" || typeof payload?.id !== "string" || !payload.id ||
+        typeof payload.trip_id !== "string" || !payload.trip_id ||
+        typeof payload.origin !== "string" || typeof payload.destination !== "string" ||
+        !isFiniteNumber(payload.km_initial) || !isFiniteNumber(payload.gross_value) ||
+        !isFiniteNumber(payload.commission_percent) || !isFiniteNumber(payload.commission_value) ||
+        !status) return [];
+    return [{
+      actionId, type: "addFreight" as const,
+      freight: {
+        id: payload.id, tripId: payload.trip_id, origin: payload.origin, destination: payload.destination,
+        kmInitial: payload.km_initial, grossValue: payload.gross_value,
+        commissionPercent: payload.commission_percent, commissionValue: payload.commission_value,
+        status, estimatedDistance: isFiniteNumber(payload.estimated_distance) ? payload.estimated_distance : 0,
+        paymentDueDate: typeof payload.payment_due_date === "string" && payload.payment_due_date !== "" ? payload.payment_due_date : undefined,
+        receivableMode: asReceivableMode(payload.receivable_mode),
+        receivablePlanType: asReceivablePlanType(payload.receivable_plan_type),
+        amountReceived: isFiniteNumber(payload.amount_received) ? payload.amount_received : 0,
+        advanceAmount: isFiniteNumber(payload.advance_amount) ? payload.advance_amount : undefined,
+        payerName: typeof payload.payer_name === "string" && payload.payer_name.trim() !== "" ? payload.payer_name.trim() : undefined,
+        deliveryProofStatus: asDeliveryProofStatus(payload.delivery_proof_status),
+        balanceReleaseMode: asBalanceReleaseMode(payload.balance_release_mode),
+        balanceAdjustments: asBalanceAdjustments(payload.balance_adjustments),
+        createdAt,
+      },
+    }];
+  });
+}
+
+export function projectFreightCreations(
+  freights: readonly Freight[], creations: readonly PendingFreightCreation[], tripId: string,
+) {
+  const records = new Map(freights.map(freight => [freight.id, freight]));
+  const pendingIds = new Set<string>();
+  for (const { freight } of creations) {
+    if (freight.tripId !== tripId) continue;
+    pendingIds.add(freight.id);
+    if (!records.has(freight.id)) records.set(freight.id, freight);
   }
   return { visible: [...records.values()], pendingIds };
 }

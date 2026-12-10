@@ -11,7 +11,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { hasLegacyOfflineWork, hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
 import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "@/lib/offlineStorageKeys";
-import { mergePendingExpenseChanges, pendingTripChanges } from "@/lib/pendingExpenseChanges";
+import { isExpenseChange, mergePendingExpenseChanges, pendingTripChanges } from "@/lib/pendingExpenseChanges";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
 import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
 
@@ -369,8 +369,9 @@ const AccountAppProvider: React.FC<{
     <AppContext.Provider
       value={{
         data,
-        pendingExpenseChanges: pendingTripActions.filter(change => change.type !== "addFueling"),
+        pendingExpenseChanges: pendingTripActions.filter(change => change.type === "addExpense" || isExpenseChange(change.type)),
         pendingFuelingCreations: pendingTripActions.filter(change => change.type === "addFueling"),
+        pendingFreightCreations: pendingTripActions.filter(change => change.type === "addFreight"),
         loading,
         personalExpensesEnabled,
         setPersonalExpensesEnabled,

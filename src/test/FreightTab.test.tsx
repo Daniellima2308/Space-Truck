@@ -2543,4 +2543,437 @@ describe("FreightTab", () => {
     expect(screen.queryByRole("button", { name: "Editar KM inicial" })).not.toBeInTheDocument();
     expect(screen.getByText("Histórico travado")).toBeInTheDocument();
   });
+
+  it("mostra frete criado offline com selo de pendente e ações bloqueadas (B4)", () => {
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "planned" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    // O frete pendente aparece na lista, mesmo sem nenhum frete confirmado.
+    expect(screen.queryByText("Ainda não há frete nesta viagem.")).not.toBeInTheDocument();
+    expect(screen.getByText("Osório → Florianópolis")).toBeInTheDocument();
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    // Ações bloqueadas enquanto o frete aguarda sincronização.
+    expect(screen.getByRole("button", { name: "Excluir frete" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Iniciar trecho" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Editar KM inicial" })).toBeDisabled();
+  });
+
+  it("botão Concluir fica desabilitado em frete pendente em andamento (B4)", () => {
+    // O primeiro frete criado offline já nasce in_progress (não há outro
+    // trecho rodando), então o "Concluir" apareceria habilitado sem o bloqueio.
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "in_progress" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null });
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        completeFreight={completeFreight}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Concluir" })).toBeDisabled();
+    expect(completeFreight).not.toHaveBeenCalled();
+  });
+
+  it("botão Recebi o saldo fica desabilitado em frete pendente concluído (B4)", () => {
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 4500,
+      commissionPercent: 17,
+      commissionValue: 765,
+      status: "completed" as const,
+      estimatedDistance: 400,
+      receivableMode: "complete" as const,
+      receivablePlanType: "advance_value" as const,
+      amountReceived: 3600,
+      advanceAmount: 3600,
+      payerName: "Embarcador XPTO",
+      balanceReleaseMode: "none" as const,
+      createdAt: new Date().toISOString(),
+    };
+    const updateFreight = vi.fn().mockResolvedValue({ status: "updated" });
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        updateFreight={updateFreight}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    expect(screen.getByText("Inclusão pendente de sincronização")).toBeInTheDocument();
+    // Saldo restante (R$ 900) faz o botão aparecer nas ações de baixo.
+    expect(screen.getByRole("button", { name: "Recebi o saldo" })).toBeDisabled();
+    expect(updateFreight).not.toHaveBeenCalled();
+  });
+
+  it("hand-off bloqueia concluir frete ativo pendente e avisa para aguardar sincronização (B4)", async () => {
+    // O frete ativo (pendente) ainda não existe no banco: concluir o atual
+    // no hand-off mostraria um resultado falso ao motorista.
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "in_progress" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const startFreight = vi
+      .fn()
+      .mockResolvedValue({
+        status: "blocked_active_freight",
+        activeFreightId: "freight-pending-1",
+      });
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null });
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [makeFreight("f-2", "planned", "2026-03-20T11:00:00.000Z")],
+        }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        startFreight={startFreight}
+        completeFreight={completeFreight}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar trecho" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Concluir atual e iniciar este" }),
+    );
+
+    await waitFor(() => {
+      expect(toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Aguarde a sincronização" }),
+      );
+    });
+    expect(toastMock).toHaveBeenCalledTimes(1);
+    expect(completeFreight).not.toHaveBeenCalled();
+    // Só a chamada inicial (bloqueada); o hand-off não tentou iniciar de novo.
+    expect(startFreight).toHaveBeenCalledTimes(1);
+  });
+
+  it("guarda do handler impede concluir frete pendente mesmo com o diálogo já aberto (B4)", async () => {
+    // O diálogo abre enquanto o frete ainda é confirmado; o frete vira
+    // pendente antes da confirmação. A guarda é o que impede a conclusão —
+    // sem ela, o completeFreight seria chamado para um frete que não existe
+    // no banco.
+    const freight = {
+      id: "freight-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "in_progress" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const completeFreight = vi.fn().mockResolvedValue({ promotedFreightId: null });
+    const renderTab = (props: {
+      freights: typeof freight[];
+      pendingCreations?: { actionId: string; type: "addFreight"; freight: typeof freight }[];
+    }) => (
+      <FreightTab
+        trip={{ ...tripBase, freights: props.freights }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        completeFreight={completeFreight}
+        pendingCreations={props.pendingCreations ?? []}
+      />
+    );
+    const { rerender } = render(renderTab({ freights: [freight] }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Concluir" }));
+    expect(await screen.findByText("Concluir este frete?")).toBeInTheDocument();
+
+    // O frete passa a existir só como projeção pendente (offline).
+    rerender(renderTab({ freights: [], pendingCreations: [{ actionId: "action-1", type: "addFreight", freight }] }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Concluir e decidir depois" }));
+
+    expect(completeFreight).not.toHaveBeenCalled();
+    // O diálogo continua aberto: a guarda retornou antes de concluir.
+    expect(screen.getByText("Concluir este frete?")).toBeInTheDocument();
+  });
+
+  it("guarda do handler impede quitar saldo de frete pendente mesmo se o botão for acionado (B4)", () => {
+    // O botão desabilitado não dispara onClick nem com fireEvent neste
+    // ambiente, então o teste remove o atributo disabled para isolar a
+    // guarda: sem ela, o updateFreight seria chamado (confirm é true).
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 4500,
+      commissionPercent: 17,
+      commissionValue: 765,
+      status: "completed" as const,
+      estimatedDistance: 400,
+      receivableMode: "complete" as const,
+      receivablePlanType: "advance_value" as const,
+      amountReceived: 3600,
+      advanceAmount: 3600,
+      payerName: "Embarcador XPTO",
+      balanceReleaseMode: "none" as const,
+      createdAt: new Date().toISOString(),
+    };
+    const updateFreight = vi.fn().mockResolvedValue({ status: "updated" });
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        updateFreight={updateFreight}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "Recebi o saldo" });
+    expect(button).toBeDisabled();
+    button.removeAttribute("disabled");
+    fireEvent.click(button);
+    expect(updateFreight).not.toHaveBeenCalled();
+  });
+
+  it("guarda impede abrir edição de KM de frete pendente mesmo se o botão for acionado (B4)", () => {
+    // O botão desabilitado não dispara onClick nem com fireEvent neste
+    // ambiente, então o teste remove o atributo disabled para isolar a
+    // guarda: sem ela, o diálogo de edição abriria.
+    const pendingFreight = {
+      id: "freight-pending-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "planned" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    render(
+      <FreightTab
+        trip={{ ...tripBase, freights: [] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        pendingCreations={[
+          { actionId: "action-1", type: "addFreight", freight: pendingFreight },
+        ]}
+      />,
+    );
+
+    const kmButton = screen.getByRole("button", { name: "Editar KM inicial" });
+    expect(kmButton).toBeDisabled();
+    kmButton.removeAttribute("disabled");
+    fireEvent.click(kmButton);
+    expect(
+      screen.queryByText(
+        "Ajuste o KM inicial deste trecho enquanto ele ainda não foi fechado. O progresso e as leituras da viagem serão recalculados.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
+  it("edição de KM abre normalmente para frete confirmado (B4)", () => {
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [makeFreight("f-1", "planned", "2026-03-20T10:00:00.000Z")],
+        }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Editar KM inicial" }));
+    expect(
+      screen.getByText(
+        "Ajuste o KM inicial deste trecho enquanto ele ainda não foi fechado. O progresso e as leituras da viagem serão recalculados.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("guarda impede excluir frete pendente mesmo com o diálogo já aberto (B4)", async () => {
+    // O diálogo abre enquanto o frete ainda é confirmado; o frete vira
+    // pendente antes da confirmação. A guarda é o que impede a exclusão —
+    // sem ela, o deleteFreight seria chamado para um frete que não existe
+    // no banco.
+    const freight = {
+      id: "freight-1",
+      tripId: tripBase.id,
+      origin: "Osório",
+      destination: "Florianópolis",
+      kmInitial: 100500,
+      grossValue: 3000,
+      commissionPercent: 17,
+      commissionValue: 510,
+      status: "planned" as const,
+      estimatedDistance: 0,
+      receivableMode: "off" as const,
+      amountReceived: 0,
+      createdAt: new Date().toISOString(),
+    };
+    const deleteFreight = vi.fn().mockResolvedValue(undefined);
+    const renderTab = (props: {
+      freights: typeof freight[];
+      pendingCreations?: { actionId: string; type: "addFreight"; freight: typeof freight }[];
+    }) => (
+      <FreightTab
+        trip={{ ...tripBase, freights: props.freights }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        deleteFreight={deleteFreight}
+        pendingCreations={props.pendingCreations ?? []}
+      />
+    );
+    const { rerender } = render(renderTab({ freights: [freight] }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Excluir frete" }));
+    expect(await screen.findByText("Excluir próximo frete?")).toBeInTheDocument();
+
+    // O frete passa a existir só como projeção pendente (offline).
+    rerender(renderTab({ freights: [], pendingCreations: [{ actionId: "action-1", type: "addFreight", freight }] }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Excluir agora" }));
+
+    expect(deleteFreight).not.toHaveBeenCalled();
+    // O diálogo continua aberto: a guarda retornou antes de excluir.
+    expect(screen.getByText("Excluir próximo frete?")).toBeInTheDocument();
+  });
+
+  it("exclui frete confirmado normalmente (B4)", async () => {
+    const deleteFreight = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [makeFreight("f-1", "planned", "2026-03-20T10:00:00.000Z")],
+        }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        deleteFreight={deleteFreight}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Excluir frete" }));
+    expect(await screen.findByText("Excluir próximo frete?")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Excluir agora" }));
+
+    await waitFor(() => {
+      expect(deleteFreight).toHaveBeenCalledWith("trip-1", "f-1");
+    });
+  });
 });
