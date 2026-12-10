@@ -177,6 +177,8 @@ const TripDetailPage = () => {
     addExpense,
     updateExpense,
     deleteExpense,
+    pendingExpenseChanges,
+    pendingFuelingCreations,
   } = useApp();
   const trip = data.trips.find((t) => t.id === id);
   const [tab, setTab] = useState<Tab>("freights");
@@ -424,9 +426,7 @@ const TripDetailPage = () => {
         arrivalKm: km,
         allowPendingPlanned,
       });
-      if (result.pendingPlannedFreights && !allowPendingPlanned) {
-        return;
-      }
+      if (!result.completed) return;
       setShowFinishModal(false);
       navigate("/");
     } finally {
@@ -1049,6 +1049,7 @@ const TripDetailPage = () => {
             addFueling={addFueling}
             updateFueling={updateFueling}
             deleteFueling={deleteFueling}
+            pendingCreations={pendingFuelingCreations}
           />
         )}
         {tab === "expenses" && (
@@ -1060,6 +1061,7 @@ const TripDetailPage = () => {
             addExpense={addExpense}
             updateExpense={updateExpense}
             deleteExpense={deleteExpense}
+            pendingChanges={pendingExpenseChanges}
           />
         )}
       </div>

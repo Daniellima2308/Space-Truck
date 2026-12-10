@@ -1,3 +1,5 @@
+import { persistReceipt } from "@/lib/receiptStorage";
+import { isExpenseChange, PendingExpenseChangeError } from "@/lib/pendingExpenseChanges";
 import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -5,11 +7,16 @@ import { AppData, Expense, PersonalExpense } from "@/types";
 import {
   isOnline,
   addToOfflineQueue,
+  getOfflineQueue,
 } from "@/lib/offlineQueue";
 import {
   getNumericWarnings,
   validatePositiveNumber,
 } from "@/lib/fieldValidation";
+import {
+  confirmOperationalWrite,
+  showOperationalFailure,
+} from "@/lib/operationalFeedback";
 import {
   showActionSuccess,
   showActionError,
@@ -30,6 +37,7 @@ async function handleExpenseDelete(
   type: string,
   payload: Record<string, unknown>,
   offlineTitle: string,
+  failureTitle: string,
   table: "expenses" | "personal_expenses",
   id: string,
   fetchData: () => Promise<void>,
@@ -40,8 +48,38 @@ async function handleExpenseDelete(
     showOfflineSaved(offlineTitle);
     return;
   }
-  await supabase.from(table).delete().eq("id", id);
+  if (!userId) throw new Error("Usuário não autenticado. Faça login novamente.");
+  try {
+    await confirmOperationalWrite(
+      supabase.from(table).delete().eq("user_id", userId).eq("id", id).select("id"),
+    );
+  } catch {
+    showOperationalFailure(failureTitle);
+    return;
+  }
   await fetchData();
+}
+
+function rejectPendingExpense(id: string, userId: string | undefined) {
+  if (getOfflineQueue(userId).some(action => (isExpenseChange(action.type) || action.type === "addExpense") && action.payload.id === id)) {
+    showActionError("Despesa pendente", "Aguarde a sincronização antes de alterar esta despesa novamente.");
+    throw new PendingExpenseChangeError();
+  }
+}
+
+async function queueExpenseChange(
+  type: "updateExpense" | "deleteExpense", payload: Record<string, unknown>, userId: string | undefined,
+) {
+  try {
+    await addToOfflineQueue({ type, payload }, userId);
+  } catch (error) {
+    if (error instanceof PendingExpenseChangeError) {
+      showActionError("Despesa pendente", error.message);
+    } else {
+      showOperationalFailure("Não foi possível salvar a alteração offline");
+    }
+    throw error;
+  }
 }
 
 interface ExpenseMutationsParams {
@@ -59,30 +97,47 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        await addToOfflineQueue({
-          type: "addExpense",
-          payload: {
-            trip_id: tripId,
-            category: e.category,
-            description: e.description,
-            value: e.value,
-            date: e.date,
-            receipt_url: e.receiptUrl || null,
-          },
-        }, user?.id);
+        try {
+          await addToOfflineQueue({
+            type: "addExpense",
+            payload: {
+              trip_id: tripId,
+              category: e.category,
+              description: e.description,
+              value: e.value,
+              date: e.date,
+              receipt_url: e.receiptUrl || null,
+            },
+          }, user?.id);
+        } catch (error) {
+          showOperationalFailure("Não foi possível salvar a despesa offline");
+          throw error;
+        }
         showOfflineSaved("Despesa salva");
         return;
       }
 
-      await supabase.from("expenses").insert({
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(e.receiptUrl, user.id);
+      } catch {
+        showOperationalFailure("Não foi possível confirmar o comprovante");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
+      const { error: addExpenseError } = await supabase.from("expenses").insert({
         trip_id: tripId,
         user_id: user.id,
         category: e.category,
         description: e.description,
         value: e.value,
         date: e.date,
-        receipt_url: e.receiptUrl || null,
+        receipt_url: receipt,
       });
+      if (addExpenseError) {
+        showOperationalFailure("Não foi possível salvar a despesa");
+        if (e.receiptUrl) throw new Error("Não foi possível confirmar a despesa.");
+        return;
+      }
       await fetchData();
       showActionSuccess("Despesa salva");
     },
@@ -91,10 +146,17 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
 
   const deleteExpense = useCallback(
     async (_tripId: string, expenseId: string) => {
+      if (!isOnline()) {
+        await queueExpenseChange("deleteExpense", { id: expenseId }, user?.id);
+        showOfflineSaved("Despesa excluída");
+        return;
+      }
+      rejectPendingExpense(expenseId, user?.id);
       await handleExpenseDelete(
         "deleteExpense",
         { id: expenseId },
         "Despesa excluída",
+        "Não foi possível excluir a despesa",
         "expenses",
         expenseId,
         fetchData,
@@ -114,36 +176,46 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
-        await addToOfflineQueue({
-          type: "updateExpense",
-          payload: {
-            id: expenseId,
-            category: e.category,
-            description: e.description,
-            value: e.value,
-            date: e.date,
-            receipt_url: e.receiptUrl || null,
-          },
-        }, user?.id);
-        showOfflineSaved("Despesa atualizada");
-        return;
-      }
-
-      const { error: updateExpenseError } = await supabase
-        .from("expenses")
-        .update({
+        await queueExpenseChange("updateExpense", {
+          id: expenseId,
           category: e.category,
           description: e.description,
           value: e.value,
           date: e.date,
           receipt_url: e.receiptUrl || null,
-        })
-        .eq("id", expenseId);
-      if (updateExpenseError) {
-        showActionError(
-          "Não foi possível salvar agora",
-          updateExpenseError.message || "Falha ao atualizar a despesa.",
+        }, user?.id);
+        showOfflineSaved("Despesa atualizada");
+        return;
+      }
+
+      rejectPendingExpense(expenseId, user?.id);
+      if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
+      let receipt: string | null;
+      try {
+        receipt = await persistReceipt(e.receiptUrl, user.id);
+      } catch {
+        showOperationalFailure("Não foi possível confirmar o comprovante");
+        throw new Error("Não foi possível confirmar o comprovante.");
+      }
+      try {
+        await confirmOperationalWrite(
+          supabase
+            .from("expenses")
+            .update({
+              category: e.category,
+              description: e.description,
+              value: e.value,
+              date: e.date,
+              receipt_url: receipt,
+            })
+            .eq("id", expenseId)
+            .eq("user_id", user.id)
+            .eq("trip_id", _tripId)
+            .select("id"),
         );
+      } catch {
+        showOperationalFailure("Não foi possível atualizar a despesa");
+        if (e.receiptUrl) throw new Error("Não foi possível confirmar a despesa.");
         return;
       }
       await fetchData();
@@ -174,7 +246,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         return;
       }
 
-      await supabase.from("personal_expenses").insert({
+      const { error: addPersonalExpenseError } = await supabase.from("personal_expenses").insert({
         trip_id: tripId,
         user_id: user.id,
         category: e.category,
@@ -182,6 +254,10 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         value: e.value,
         date: e.date,
       });
+      if (addPersonalExpenseError) {
+        showOperationalFailure("Não foi possível salvar o gasto pessoal");
+        return;
+      }
       await fetchData();
       showActionSuccess("Gasto pessoal salvo");
     },
@@ -194,6 +270,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         "deletePersonalExpense",
         { id },
         "Gasto pessoal removido",
+        "Não foi possível excluir o gasto pessoal",
         "personal_expenses",
         id,
         fetchData,
@@ -227,20 +304,24 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         return;
       }
 
-      const { error: updatePersonalExpenseError } = await supabase
-        .from("personal_expenses")
-        .update({
-          category: e.category,
-          description: e.description,
-          value: e.value,
-          date: e.date,
-        })
-        .eq("id", id);
-      if (updatePersonalExpenseError) {
-        showActionError(
-          "Não foi possível salvar agora",
-          updatePersonalExpenseError.message || "Falha ao atualizar o gasto pessoal.",
+      if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
+      try {
+        await confirmOperationalWrite(
+          supabase
+            .from("personal_expenses")
+            .update({
+              category: e.category,
+              description: e.description,
+              value: e.value,
+              date: e.date,
+            })
+            .eq("id", id)
+            .eq("user_id", user.id)
+            .eq("trip_id", _tripId)
+            .select("id"),
         );
+      } catch {
+        showOperationalFailure("Não foi possível atualizar o gasto pessoal");
         return;
       }
       await fetchData();

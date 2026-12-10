@@ -11,11 +11,14 @@ const offlineState = vi.hoisted(() => ({
     payload: Record<string, unknown>;
   }>,
   online: true,
+  failEnqueue: false,
 }));
 
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
+  rpcMock: vi.fn(),
+  user: { id: "user-1" } as { id: string } | null,
 }));
 
 const fieldValidationMocks = vi.hoisted(() => ({
@@ -32,7 +35,7 @@ vi.mock("@/hooks/use-toast", () => ({
 
 vi.mock("@/context/auth-context", () => ({
   useAuth: () => ({
-    user: { id: "user-1" },
+    user: sharedMocks.user,
     session: null,
     loading: false,
     signOut: vi.fn(),
@@ -62,6 +65,7 @@ vi.mock("@/lib/offlineQueue", () => ({
   isOnline: () => offlineState.online,
   getOfflineQueue: () => offlineState.queue,
   addToOfflineQueue: (action: { type: string; payload: Record<string, unknown> }) => {
+    if (offlineState.failEnqueue) throw new Error("Falha simulada ao guardar na fila");
     offlineState.queue.push({
       ...action,
       id: `queued-${offlineState.queue.length + 1}`,
@@ -258,6 +262,7 @@ sharedMocks.fromMock.mockImplementation((table: TableName) => makeBuilder(table)
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: sharedMocks.fromMock,
+    rpc: sharedMocks.rpcMock,
   },
 }));
 
@@ -282,11 +287,44 @@ async function renderApp() {
 
 describe("AppContext trip mutations", () => {
   beforeEach(() => {
+    localStorage.clear();
     seedDb();
     offlineState.queue = [];
     offlineState.online = true;
+    offlineState.failEnqueue = false;
+    sharedMocks.user = { id: "user-1" };
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
+    sharedMocks.rpcMock.mockReset();
+    fieldValidationMocks.validatePositiveNumber.mockReset().mockReturnValue({ isValid: true });
+    fieldValidationMocks.validateKmByContext.mockReset().mockReturnValue({ isValid: true, warnings: [] });
+    fieldValidationMocks.getKmBounds.mockReset().mockImplementation((kms: unknown) => kms);
+    fieldValidationMocks.getNumericWarnings.mockReset().mockReturnValue([]);
+    fieldValidationMocks.validatePercent.mockReset().mockReturnValue({ isValid: true });
+    sharedMocks.rpcMock.mockImplementation(async (_functionName: string, args: Record<string, unknown>) => {
+      const trip = dbState.trips.find(row => row.id === args.p_trip_id);
+      const vehicle = dbState.vehicles.find(row => row.id === trip?.vehicle_id);
+      if (!trip || !vehicle || trip.status !== "open") {
+        return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+      }
+      if (typeof args.p_active_freight_id === "string") {
+        const freight = dbState.freights.find(row => row.id === args.p_active_freight_id);
+        if (freight) freight.status = "completed";
+      }
+      const arrivalKm = args.p_arrival_km;
+      const startKm = args.p_expected_start_km;
+      trip.status = "finished";
+      trip.finished_at = args.p_finished_at;
+      trip.estimated_distance = typeof arrivalKm === "number" && typeof startKm === "number"
+        ? Math.max(arrivalKm - startKm, 0)
+        : args.p_final_trip_distance;
+      trip.st245_revision = Number(trip.st245_revision ?? 0) + 1;
+      if (typeof arrivalKm === "number") {
+        vehicle.current_km = arrivalKm;
+        vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
+      }
+      return { data: { status: "applied" }, error: null };
+    });
     fieldValidationMocks.validatePositiveNumber.mockReturnValue({ isValid: true });
     fieldValidationMocks.validateKmByContext.mockReturnValue({ isValid: true, warnings: [] });
   });
@@ -294,6 +332,111 @@ describe("AppContext trip mutations", () => {
   afterEach(() => {
     vi.clearAllMocks();
     cleanup();
+  });
+
+  it("finishTrip sem sessão não chama a RPC e retorna sem concluir", async () => {
+    sharedMocks.user = null;
+    const { app, unmount } = await renderApp();
+    const result = await app.finishTrip("trip-1");
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    expect(sharedMocks.fromMock).not.toHaveBeenCalled();
+    expect(sharedMocks.toastMock).toHaveBeenCalled();
+    unmount();
+  });
+
+  it("finishTrip sem veículo associado não chama a RPC", async () => {
+    dbState.vehicles = [];
+    const { app, unmount } = await renderApp();
+    const result = await app.finishTrip("trip-1");
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  it("finishTrip preserva tentativa quando a RPC retorna conflito transitório", async () => {
+    sharedMocks.rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "P0001", message: "operation_conflict" },
+    });
+    const { app, unmount } = await renderApp();
+    const result = await app.finishTrip("trip-1");
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).toHaveBeenCalledTimes(1);
+    expect(dbState.trips[0].status).toBe("open");
+    expect(sharedMocks.toastMock).toHaveBeenCalled();
+    unmount();
+  });
+
+  it("não anuncia sucesso quando o encerramento não pode entrar na fila offline", async () => {
+    const { app, unmount } = await renderApp();
+    offlineState.online = false;
+    offlineState.failEnqueue = true;
+
+    const result = await app.finishTrip("trip-1", { arrivalKm: 900 });
+
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(offlineState.queue).toHaveLength(0);
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain("não foi adicionada à fila offline");
+    unmount();
+  });
+
+  it("não chama a RPC quando não consegue persistir a chave de idempotência", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("quota exceeded");
+    });
+    const { app, unmount } = await renderApp();
+
+    const result = await app.finishTrip("trip-1");
+
+    expect(result).toMatchObject({ completed: false, queued: false });
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalled();
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain("preservar a tentativa");
+    setItem.mockRestore();
+    unmount();
+  });
+
+  it.each([
+    ["revision_conflict", "P0001", "A viagem ou o odômetro mudou em outro dispositivo."],
+    ["planned_freight_conflict", "P0001", "A lista de trechos planejados mudou."],
+    ["active_freight_conflict", "P0001", "O frete em andamento mudou."],
+    ["invalid_odometer", "22023", "O KM de chegada não corresponde aos registros atuais"],
+    ["unauthorized", "42501", "Não foi possível confirmar a propriedade da viagem."],
+  ])("traduz o erro transacional %s sem manter uma tentativa já revertida", async (message, code, description) => {
+    sharedMocks.rpcMock.mockResolvedValue({
+      data: null,
+      error: { code, message },
+    });
+    const { app, unmount } = await renderApp();
+
+    const result = await app.finishTrip("trip-1");
+
+    expect(result.completed).toBe(false);
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain(description);
+    expect(localStorage.getItem("space-truck:finish-trip-operation:v1:user-1:trip-1")).toBeNull();
+    expect(dbState.trips[0].status).toBe("open");
+    unmount();
+  });
+
+  it("usa a mensagem padrão quando não há frete ativo nem trecho planejado", async () => {
+    dbState.freights[0].status = "completed";
+    const { app, unmount } = await renderApp();
+
+    const result = await app.finishTrip("trip-1");
+
+    expect(result.completed).toBe(true);
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain("Fechamento concluído com o consolidado final da viagem.");
+    unmount();
+  });
+
+  it("exige sessão antes de criar uma viagem", async () => {
+    sharedMocks.user = null;
+    const { app, unmount } = await renderApp();
+
+    await expect(app.addTrip("vehicle-1")).rejects.toThrow(/não autenticado/i);
+    expect(sharedMocks.fromMock).not.toHaveBeenCalled();
+    unmount();
   });
 
   it("finishTrip sem frete lança erro", async () => {

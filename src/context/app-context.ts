@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { PendingExpenseChange, PendingFuelingCreation } from "@/lib/pendingExpenseChanges";
 import type {
   AppData,
   Vehicle,
@@ -22,6 +23,8 @@ export interface StartFreightResult {
 
 export interface AppContextType {
   data: AppData;
+  pendingExpenseChanges?: readonly PendingExpenseChange[];
+  pendingFuelingCreations?: readonly PendingFuelingCreation[];
   loading: boolean;
   personalExpensesEnabled: boolean;
   setPersonalExpensesEnabled: (v: boolean) => Promise<void>;

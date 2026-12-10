@@ -10,6 +10,8 @@ export interface Vehicle {
   isFleetOwner?: boolean;
   driverName?: string;
   currentKm: number;
+  /** Revisão otimista incrementada pelo contrato transacional. */
+  revision?: number;
 }
 
 export type VehicleOperationProfile =
@@ -181,6 +183,8 @@ export interface Trip {
   createdAt: string;
   finishedAt?: string;
   estimatedDistance: number;
+  /** Revisão otimista incrementada pelo contrato transacional. */
+  revision?: number;
 }
 
 export interface AppData {

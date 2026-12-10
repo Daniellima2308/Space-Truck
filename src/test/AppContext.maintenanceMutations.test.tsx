@@ -18,6 +18,10 @@ const sharedMocks = vi.hoisted(() => ({
   fromMock: vi.fn(),
 }));
 
+const dbErrors = vi.hoisted(() => ({
+  maintenance_services_insert: null as string | null,
+}));
+
 const fieldValidationMocks = vi.hoisted(() => ({
   validatePositiveNumber: vi.fn().mockReturnValue({ isValid: true }),
   validateKmByContext: vi.fn().mockReturnValue({ isValid: true, warnings: [] }),
@@ -216,6 +220,9 @@ function makeBuilder(table: TableName) {
   const builder = {
     select: vi.fn(() => builder),
     insert: vi.fn(async (values: Row | Row[]) => {
+      if (table === "maintenance_services" && dbErrors.maintenance_services_insert) {
+        return { data: [], error: { message: dbErrors.maintenance_services_insert } };
+      }
       const arr = (Array.isArray(values) ? values : [values]).map((v, i) => ({
         id: v.id ?? `${table}-${dbState[table].length + i + 1}`,
         created_at: v.created_at ?? now,
@@ -314,6 +321,7 @@ describe("AppContext maintenance mutations", () => {
     sharedMocks.fromMock.mockClear();
     fieldValidationMocks.validatePositiveNumber.mockReturnValue({ isValid: true });
     fieldValidationMocks.validateKmByContext.mockReturnValue({ isValid: true, warnings: [] });
+    dbErrors.maintenance_services_insert = null;
   });
 
   afterEach(() => {
@@ -399,6 +407,23 @@ describe("AppContext maintenance mutations", () => {
     unmount();
   });
 
+  it("addMaintenanceService com erro do Supabase não anuncia sucesso", async () => {
+    dbErrors.maintenance_services_insert = "RLS bloqueou";
+    const before = dbState.maintenance_services.length;
+    const { app, unmount } = await renderApp();
+
+    await app.addMaintenanceService(maintenancePayload());
+
+    expect(dbState.maintenance_services.length).toBe(before);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Não foi possível salvar a manutenção",
+        variant: "destructive",
+      }),
+    );
+    unmount();
+  });
+
   // ─── deleteMaintenanceService ─────────────────────────────────────────────
 
   it("deleteMaintenanceService remove manutenção do banco", async () => {
@@ -415,6 +440,17 @@ describe("AppContext maintenance mutations", () => {
     await app.deleteMaintenanceService("maint-1");
     // After delete + fetchData, maintenance_services in db is now empty
     expect(dbState.maintenance_services.length).toBeLessThan(beforeLen);
+    unmount();
+  });
+
+  it("deleteMaintenanceService de registro inexistente mostra toast de falha", async () => {
+    const beforeLen = dbState.maintenance_services.length;
+    const { app, unmount } = await renderApp();
+    await app.deleteMaintenanceService("maint-inexistente");
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+    expect(dbState.maintenance_services.length).toBe(beforeLen);
     unmount();
   });
 });

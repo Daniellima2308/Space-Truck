@@ -39,6 +39,7 @@ export interface VehicleRow {
   operation_profile: string | null;
   driver_bond: string | null;
   default_commission_percent: number | null;
+  st245_revision?: number | null;
 }
 
 export interface FreightRow {
@@ -106,6 +107,7 @@ export interface TripRow {
   created_at: string;
   finished_at: string | null;
   estimated_distance: number | null;
+  st245_revision?: number | null;
 }
 
 export interface MaintenanceServiceRow {
@@ -131,6 +133,7 @@ export function mapVehicleRow(v: VehicleRow): Vehicle {
     isFleetOwner: v.is_fleet_owner,
     driverName: v.driver_name,
     currentKm: v.current_km || 0,
+    revision: v.st245_revision ?? 0,
     operationProfile: isVehicleOperationProfile(v.operation_profile)
       ? v.operation_profile
       : "driver_owner",
@@ -327,5 +330,6 @@ export function buildTripsFromRows(params: {
     createdAt: t.created_at,
     finishedAt: t.finished_at,
     estimatedDistance: t.estimated_distance || 0,
+    revision: t.st245_revision ?? 0,
   }));
 }

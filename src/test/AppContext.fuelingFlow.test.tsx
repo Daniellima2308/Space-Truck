@@ -1,8 +1,9 @@
 import React from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/context/AppContext";
 import { useApp } from "@/context/app-context";
+import { projectFuelingCreations } from "@/lib/pendingExpenseChanges";
 import {
   getTripNetRevenue,
   getTripTotalExpenses,
@@ -70,6 +71,7 @@ vi.mock("@/lib/offlineQueue", () => ({
       ...action,
       id: `queued-${offlineState.queue.length + 1}`,
     });
+    window.dispatchEvent(new CustomEvent("copiloto-offline-queue-enqueued",{detail:"user-1"}));
   },
   removeFromQueue: (id: string) => {
     offlineState.queue = offlineState.queue.filter((action) => action.id !== id);
@@ -339,7 +341,7 @@ async function renderApp() {
   );
 
   await waitFor(() => expect(captured?.loading).toBe(false));
-  return { app: captured!, unmount: rendered.unmount };
+  return { get app() { return captured!; }, unmount: rendered.unmount };
 }
 
 describe("AppContext fueling flow", () => {
@@ -417,6 +419,28 @@ describe("AppContext fueling flow", () => {
     });
 
     unmount();
+  });
+
+  it("projeta criação de abastecimento sem alterar cálculos e reconcilia o ID no replay", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.addFueling("trip-1",{
+      stationName:"Posto Pendente",totalValue:600,liters:100,kmCurrent:450,date:"2026-03-18",fullTank:true,
+    }); });
+    const id = String(offlineState.queue[0].payload.id);
+    const trip = view.app.data.trips.find(t => t.id === "trip-1")!;
+    const pending = projectFuelingCreations(trip.fuelings,view.app.pendingFuelingCreations ?? [],trip.id);
+    expect(pending.visible).toEqual([expect.objectContaining({id,stationName:"Posto Pendente",totalValue:600,pricePerLiter:6})]);
+    expect(pending.pendingIds.has(id)).toBe(true);
+    expect(trip.fuelings).toHaveLength(0);
+    expect(dbState.fuelings).toHaveLength(0);
+    offlineState.online = true;
+    await act(async () => {window.dispatchEvent(new Event("online"));});
+    await waitFor(() => expect(view.app.pendingFuelingCreations).toHaveLength(0));
+    const confirmed = view.app.data.trips.find(t => t.id === "trip-1")!.fuelings;
+    expect(confirmed.filter(f => f.id === id)).toHaveLength(1);
+    expect(dbState.fuelings.filter(f => f.id === id)).toHaveLength(1);
+    view.unmount();
   });
 
   it("rateia abastecimento completo entre múltiplas viagens sem duplicar custo", async () => {

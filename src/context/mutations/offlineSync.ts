@@ -1,3 +1,4 @@
+import { persistReceipt } from "@/lib/receiptStorage";
 import { supabase } from "@/integrations/supabase/client";
 import { hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
 import { ensureOfflinePromotionTarget, ensureOfflineRecordId, getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
@@ -290,36 +291,164 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
 
 async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {
   const { checked, userId } = context;
-  const { activeFreightId, tripId, finalTripDistance, arrivalKm, vehicleId } = action.payload;
-  if (activeFreightId) {
-    await updateFreightStatus(context, activeFreightId, "completed");
+  const payload = action.payload;
+  const tripId = payload.tripId;
+
+  if (typeof tripId !== "string" || tripId.length === 0) {
+    throw new Error("A viagem da fila offline não foi identificada.");
+  }
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(action.id)) {
+    throw new Error("A chave da operação offline está inválida; a fila foi preservada.");
   }
 
-  await confirmUpdatedRow(checked(() => supabase
-    .from("trips")
-    .update({
-      status: "finished",
-      finished_at: action.createdAt,
-      estimated_distance: finalTripDistance,
-    })
-    .eq("id", tripId).eq("user_id", userId).select("id"), true));
+  const { data: trip } = await checked(() => supabase.from("trips")
+    .select("id,vehicle_id,status,estimated_distance,st245_revision")
+    .eq("id", tripId).eq("user_id", userId).maybeSingle());
+  if (!trip) throw new Error("Viagem não encontrada para sincronização.");
 
-  // Zero ou ausência de leitura não apagam o odômetro registrado.
-  if (typeof arrivalKm === "number" && Number.isFinite(arrivalKm) && arrivalKm > 0) {
-    const { data: updated } = await checked(() => supabase
-      .from("vehicles")
-      .update({ current_km: arrivalKm })
-      .eq("id", vehicleId).eq("user_id", userId)
-      .lte("current_km", arrivalKm).select("id"), true);
-    if (!updated?.length) {
-      // Uma leitura superior já registrada é um resultado válido de replay,
-      // mas veículo ausente ou inacessível não confirma a operação.
-      const { data: vehicle } = await checked(() => supabase.from("vehicles")
-        .select("id,current_km").eq("id", vehicleId).eq("user_id", userId).maybeSingle());
-      if (!vehicle || typeof vehicle.current_km !== "number" || vehicle.current_km < arrivalKm) {
-        throw new Error("Não foi possível confirmar o odômetro do encerramento offline.");
-      }
-    }
+  const vehicleId = typeof payload.vehicleId === "string" ? payload.vehicleId : trip.vehicle_id;
+  if (vehicleId !== trip.vehicle_id) {
+    throw new Error("O veículo da viagem mudou; a operação offline foi preservada.");
+  }
+
+  const { data: vehicle } = await checked(() => supabase.from("vehicles")
+    .select("id,current_km,st245_revision")
+    .eq("id", vehicleId).eq("user_id", userId).maybeSingle());
+  if (!vehicle) throw new Error("Veículo não encontrado para sincronização.");
+
+  const [{ data: freightRows }, { data: fuelingRows }] = await Promise.all([
+    checked(() => supabase.from("freights")
+      .select("id,status,km_initial")
+      .eq("trip_id", tripId).eq("user_id", userId)),
+    checked(() => supabase.from("fuelings")
+      .select("km_current")
+      .eq("trip_id", tripId).eq("user_id", userId)),
+  ]);
+
+  const freights = freightRows ?? [];
+  const fuelings = fuelingRows ?? [];
+  const plannedNow = freights
+    .filter(freight => freight.status === "planned")
+    .map(freight => freight.id)
+    .sort((a, b) => a.localeCompare(b, "en"));
+  const activeNow = freights
+    .filter(freight => freight.status === "in_progress")
+    .map(freight => freight.id)
+    .sort((a, b) => a.localeCompare(b, "en"));
+
+  const hasQueuedPlannedIds = Array.isArray(payload.plannedFreightIds);
+  if (!hasQueuedPlannedIds && plannedNow.length > 0) {
+    throw new Error("A fila antiga não registra a confirmação dos trechos pendentes. Abra a viagem e confirme novamente; a fila foi preservada.");
+  }
+  const plannedFreightIds = hasQueuedPlannedIds
+    ? [...payload.plannedFreightIds].filter((id): id is string => typeof id === "string").sort((a, b) => a.localeCompare(b, "en"))
+    : [];
+
+  if (hasQueuedPlannedIds && plannedFreightIds.length !== payload.plannedFreightIds.length) {
+    throw new Error("A lista de trechos da fila offline está inválida; a fila foi preservada.");
+  }
+
+  const hasQueuedActiveId = Object.prototype.hasOwnProperty.call(payload, "activeFreightId");
+  if (!hasQueuedActiveId && activeNow.length > 0) {
+    throw new Error("A fila antiga não registra o frete em andamento. Abra a viagem e finalize novamente; a fila foi preservada.");
+  }
+  const activeFreightId =
+    typeof payload.activeFreightId === "string" ? payload.activeFreightId : null;
+
+  const checkpoints = [
+    ...fuelings.map(fueling => fueling.km_current),
+    ...freights
+      .filter(freight => freight.status === "in_progress" || freight.status === "completed")
+      .map(freight => freight.km_initial),
+  ].filter((km): km is number =>
+    typeof km === "number" && Number.isFinite(km) && km >= 0
+  );
+  const computedStartKm = checkpoints.length > 0 ? Math.min(...checkpoints) : null;
+  const computedMaxKm = Math.max(vehicle.current_km || 0, ...checkpoints);
+
+  const expectedTripRevision =
+    typeof payload.expectedTripRevision === "number"
+      ? payload.expectedTripRevision
+      : trip.st245_revision ?? 0;
+  const expectedVehicleRevision =
+    typeof payload.expectedVehicleRevision === "number"
+      ? payload.expectedVehicleRevision
+      : vehicle.st245_revision ?? 0;
+  const expectedVehicleKm =
+    typeof payload.expectedVehicleKm === "number"
+      ? payload.expectedVehicleKm
+      : vehicle.current_km || 0;
+  const expectedTripDistance =
+    typeof payload.expectedTripDistance === "number"
+      ? payload.expectedTripDistance
+      : trip.estimated_distance || 0;
+  const expectedStartKm = Object.prototype.hasOwnProperty.call(payload, "expectedStartKm")
+    ? payload.expectedStartKm
+    : computedStartKm;
+  const expectedMaxKm =
+    typeof payload.expectedMaxKm === "number" ? payload.expectedMaxKm : computedMaxKm;
+
+  if (
+    typeof expectedTripRevision !== "number" ||
+    typeof expectedVehicleRevision !== "number" ||
+    typeof expectedVehicleKm !== "number" ||
+    typeof expectedTripDistance !== "number" ||
+    (expectedStartKm !== null && typeof expectedStartKm !== "number") ||
+    typeof expectedMaxKm !== "number"
+  ) {
+    throw new Error("O snapshot de encerramento offline está incompleto; a fila foi preservada.");
+  }
+
+  const queuedArrivalKm = payload.arrivalKm == null || payload.arrivalKm === 0 ? null : payload.arrivalKm;
+  if (queuedArrivalKm !== null && (
+    typeof queuedArrivalKm !== "number" || !Number.isFinite(queuedArrivalKm) || queuedArrivalKm <= 0
+  )) {
+    throw new Error("O KM de chegada da fila offline está inválido; a fila foi preservada.");
+  }
+
+  // Uma fila antiga não pode rebaixar um odômetro que já avançou em outro
+  // dispositivo. Nesse caso, encerra sem nova escrita de KM e preserva o
+  // valor atual, mas mantém o snapshot da viagem e o distance informado na fila.
+  const staleArrival = queuedArrivalKm !== null && queuedArrivalKm < computedMaxKm;
+  const arrivalKm = staleArrival ? null : queuedArrivalKm;
+  const rpcExpectedVehicleRevision = staleArrival
+    ? vehicle.st245_revision ?? 0
+    : expectedVehicleRevision;
+  const rpcExpectedVehicleKm = staleArrival
+    ? vehicle.current_km || 0
+    : expectedVehicleKm;
+  const rpcExpectedMaxKm = staleArrival ? computedMaxKm : expectedMaxKm;
+  const finalTripDistance =
+    typeof payload.finalTripDistance === "number"
+      ? payload.finalTripDistance
+      : arrivalKm !== null && expectedStartKm !== null
+        ? Math.max(arrivalKm - expectedStartKm, 0)
+        : expectedTripDistance;
+  const finishedAt =
+    typeof payload.finishedAt === "string" && Number.isFinite(Date.parse(payload.finishedAt))
+      ? payload.finishedAt
+      : typeof action.createdAt === "string" && Number.isFinite(Date.parse(action.createdAt))
+        ? action.createdAt
+        : new Date().toISOString();
+
+  const { data: result } = await checked(() => supabase.rpc("finish_trip", {
+    p_operation_id: action.id,
+    p_trip_id: tripId,
+    p_expected_trip_revision: expectedTripRevision,
+    p_expected_vehicle_revision: rpcExpectedVehicleRevision,
+    p_expected_vehicle_km: rpcExpectedVehicleKm,
+    p_expected_trip_distance: expectedTripDistance,
+    p_final_trip_distance: finalTripDistance,
+    p_finished_at: finishedAt,
+    p_expected_start_km: expectedStartKm,
+    p_expected_max_km: rpcExpectedMaxKm,
+    p_arrival_km: arrivalKm,
+    p_active_freight_id: activeFreightId,
+    p_planned_freight_ids: plannedFreightIds,
+  }), true);
+
+  if (!result || typeof result !== "object" || Array.isArray(result) || result.status !== "applied") {
+    throw new Error("A RPC não confirmou o encerramento offline; a fila foi preservada.");
   }
 }
 
@@ -453,13 +582,20 @@ async function replayQueue(queue: OfflineAction[], context: SyncContext) {
     }
 
     try {
-      await applyOfflineAction(action, context);
+      let prepared = action;
+      if (["addExpense", "updateExpense", "addFueling", "updateFueling"].includes(action.type) && action.payload.receipt_url) {
+        const receipt_url = await persistReceipt(action.payload.receipt_url, context.userId, context.isCancelled);
+        if (context.isCancelled()) throw new Error("Sincronização interrompida.");
+        prepared = { ...action, payload: { ...action.payload, receipt_url } };
+      }
+      await applyOfflineAction(prepared, context);
       // A confirmação local pertence à conta original, mesmo após desmontagem.
       await removeFromQueue(action.id, context.userId);
     } catch (error) {
       // Preserva a ordem do registro sem impedir o avanço dos demais.
       orderKeys.forEach((key) => blockedRecords.add(key));
-      console.error("Failed to sync action:", action, error);
+      // Never log receipt contents or queued personal data.
+      console.error("Failed to sync action:", action.type, error instanceof Error ? error.name : "Error");
       errors++;
     }
   });

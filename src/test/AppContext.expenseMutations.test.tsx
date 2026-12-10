@@ -1,8 +1,9 @@
 import React from "react";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProvider } from "@/context/AppContext";
 import { useApp } from "@/context/app-context";
+import { projectExpenseChanges } from "@/lib/pendingExpenseChanges";
 
 const offlineState = vi.hoisted(() => ({
   queue: [] as Array<{
@@ -20,6 +21,8 @@ const sharedMocks = vi.hoisted(() => ({
 
 const dbErrors = vi.hoisted(() => ({
   trips_delete: null as string | null,
+  expenses_insert: null as string | null,
+  personal_expenses_insert: null as string | null,
   expenses_update: null as string | null,
   personal_expenses_update: null as string | null,
 }));
@@ -69,8 +72,11 @@ vi.mock("@/lib/offlineQueue", () => ({
     offlineState.queue.push({
       ...action,
       id: `queued-${offlineState.queue.length + 1}`,
+      payload: action.type === "addExpense" ? {...action.payload,id:`record-${offlineState.queue.length + 1}`} : action.payload,
     });
+    window.dispatchEvent(new CustomEvent("copiloto-offline-queue-enqueued", { detail: "user-1" }));
   },
+  ensureOfflineRecordId: async (action: {payload: Record<string,unknown>}) => String(action.payload.id),
   removeFromQueue: (id: string) => {
     offlineState.queue = offlineState.queue.filter((a) => a.id !== id);
   },
@@ -225,6 +231,12 @@ function makeBuilder(table: TableName) {
   const builder = {
     select: vi.fn(() => builder),
     insert: vi.fn(async (values: Row | Row[]) => {
+      if (table === "expenses" && dbErrors.expenses_insert) {
+        return { data: [], error: { message: dbErrors.expenses_insert } };
+      }
+      if (table === "personal_expenses" && dbErrors.personal_expenses_insert) {
+        return { data: [], error: { message: dbErrors.personal_expenses_insert } };
+      }
       const arr = (Array.isArray(values) ? values : [values]).map((v, i) => ({
         id: v.id ?? `${table}-${dbState[table].length + i + 1}`,
         created_at: v.created_at ?? now,
@@ -304,7 +316,7 @@ async function renderApp() {
     </AppProvider>,
   );
   await waitFor(() => expect(captured?.loading).toBe(false));
-  return { app: captured!, unmount: rendered.unmount };
+  return { get app() { return captured!; }, unmount: rendered.unmount };
 }
 
 const expensePayload = () => ({
@@ -322,6 +334,8 @@ describe("AppContext expense mutations", () => {
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
     dbErrors.trips_delete = null;
+    dbErrors.expenses_insert = null;
+    dbErrors.personal_expenses_insert = null;
     dbErrors.expenses_update = null;
     dbErrors.personal_expenses_update = null;
   });
@@ -340,12 +354,54 @@ describe("AppContext expense mutations", () => {
     unmount();
   });
 
+  it("mostra inclusão imediatamente, reconcilia pelo mesmo ID e não duplica no replay", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.addExpense("trip-1",expensePayload()); });
+    const id = offlineState.queue[0].payload.id;
+    const trip = view.app.data.trips.find(t => t.id === "trip-1")!;
+    const pending = projectExpenseChanges(trip.expenses,view.app.pendingExpenseChanges ?? [],trip.id);
+    expect(pending.visible).toHaveLength(2);
+    expect(pending.visible.find(e => e.id === id)?.description).toBe("Pedágio SP");
+    expect(pending.addedIds.has(String(id))).toBe(true);
+    expect(dbState.expenses).toHaveLength(1);
+    expect(projectExpenseChanges([],view.app.pendingExpenseChanges ?? [],"other-trip").visible).toEqual([]);
+    offlineState.online = true;
+    await act(async () => {window.dispatchEvent(new Event("online"));});
+    await waitFor(() => expect(view.app.pendingExpenseChanges).toHaveLength(0));
+    const confirmed = view.app.data.trips.find(t => t.id === "trip-1")!.expenses;
+    expect(confirmed.filter(e => e.id === id)).toHaveLength(1);
+    expect(dbState.expenses.filter(e => e.id === id)).toHaveLength(1);
+    expect(confirmed).toHaveLength(2);
+    view.unmount();
+  });
+
   it("addExpense online persiste e mostra sucesso", async () => {
     const beforeCount = dbState.expenses.length;
     const { app, unmount } = await renderApp();
     await app.addExpense("trip-1", expensePayload());
     expect(dbState.expenses.length).toBeGreaterThan(beforeCount);
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Despesa salva" }),
+    );
+    unmount();
+  });
+
+  it("addExpense online com erro do Supabase não anuncia sucesso", async () => {
+    dbErrors.expenses_insert = "RLS bloqueou";
+    const beforeCount = dbState.expenses.length;
+    const { app, unmount } = await renderApp();
+
+    await app.addExpense("trip-1", expensePayload());
+
+    expect(dbState.expenses.length).toBe(beforeCount);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Não foi possível salvar a despesa",
+        variant: "destructive",
+      }),
+    );
+    expect(sharedMocks.toastMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ title: "Despesa salva" }),
     );
     unmount();
@@ -358,6 +414,53 @@ describe("AppContext expense mutations", () => {
     expect(offlineState.queue).toHaveLength(1);
     expect(offlineState.queue[0].type).toBe("updateExpense");
     unmount();
+  });
+
+  it("publica edição pendente imediatamente, mantém dados confirmados e reconcilia após replay", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.updateExpense("trip-1", "expense-1", expensePayload()); });
+    const confirmed = view.app.data.trips.find(t => t.id === "trip-1")!.expenses;
+    expect(confirmed[0].value).toBe(100);
+    expect(projectExpenseChanges(confirmed, view.app.pendingExpenseChanges ?? []).visible[0].value).toBe(50);
+    expect(view.app.pendingExpenseChanges).toHaveLength(1);
+    expect(dbState.expenses[0].value).toBe(100);
+
+    offlineState.online = true;
+    await expect(view.app.deleteExpense("trip-1", "expense-1")).rejects.toThrow("aguardando sincronização");
+    expect(offlineState.queue).toHaveLength(1);
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(view.app.pendingExpenseChanges).toHaveLength(0));
+    expect(view.app.data.trips.find(t => t.id === "trip-1")!.expenses[0].value).toBe(50);
+    expect(dbState.expenses[0].value).toBe(50);
+  });
+
+  it("remove despesa da lista após enfileirar e só libera projeção após atualização confirmada", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.deleteExpense("trip-1", "expense-1"); });
+    const trip = view.app.data.trips.find(t => t.id === "trip-1")!;
+    const projection = projectExpenseChanges(trip.expenses, view.app.pendingExpenseChanges ?? []);
+    expect(projection.visible).toHaveLength(0);
+    expect(projection.deleted.map(e => e.id)).toEqual(["expense-1"]);
+    expect(dbState.expenses).toHaveLength(1);
+    offlineState.online = true;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(view.app.pendingExpenseChanges).toHaveLength(0));
+    expect(view.app.data.trips.find(t => t.id === "trip-1")!.expenses).toHaveLength(0);
+  });
+
+  it("preserva a edição pendente quando o replay falha", async () => {
+    const view = await renderApp();
+    offlineState.online = false;
+    await act(async () => { await view.app.updateExpense("trip-1", "expense-1", expensePayload()); });
+    dbErrors.expenses_update = "RLS bloqueou";
+    offlineState.online = true;
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(sharedMocks.toastMock).toHaveBeenCalledWith(expect.objectContaining({title:"Sincronização parcial"})));
+    expect(offlineState.queue).toHaveLength(1);
+    expect(view.app.pendingExpenseChanges).toHaveLength(1);
+    expect(dbState.expenses[0].value).toBe(100);
   });
 
   it("updateExpense com erro do Supabase mostra toast de erro", async () => {
@@ -469,6 +572,26 @@ describe("AppContext expense mutations", () => {
     unmount();
   });
 
+  it("deleteExpense online de registro inexistente mostra toast de falha", async () => {
+    const beforeCount = dbState.expenses.length;
+    const { app, unmount } = await renderApp();
+    await app.deleteExpense("trip-1", "expense-inexistente");
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+    expect(dbState.expenses.length).toBe(beforeCount);
+    unmount();
+  });
+
+  it("updateExpense online de registro inexistente mostra toast de falha", async () => {
+    const { app, unmount } = await renderApp();
+    await app.updateExpense("trip-1", "expense-inexistente", expensePayload());
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive" }),
+    );
+    unmount();
+  });
+
   it("addExpense com valor inválido mostra toast de erro e não persiste", async () => {
     const { validatePositiveNumber } = await import("@/lib/fieldValidation");
     vi.mocked(validatePositiveNumber).mockReturnValueOnce({
@@ -512,6 +635,31 @@ describe("AppContext expense mutations", () => {
     });
     expect(dbState.personal_expenses.length).toBeGreaterThan(before);
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Gasto pessoal salvo" }),
+    );
+    unmount();
+  });
+
+  it("addPersonalExpense online com erro do Supabase não anuncia sucesso", async () => {
+    dbErrors.personal_expenses_insert = "RLS bloqueou";
+    const before = dbState.personal_expenses.length;
+    const { app, unmount } = await renderApp();
+
+    await app.addPersonalExpense("trip-1", {
+      category: "banho",
+      description: "Banho no posto",
+      value: 30,
+      date: "2026-03-22",
+    });
+
+    expect(dbState.personal_expenses.length).toBe(before);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Não foi possível salvar o gasto pessoal",
+        variant: "destructive",
+      }),
+    );
+    expect(sharedMocks.toastMock).not.toHaveBeenCalledWith(
       expect.objectContaining({ title: "Gasto pessoal salvo" }),
     );
     unmount();
@@ -572,6 +720,22 @@ describe("AppContext expense mutations", () => {
     const { app, unmount } = await renderApp();
     await app.deletePersonalExpense("trip-1", "pe-del");
     expect(dbState.personal_expenses.find((p) => p.id === "pe-del")).toBeUndefined();
+    unmount();
+  });
+
+  it("deletePersonalExpense online de registro inexistente mostra toast de falha", async () => {
+    const before = dbState.personal_expenses.length;
+    const { app, unmount } = await renderApp();
+
+    await app.deletePersonalExpense("trip-1", "personal-expense-inexistente");
+
+    expect(dbState.personal_expenses.length).toBe(before);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Não foi possível excluir o gasto pessoal",
+        variant: "destructive",
+      }),
+    );
     unmount();
   });
 
