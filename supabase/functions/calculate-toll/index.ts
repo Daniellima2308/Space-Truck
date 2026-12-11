@@ -1,4 +1,9 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import {
+  enforceEdgeFunctionRateLimit,
+  type RateLimitAuthClient,
+} from "../_shared/rateLimit.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -7,6 +12,33 @@ const corsHeaders = {
 };
 
 const TOLLGURU_API_URL = "https://apis.tollguru.com/toll/v2/origin-destination-waypoints";
+
+/**
+ * Adapta o cliente Supabase (jsr) para o formato que o módulo de quota
+ * espera. É só cola da borda Deno/jsr — a lógica vive em
+ * `../_shared/rateLimit.ts`.
+ */
+function makeRateLimitClient(
+  url: string,
+  key: string,
+  authHeader: string | null,
+): RateLimitAuthClient {
+  const supabase = createClient(url, key, {
+    global: { headers: authHeader ? { Authorization: authHeader } : {} },
+  });
+  return {
+    getUserId: async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      return user?.id ?? null;
+    },
+    rpc: async (fn, args) => {
+      const { data, error } = await supabase.rpc(fn, args);
+      return { data, error };
+    },
+  };
+}
 
 serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -27,6 +59,29 @@ serve(async (req) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+
+    // Quota provisória (ver `../_shared/rateLimit.ts`): barra o abuso da anon
+    // key antes de gastar TollGuru. Fail-open: se a checagem falhar, o fluxo
+    // normal continua.
+    const rateLimitResponse = await enforceEdgeFunctionRateLimit({
+      request: req,
+      functionName: "calculate-toll",
+      supabaseUrl: Deno.env.get("SUPABASE_URL"),
+      supabaseAnonKey: Deno.env.get("SUPABASE_ANON_KEY"),
+      createClient: makeRateLimitClient,
+      buildExceededResponse: (message) =>
+        new Response(
+          JSON.stringify({
+            error: message,
+            reasonCode: "rate_limit_exceeded",
+          }),
+          {
+            status: 429,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          },
+        ),
+    });
+    if (rateLimitResponse) return rateLimitResponse;
 
     // Map axle count to TollGuru vehicle type
     const vehicleType = getVehicleType(axles || 3);

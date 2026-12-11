@@ -20,6 +20,23 @@ function getEdgeErrorMessage(error: unknown): string {
   return JSON.stringify(error);
 }
 
+// O supabase-js lança FunctionsHttpError com a Response original em
+// `context` quando a Edge Function responde non-2xx. O status (ex.: 429 da
+// quota) precisa viajar na mensagem, senão o chamador não consegue
+// distinguir "limite estourado" de "erro genérico".
+function getFunctionsHttpStatus(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null;
+  if ((error as { name?: unknown }).name !== "FunctionsHttpError") {
+    return null;
+  }
+
+  const context = (error as { context?: unknown }).context;
+  if (!context || typeof context !== "object") return null;
+
+  const status = (context as { status?: unknown }).status;
+  return typeof status === "number" ? status : null;
+}
+
 export async function invokeEdgeFunction<T = unknown>(
   functionName: string,
   body: Record<string, unknown>,
@@ -29,9 +46,12 @@ export async function invokeEdgeFunction<T = unknown>(
   });
 
   if (error) {
-    throw new Error(
-      `Falha ao acessar ${functionName}: ${getEdgeErrorMessage(error)}`,
-    );
+    const httpStatus = getFunctionsHttpStatus(error);
+    const detail =
+      httpStatus === null
+        ? getEdgeErrorMessage(error)
+        : `HTTP ${httpStatus} (${getEdgeErrorMessage(error)})`;
+    throw new Error(`Falha ao acessar ${functionName}: ${detail}`);
   }
 
   return data as T;
