@@ -10,6 +10,11 @@ import {
   clearPendingBinoMessagesForChat,
   createBinoConversation,
   deleteBinoConversation,
+  displayBinoTitle,
+  drawBinoSuggestions,
+  BINO_SUGGESTIONS,
+  formatBinoDate,
+  formatBinoTime,
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
@@ -107,6 +112,71 @@ describe("várias conversas do Bino", () => {
     expect(searchBinoConversations("conta-a", "pedágio")).toEqual([]);
   });
 
+  it("a busca é por palavra: uma frase inteira não some com a lista", () => {
+    const chatA = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Tem blitz na BR-101?",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const chatB = createBinoConversation({
+      id: "m2",
+      role: "user",
+      text: "Quanto sobra desse frete?",
+      createdAt: "2026-12-11T00:01:00.000Z",
+    });
+    saveBinoConversations("conta-a", [chatA, chatB]);
+    // Frase que ninguém escreveu igualzinha, mas com palavras que existem.
+    expect(searchBinoConversations("conta-a", "tem blitz na br")).toEqual([chatA]);
+    // Cada palavra precisa aparecer: "blitz" está na A, "frete" na B, nenhuma tem as duas.
+    expect(searchBinoConversations("conta-a", "blitz frete")).toEqual([]);
+  });
+
+  it("conversa sem título mostra o primeiro assunto, não outra 'Conversa nova'", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "bino",
+      text: "Opa, e aí? Sou o Bino.",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect(chat.title).toBe("Conversa nova");
+    expect(displayBinoTitle(chat)).toBe("Conversa de 11/12");
+    const withSubject: typeof chat = {
+      ...chat,
+      messages: [
+        ...chat.messages,
+        { id: "m2", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:01:00.000Z" },
+      ],
+    };
+    expect(displayBinoTitle(withSubject)).toBe("Tem blitz na BR-101?");
+    expect(formatBinoDate("2026-12-11T00:00:00.000Z")).toBe("11/12");
+  });
+
+  it("data ou hora inválida não quebra o título nem a lista", () => {
+    expect(formatBinoDate("não-é-data")).toBe("");
+    expect(formatBinoTime("não-é-data")).toBe("");
+    expect(formatBinoTime("2026-12-11T00:00:00.000Z")).toMatch(/^\d{2}:\d{2}$/);
+  });
+
+  it("sorteia 3 sugestões sem repetir as 3 anteriores", () => {
+    expect(BINO_SUGGESTIONS.length).toBeGreaterThanOrEqual(18);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const first = drawBinoSuggestions();
+      expect(first.map((suggestion) => suggestion.label)).toEqual(
+        BINO_SUGGESTIONS.slice(0, 3).map((suggestion) => suggestion.label),
+      );
+      const second = drawBinoSuggestions(first.map((suggestion) => suggestion.label));
+      expect(second.map((suggestion) => suggestion.label)).toEqual(
+        BINO_SUGGESTIONS.slice(3, 6).map((suggestion) => suggestion.label),
+      );
+      const labels = [...first, ...second].map((suggestion) => suggestion.label);
+      expect(new Set(labels).size).toBe(6);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it("renomeia e exclui uma conversa sem tocar nas outras", () => {
     const chatA = createBinoConversation({
       id: "m1",
@@ -122,11 +192,88 @@ describe("várias conversas do Bino", () => {
     });
     saveBinoConversations("conta-a", [chatA, chatB]);
     renameBinoConversation("conta-a", chatA.id, "Blitz na 101");
-    expect(listBinoConversations("conta-a")[0].title).toBe("Blitz na 101");
+    // Busca por id: a lista é ordenada por atualização, e renomear muda a
+    // hora — a posição pode variar quando tudo acontece no mesmo milissegundo.
+    const renamed = () =>
+      listBinoConversations("conta-a").find((chat) => chat.id === chatA.id);
+    expect(renamed()?.title).toBe("Blitz na 101");
     renameBinoConversation("conta-a", chatA.id, "   ");
-    expect(listBinoConversations("conta-a")[0].title).toBe("Blitz na 101");
+    expect(renamed()?.title).toBe("Blitz na 101");
     deleteBinoConversation("conta-a", chatA.id);
     expect(listBinoConversations("conta-a")).toEqual([chatB]);
+  });
+
+  it("sem espaço, descarta só o áudio e salva o texto, avisando quem chamou", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "[Áudio]",
+      audioUrl: "data:audio/webm;base64,AAAA",
+      audioDurationSeconds: 12,
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation((key: string, value: string) => {
+        // Simula a cota do celular estourando por causa do áudio em base64.
+        if (value.includes("data:audio")) throw new Error("QuotaExceededError");
+        return originalSetItem.call(localStorage, key, value);
+      });
+    try {
+      expect(saveBinoConversations("conta-a", [chat])).toEqual({
+        ok: true,
+        audioDropped: true,
+      });
+      const saved = listBinoConversations("conta-a");
+      expect(saved).toHaveLength(1);
+      expect(saved[0].messages[0].text).toBe("[Áudio]");
+      expect(saved[0].messages[0].audioUrl).toBeUndefined();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("sem espaço nem para o texto, avisa que não salvou nada", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Tem blitz?",
+      audioUrl: "data:audio/webm;base64,AAAA",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+    try {
+      expect(saveBinoConversations("conta-a", [chat])).toEqual({
+        ok: false,
+        audioDropped: true,
+      });
+      expect(listBinoConversations("conta-a")).toEqual([]);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("com espaço, o áudio curto continua salvo junto com o texto", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "[Áudio]",
+      audioUrl: "data:audio/webm;base64,AAAA",
+      audioDurationSeconds: 12,
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect(saveBinoConversations("conta-a", [chat])).toEqual({
+      ok: true,
+      audioDropped: false,
+    });
+    expect(listBinoConversations("conta-a")[0].messages[0].audioUrl).toBe(
+      "data:audio/webm;base64,AAAA",
+    );
   });
 
   it("migra o histórico antigo para uma conversa e apaga tudo nas configurações", () => {
@@ -316,7 +463,7 @@ describe("fila offline e histórico do Bino", () => {
 
   it("guarda o histórico por usuário e lembra quem já usou o Bino", () => {
     const messages: BinoChatMessage[] = [
-      { id: "1", role: "bino", text: "Fala!", createdAt: "2026-12-10T00:00:00.000Z" },
+      { id: "1", role: "bino", text: "Opa, e aí?", createdAt: "2026-12-10T00:00:00.000Z" },
       { id: "2", role: "user", text: "Oi", createdAt: "2026-12-10T00:01:00.000Z" },
     ];
     saveBinoHistory("conta-a", messages);

@@ -608,7 +608,11 @@ export const BINO_PERSONA_BASE =
   "Depois, passo a passo com os caminhos reais do mapa. " +
   "Se não souber onde fica uma coisa, diga que não sabe e ofereça o caminho mais próximo que existe, " +
   "sem inventar tela, aba ou botão. Quando perguntarem como usar o app, responda passo a passo com " +
-  "os caminhos reais do mapa.";
+  "os caminhos reais do mapa. " +
+  "Nunca escreva caminho de código nem endereço de tela em formato técnico: " +
+  "cite só o nome da tela e do botão, tipo 'Operação → Nova Viagem' ou 'Ferramentas → Análise de Frete'. " +
+  "Resposta curta e direta, no máximo 5 frases: nunca responda com lista numerada longa nem com " +
+  "passo a passo de 8 itens; se precisar de passos, no máximo 3, cada um numa frase curta.";
 
 // ---------------------------------------------------------------------------
 // Mapa real do app Space-Truck (levantado do código em 2026-12-11)

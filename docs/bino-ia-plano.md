@@ -251,7 +251,6 @@ Toda decisão de moderação fica registrada: o que foi decidido, sobre qual con
 Nenhum fornecedor publica a precisão em português para golpe e política. Esperar falsos positivos com gíria de caminhoneiro, ironia e expressões regionais. A proteção é o conjunto: lista de termos de frete liberados, `hold` em vez de rejeição abaixo de 0,8 de confiança, botão de recurso para o usuário e revisão semanal dos casos em espera para ajustar o prompt e a lista de regras. Esse ajuste semanal vale mais do que a escolha do classificador.
 
 ## 5. Offline opcional com as 3 opções
-
 O Bino offline é opcional e para todo usuário, não só para o Daniel. Ele serve para quando não há sinal na estrada: responde perguntas frequentes e básicas e guarda a pergunta para responder depois, quando o sinal voltar. O modelo fica no celular, nada sai dele, e ele nunca modera, nunca decide sobre dinheiro e nunca mexe com dados de outro usuário.
 
 ### As 3 opções
@@ -278,6 +277,19 @@ Modelos de 1 a 2 bilhões de parâmetros erram mais, falham em raciocínio de v�
 - Sem sinal e sem modelo baixado: o app avisa que o Bino precisa de internet e oferece baixar o modelo nas Configurações.
 - O modelo offline nunca modera post, nunca aprova comunidade e nunca toca em dinheiro, frete ou dados financeiros.
 - O modelo nunca é embutido no aplicativo na instalação: ele é baixado depois, no Wi-Fi, na primeira escolha. Isso mantém o aplicativo leve para quem não quer o offline.
+
+### 5.1 Áudio no chat — UI pronta, backend pendente (2026-12-11)
+
+O chat já tem botão de microfone, gravação de até 60 segundos, ouvir o próprio áudio e guardar o áudio curto na conversa. O que o usuário vê é honesto: o áudio fica na conversa com o aviso "só tu ouve por enquanto, o Bino ainda não transcreve áudio" — nada é enviado para a função fingindo que foi ouvido.
+
+O que falta no backend para o áudio funcionar de ponta a ponta:
+
+1. **Transcrição**: a função `bino` só aceita texto. Falta um caminho de transcrição — ex. Groq Whisper (`whisper-large-v3`, grátis no Groq) ou OpenAI Whisper — recebendo o áudio e devolvendo o texto.
+2. **Envio do áudio**: hoje o app não envia o áudio para lugar nenhum. Falta decidir onde ele vai: upload para o Storage do Supabase (como o PX já faz em `px-media`) com a URL na chamada, ou envio direto do áudio na chamada da função.
+3. **Resposta em texto**: depois de transcrito, o texto entra no papel "chat" como qualquer pergunta, com o mesmo histórico, persona e sanitização.
+4. **Privacidade**: o áudio é dado sensível — nunca guardar o arquivo sem o usuário saber, apagar junto com a conversa quando ele apagar, e nunca mandar áudio de um usuário para a IA de outro.
+
+Enquanto isso não existe, o áudio gravado é só local: curto vira data: e sobrevive ao fechar o app; longo fica só na sessão. Não prometer transcrição na tela até o backend existir.
 
 ## 6. Limites e custos
 

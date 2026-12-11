@@ -13,13 +13,13 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export const BINO_GREETING_FIRST =
-  "Fala! Sou o Bino, teu copiloto aqui no Space-Truck. Posso te ajudar com frete, rota, tuas contas e com o caminhão. O que tu precisa agora?";
+  "Opa, e aí? Sou o Bino, teu copiloto aqui no Space-Truck. Posso te ajudar com frete, rota, tuas contas e com o caminhão. O que tu precisa agora?";
 
 export const BINO_GREETING_RETURNING =
-  "Fala, de volta na estrada? O que tu precisa agora?";
+  "Opa, e aí? De volta na estrada? O que tu precisa agora?";
 
 export const BINO_GREETING_OFFLINE =
-  "Fala! Tô sem internet agora, então vou te ajudar com o básico que eu sei aqui no celular. Quando o sinal voltar, eu busco o resto pra ti.";
+  "Opa, e aí? Tô sem internet agora, então vou te ajudar com o básico que eu sei aqui no celular. Quando o sinal voltar, eu busco o resto pra ti.";
 
 export const BINO_PENDING_NOTICE =
   "Sem sinal: tua pergunta ficou guardada e será enviada sozinha quando o sinal voltar.";
@@ -33,6 +33,18 @@ export interface BinoChatMessage {
   /** Pergunta guardada na fila offline, ainda não enviada. */
   pending?: boolean;
   createdAt: string;
+  /**
+   * Áudio gravado pelo usuário. Só vale como data: (ou blob na sessão):
+   * endereço blob morre quando o app fecha, então ao guardar no celular
+   * ele é descartado e a mensagem fica só com o texto "[Áudio]". Áudio
+   * em data: só vale se for bem curto (ver MAX_AUDIO_DATA_URL_BYTES no
+   * componente) — e se o celular não tiver espaço, o save descarta o
+   * áudio e guarda só o texto, avisando o usuário. Áudio guardado fica
+   * neste celular: cuidado se outra pessoa usar o aparelho.
+   * O Bino ainda não ouve áudio — ver docs/bino-ia-plano.md.
+   */
+  audioUrl?: string;
+  audioDurationSeconds?: number;
 }
 
 const HISTORY_PREFIX = "bino-chat-historico:";
@@ -55,12 +67,15 @@ function readJsonArray(key: string): unknown[] {
   }
 }
 
-function writeJsonArray(key: string, value: unknown[]): void {
+function writeJsonArray(key: string, value: unknown[]): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
     // Celular sem espaço ou armazenamento bloqueado: o chat continua
-    // funcionando nesta sessão, só não guarda o histórico.
+    // funcionando nesta sessão, só não guarda o histórico. Quem chama
+    // recebe `false` e decide o que fazer (ver saveBinoConversations).
+    return false;
   }
 }
 
@@ -159,6 +174,31 @@ export function titleFromMessage(text: string): string {
   return clean.length > 40 ? `${clean.slice(0, 40).trim()}…` : clean;
 }
 
+export function formatBinoDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+}
+
+export function formatBinoTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+}
+
+/**
+ * Título que aparece na lista. Conversa sem título próprio não vira mais
+ * uma "Conversa nova" igual a todas as outras: usa o primeiro assunto
+ * que o usuário escreveu e, sem assunto nenhum, a data da conversa.
+ */
+export function displayBinoTitle(chat: BinoConversation): string {
+  if (chat.title && chat.title !== "Conversa nova") return chat.title;
+  const firstUser = chat.messages.find((message) => message.role === "user");
+  if (firstUser) return titleFromMessage(firstUser.text);
+  const date = formatBinoDate(chat.createdAt);
+  return date ? `Conversa de ${date}` : "Conversa nova";
+}
+
 export function createBinoConversation(
   firstMessage?: BinoChatMessage,
 ): BinoConversation {
@@ -200,24 +240,63 @@ export function listBinoConversations(
   return [migrated];
 }
 
+export interface BinoSaveResult {
+  /** `false` quando nem sem o áudio o histórico coube no celular. */
+  ok: boolean;
+  /** `true` quando algum áudio em data: foi descartado para salvar o resto. */
+  audioDropped: boolean;
+}
+
 export function saveBinoConversations(
   userId: string | null | undefined,
   conversations: BinoConversation[],
-): void {
+): BinoSaveResult {
   const sorted = [...conversations]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, MAX_CONVERSATIONS);
+    .slice(0, MAX_CONVERSATIONS)
+    .map((chat) => ({
+      ...chat,
+      // Áudio em blob morre quando o app fecha: não guarda endereço
+      // quebrado. Áudio em data: (curto) continua tocando depois.
+      messages: chat.messages.map((message) =>
+        message.audioUrl && !message.audioUrl.startsWith("data:")
+          ? { ...message, audioUrl: undefined }
+          : message,
+      ),
+    }));
   // Sem conversa nenhuma, não deixa um "[]" no celular: apagar tudo
   // apaga de verdade, e a leitura volta a ser lista vazia.
   if (sorted.length === 0) {
     try {
       localStorage.removeItem(scopedKey(CONVERSATIONS_PREFIX, userId));
+      return { ok: true, audioDropped: false };
     } catch {
       // Armazenamento indisponível: nada a apagar.
+      return { ok: false, audioDropped: false };
     }
-    return;
   }
-  writeJsonArray(scopedKey(CONVERSATIONS_PREFIX, userId), sorted);
+  const key = scopedKey(CONVERSATIONS_PREFIX, userId);
+  if (writeJsonArray(key, sorted)) return { ok: true, audioDropped: false };
+  // Não coube: áudio em data: é o culpado mais provável — um áudio
+  // curto já vira ~1,3x em base64 e todas as conversas ficam numa
+  // única chave (limite ~5 MB). Antes, o erro era engolido em silêncio
+  // e na tela parecia salvo, mas sumia ao fechar o app. Agora descarta
+  // só o áudio e tenta salvar o texto de novo, avisando quem chamou.
+  const hadDataAudio = sorted.some((chat) =>
+    chat.messages.some((message) => message.audioUrl?.startsWith("data:")),
+  );
+  const withoutAudio = sorted.map((chat) => ({
+    ...chat,
+    messages: chat.messages.map((message) =>
+      message.audioUrl?.startsWith("data:")
+        ? { ...message, audioUrl: undefined }
+        : message,
+    ),
+  }));
+  if (writeJsonArray(key, withoutAudio)) {
+    return { ok: true, audioDropped: hadDataAudio };
+  }
+  return { ok: false, audioDropped: hadDataAudio };
 }
 
 export function deleteBinoConversation(
@@ -259,13 +338,18 @@ export function filterBinoConversations(
   conversations: BinoConversation[],
   query: string,
 ): BinoConversation[] {
-  const clean = normalizeForSearch(query.trim());
-  if (!clean) return conversations;
+  const words = normalizeForSearch(query.trim())
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  // Busca por palavra: cada palavra digitada precisa aparecer em algum
+  // lugar da conversa (título ou mensagens). Uma frase inteira nunca
+  // some com a lista toda só porque não existe igualzinha.
+  if (words.length === 0) return conversations;
   return conversations.filter((chat) => {
     const haystack = normalizeForSearch(
       [chat.title, ...chat.messages.map((message) => message.text)].join("\n"),
     );
-    return haystack.includes(clean);
+    return words.every((word) => haystack.includes(word));
   });
 }
 
@@ -274,6 +358,66 @@ export function searchBinoConversations(
   query: string,
 ): BinoConversation[] {
   return filterBinoConversations(listBinoConversations(userId), query);
+}
+
+// ---------------------------------------------------------------------------
+// Sugestões iniciais — chips tocáveis junto com a saudação.
+// ---------------------------------------------------------------------------
+// São sorteadas, nunca fixas: a cada abertura e a cada pedido de mais,
+// saem 3 novas de uma lista grande, sem repetir as 3 anteriores —
+// parecem infinitas. Todas são perguntas reais sobre o app (frete, rota,
+// contas, caminhão, como usar o app). O rótulo é o que aparece no chip;
+// o prompt é a pergunta completa que vai para o Bino.
+
+export interface BinoSuggestion {
+  label: string;
+  prompt: string;
+}
+
+export const BINO_SUGGESTIONS: BinoSuggestion[] = [
+  { label: "Esse frete vale a pena?", prompt: "Esse frete vale a pena? Me ajuda a calcular o que sobra." },
+  { label: "Onde lança o diesel?", prompt: "Onde eu lanço o diesel no app?" },
+  { label: "Como uso o app?", prompt: "Opa, como q usa esse app?" },
+  { label: "Quanto sobra do frete?", prompt: "Quanto sobra desse frete depois de diesel e pedágio?" },
+  { label: "Revisão antes de sair", prompt: "O que olhar no caminhão antes de sair?" },
+  { label: "Minhas contas", prompt: "Onde vejo minhas contas e gastos?" },
+  { label: "Cadastrar viagem", prompt: "Como cadastro uma viagem nova?" },
+  { label: "Viagens passadas", prompt: "Onde vejo minhas viagens passadas?" },
+  { label: "Pedágio na rota", prompt: "Como vejo os pedágios da minha rota?" },
+  { label: "Manutenção", prompt: "Quando faço a manutenção do caminhão?" },
+  { label: "Frete de volta", prompt: "Como acho frete para voltar sem rodar vazio?" },
+  { label: "Registrar abastecimento", prompt: "Onde registro o abastecimento?" },
+  { label: "Comissão do frete", prompt: "Como funciona a comissão do frete?" },
+  { label: "Documentos da viagem", prompt: "Onde guardo os documentos da viagem?" },
+  { label: "Avisar no PX", prompt: "Como aviso de blitz ou problema na estrada?" },
+  { label: "Gastos do mês", prompt: "Quanto gastei esse mês?" },
+  { label: "Cadastrar caminhão", prompt: "Onde cadastro meu caminhão?" },
+  { label: "Falar com o suporte", prompt: "Como falo com o suporte?" },
+  { label: "Finalizar viagem", prompt: "Como finalizo uma viagem?" },
+  { label: "Rota Osório–SP", prompt: "Qual a melhor rota de Osório para São Paulo?" },
+  { label: "Análise de frete", prompt: "Onde analiso se um frete compensa?" },
+];
+
+/**
+ * Sorteia `count` sugestões sem repetir nenhuma das anteriores.
+ * Se a lista acabar, recomeça do zero — com 21 sugestões, um trio só
+ * volta a se repetir depois de muitos sorteios.
+ */
+export function drawBinoSuggestions(
+  previousLabels: string[] = [],
+  count = 3,
+): BinoSuggestion[] {
+  const pool = BINO_SUGGESTIONS.filter(
+    (suggestion) => !previousLabels.includes(suggestion.label),
+  );
+  const source = pool.length >= count ? pool : [...BINO_SUGGESTIONS];
+  const picked: BinoSuggestion[] = [];
+  const remaining = [...source];
+  while (picked.length < count && remaining.length > 0) {
+    const index = Math.floor(Math.random() * remaining.length);
+    picked.push(remaining.splice(index, 1)[0]);
+  }
+  return picked;
 }
 
 /** Últimas mensagens da conversa, no formato que a função `bino` aceita. */
