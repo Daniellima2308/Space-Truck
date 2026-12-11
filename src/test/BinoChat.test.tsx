@@ -775,4 +775,200 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getByTestId("bino-chat-audio")).toBeInTheDocument();
     expect(screen.getByText(/ainda não transcreve áudio/i)).toBeInTheDocument();
   });
+
+  it("Tentar de novo falha de novo e mantém o erro simples", async () => {
+    callBinoChatMock.mockRejectedValue(new Error("503"));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Oi" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-chat-retry"));
+    await waitFor(() => {
+      expect(callBinoChatMock).toHaveBeenCalledTimes(2);
+    });
+    // O erro continua na tela, simples, sem detalhe técnico.
+    expect(screen.getByTestId("bino-chat-error")).toBeInTheDocument();
+    expect(screen.queryByText(/503/)).not.toBeInTheDocument();
+  });
+
+  it("fechar o erro limpa a mensagem sem reenviar", async () => {
+    callBinoChatMock.mockRejectedValue(new Error("503"));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Oi" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Fechar erro/i }));
+    expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("o botão Limpar busca do contador volta para a lista", () => {
+    seedOneChat();
+    openList();
+    fireEvent.change(screen.getByTestId("bino-chat-search"), {
+      target: { value: "blitz" },
+    });
+    expect(screen.getByText("1 conversa encontrada.")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Limpar busca"));
+    expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
+    expect(screen.queryByText("1 conversa encontrada.")).not.toBeInTheDocument();
+  });
+
+  describe("gravação de áudio", () => {
+    class FakeMediaRecorder {
+      static instances: FakeMediaRecorder[] = [];
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      state = "inactive";
+      constructor(public stream: MediaStream) {
+        FakeMediaRecorder.instances.push(this);
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.onstop?.();
+      }
+    }
+
+    class FakeFileReader {
+      result: string | ArrayBuffer | null = null;
+      onload: (() => void) | null = null;
+      readAsDataURL() {
+        this.result = "data:audio/webm;base64,AAAA";
+        this.onload?.();
+      }
+    }
+
+    const originalMediaRecorder = window.MediaRecorder;
+    const originalFileReader = window.FileReader;
+    const originalCreateObjectURL = URL.createObjectURL;
+
+    const setupAudio = (getUserMedia: ReturnType<typeof vi.fn>) => {
+      FakeMediaRecorder.instances = [];
+      Object.defineProperty(window, "MediaRecorder", {
+        configurable: true,
+        value: FakeMediaRecorder,
+      });
+      Object.defineProperty(window, "FileReader", {
+        configurable: true,
+        value: FakeFileReader,
+      });
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: { getUserMedia },
+      });
+    };
+
+    afterEach(() => {
+      if (originalMediaRecorder === undefined) {
+        delete (window as unknown as Record<string, unknown>).MediaRecorder;
+      } else {
+        Object.defineProperty(window, "MediaRecorder", {
+          configurable: true,
+          value: originalMediaRecorder,
+        });
+      }
+      Object.defineProperty(window, "FileReader", {
+        configurable: true,
+        value: originalFileReader,
+      });
+      URL.createObjectURL = originalCreateObjectURL;
+    });
+
+    const openChat = () => {
+      render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    };
+
+    const startFakeRecording = async () => {
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      return FakeMediaRecorder.instances[0];
+    };
+
+    it("grava áudio curto e envia como mensagem com player", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+    });
+
+    it("cancelar a gravação não envia áudio nenhum", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      await startFakeRecording();
+      fireEvent.click(screen.getByRole("button", { name: /Cancelar gravação/i }));
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("microfone negado mostra erro simples em vez de travar", async () => {
+      const getUserMedia = vi.fn().mockRejectedValue(new Error("negado"));
+      setupAudio(getUserMedia);
+      openChat();
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      expect(await screen.findByText(/Não consegui acessar o microfone/i)).toBeInTheDocument();
+    });
+
+    it("áudio longo fica só na sessão, sem virar data:", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      const createObjectURL = vi.fn().mockReturnValue("blob:audio-grande");
+      URL.createObjectURL = createObjectURL;
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({
+          data: new Blob([new Uint8Array(900_000)], { type: "audio/webm" }),
+        });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+      expect(createObjectURL).toHaveBeenCalled();
+    });
+
+    it("gravação longa para sozinha aos 60 segundos sem enviar áudio vazio", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
+        act(() => {
+          vi.advanceTimersByTime(60_000);
+        });
+        expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

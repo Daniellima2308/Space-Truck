@@ -21,7 +21,6 @@ import { useAuth } from "@/context/auth-context";
 import {
   FontAwesomeIcon,
   iconArrowLeft,
-  iconMessageCircle,
   iconMic,
   iconPencil,
   iconPlus,
@@ -289,11 +288,10 @@ export function BinoChat() {
   );
 
   // A resposta está demorando: avisa que pode ser a troca de provedor.
+  // O aviso é zerado junto com o envio (nos `finally` de sendMessage e
+  // retrySend), nunca com setState síncrono dentro deste efeito.
   useEffect(() => {
-    if (!sending) {
-      setThinkingLong(false);
-      return;
-    }
+    if (!sending) return;
     const timer = window.setTimeout(() => setThinkingLong(true), 6000);
     return () => window.clearTimeout(timer);
   }, [sending]);
@@ -450,6 +448,7 @@ export function BinoChat() {
       }
     } finally {
       setSending(false);
+      setThinkingLong(false);
     }
   };
 
@@ -469,6 +468,7 @@ export function BinoChat() {
       setError(friendly);
     } finally {
       setSending(false);
+      setThinkingLong(false);
     }
   };
 

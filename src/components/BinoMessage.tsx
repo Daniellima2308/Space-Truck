@@ -54,14 +54,20 @@ export function BinoMessage({
 }) {
   const [visibleLength, setVisibleLength] = useState(animate ? 0 : text.length);
   const doneRef = useRef(false);
+  // Texto ou animação mudou: recomeça do zero (ajuste de estado durante
+  // a renderização, padrão do React para "prop mudou" — sem setState
+  // síncrono dentro do useEffect, que a Codacy aponta como performance).
+  const [prevText, setPrevText] = useState(text);
+  const [prevAnimate, setPrevAnimate] = useState(animate);
+  if (prevText !== text || prevAnimate !== animate) {
+    setPrevText(text);
+    setPrevAnimate(animate);
+    setVisibleLength(animate ? 0 : text.length);
+    doneRef.current = false;
+  }
 
   useEffect(() => {
-    if (!animate) {
-      setVisibleLength(text.length);
-      return;
-    }
-    doneRef.current = false;
-    setVisibleLength(0);
+    if (!animate) return;
     // Revela em pedaços para qualquer resposta terminar em menos de 1s,
     // sem travar a tela: o intervalo só mexe no texto visível.
     const step = Math.max(4, Math.ceil(text.length / 25));

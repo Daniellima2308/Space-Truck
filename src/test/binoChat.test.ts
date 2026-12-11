@@ -14,6 +14,7 @@ import {
   drawBinoSuggestions,
   BINO_SUGGESTIONS,
   formatBinoDate,
+  formatBinoTime,
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
@@ -149,6 +150,12 @@ describe("várias conversas do Bino", () => {
     };
     expect(displayBinoTitle(withSubject)).toBe("Tem blitz na BR-101?");
     expect(formatBinoDate("2026-12-11T00:00:00.000Z")).toBe("11/12");
+  });
+
+  it("data ou hora inválida não quebra o título nem a lista", () => {
+    expect(formatBinoDate("não-é-data")).toBe("");
+    expect(formatBinoTime("não-é-data")).toBe("");
+    expect(formatBinoTime("2026-12-11T00:00:00.000Z")).toMatch(/^\d{2}:\d{2}$/);
   });
 
   it("sorteia 3 sugestões sem repetir as 3 anteriores", () => {
