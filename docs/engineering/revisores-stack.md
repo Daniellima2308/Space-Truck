@@ -30,9 +30,10 @@ Security, não um comentário.
 | Semgrep OSS | `.github/workflows/semgrep.yml` (`p/typescript` + `p/security-audit`, SARIF) | Novo nesta esteira |
 | SonarQube Cloud | `sonar.yml` + app | Ativo |
 | Codacy | App | Ativo |
-| Gitleaks | `gitleaks.yml` | Ativo |
+| Gitleaks | `.github/workflows/gitleaks.yml` (v3, upgrade da v2 na Onda 1, warning-only) | Ativo |
 | GitGuardian | App | Ativo |
-| Zizmor + OpenSSF Scorecard + actionlint | Workflows | Ativos |
+| Zizmor | `.github/workflows/zizmor.yml` (action v0.8.1, CLI 1.33.1, SARIF — upgrade da v0.2.0 na Onda 1) | Ativo |
+| OpenSSF Scorecard + actionlint | Workflows | Ativos |
 | Gemini review / PR-Agent | Workflows próprios, com foco em Supabase, Auth, RLS e segredos | Ativos |
 
 ### CodeQL: default setup, sem workflow — de propósito
@@ -66,6 +67,16 @@ Nenhum workflow novo de dados foi criado aqui: tocar em migrations,
 produção ou Edge Functions sem pedido explícito está fora do escopo,
 e um check de banco real em PR exigiria segredo de banco descartável
 que o repo não tem.
+
+**Onda 1 (2026-12-11):** o Squawk entrou aqui e mudou isso — ver abaixo.
+
+- **Squawk** (`.github/workflows/squawk.yml`, novo na Onda 1,
+  warning-only): linter de migrations PostgreSQL em
+  `supabase/migrations/*.sql` — `DROP COLUMN`, `DROP TABLE`,
+  `CREATE INDEX` sem `CONCURRENTLY`, campo NOT NULL sem default.
+  Comenta as violações na PR. É a única ferramenta da esteira que
+  protege a migration antes do merge; o pgTAP testa o banco, mas
+  não o risco da migration.
 
 ## 3. Arquitetura e lógica de negócio
 
