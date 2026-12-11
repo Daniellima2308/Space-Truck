@@ -99,8 +99,13 @@ CREATE INDEX space_px_posts_created_at_idx ON public.space_px_posts (created_at 
 
 ALTER TABLE public.space_px_posts ENABLE ROW LEVEL SECURITY;
 
+-- Leitura pública para autenticados. O autor vê os próprios posts
+-- apagados (deleted_at preenchido) para poder desfazer o soft-delete;
+-- para os outros, só aparece o que não foi apagado. Sem o "OR author",
+-- o UPDATE de soft-delete falharia: o Postgres aplica a política de
+-- SELECT à linha nova (deleted_at preenchido) e barraria o próprio autor.
 CREATE POLICY "Authenticated users can read posts" ON public.space_px_posts
-  FOR SELECT USING (auth.uid() IS NOT NULL AND deleted_at IS NULL);
+  FOR SELECT USING (auth.uid() IS NOT NULL AND (deleted_at IS NULL OR author_id = auth.uid()));
 
 CREATE POLICY "Users can insert own posts" ON public.space_px_posts
   FOR INSERT WITH CHECK (auth.uid() = author_id);
@@ -135,8 +140,12 @@ CREATE INDEX space_px_comments_author_id_idx ON public.space_px_comments (author
 
 ALTER TABLE public.space_px_comments ENABLE ROW LEVEL SECURITY;
 
+-- Mesmo padrão dos posts: o autor vê os próprios comentários apagados
+-- para poder desfazer o soft-delete; os outros só veem o que não foi
+-- apagado. Sem isso, o UPDATE de soft-delete do autor seria barrado
+-- pela própria política de SELECT.
 CREATE POLICY "Authenticated users can read comments" ON public.space_px_comments
-  FOR SELECT USING (auth.uid() IS NOT NULL AND deleted_at IS NULL);
+  FOR SELECT USING (auth.uid() IS NOT NULL AND (deleted_at IS NULL OR author_id = auth.uid()));
 
 CREATE POLICY "Users can insert own comments" ON public.space_px_comments
   FOR INSERT WITH CHECK (auth.uid() = author_id);
@@ -304,12 +313,34 @@ CREATE TABLE public.space_px_ads (
   photos JSONB NOT NULL DEFAULT '[]'::jsonb,
   status TEXT NOT NULL DEFAULT 'ativo' CHECK (status IN ('ativo', 'vendido', 'removido')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  month_key TEXT GENERATED ALWAYS AS (to_char(created_at, 'YYYY-MM')) STORED
+  -- Mês de criação ("YYYY-MM", fuso de Brasília), usado no limite grátis
+  -- mensal. É mantido por trigger, e NÃO por coluna gerada: to_char sobre
+  -- timestamptz é STABLE (depende do fuso da sessão) e o Postgres exige
+  -- expressão IMMUTABLE em coluna gerada — a migration falhava antes de
+  -- criar as tabelas. O trigger usa o fuso explícito America/Sao_Paulo.
+  month_key TEXT NOT NULL
 );
 
 CREATE INDEX space_px_ads_author_id_idx ON public.space_px_ads (author_id);
 CREATE INDEX space_px_ads_month_key_idx ON public.space_px_ads (author_id, month_key);
 CREATE INDEX space_px_ads_status_created_at_idx ON public.space_px_ads (status, created_at DESC);
+
+-- Mantém month_key a partir de created_at (mês de Brasília). Dispara no
+-- INSERT e quando created_at muda; o valor é sempre recalculado, nunca
+-- confiado no que veio na escrita.
+CREATE OR REPLACE FUNCTION public.space_px_ads_set_month_key()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  NEW.month_key := to_char((NEW.created_at AT TIME ZONE 'America/Sao_Paulo')::date, 'YYYY-MM');
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER space_px_ads_month_key
+  BEFORE INSERT OR UPDATE OF created_at ON public.space_px_ads
+  FOR EACH ROW EXECUTE FUNCTION public.space_px_ads_set_month_key();
 
 ALTER TABLE public.space_px_ads ENABLE ROW LEVEL SECURITY;
 
@@ -377,11 +408,41 @@ ALTER TABLE public.space_px_conversations ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Participants can read conversations" ON public.space_px_conversations
   FOR SELECT USING (auth.uid() IN (requester_id, other_id));
 
+-- Quem pede só pode criar a conversa como "pedido". Sem o status fixo
+-- aqui, o solicitante poderia já inserir como "aceita" e pular o
+-- consentimento da outra pessoa — o portão de "só mensagem em conversa
+-- aceita" não provaria nada.
 CREATE POLICY "Users can request conversations" ON public.space_px_conversations
-  FOR INSERT WITH CHECK (auth.uid() = requester_id);
+  FOR INSERT WITH CHECK (auth.uid() = requester_id AND status = 'pedido');
 
+-- Só quem RECEBEU o pedido pode aceitar ou recusar, e só enquanto está
+-- "pedido". O solicitante não aceita o próprio pedido, e ninguém muda
+-- os participantes (ver trigger abaixo): sem isso, um participante
+-- poderia trocar o outro usuário e o substituto leria as mensagens
+-- antigas, porque a leitura de mensagens usa os participantes atuais.
 CREATE POLICY "Participants can update conversations" ON public.space_px_conversations
-  FOR UPDATE USING (auth.uid() IN (requester_id, other_id));
+  FOR UPDATE USING (auth.uid() = other_id AND status = 'pedido')
+  WITH CHECK (auth.uid() = other_id AND status IN ('aceita', 'recusada'));
+
+-- Participantes não mudam: trocar requester_id/other_id reatribuiria a
+-- conversa (e o acesso às mensagens) a outra pessoa. A política de
+-- UPDATE não consegue expressar "coluna não muda" — o trigger garante.
+CREATE OR REPLACE FUNCTION public.space_px_conversations_no_participant_change()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW.requester_id IS DISTINCT FROM OLD.requester_id
+    OR NEW.other_id IS DISTINCT FROM OLD.other_id THEN
+    RAISE EXCEPTION 'participantes da conversa não podem mudar';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER space_px_conversations_participants_immutable
+  BEFORE UPDATE ON public.space_px_conversations
+  FOR EACH ROW EXECUTE FUNCTION public.space_px_conversations_no_participant_change();
 
 CREATE TABLE public.space_px_conversation_messages (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -443,7 +504,7 @@ CREATE POLICY "Users can read own reports" ON public.space_px_reports
   FOR SELECT USING (auth.uid() = reporter_id);
 
 CREATE POLICY "Users can insert own reports" ON public.space_px_reports
-  FOR INSERT WITH CHECK (auth.uid() = reporter_id);
+  FOR INSERT WITH CHECK (auth.uid() = reporter_id AND status = 'recebido');
 
 -- ========================
 -- PEDIDOS DE COMUNIDADE (não cria na hora)
@@ -469,7 +530,7 @@ CREATE POLICY "Users can read own community requests" ON public.space_px_communi
   FOR SELECT USING (auth.uid() = requester_id);
 
 CREATE POLICY "Users can insert own community requests" ON public.space_px_community_requests
-  FOR INSERT WITH CHECK (auth.uid() = requester_id);
+  FOR INSERT WITH CHECK (auth.uid() = requester_id AND status = 'pendente');
 
 -- ========================
 -- REALTIME (mesmo padrão do px_messages)

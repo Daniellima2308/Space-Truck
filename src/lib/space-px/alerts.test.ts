@@ -47,6 +47,18 @@ describe("alertExpiresAt", () => {
   it("aceita Date além de string ISO", () => {
     expect(alertExpiresAt("fila", new Date(CREATED)).toISOString()).toBe("2026-12-10T11:00:00.000Z");
   });
+
+  it("confirmação recente reinicia o relógio a partir dela", () => {
+    expect(alertExpiresAt("policia", CREATED, "2026-12-10T11:30:00.000Z").toISOString()).toBe(
+      "2026-12-10T13:30:00.000Z",
+    );
+  });
+
+  it("confirmação mais antiga que a criação não volta o relógio", () => {
+    expect(alertExpiresAt("policia", CREATED, "2026-12-10T09:00:00.000Z").toISOString()).toBe(
+      "2026-12-10T12:00:00.000Z",
+    );
+  });
 });
 
 describe("isAlertExpired", () => {
@@ -75,6 +87,19 @@ describe("isAlertExpired", () => {
     const withExpiry = alert({ expires_at: "2026-12-10T18:00:00.000Z" });
     expect(isAlertExpired(withExpiry, new Date("2026-12-10T12:00:00.000Z"))).toBe(false);
     expect(isAlertExpired(withExpiry, new Date("2026-12-10T18:00:00.000Z"))).toBe(true);
+  });
+
+  it("confirmação recente mantém o aviso vivo após o horário de criação", () => {
+    // Criado às 10h (polícia expira em 2h), confirmado às 11h30: às 12h
+    // o aviso ainda vale, porque o relógio recomeçou na confirmação.
+    const confirmed = alert({ last_confirmed_at: "2026-12-10T11:30:00.000Z" });
+    expect(isAlertExpired(confirmed, new Date("2026-12-10T12:00:00.000Z"))).toBe(false);
+    expect(isAlertExpired(confirmed, new Date("2026-12-10T13:29:59.999Z"))).toBe(false);
+    expect(isAlertExpired(confirmed, new Date("2026-12-10T13:30:00.000Z"))).toBe(true);
+  });
+
+  it("sem confirmação, expira no horário calculado da criação", () => {
+    expect(isAlertExpired(alert(), new Date("2026-12-10T12:00:00.000Z"))).toBe(true);
   });
 });
 
