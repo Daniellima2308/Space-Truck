@@ -12,6 +12,7 @@ on:
           - calculate-route
           - calculate-toll
           - send-contact-email
+          - bino
 
 permissions:
   contents: read
