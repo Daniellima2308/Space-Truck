@@ -17,10 +17,19 @@
 // Thresholds com break BAIXO no primeiro ciclo (30%): o Stryker
 // avisa, não reprova a PR — o workflow usa `continue-on-error`.
 // Subir o break só depois de calibrar em PRs reais.
+//
+// SEM `checkers: ["typescript"]`, de propósito: o checker roda o
+// `tsc` do projeto inteiro e trava na inicialização por erros
+// pré-existentes em arquivos de teste (ex.: `toBeInTheDocument`
+// sem tipagem no contexto do Stryker, `TollPoint` incompleto em
+// tollEngine.test.ts). Sem checker, o Stryker confia só nos testes
+// para matar mutantes — validado localmente em 2026-12-11:
+// freightStatus.ts, 81,82% (54 mortos, 12 sobreviventes, 0 erros),
+// 4m18s. Reavaliar o checker quando os erros de `tsc` nos testes
+// forem resolvidos.
 
 export default {
   testRunner: "vitest",
-  checkers: ["typescript"],
   reporters: ["clear-text", "progress", "html"],
   coverageAnalysis: "perTest",
   mutate: [

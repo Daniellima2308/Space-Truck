@@ -78,13 +78,10 @@ export default {
   ],
   options: {
     doNotFollow: { path: "node_modules" },
-    tsConfig: "tsconfig.json",
+    tsConfig: { fileName: "tsconfig.json" },
     enhancedResolveOptions: {
       exportsFields: ["exports"],
       conditionNames: ["import", "require", "node", "default", "types"],
-    },
-    reporterOptions: {
-      err: { highlight: true },
     },
   },
 };
