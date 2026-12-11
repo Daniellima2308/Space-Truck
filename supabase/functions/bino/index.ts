@@ -214,8 +214,8 @@ const CPF_SO_DIGITOS = /\b\d{11}\b/g;
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const CONTA_BANCARIA = new RegExp(
   [
-    /\b(agencia|ag\.?)\s*:?\s*\d{3,5}[\s-]*(conta|cc|c\/c)?\s*:?\s*\d{3,}/.source,
-    /\bconta\s+(corrente|poupanca)\s*:?\s*\d{3,}/.source,
+    /\b(ag[eê]ncia|ag\.?)\s*:?\s*\d{3,5}[\s-]*(conta|cc|c\/c)?\s*:?\s*\d{3,}(-?\d+)?/.source,
+    /\bconta\s+(corrente|poupan[cç]a)\s*:?\s*\d{3,}/.source,
     /\bconta\s*:?\s*\d{5,}[- ]?\d\b/.source,
   ].join("|"),
   "gi",
@@ -260,13 +260,18 @@ export function sanitizeText(text: string): SanitizeResult {
     }
   };
 
+  // Ordem importa: o CPF só com dígitos (11 dígitos) precisa ser mascarado
+  // ANTES do telefone, porque o padrão de telefone casa com 10 dos 11 dígitos
+  // e deixaria um dígito do CPF vazar. Um telefone sem formatação de 11
+  // dígitos pode sair com o rótulo "CPF" — ele continua mascarado, que é o
+  // que importa para a privacidade.
   mask(EMAIL, "e-mail", "[e-mail removido]");
   mask(CPF_FORMATADO, "CPF", "[CPF removido]");
+  mask(CPF_SO_DIGITOS, "CPF", "[CPF removido]");
   mask(PLACA_MERCOSUL, "placa", "[placa removida]");
   mask(PLACA_ANTIGA, "placa", "[placa removida]");
   mask(TELEFONE_COM_DDD, "telefone", "[telefone removido]");
   mask(TELEFONE_CELULAR_SEM_FORMATACAO, "telefone", "[telefone removido]");
-  mask(CPF_SO_DIGITOS, "CPF", "[CPF removido]");
   mask(CONTA_BANCARIA, "conta bancária", "[conta bancária removida]");
 
   return { text: clean, removed: [...new Set(removed)] };
