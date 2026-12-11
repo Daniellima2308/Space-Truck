@@ -36,13 +36,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -53,12 +53,16 @@ jobs:
       - name: Arquivos mudados para mutação
         id: changed
         run: |
-          CHANGED=$(git diff --name-only origin/main...HEAD -- 'src/lib/*.ts' 'src/lib/*.tsx' 'src/domain/**/*.ts' 'src/domain/**/*.tsx' | grep -v '\.test\.' | grep -v '\.spec\.' | paste -sd ',' -)
+          CHANGED=$(git diff --diff-filter=d --name-only origin/main...HEAD -- 'src/lib/*.ts' 'src/lib/*.tsx' 'src/domain/**/*.ts' 'src/domain/**/*.tsx' | grep -v '\.test\.' | grep -v '\.spec\.' | paste -sd ',' -)
           echo "changed=$CHANGED" >> "$GITHUB_OUTPUT"
           echo "Arquivos para mutação: ${CHANGED:-nenhum}"
 
       # Warning-only no primeiro ciclo: não reprova a PR.
+      # A lista de arquivos vai via env (nunca interpolar ${{ }} direto
+      # no run:), para um nome de arquivo não virar injeção de shell.
       - name: Run Stryker
         if: steps.changed.outputs.changed != ''
         continue-on-error: true
-        run: npx stryker run --mutate "${{ steps.changed.outputs.changed }}"
+        env:
+          CHANGED_FILES: ${{ steps.changed.outputs.changed }}
+        run: npx stryker run --mutate "$CHANGED_FILES"
