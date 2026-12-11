@@ -1,6 +1,15 @@
-# Política de review do Qodo
+# Política de review do Qodo / PR-Agent
 
-Este documento explica como o Space Truck usa o Qodo Merge / PR-Agent.
+Este documento explica como o Space Truck usa o PR-Agent self-hosted
+(Qodo, open-source, MIT) — e não mais o app hospedado Qodo Merge.
+
+O Qodo Merge hospedado foi removido em 2026-12-11: pausado por pedir
+assento pago. O substituto é o workflow `.github/workflows/pr-agent.yml`,
+que roda o mesmo motor (PR-Agent) com a chave gratuita do Gemini
+(secret `GEMINI_API_KEY`, já existente). Modelo primário
+`gemini/gemini-3.5-flash-lite`, fallback `gemini/gemini-3.8-flash`
+(o `gemini-3.1-flash-lite` tem shutdown anunciado para 07/05/2027 e
+não é usado como primário).
 
 ## Objetivo
 
@@ -56,6 +65,11 @@ Se uma PR de dependência apresentar comportamento suspeito, a análise deve foc
 
 ## Observação sobre cota gratuita
 
-O Qodo pode ter limite mensal no plano gratuito. A configuração busca reduzir ruído e orientar o bot para gastar revisão com pontos importantes.
+Não há cota do Qodo Merge aqui: o review self-hosted usa a chave
+gratuita do Gemini, e a configuração busca reduzir ruído e orientar o
+bot para gastar revisão com pontos importantes.
 
-Se a cota acabar, o fluxo deve continuar com os outros revisores e checks obrigatórios.
+Se a cota gratuita do Gemini acabar, o fluxo deve continuar com os
+outros revisores e checks obrigatórios. O mapa completo da esteira,
+incluindo o que foi removido e o que precisa de ativação manual, está
+em `docs/engineering/revisores-stack.md`.

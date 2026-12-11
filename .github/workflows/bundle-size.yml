@@ -1,0 +1,96 @@
+name: Bundle size
+
+# Tamanho do bundle (sem dependência nova): faz o build de produção, mede
+# os arquivos gerados em dist/ e comenta o resultado na PR pronta, mesmo
+# sem estouro de orçamento. O orçamento é informativo por enquanto
+# (nunca reprova a PR): o build do app já tem chunks acima de 500 kB
+# e o limite precisa ser calibrado com o tamanho real antes de virar
+# bloqueio. Só roda em PR pronta (draft == false).
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: bundle-size-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  BUNDLE_TOTAL_JS_BUDGET_KB: "2600"
+  BUNDLE_LARGEST_FILE_BUDGET_KB: "2200"
+
+jobs:
+  bundle-size:
+    name: Bundle size report
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build app
+        run: npm run build
+
+      - name: Measure dist and comment on PR
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          TOTAL_BUDGET_KB: ${{ env.BUNDLE_TOTAL_JS_BUDGET_KB }}
+          LARGEST_BUDGET_KB: ${{ env.BUNDLE_LARGEST_FILE_BUDGET_KB }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const dist = 'dist/assets';
+            const totalBudgetKb = Number(process.env.TOTAL_BUDGET_KB);
+            const largestBudgetKb = Number(process.env.LARGEST_BUDGET_KB);
+            const files = fs.existsSync(dist)
+              ? fs.readdirSync(dist).map((name) => {
+                  const size = fs.statSync(path.join(dist, name)).size;
+                  return { name, kb: Math.round(size / 1024) };
+                }).sort((a, b) => b.kb - a.kb)
+              : [];
+            const jsFiles = files.filter((f) => f.name.endsWith('.js'));
+            const cssFiles = files.filter((f) => f.name.endsWith('.css'));
+            const totalJsKb = jsFiles.reduce((sum, f) => sum + f.kb, 0);
+            const largest = jsFiles[0];
+            const overTotal = totalJsKb > totalBudgetKb;
+            const overLargest = largest !== undefined && largest.kb > largestBudgetKb;
+            const lines = [
+              '<!-- space-truck-bundle-size:v1 -->',
+              '## Bundle size — relatório informativo',
+              '',
+              `- Total JS em \`dist/assets\`: **${totalJsKb} kB** (orçamento informativo: ${totalBudgetKb} kB)${overTotal ? ' ⚠️ acima do orçamento' : ''}`,
+              largest !== undefined
+                ? `- Maior arquivo JS: \`${largest.name}\` — **${largest.kb} kB** (orçamento informativo: ${largestBudgetKb} kB)${overLargest ? ' ⚠️ acima do orçamento' : ''}`
+                : '- Nenhum arquivo JS gerado.',
+              `- Total CSS em \`dist/assets\`: **${cssFiles.reduce((sum, f) => sum + f.kb, 0)} kB**`,
+              '',
+              'Este check é informativo e não reprova a PR. Se o total ou o maior arquivo crescer de forma relevante, vale abrir uma tarefa de divisão de chunk ou lazy loading.',
+            ];
+            const { owner, repo } = context.repo;
+            const issueNumber = context.payload.pull_request.number;
+            const { data: comments } = await github.rest.issues.listComments({ owner, repo, issue_number: issueNumber, per_page: 100 });
+            const existing = comments.find((c) => c.body !== undefined && c.body.includes('<!-- space-truck-bundle-size:v1 -->'));
+            const body = lines.join('\n');
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number: issueNumber, body });
+            }

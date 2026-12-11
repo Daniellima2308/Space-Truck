@@ -78,10 +78,10 @@ Conclusão operacional:
 | Ferramenta | Status | Como roda | Config no repo | Próxima ação | Observação |
 | --- | --- | --- | --- | --- | --- |
 | Gemini Code Assist | Ativo | GitHub App / review em PR | `GEMINI.md` como ponte | Manter `GEMINI.md` alinhado ao `AGENTS.md` | Já integrado ao fluxo. |
-| Codex / OpenAI | Ativo, mas comportamento irregular | GitHub App/conector | Nenhum YAML encontrado | Monitorar próxima PR e documentar gatilhos reais | `@codex review` ainda não é confiável no fluxo atual. |
+| Codex / OpenAI | Mantido em teste | GitHub App/conector | Nenhum YAML encontrado | Testar na próxima PR pronta após a renovação do limite; se continuar só comentando falha, desinstalar | Na PR #282 o review falhou (Failed) por limite de uso atingido; só posta P0/P1. Não é remoção definitiva. |
 | CodeRabbit | Ativo | GitHub App | Sem config versionada nesta auditoria | Avaliar arquivo de instruções/config se o app suportar | Já comenta e cria status. |
-| Kody | Ativo | GitHub App | Config parece estar no painel | Revisar painel da Kodus/Kody e verificar se há repo-level config | Na PR #132 apareceu com bug, performance, security e business logic ativos. |
-| Qodo | Ativo com cota gratuita | GitHub App | Possível `.pr_agent.toml` se usar PR-Agent/Qodo Merge | Criar config para gastar melhor a cota e padronizar foco | Na PR #132 parou por limite mensal gratuito. |
+| Kody | Removido em 2026-12-11 | GitHub App | Config parece estar no painel | Desinstalar o app em Settings → Installed GitHub Apps | Erro 402 do OpenRouter em todas as PRs recentes (Claude Opus 5.5 sem crédito). |
+| Qodo | Removido (app hospedado) em 2026-12-11 | GitHub App | `.pr_agent.toml` (agora do PR-Agent self-hosted) | Desinstalar o app Qodo Merge; o review continua pelo workflow `pr-agent.yml` | App pausado por pedir assento pago. |
 | Sourcery | Ativo | GitHub App | Config principalmente no painel | Revisar idioma, severidade e comentários automáticos | Já gerou guia de revisão. |
 | Codacy | Ativo | GitHub App / checks | Config no painel e possivelmente arquivo próprio | Revisar regras, severidade e duplicação com ESLint/Sonar | Evitar excesso de ruído. |
 | LlamaPReview | Ativo | GitHub App | Não identificado | Monitorar nas próximas PRs | Útil como revisor adicional. |
@@ -89,14 +89,14 @@ Conclusão operacional:
 | Korbit | Instalado | GitHub App | Config no painel | Validar primeira PR e ajustar escopo | Reviewer IA adicional. |
 | Code Review AI | Instalado | GitHub App | Config no painel | Validar limite grátis e qualidade dos comentários | Pode ter limite mensal baixo. |
 | DeepSource | Instalado | GitHub App / painel | Possível `.deepsource.toml` | Criar ou confirmar config versionada | Precisa evitar duplicar regras com Sonar/Codacy. |
-| Bito | Instalado | GitHub App / painel | Recomendada `.bito.yaml` | Criar config repo-level | Bom para resumo e review contextual. |
+| Bito | Removido em 2026-12-11 | GitHub App / painel | `.bito.yaml` apagado | Desinstalar o app em Settings → Installed GitHub Apps | Plano grátis só resume PR; review linha a linha é pago. |
 | Greptile | Instalado/autorizado | GitHub App / painel | Não identificado | Validar se indexou o repo e se comenta PR | Pode ajudar com entendimento contextual. |
-| Octopus Review | Instalado/autorizado | GitHub App / painel | Não identificado | Validar comportamento em PR real | Ferramenta nova; observar ruído. |
+| Octopus Review | Mantido em teste | GitHub App / painel | Não identificado | Testar na próxima PR pronta após a renovação do limite, ou reativar via BYOK Gemini (ver `revisores-stack.md`); se continuar só comentando falha, desinstalar | Sem créditos nas PRs #275/#276 e na #282 (out of credits). |
 | Komment AI | Instalado/autorizado | GitHub App / painel | Não identificado | Validar se é útil ou redundante | Ainda sem uso confirmado. |
 | HackerOne Code | Instalado/autorizado | GitHub App / painel | Não identificado | Avaliar foco de segurança | Pode sobrepor Semgrep/Snyk/GitGuardian. |
 | Presubmit | Pendente de workflow | GitHub Action/self-hosted leve | Precisa workflow e secret `LLM_API_KEY` | Planejar custo e criar PR própria | Não é Marketplace simples. |
 | Gito | Pendente de workflow | GitHub Action/local | Precisa workflow e secret `LLM_API_KEY` | Planejar provider e custo | Não apareceu como App comum. |
-| PR-Agent self-hosted | Pendente avançado | Action/App self-hosted | `.pr_agent.toml` recomendado | Fazer só após política de API key | Envolve token/custo/manutenção. |
+| PR-Agent self-hosted | Ativo a partir desta esteira | GitHub Action (`.github/workflows/pr-agent.yml`) | `.pr_agent.toml` | Observar a primeira PR pronta depois do merge | Gemini 3.5-flash-lite gratuito, só em PR pronta, comenta mesmo sem achados. |
 | ShipItAI | Pendente avançado | Hosted ou self-hosted | A confirmar | Avaliar depois dos configs básicos | Pode exigir infra. |
 | Git AutoReview | Opcional local | Extensão VS Code | Não se aplica | Usar como revisão manual, não PR bot | Não substitui reviewer automático. |
 | CodeMouse | Pendente por custo/chave | GitHub App/BYOK | A confirmar | Avaliar custo antes de instalar | Se pedir API key, tratar como custo extra fora do ChatGPT Plus. |
@@ -156,8 +156,8 @@ Conclusão operacional:
 | --- | --- | --- | --- | --- | --- |
 | Dependabot version updates | Ativo | GitHub nativo | `.github/dependabot.yml` | Monitorar | Já configurado. |
 | Renovate | Instalado, falta config | GitHub App | `renovate.json` recomendado | Definir divisão com Dependabot | Evitar PR duplicada. |
-| Knip | Pendente | npm script/workflow | Precisa dependência/config | Adicionar após estabilizar dependências | Detecta exports/arquivos mortos. |
-| Bundlewatch/size-limit | Pendente | npm + workflow | Precisa config | Escolher um, não os dois inicialmente | Controla tamanho do bundle. |
+| Knip | Ativo (warning-only) | Workflow `.github/workflows/knip.yml` | `knip.json` | Calibrar entry points e avaliar endurecer depois | Detecta exports/arquivos mortos; não reprova a PR por enquanto. |
+| Bundlewatch/size-limit | Ativo (informativo) | Workflow `.github/workflows/bundle-size.yml` | Orçamento no workflow | Calibrar o orçamento com o tamanho real antes de virar bloqueio | Comenta o tamanho do bundle em PR pronta; escolhido o relatório próprio em vez de Bundlewatch/size-limit. |
 | dependency-cruiser/Madge | Pendente | npm + workflow | Precisa config | Começar com dependency-cruiser ou Madge, não ambos | Ajuda arquitetura e dependências circulares. |
 
 ### YAML, docs, CSS e lint
@@ -182,12 +182,12 @@ Conclusão operacional:
 
 ### Lote 2 — configurar apps já instalados
 
-1. Bito: criar `.bito.yaml` com foco em PRs pequenas, segurança, UI/UX e lógica de domínio.
+1. Bito: removido em 2026-12-11 (plano grátis só resume PR; `.bito.yaml` apagado).
 2. DeepSource: avaliar ou criar `.deepsource.toml`.
 3. Renovate: criar `renovate.json` sem duplicar Dependabot.
 4. Reviewpad: validar execução real e ajustar `reviewpad.yml` se necessário.
-5. Qodo/PR-Agent: criar `.pr_agent.toml` se fizer sentido para controlar foco e custo.
-6. Kody, Sourcery, Codacy, CodeRabbit: revisar painéis e instruções.
+5. Qodo/PR-Agent: feito nesta esteira — workflow self-hosted com Gemini gratuito.
+6. Kody e Qodo Merge hospedado: removidos em 2026-12-11 (pagos/sem crédito); falta desinstalar os apps em Settings → Installed GitHub Apps. Codex e Octopus: mantidos em teste após falha por limite na PR #282 (ver `revisores-stack.md`).
 
 ### Lote 3 — workflows de segurança e qualidade
 
