@@ -93,8 +93,9 @@ Uso esperado: falha de segurança deve ser investigada com prioridade. Falso pos
 Inclui Gemini review (workflow próprio), PR-Agent self-hosted com
 Gemini, CodeRabbit, Codacy, Sourcery, Gitar e outros revisores
 habilitados. Removidos em 2026-12-11 por plano pago ou falta de
-crédito: Kody, Octopus (por créditos), Qodo Merge hospedado, ChatGPT
-Codex e Bito — ver `docs/engineering/revisores-stack.md`.
+crédito: Kody, Qodo Merge hospedado e Bito. Mantidos em teste após
+falha por limite na PR #282: ChatGPT Codex e Octopus Review — ver
+`docs/engineering/revisores-stack.md`.
 
 Função: ampliar a visão sobre código, testes, arquitetura, segurança, documentação e possíveis regressões.
 

@@ -78,7 +78,7 @@ Conclusão operacional:
 | Ferramenta | Status | Como roda | Config no repo | Próxima ação | Observação |
 | --- | --- | --- | --- | --- | --- |
 | Gemini Code Assist | Ativo | GitHub App / review em PR | `GEMINI.md` como ponte | Manter `GEMINI.md` alinhado ao `AGENTS.md` | Já integrado ao fluxo. |
-| Codex / OpenAI | Removido em 2026-12-11 | GitHub App/conector | Nenhum YAML encontrado | Desinstalar o app em Settings → Installed GitHub Apps | Review de PR exige plano pago; só posta P0/P1 e o limite do ChatGPT Plus foi atingido. |
+| Codex / OpenAI | Mantido em teste | GitHub App/conector | Nenhum YAML encontrado | Testar na próxima PR pronta após a renovação do limite; se continuar só comentando falha, desinstalar | Na PR #282 o review falhou (Failed) por limite de uso atingido; só posta P0/P1. Não é remoção definitiva. |
 | CodeRabbit | Ativo | GitHub App | Sem config versionada nesta auditoria | Avaliar arquivo de instruções/config se o app suportar | Já comenta e cria status. |
 | Kody | Removido em 2026-12-11 | GitHub App | Config parece estar no painel | Desinstalar o app em Settings → Installed GitHub Apps | Erro 402 do OpenRouter em todas as PRs recentes (Claude Opus 5.5 sem crédito). |
 | Qodo | Removido (app hospedado) em 2026-12-11 | GitHub App | `.pr_agent.toml` (agora do PR-Agent self-hosted) | Desinstalar o app Qodo Merge; o review continua pelo workflow `pr-agent.yml` | App pausado por pedir assento pago. |
@@ -91,7 +91,7 @@ Conclusão operacional:
 | DeepSource | Instalado | GitHub App / painel | Possível `.deepsource.toml` | Criar ou confirmar config versionada | Precisa evitar duplicar regras com Sonar/Codacy. |
 | Bito | Removido em 2026-12-11 | GitHub App / painel | `.bito.yaml` apagado | Desinstalar o app em Settings → Installed GitHub Apps | Plano grátis só resume PR; review linha a linha é pago. |
 | Greptile | Instalado/autorizado | GitHub App / painel | Não identificado | Validar se indexou o repo e se comenta PR | Pode ajudar com entendimento contextual. |
-| Octopus Review | Removido em 2026-12-11 | GitHub App / painel | Não identificado | Desinstalar o app em Settings → Installed GitHub Apps (ou reativar via BYOK Gemini, ver `revisores-stack.md`) | Sem créditos nas PRs #275/#276. |
+| Octopus Review | Mantido em teste | GitHub App / painel | Não identificado | Testar na próxima PR pronta após a renovação do limite, ou reativar via BYOK Gemini (ver `revisores-stack.md`); se continuar só comentando falha, desinstalar | Sem créditos nas PRs #275/#276 e na #282 (out of credits). |
 | Komment AI | Instalado/autorizado | GitHub App / painel | Não identificado | Validar se é útil ou redundante | Ainda sem uso confirmado. |
 | HackerOne Code | Instalado/autorizado | GitHub App / painel | Não identificado | Avaliar foco de segurança | Pode sobrepor Semgrep/Snyk/GitGuardian. |
 | Presubmit | Pendente de workflow | GitHub Action/self-hosted leve | Precisa workflow e secret `LLM_API_KEY` | Planejar custo e criar PR própria | Não é Marketplace simples. |
@@ -187,7 +187,7 @@ Conclusão operacional:
 3. Renovate: criar `renovate.json` sem duplicar Dependabot.
 4. Reviewpad: validar execução real e ajustar `reviewpad.yml` se necessário.
 5. Qodo/PR-Agent: feito nesta esteira — workflow self-hosted com Gemini gratuito.
-6. Kody, Octopus, Qodo Merge hospedado e Codex: removidos em 2026-12-11 (pagos/sem crédito); falta desinstalar os apps em Settings → Installed GitHub Apps.
+6. Kody e Qodo Merge hospedado: removidos em 2026-12-11 (pagos/sem crédito); falta desinstalar os apps em Settings → Installed GitHub Apps. Codex e Octopus: mantidos em teste após falha por limite na PR #282 (ver `revisores-stack.md`).
 
 ### Lote 3 — workflows de segurança e qualidade
 

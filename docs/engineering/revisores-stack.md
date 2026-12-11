@@ -107,6 +107,8 @@ de upload de cobertura.
 | CodeRabbit | App | Grátis para repo público |
 | Sourcery | App | Grátis para repo público; cota de 10.000 linhas/mês (estoura — volta dia 26) |
 | Gitar | App | Grátis para OSS (precisa licença OSI + aprovação) |
+| ChatGPT Codex | App | Mantido em teste — ver abaixo |
+| Octopus Review | App | Mantido em teste — ver abaixo |
 
 Config do PR-Agent: `.pr_agent.toml` (pt-BR, `persistent_comment=true`,
 máximo 8 achados, foco em Supabase/RLS, segurança e UX de caminhoneiro).
@@ -119,15 +121,31 @@ disponíveis por comentário (`/review`, `/ask`).
 | Ferramenta | Motivo |
 | --- | --- |
 | Kody / Kodus | Erro 402 do OpenRouter em todas as PRs recentes (Claude Opus 5.5 sem crédito) |
-| Octopus Review | Sem créditos nas PRs #275/#276 |
 | Qodo Merge (hospedado) | Pausado, pede assento pago — substituído pelo PR-Agent self-hosted |
-| ChatGPT Codex | Limite do ChatGPT Plus atingido; review de PR exige plano pago e só posta P0/P1 |
 | Bito | Plano grátis só resume PR; review linha a linha é pago — `.bito.yaml` apagado |
 
 **Atenção:** remover do código e da documentação não desinstala o app.
-O Daniel precisa desinstalar cada um em
-Settings → Installed GitHub Apps, no repositório. Enquanto o app
-estiver instalado, ele pode continuar comentando falha de crédito.
+O Daniel precisa desinstalar Kody e Qodo Merge hospedado em
+Settings → Installed GitHub Apps, no repositório. Enquanto um app
+removido estiver instalado, ele pode continuar comentando falha de crédito.
+
+### Mantidos em teste — Codex e Octopus (falha por limite na #282)
+
+Codex e Octopus **não** foram removidos. Na PR #282 os dois
+comentaram, mas só para dizer que não revisaram:
+
+- **ChatGPT Codex**: review `Failed` + "You have reached your Codex
+  usage limits for code reviews" — falhou porque bateu no limite de
+  uso, não porque quebrou de vez. Quando o limite renovar, volta a
+  revisar sozinho.
+- **Octopus Review**: "Your organization is out of credits" na #282
+  (e sem créditos nas PRs #275/#276) — também é limite/crédito
+  temporário, não definitivo.
+
+Teste: na próxima PR pronta, depois da renovação do limite, conferir
+se os dois voltam a revisar de verdade. Se continuarem só comentando
+falha de limite/crédito, aí serão removidos. Para o Octopus há ainda
+a alternativa BYOK abaixo, sem comprar crédito.
 
 ## 6. Dependências
 
@@ -208,8 +226,8 @@ Custo: grátis ilimitado para repositórios públicos.
 1. No painel do Octopus, trocar o provedor de créditos por BYOK
    (bring your own key) e informar a chave do Gemini.
 2. Confirmar na próxima PR pronta que o review volta a aparecer.
-3. Se o painel não oferecer BYOK, manter desinstalado — não vale
-   comprar crédito só para ele.
+3. Se o painel não oferecer BYOK, manter instalado e aguardar a
+   renovação do limite — não vale comprar crédito só para ele.
 
 ### Gitar (opcional)
 
