@@ -15,6 +15,8 @@ import {
   decodeJwtSub,
   DEFAULT_GROQ_MODEL,
   DEFAULT_GROQ_MODEL_QUALITY,
+  DEFAULT_OPENROUTER_MODEL,
+  DEFAULT_OPENROUTER_MODEL_FALLBACK,
   endsWithClosingPhrase,
   isAdminUserId,
   isTransientProviderStatus,
@@ -674,6 +676,7 @@ const FALLBACK_ENV_KEYS = [
   "BINO_GEMINI_MODEL",
   "BINO_GROQ_MODEL",
   "BINO_OPENROUTER_MODEL",
+  "BINO_OPENROUTER_MODEL_FALLBACK",
 ];
 
 function setFallbackEnv(values: Record<string, string>): () => void {
@@ -732,6 +735,11 @@ function groqOk(text: string): Response {
     JSON.stringify({ choices: [{ message: { content: text } }] }),
     { status: 200, headers: { "Content-Type": "application/json" } },
   );
+}
+
+// O OpenRouter devolve o mesmo formato de chat completions do Groq.
+function openRouterOk(text: string): Response {
+  return groqOk(text);
 }
 
 function httpError(status: number): Response {
@@ -955,6 +963,191 @@ Deno.test("fallback: sem nenhuma chave não chama rede nenhuma", async () => {
     assertEquals(result.reasonCode, "ia_nao_configurada");
     assertEquals(calls.length, 0);
     assertEquals(result.attempts, []);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Fallback Gemini → OpenRouter (reserva 1 desde 11/12/2026: o cadastro do
+// Groq está bloqueado para o Daniel, então o OpenRouter virou a primeira
+// reserva; o Groq fica como reserva 2, só com chave)
+// ---------------------------------------------------------------------------
+
+const OPENROUTER_KEYS = {
+  GEMINI_API_KEY: "teste-gemini",
+  OPENROUTER_API_KEY: "teste-openrouter",
+};
+
+Deno.test("fallback: modelo padrão do OpenRouter é o roteador de modelos grátis", () => {
+  // O modelo antigo ("qwen/qwen3.5-flash") não é :free — era pago — e o
+  // fallback do OpenRouter nunca funcionaria com ele.
+  assertEquals(DEFAULT_OPENROUTER_MODEL, "openrouter/free");
+  assertEquals(
+    DEFAULT_OPENROUTER_MODEL_FALLBACK,
+    "google/gemma-4-26b-a4b-it:free",
+  );
+});
+
+Deno.test("fallback: Gemini 503 → OpenRouter responde com o mesmo prompt, persona e histórico", async () => {
+  const restoreEnv = setFallbackEnv(OPENROUTER_KEYS);
+  const history = [
+    { role: "user" as const, text: "Meu caminhão é um Volvo FH." },
+    { role: "bino" as const, text: "Anotado, Volvo FH." },
+  ];
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "openrouter.ai": () => openRouterOk("Resposta do OpenRouter, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?", history);
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "openrouter");
+    assertEquals(result.model, "openrouter/free");
+    assertEquals(result.text, "Resposta do OpenRouter, parceiro.");
+    assertEquals(result.attempts, ["gemini", "openrouter"]);
+    assertEquals(calls.length, 2);
+
+    // O OpenRouter recebeu o MESMO prompt, a MESMA persona e o MESMO histórico.
+    const openRouterBody = calls[1].body as {
+      model: string;
+      messages: Array<{ role: string; content: string }>;
+      reasoning_effort?: string;
+      max_tokens?: number;
+    };
+    assertEquals(openRouterBody.model, "openrouter/free");
+    assertEquals(openRouterBody.messages[0], {
+      role: "system",
+      content: SYSTEM_PROMPTS.chat,
+    });
+    assertEquals(openRouterBody.messages[1], {
+      role: "user",
+      content: "Meu caminhão é um Volvo FH.",
+    });
+    assertEquals(openRouterBody.messages[2], {
+      role: "assistant",
+      content: "Anotado, Volvo FH.",
+    });
+    assertEquals(openRouterBody.messages[3], {
+      role: "user",
+      content: "Opa, como q usa esse app?",
+    });
+    // O modelo do OpenRouter não é de raciocínio: sem reasoning_effort e
+    // com o orçamento normal de 500 tokens.
+    assertEquals(openRouterBody.reasoning_effort, undefined);
+    assertEquals(openRouterBody.max_tokens, 500);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 503 → OpenRouter 503 → erro em pt-BR", async () => {
+  const restoreEnv = setFallbackEnv(OPENROUTER_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "openrouter.ai": () => httpError(503),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.status, 503);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    assert(result.reason !== undefined && result.reason.includes("indisponível"));
+    assertEquals(result.attempts, ["gemini", "openrouter"]);
+    assertEquals(calls.length, 3);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: OpenRouter roteador 404 → Gemma grátis responde", async () => {
+  const restoreEnv = setFallbackEnv(OPENROUTER_KEYS);
+  let openRouterCalls = 0;
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "openrouter.ai": () => {
+      openRouterCalls += 1;
+      // O roteador sumiu da lista grátis (404): o código tenta o Gemma.
+      return openRouterCalls === 1
+        ? httpError(404)
+        : openRouterOk("Resposta do Gemma, parceiro.");
+    },
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "openrouter");
+    assertEquals(result.model, "google/gemma-4-26b-a4b-it:free");
+    assertEquals(result.text, "Resposta do Gemma, parceiro.");
+    assertEquals(result.attempts, ["gemini", "openrouter"]);
+    assertEquals(calls.length, 3);
+    const gemmaBody = calls[2].body as { model: string };
+    assertEquals(gemmaBody.model, "google/gemma-4-26b-a4b-it:free");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 503 → OpenRouter 429 → Groq responde", async () => {
+  const restoreEnv = setFallbackEnv({
+    ...OPENROUTER_KEYS,
+    GROQ_API_KEY: "teste-groq",
+  });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    // 429 no grátis é o teto diário: não adianta gastar outra chamada no
+    // OpenRouter — a cadeia segue para o Groq.
+    "openrouter.ai": () => httpError(429),
+    "api.groq.com": () => groqOk("Resposta do Groq, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "groq");
+    assertEquals(result.text, "Resposta do Groq, parceiro.");
+    assertEquals(result.attempts, ["gemini", "openrouter", "groq"]);
+    assertEquals(calls.length, 3);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: sem OPENROUTER_API_KEY, Gemini 503 → Groq responde sem chamar o OpenRouter", async () => {
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "api.groq.com": () => groqOk("Resposta do Groq, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "groq");
+    assertEquals(result.attempts, ["gemini", "groq"]);
+    assertEquals(calls.length, 2);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 400 não aciona o OpenRouter", async () => {
+  const restoreEnv = setFallbackEnv(OPENROUTER_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(400),
+    "openrouter.ai": () => openRouterOk("Não devia ser chamado."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    // Erro definitivo: a cadeia para no Gemini, sem queimar a cota do OpenRouter.
+    assertEquals(calls.length, 1);
+    assertEquals(result.attempts, ["gemini"]);
   } finally {
     restore();
     restoreEnv();

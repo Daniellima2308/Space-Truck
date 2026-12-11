@@ -1,14 +1,21 @@
 // Bino — a IA do Space-Truck (Fase 2: persona v1 aplicada).
 //
 // Um cérebro só, uma Edge Function só. Papéis: "chat" | "moderator" | "feed" | "admin".
-// Cérebro principal: Gemini Flash-Lite. Fallbacks: Groq openai/gpt-oss-20b, OpenRouter.
+// Cérebro principal: Gemini Flash-Lite. Fallbacks: OpenRouter (reserva 1) e
+// Groq openai/gpt-oss-20b (reserva 2, só com chave).
 // Nenhuma chave fica no app: todas vêm de variáveis de ambiente do Supabase.
-// Fallback (Gemini → Groq → OpenRouter): só erro TRANSITÓRIO troca de provedor
+// Fallback (Gemini → OpenRouter → Groq): só erro TRANSITÓRIO troca de provedor
 // (429, 408, 5xx, timeout, rede ou resposta vazia — é o "o Gemini caiu").
 // Erro 4xx definitivo (400, 401, 403, 404) NÃO troca: o problema é a
 // configuração ou o pedido, não uma queda, e trocar só queimaria a cota do
-// outro provedor sem resolver. Sem a chave do Groq, o fallback não existe:
-// a função devolve o erro em pt-BR de sempre, sem quebrar.
+// outro provedor sem resolver. Sem a chave do OpenRouter, não há reserva 1;
+// sem a do Groq, não há reserva 2: a função devolve o erro em pt-BR de
+// sempre, sem quebrar.
+// O Groq virou reserva 2 em 11/12/2026 porque o cadastro dele está bloqueado
+// para o Daniel (console.groq.com devolve "signup_blocked" em qualquer jeito
+// de entrar: Google, GitHub, de novo ou aba anônima). O OpenRouter virou
+// reserva 1 porque a conta dele é só e-mail ou GitHub, sem cartão, e os
+// modelos grátis (:free) funcionam sem comprar nada.
 // A personalidade é UM texto só (BINO_PERSONA_BASE), igual para todos os
 // usuários e todos os papéis — o documento completo está em
 // docs/bino-persona-completa.md e a versão do prompt é um resumo dele, para
@@ -20,14 +27,24 @@
 // Variáveis de ambiente:
 //   GEMINI_API_KEY            (obrigatória para ligar a IA)
 //   BINO_GEMINI_MODEL         (opcional, padrão "gemini-3.1-flash-lite")
-//   GROQ_API_KEY              (opcional, fallback 1 — sem ela, não há fallback)
+//   OPENROUTER_API_KEY        (opcional, reserva 1 — sem ela, não há reserva 1)
+//   BINO_OPENROUTER_MODEL     (opcional, padrão "openrouter/free" — roteador
+//                              dos modelos grátis do OpenRouter: ele escolhe
+//                              um modelo grátis disponível e já cai para outro
+//                              grátis sozinho quando a lista gira)
+//   BINO_OPENROUTER_MODEL_FALLBACK
+//                             (opcional, padrão "google/gemma-4-26b-a4b-it:free"
+//                              — modelo grátis tentado se o roteador falhar;
+//                              confirmado na lista pública de modelos do
+//                              OpenRouter em 11/12/2026)
+//   GROQ_API_KEY              (opcional, reserva 2 — sem ela, não há reserva 2;
+//                              cadastro do Groq bloqueado para o Daniel em
+//                              11/12/2026, "signup_blocked")
 //   BINO_GROQ_MODEL           (opcional, padrão "openai/gpt-oss-20b"; use
 //                              "openai/gpt-oss-120b" se precisar de mais qualidade)
 //                              ATENÇÃO: o ID no Groq inclui o prefixo "openai/".
 //                              Sem ele ("gpt-oss-20b" sozinho) o Groq devolve 404.
-//   OPENROUTER_API_KEY        (opcional, fallback 2)
-//   BINO_OPENROUTER_MODEL     (opcional, padrão "qwen/qwen3.5-flash" — confirmar o slug no OpenRouter)
-//   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,groq,openrouter")
+//   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,openrouter,groq")
 //   BINO_DAILY_LIMIT_CHAT         (opcional, padrão 30)
 //   BINO_DAILY_LIMIT_MODERATION   (opcional, padrão 100)
 //   BINO_ADMIN_USER_IDS       (opcional, user_ids separados por vírgula)
@@ -72,7 +89,16 @@ export const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
 // é a opção de mais qualidade, via BINO_GROQ_MODEL, se o 20b não der conta.
 export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
 export const DEFAULT_GROQ_MODEL_QUALITY = "openai/gpt-oss-120b";
-export const DEFAULT_OPENROUTER_MODEL = "qwen/qwen3.5-flash";
+// Reserva 1 do OpenRouter: o roteador de modelos grátis. Ele escolhe um
+// modelo grátis disponível e já cai para outro grátis sozinho quando a
+// lista gira — por isso é o padrão, e não um modelo fixo: a lista de
+// modelos :free muda com frequência. Se o roteador falhar, o código tenta
+// o Gemma 4 26B grátis (confirmado na lista pública do OpenRouter em
+// 11/12/2026). O modelo antigo ("qwen/qwen3.5-flash") não é :free — era
+// pago — e por isso o fallback do OpenRouter nunca funcionaria com ele.
+export const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
+export const DEFAULT_OPENROUTER_MODEL_FALLBACK =
+  "google/gemma-4-26b-a4b-it:free";
 
 export const DEFAULT_DAILY_LIMIT_CHAT = 30;
 export const DEFAULT_DAILY_LIMIT_MODERATION = 100;
@@ -713,7 +739,7 @@ interface ProviderConfig {
 }
 
 function getProviderConfigs(): ProviderConfig[] {
-  const order = (Deno.env.get("BINO_PROVIDER_ORDER") ?? "gemini,groq,openrouter")
+  const order = (Deno.env.get("BINO_PROVIDER_ORDER") ?? "gemini,openrouter,groq")
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
@@ -740,7 +766,7 @@ function getProviderConfigs(): ProviderConfig[] {
     .map((name) => byName[name])
     .filter((config): config is ProviderConfig => Boolean(config));
   // Provedores fora da ordem configurada entram no fim, na ordem padrão.
-  for (const name of ["gemini", "groq", "openrouter"]) {
+  for (const name of ["gemini", "openrouter", "groq"]) {
     if (!order.includes(name)) ordered.push(byName[name]);
   }
   return ordered;
@@ -806,25 +832,20 @@ async function callGemini(
   return { ok: true, text, provider: "gemini", model: config.model };
 }
 
-async function callOpenAiCompatible(
+async function callGroq(
   config: ProviderConfig,
   role: BinoRole,
   prompt: string,
   history: BinoHistoryMessage[] = [],
 ): Promise<BrainResult> {
-  // Groq e OpenRouter falam o formato de chat completions do OpenAI.
-  const url = config.name === "groq"
-    ? "https://api.groq.com/openai/v1/chat/completions"
-    : "https://openrouter.ai/api/v1/chat/completions";
+  const url = "https://api.groq.com/openai/v1/chat/completions";
 
   // Modelos gpt-oss do Groq são modelos de RACIOCÍNIO: eles gastam tokens
   // "pensando" antes de responder, e esse raciocínio sai do mesmo orçamento
   // de max_tokens. Com 500 tokens o raciocínio comia o orçamento todo e a
   // resposta vinha vazia ou cortada — por isso o Groq usa 1024 tokens e
-  // reasoning_effort "low" (raciocínio curto, resposta direta). O OpenRouter
-  // não recebe reasoning_effort: o modelo dele não é de raciocínio.
-  const isGroqReasoningModel = config.name === "groq" &&
-    config.model.startsWith("openai/gpt-oss");
+  // reasoning_effort "low" (raciocínio curto, resposta direta).
+  const isGroqReasoningModel = config.model.startsWith("openai/gpt-oss");
 
   const response = await fetch(url, {
     method: "POST",
@@ -852,7 +873,7 @@ async function callOpenAiCompatible(
   if (!response.ok) {
     return {
       ok: false,
-      provider: config.name,
+      provider: "groq",
       model: config.model,
       status: response.status,
     };
@@ -864,9 +885,112 @@ async function callOpenAiCompatible(
   const text = (data.choices?.[0]?.message?.content ?? "").trim();
 
   if (!text) {
-    return { ok: false, provider: config.name, model: config.model };
+    return { ok: false, provider: "groq", model: config.model };
   }
-  return { ok: true, text, provider: config.name, model: config.model };
+  return { ok: true, text, provider: "groq", model: config.model };
+}
+
+async function callOpenRouter(
+  config: ProviderConfig,
+  role: BinoRole,
+  prompt: string,
+  history: BinoHistoryMessage[] = [],
+): Promise<BrainResult> {
+  // Reserva 1 do Bino. Os modelos grátis do OpenRouter (ID terminado em
+  // ":free") giram com frequência: o roteador "openrouter/free" escolhe um
+  // modelo grátis disponível e já cai para outro grátis sozinho. Se o
+  // roteador falhar, tenta o Gemma 4 26B grátis, confirmado na lista pública
+  // de modelos do OpenRouter em 11/12/2026.
+  // - 404 no modelo = ele sumiu da lista grátis: tenta o próximo modelo.
+  // - 408/5xx ou resposta vazia = o provedor daquele modelo caiu: tenta o
+  //   próximo modelo.
+  // - 429 no grátis é o teto diário (50/dia sem crédito comprado, 1.000/dia
+  //   com US$ 10 comprados): não adianta gastar outra chamada no mesmo
+  //   provedor — devolve o 429 e a cadeia segue para o Groq, se houver
+  //   chave dele.
+  // - Outro 4xx (400, 401, 403) é erro de configuração: devolve e para.
+  // Se nenhum modelo grátis responder, um 404 em todos eles é
+  // indisponibilidade do provedor (a lista girou), não pedido inválido:
+  // devolve 503 para a cadeia seguir para o Groq, se houver chave dele.
+  const models = [...new Set([
+    config.model,
+    Deno.env.get("BINO_OPENROUTER_MODEL_FALLBACK") ??
+      DEFAULT_OPENROUTER_MODEL_FALLBACK,
+  ])];
+
+  let lastStatus: number | undefined;
+  let lastModel = models[models.length - 1];
+  for (const model of models) {
+    lastModel = model;
+    let response: Response;
+    try {
+      response = await fetch(
+        "https://openrouter.ai/api/v1/chat/completions",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${config.apiKey ?? ""}`,
+            "HTTP-Referer":
+              "https://space-truck-daniellima2308s-projects.vercel.app",
+            "X-Title": "Space-Truck Bino",
+          },
+          body: JSON.stringify({
+            model,
+            messages: [
+              { role: "system", content: SYSTEM_PROMPTS[role] },
+              ...history.map((message) => ({
+                role: message.role === "bino" ? "assistant" : "user",
+                content: message.text,
+              })),
+              { role: "user", content: prompt },
+            ],
+            temperature: BRAIN_TEMPERATURE[role],
+            max_tokens: 500,
+          }),
+          signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
+        },
+      );
+    } catch {
+      // Timeout ou erro de rede: tenta o próximo modelo grátis.
+      lastStatus = undefined;
+      continue;
+    }
+
+    if (response.ok) {
+      const data = await response.json() as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = (data.choices?.[0]?.message?.content ?? "").trim();
+      if (text) {
+        return { ok: true, text, provider: "openrouter", model };
+      }
+      // Resposta vazia: tenta o próximo modelo grátis.
+      lastStatus = undefined;
+      continue;
+    }
+
+    lastStatus = response.status;
+    if (
+      response.status === 404 || response.status === 408 ||
+      response.status >= 500
+    ) {
+      continue;
+    }
+    return {
+      ok: false,
+      provider: "openrouter",
+      model,
+      status: response.status,
+    };
+  }
+
+  return {
+    ok: false,
+    provider: "openrouter",
+    model: lastModel,
+    status: lastStatus === 429 ? 429 : 503,
+  };
 }
 
 export async function callBrain(
@@ -889,7 +1013,7 @@ export async function callBrain(
     };
   }
 
-  // Cadeia Gemini → Groq → OpenRouter, na ordem configurada. O MESMO prompt,
+  // Cadeia Gemini → OpenRouter → Groq, na ordem configurada. O MESMO prompt,
   // a MESMA persona e o MESMO histórico vão para qualquer provedor — o
   // usuário não percebe a troca, só o log registra quem respondeu.
   const attempted: string[] = [];
@@ -898,7 +1022,9 @@ export async function callBrain(
     try {
       const result = provider.name === "gemini"
         ? await callGemini(provider, role, prompt, history)
-        : await callOpenAiCompatible(provider, role, prompt, history);
+        : provider.name === "groq"
+        ? await callGroq(provider, role, prompt, history)
+        : await callOpenRouter(provider, role, prompt, history);
       if (result.ok) return { ...result, attempts: attempted };
       console.error("[bino] brain_provider_failed", {
         provider: provider.name,

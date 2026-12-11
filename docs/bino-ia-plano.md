@@ -23,8 +23,8 @@ A decisão já foi tomada pelo Daniel em 10 de dezembro de 2026: o cérebro prin
 | Opção | Papel no Bino | Custo por 1.000 conversas | Custo por usuário ativo por mês | Grátis para desenvolver? | Português | O provedor treina com os dados? |
 | --- | --- | --- | --- | --- | --- | --- |
 | Gemini 3.1 Flash-Lite | Principal | R$ 4,05 (US$ 0,70) | R$ 1,21 (US$ 0,21) | Sim, sem cartão | Melhor dos baratos | No grátis: sim. No pago: não |
-| Groq openai/gpt-oss-20b | Reserva 1 | R$ 0,98 (US$ 0,17) | R$ 0,29 (US$ 0,05) | Sim, sem cartão | Bom, mais fraco que o Gemini | Não, nem no grátis |
-| OpenRouter Qwen3.7 Flash | Reserva 2 | R$ 0,40 (US$ 0,07) | R$ 0,12 (US$ 0,02) | Sim, com limite de 50 por dia | Varia por modelo | Depende do modelo; verificar na página do modelo |
+| OpenRouter (roteador grátis) | Reserva 1 | R$ 0,00 no grátis (50/dia; 1.000/dia após US$ 10,80) | R$ 0,00 até o teto | Sim, sem cartão | Varia por modelo roteado | Depende do modelo; verificar na página do modelo |
+| Groq openai/gpt-oss-20b | Reserva 2 (só com chave — cadastro bloqueado em 11/12/2026) | R$ 0,98 (US$ 0,17) | R$ 0,29 (US$ 0,05) | Sim, sem cartão | Bom, mais fraco que o Gemini | Não, nem no grátis |
 | Claude Haiku 5.5 | Upgrade futuro | R$ 1,45 (US$ 0,25) | R$ 0,46 (US$ 0,08) | Não, só um crédito pequeno de teste | Melhor português por real entre os pagos | Não |
 
 Valores em reais calculados com o dólar a R$ 5,78, cotação de 10/12/2026. Uma conversa aqui significa cerca de 1.000 tokens de entrada (pergunta, contexto e histórico curto) e 300 tokens de saída (resposta). Usuário ativo aqui significa 10 conversas por dia, ou 300 por mês. Os valores reais mudam conforme o tamanho das perguntas e das respostas; o log de custo da Fase 1 existe justamente para medir isso com números reais.
@@ -37,17 +37,21 @@ Valores em reais calculados com o dólar a R$ 5,78, cotação de 10/12/2026. Uma
 - Com um pré-pagamento único de US$ 5 (cerca de R$ 29), a mesma chave vira paga e o Google para de usar os dados para treinar. Nada muda no código: só a conta muda de grátis para paga.
 - Tem contexto de 1 milhão de tokens, o que permite mandar histórico maior quando for preciso.
 
-### Por que o Groq é a reserva 1
+### Por que o OpenRouter é a reserva 1
+
+- É grátis de verdade para desenvolver: conta com e-mail ou GitHub, sem cartão, e os modelos com ID terminado em `:free` custam R$ 0,00 por token.
+- Dá acesso a centenas de modelos com uma chave só, e o roteador `openrouter/free` escolhe um modelo grátis disponível — a lista de modelos grátis gira, e o roteador acompanha a rotação.
+- A privacidade depende do modelo usado, por isso ele é só reserva, nunca o principal.
+- Limites dos modelos grátis, confirmados na página oficial de limites do OpenRouter em 11/12/2026: 20 pedidos por minuto, sempre; 50 pedidos por dia enquanto a conta comprou menos de US$ 10 de créditos no total; 1.000 pedidos por dia depois de comprar US$ 10 (o teto maior já vale a partir de US$ 9, para absorver taxas). O teto conta pedidos, não tokens, e zera à 00:00 UTC. Saldo negativo bloqueia até os modelos grátis (erro 402). Para saber quanto falta no dia, `GET https://openrouter.ai/api/v1/key` devolve `free_model_daily_requests` com usado, teto e restante.
+- O desbloqueio custa US$ 10,80 (cerca de R$ 62) uma única vez, por causa da taxa de 5,5% com mínimo de US$ 0,80 — e é opcional: sem ele, os modelos grátis funcionam com o teto de 50 por dia.
+- Em 11/12/2026 a lista pública de modelos do OpenRouter tinha 11 modelos `:free`, entre eles `google/gemma-4-26b-a4b-it:free` e `google/gemma-4-31b-it:free`. A lista gira — por isso o código usa o roteador e ainda tenta o Gemma 4 26B grátis se o roteador falhar.
+
+### Por que o Groq é a reserva 2
 
 - É o mais barato e o mais rápido das opções pagas.
 - Não treina com os dados nem no plano grátis, então é a reserva mais segura em privacidade.
 - Fala a mesma linguagem de API que a maioria dos modelos (padrão OpenAI), o que facilita a troca.
-
-### Por que o OpenRouter é a reserva 2
-
-- É o mais barato de todos por conversa e dá acesso a centenas de modelos com uma chave só.
-- O desbloqueio custa US$ 10,80 (cerca de R$ 62) uma única vez e também libera 1.000 chamadas por dia nos modelos gratuitos.
-- A privacidade depende do modelo usado, por isso ele é só a segunda reserva, nunca o principal.
+- Virou reserva 2 em 11/12/2026 porque o cadastro dele está bloqueado para o Daniel: o console.groq.com devolve "Não conseguimos concluir sua inscrição", código `signup_blocked`, em qualquer jeito de entrar (Google, GitHub, de novo ou aba anônima). Sem a conta, não há chave `GROQ_API_KEY` — a reserva 2 só funciona se ele conseguir criar a conta depois.
 
 ### Por que o Claude Haiku 5.5 fica para depois
 
@@ -87,13 +91,15 @@ O papel `admin` só funciona para o Daniel. A verificação de quem é admin aco
 Se o modelo principal falhar, a função tenta o próximo sozinha, sem o usuário perceber:
 
 1. Gemini 3.1 Flash-Lite (principal).
-2. Groq openai/gpt-oss-20b (reserva 1), quando o Gemini der erro 429 (limite atingido), erro 5xx (falha do servidor) ou estiver fora do ar.
-3. OpenRouter Qwen3.7 Flash (reserva 2), só se os dois acima falharem.
+2. OpenRouter (reserva 1): o roteador `openrouter/free` escolhe um modelo grátis disponível; se o roteador falhar, tenta o Gemma 4 26B grátis (`google/gemma-4-26b-a4b-it:free`). Só entra quando o Gemini der erro 429 (limite atingido), erro 5xx (falha do servidor) ou estiver fora do ar.
+3. Groq openai/gpt-oss-20b (reserva 2), só se houver `GROQ_API_KEY` salva — o Daniel não conseguiu criar a conta do Groq em 11/12/2026 (cadastro bloqueado, `signup_blocked`), então hoje esta reserva não existe.
 4. Se todos falharem, o Bino responde com uma mensagem honesta em português simples, dizendo que não conseguiu responder agora e pedindo para tentar de novo. Ele nunca inventa uma resposta.
 
 Só erro TRANSITÓRIO troca de provedor: 429, 408, 5xx, timeout, erro de rede ou resposta vazia. Erro 4xx definitivo (400, 401, 403, 404) não troca — o problema é a configuração ou o pedido, e trocar só queimaria a cota do outro provedor. A resposta do provedor que respondeu vem nos campos `provider` e `model` da resposta, e a lista de provedores tentados fica no log do servidor.
 
 Dois detalhes do Groq confirmados em 11/12/2026 e já no código: o ID do modelo inclui o prefixo `openai/` — `openai/gpt-oss-20b` (padrão, o mais rápido e barato) e `openai/gpt-oss-120b` (mais qualidade, via `BINO_GROQ_MODEL`); sem o prefixo o Groq devolve 404. E o gpt-oss é um modelo de raciocínio: ele "pensa" antes de responder e esse raciocínio sai do mesmo orçamento de tokens, por isso a função manda `reasoning_effort: "low"` e 1.024 tokens de saída para o Groq (em vez de 500). Preço pago do Groq para o 20b: US$ 0,075 por 1 milhão de tokens de entrada e US$ 0,30 por 1 milhão de saída — confere com o custo da tabela acima.
+
+Dois detalhes do OpenRouter confirmados em 11/12/2026 e já no código: o modelo padrão antigo (`qwen/qwen3.5-flash`) não é `:free` — era pago — e o fallback do OpenRouter nunca funcionaria com ele; o padrão agora é o roteador `openrouter/free`, com o Gemma 4 26B grátis (`google/gemma-4-26b-a4b-it:free`) de reserva se o roteador falhar (por exemplo, 404 porque o modelo sumiu da lista grátis, ou 5xx porque o provedor dele caiu). Um 429 no grátis é o teto diário e não adianta gastar outra chamada no mesmo provedor: a cadeia segue direto para o Groq, se houver chave dele. A ordem padrão é `gemini,openrouter,groq` (variável `BINO_PROVIDER_ORDER`).
 
 O Gemini 3.5 Flash-Lite (R$ 6,07 por 1.000 conversas, ou US$ 1,05) é o degrau dentro do próprio Google: só é usado quando o 3.1 não der conta de uma tarefa específica.
 
@@ -266,11 +272,13 @@ Base de cálculo: usuário ativo faz 10 conversas por dia, 300 por mês. Uma con
 
 ### Custo por mês, por quantidade de usuários ativos
 
-| Usuários ativos | Conversas por mês | Gemini 3.1 Flash-Lite | Groq openai/gpt-oss-20b | OpenRouter Qwen3.7 Flash |
+| Usuários ativos | Conversas por mês | Gemini 3.1 Flash-Lite | Groq openai/gpt-oss-20b | OpenRouter grátis (:free) |
 | --- | --- | --- | --- | --- |
-| 10 | 3.000 | R$ 12,14 (US$ 2,10) | R$ 2,95 (US$ 0,51) | R$ 1,21 (US$ 0,21) |
-| 100 | 30.000 | R$ 121,38 (US$ 21,00) | R$ 29,48 (US$ 5,10) | R$ 12,14 (US$ 2,10) |
-| 1.000 | 300.000 | R$ 1.213,80 (US$ 210,00) | R$ 294,78 (US$ 51,00) | R$ 121,38 (US$ 21,00) |
+| 10 | 3.000 | R$ 12,14 (US$ 2,10) | R$ 2,95 (US$ 0,51) | R$ 0,00 até o teto de 50/dia* |
+| 100 | 30.000 | R$ 121,38 (US$ 21,00) | R$ 29,48 (US$ 5,10) | R$ 0,00 até o teto de 50/dia* |
+| 1.000 | 300.000 | R$ 1.213,80 (US$ 210,00) | R$ 294,78 (US$ 51,00) | R$ 0,00 até o teto de 50/dia* |
+
+*OpenRouter grátis: R$ 0,00 por token, mas o teto é de 50 pedidos por dia (1.500 por mês). Acima disso, só com o desbloqueio de US$ 10,80, que sobe o teto para 1.000 por dia, ou com modelo pago.
 
 Com 100 usuários ativos, a conta total esperada fica entre R$ 29 e R$ 202 por mês, somando Gemini, Groq e Supabase grátis. O Supabase Pro, de US$ 25 por mês (cerca de R$ 145), só entra quando fizer falta: ele tira a pausa do projeto após uma semana sem uso e sobe o limite de chamadas de função para 2 milhões por mês.
 
@@ -278,8 +286,8 @@ Com 100 usuários ativos, a conta total esperada fica entre R$ 29 e R$ 202 por m
 
 Os limites gratuitos são por projeto, não por usuário, então não crescem junto com a base:
 
-- Groq grátis: 30 pedidos por minuto, 1.000 por dia e 200.000 tokens por dia, por modelo. Com 10 usuários ativos (300 conversas por dia) já fica perto do limite — o fallback salva o dia, mas não aguenta a base inteira sozinho no grátis.
-- OpenRouter grátis: 50 por dia; depois do desbloqueio de US$ 10,80, 1.000 por dia.
+- Groq grátis: 30 pedidos por minuto, 1.000 por dia e 200.000 tokens por dia, por modelo. Com 10 usuários ativos (300 conversas por dia) já fica perto do limite — o fallback salva o dia, mas não aguenta a base inteira sozinho no grátis. Hoje esta reserva nem existe: o cadastro do Groq está bloqueado para o Daniel (11/12/2026, `signup_blocked`).
+- OpenRouter grátis: 20 pedidos por minuto e 50 por dia; depois de comprar US$ 10 de créditos no total (o teto maior já vale a partir de US$ 9), 1.000 por dia. O teto conta pedidos, não tokens, e zera à 00:00 UTC. A lista de modelos grátis gira — o roteador `openrouter/free` acompanha a rotação, e o código ainda tenta o Gemma 4 26B grátis se o roteador falhar.
 - Gemini grátis: o limite diário não é publicado pelo Google; só aparece no console do AI Studio, por projeto. Ler esse número no console é o check mais importante antes do lançamento.
 
 Com 100 usuários ativos, cerca de 1.000 conversas por dia, todos os planos gratuitos de chat já quebraram. É aí que o pré-pago de US$ 5 do Gemini e o desbloqueio de US$ 10,80 do OpenRouter pagam o mês inteiro.
@@ -290,6 +298,7 @@ Escrever os gatilhos agora evita decidir no susto depois:
 
 - Limite gratuito do Gemini atingido 3 dias seguidos: pagar os US$ 5 do pré-pago.
 - Erros 429 frequentes no Groq: ligar o plano pago do Groq.
+- Erros 429 frequentes no OpenRouter grátis: comprar os US$ 10 de créditos para subir o teto de 50 para 1.000 pedidos por dia.
 - Fila de moderação acima de 50 casos por dia: colocar o Claude Haiku 5.5 como segundo juiz.
 - Conta mensal acima de US$ 200 (cerca de R$ 1.156): avaliar hospedar o próprio modelo, como um Qwen num servidor Hetzner de cerca de 214 euros por mês, mantendo Gemini e Haiku só para os casos difíceis.
 - Supabase pausando o projeto ou estourando chamadas: assinar o Supabase Pro, US$ 25 por mês.
@@ -316,8 +325,8 @@ Cada fase só começa quando a anterior estiver validada. Nada de pular fase par
 - [ ] Daniel cria a chave do Gemini no AI Studio, sem cartão, e entrega para guardar no servidor com `supabase secrets set`.
 - [ ] Ligar o Gemini 3.1 Flash-Lite como principal, com limite de saída de 300 a 500 tokens e temperatura 0,2 para moderação e admin, 0,7 para chat.
 - [ ] Ler no console do AI Studio o limite diário gratuito do projeto e anotar neste documento.
-- [x] Ligar o fallback para o Groq openai/gpt-oss-20b em erro 429, 5xx ou indisponibilidade. Implementado em 11/12/2026 (PR do fallback): cadeia Gemini → Groq → OpenRouter só em erro transitório, mesmo prompt/persona/histórico para qualquer provedor, 10 testes Deno com chamadas simuladas. Falta só a chave `GROQ_API_KEY` no Supabase para o fallback funcionar de verdade — sem ela, a função se comporta como antes.
-- [ ] Ligar o fallback para o OpenRouter Qwen3.7 Flash quando os dois acima falharem.
+- [x] Ligar o fallback para o Groq openai/gpt-oss-20b em erro 429, 5xx ou indisponibilidade. Implementado em 11/12/2026 (PR do fallback): cadeia Gemini → Groq → OpenRouter só em erro transitório, mesmo prompt/persona/histórico para qualquer provedor, 10 testes Deno com chamadas simuladas. Cadastro do Groq bloqueado para o Daniel em 11/12/2026 (`signup_blocked`) — a chave `GROQ_API_KEY` continua sem existir; a reserva 2 só funciona se ele conseguir criar a conta depois.
+- [x] Ligar o fallback para o OpenRouter quando o Gemini falhar. Implementado em 11/12/2026 (nova PR): cadeia Gemini → OpenRouter → Groq, mesmo prompt/persona/histórico para qualquer provedor, 7 testes Deno novos com chamadas simuladas. O OpenRouter virou a reserva 1 porque o Groq está bloqueado: modelo padrão `openrouter/free` (roteador de modelos grátis), com `google/gemma-4-26b-a4b-it:free` de reserva se o roteador falhar. Falta só a chave `OPENROUTER_API_KEY` no Supabase para o fallback funcionar de verdade — sem ela, a função se comporta como antes.
 - [ ] Testar a troca de modelo por variável de ambiente, sem mudar código.
 - [ ] Conferir no `ai_logs` se o custo por conversa bate com a estimativa de R$ 4,05 por 1.000 conversas.
 
@@ -365,7 +374,7 @@ Cada fase só começa quando a anterior estiver validada. Nada de pular fase par
 
 - Criar a chave do Gemini no AI Studio, sem cartão, grátis, e entregar para guardar no servidor. Sem essa chave, a Fase 2 não começa. Nenhuma chave, token ou dado privado vai neste documento nem no repositório.
 - Pagar o pré-pago de US$ 5 (cerca de R$ 29) no Google antes do lançamento, para virar a chave para paga e o Google parar de usar os dados para treinar. Só antes do lançamento; durante o desenvolvimento, o grátis basta.
-- Depois, se quiser as reservas ligadas: criar a chave do Groq e, para o OpenRouter, o desbloqueio único de US$ 10,80 (cerca de R$ 62).
+- Depois, para ligar a reserva 1: criar a chave do OpenRouter em openrouter.ai/keys — conta com e-mail ou GitHub, sem cartão, grátis — e guardar como `OPENROUTER_API_KEY` no Supabase. O desbloqueio único de US$ 10,80 (cerca de R$ 62) é opcional e só serve para subir o teto dos modelos grátis de 50 para 1.000 pedidos por dia. A chave do Groq (`GROQ_API_KEY`) fica para depois: o cadastro do Groq está bloqueado para o Daniel (11/12/2026, `signup_blocked`).
 - Decidir os números que ainda são proposta: limite diário de 30 chats e 100 moderações por usuário, teto de gasto diário e confiança mínima de 0,8 para rejeitar sozinho.
 
 ### O que falta decidir ou verificar
