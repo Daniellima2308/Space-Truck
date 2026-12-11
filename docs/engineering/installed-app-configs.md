@@ -10,10 +10,13 @@ Reduzir configuração invisível em painéis externos e deixar regras important
 
 | Ferramenta | Arquivo | Função | Decisão |
 | --- | --- | --- | --- |
-| Bito | `.bito.yaml` | Revisão IA de PR com contexto do Space Truck | Usar `AGENTS.md` como guideline principal e reduzir ruído com modo `essential`. |
 | DeepSource | `.deepsource.toml` | Análise JavaScript/TypeScript/React e secrets | Declarar React, TypeScript, Vitest e excluir artefatos gerados. |
 | Renovate | `renovate.json` | Atualização de GitHub Actions pinadas por SHA | Focar somente em `github-actions` para não duplicar o Dependabot em npm. |
 | Dependabot | `.github/dependabot.yml` | Atualização de dependências npm | Manter npm no Dependabot e remover GitHub Actions para evitar PRs duplicadas. |
+
+> Bito foi removido em 2026-12-11: o plano grátis só resume PR e o
+> review linha a linha é pago. O `.bito.yaml` foi apagado. Ver
+> `docs/engineering/revisores-stack.md`.
 
 ## Divisão de responsabilidades
 
@@ -38,18 +41,12 @@ Renovate fica responsável por GitHub Actions:
 
 Essa divisão evita dois robôs abrindo PRs para a mesma coisa.
 
-## Política para Bito
+## Política para Bito — removido em 2026-12-11
 
-Bito deve ajudar na revisão, não virar bloqueador principal de merge.
-
-Configuração escolhida:
-
-- usa `AGENTS.md` como guideline principal;
-- ignora artefatos gerados e lockfile;
-- ignora PRs draft;
-- ignora PRs com labels `skip-bito`, `dependencies` e `automated`;
-- não posta como `Request changes` automaticamente;
-- usa `suggestion_mode: essential` para reduzir comentários repetidos.
+O Bito foi descartado: o plano gratuito atual só cobre resumos de PR
+por IA e o review linha a linha exige plano pago. O `.bito.yaml` foi
+apagado nesta esteira. Não recriar o arquivo sem reavaliar o plano
+vigente na página do fornecedor.
 
 ## Política para DeepSource
 
@@ -65,7 +62,7 @@ Configuração escolhida:
 
 ## Próximos passos
 
-- Observar a primeira PR depois do merge para ver se Bito, DeepSource e Renovate reconhecem os arquivos.
+- Observar a primeira PR depois do merge para ver se DeepSource e Renovate reconhecem os arquivos.
 - Ajustar o inventário mestre se algum bot sugerir naming ou configuração mais precisa.
-- Avaliar `.pr_agent.toml` para Qodo/PR-Agent em PR separada.
+- Ativar o PR-Agent self-hosted (workflow `.github/workflows/pr-agent.yml`) — feito nesta esteira.
 - Avaliar hardening futuro da Supabase CLI, fixando versão em vez de `latest`.
