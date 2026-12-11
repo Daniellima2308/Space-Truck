@@ -5,5 +5,8 @@ verify_jwt = true
 [functions.calculate-toll]
 verify_jwt = true
 
+[functions.bino]
+verify_jwt = true
+
 [functions.send-contact-email]
 verify_jwt = false
