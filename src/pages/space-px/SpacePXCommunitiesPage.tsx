@@ -4,6 +4,7 @@ import { useAuth } from "@/context/auth-context";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { toast } from "@/hooks/use-toast";
 import AudioPlayer from "@/components/px/AudioPlayer";
+import { useSpacePXTabBar } from "./space-px-tab-bar";
 import { FontAwesomeIcon, iconSend, iconMic, iconMicOff, iconArrowLeft, iconSearch, iconUsers, iconVolume2, iconInfo, iconPlus } from "@/lib/icons";
 
 interface PxChannel {
@@ -28,8 +29,9 @@ interface PxMessage {
 
 type Tab = "conversa" | "audios" | "sobre";
 
-const PXDigitalPage = () => {
+const SpacePXCommunitiesPage = () => {
   const { user } = useAuth();
+  const { setTabBarVisible } = useSpacePXTabBar();
   const [channels, setChannels] = useState<PxChannel[]>([]);
   const [selectedChannel, setSelectedChannel] = useState<PxChannel | null>(null);
   const [messages, setMessages] = useState<PxMessage[]>([]);
@@ -51,6 +53,16 @@ const PXDigitalPage = () => {
   const creatingChannelRef = useRef(false);
 
   const activeChannelId = selectedChannel?.id;
+
+  // Dentro da conversa de uma comunidade, a barra interna de abas do
+  // Space PX fica oculta: com ela visível, o campo de mensagem ficaria
+  // coberto — a correção B3 garante o campo acima do BottomNav global
+  // com pb-24, sem espaço para uma terceira barra fixa. Voltar à lista
+  // de comunidades reexibe as abas. Fora do layout, não faz nada.
+  useEffect(() => {
+    setTabBarVisible(selectedChannel === null);
+    return () => setTabBarVisible(true);
+  }, [selectedChannel, setTabBarVisible]);
 
   // Fetch profile
   useEffect(() => {
@@ -93,7 +105,9 @@ const PXDigitalPage = () => {
         }
       }
     };
-    fetchChannels();
+    // Disparo intencional sem await dentro do efeito (Sonar S9383):
+    // o fetch resolve sozinho e atualiza o estado.
+    void fetchChannels();
   }, []);
 
   // Criar comunidade (B2): o PX nascia vazio e não havia como criar canal.
@@ -164,7 +178,8 @@ const PXDigitalPage = () => {
         .limit(100);
       if (data) setMessages(data as PxMessage[]);
     };
-    fetchMessages();
+    // Disparo intencional sem await dentro do efeito (Sonar S9383).
+    void fetchMessages();
 
     const channel = supabase
       .channel(`px-${activeChannelId}`)
@@ -183,7 +198,9 @@ const PXDigitalPage = () => {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
+      // `removeChannel` devolve uma Promise: o `void` marca o
+      // descarte como intencional (Sonar S9383).
+      void supabase.removeChannel(channel);
     };
   }, [activeChannelId]);
 
@@ -282,7 +299,7 @@ const PXDigitalPage = () => {
         <header className="px-4 pt-6 pb-4">
           <div className="flex items-center justify-between">
             <div>
-              <h1 className="text-xl font-bold">PX Digital</h1>
+              <h1 className="text-xl font-bold">Space PX</h1>
               <p className="text-xs text-muted-foreground">Comunidades do Trecho</p>
             </div>
             <ConnectionIndicator />
@@ -571,4 +588,4 @@ const PXDigitalPage = () => {
   );
 };
 
-export default PXDigitalPage;
+export default SpacePXCommunitiesPage;

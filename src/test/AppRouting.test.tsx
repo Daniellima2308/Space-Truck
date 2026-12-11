@@ -68,7 +68,11 @@ vi.mock("@/pages/HistoryPage", () => ({ default: () => <div>History page</div> }
 vi.mock("@/pages/ProfilePage", () => ({ default: () => <div>Profile page</div> }));
 vi.mock("@/pages/MaintenancePage", () => ({ default: () => <div>Maintenance page</div> }));
 vi.mock("@/pages/PersonalExpensesPage", () => ({ default: () => <div>Personal expenses page</div> }));
-vi.mock("@/pages/PXDigitalPage", () => ({ default: () => <div>PX digital page</div> }));
+vi.mock("@/pages/space-px/SpacePXHomePage", () => ({ default: () => <div>Space PX home page</div> }));
+vi.mock("@/pages/space-px/SpacePXNoticesPage", () => ({ default: () => <div>Space PX notices page</div> }));
+vi.mock("@/pages/space-px/SpacePXCommunitiesPage", () => ({ default: () => <div>Space PX communities page</div> }));
+vi.mock("@/pages/space-px/SpacePXMarketPage", () => ({ default: () => <div>Space PX market page</div> }));
+vi.mock("@/pages/space-px/SpacePXProfilePage", () => ({ default: () => <div>Space PX profile page</div> }));
 vi.mock("@/pages/PXInvitePage", () => ({ default: () => <div>PX invite page</div> }));
 vi.mock("@/pages/LoginPage", () => ({ default: () => <div>Login page</div> }));
 vi.mock("@/pages/RegisterPage", () => ({ default: () => <div>Register page</div> }));
@@ -120,15 +124,25 @@ describe("App route namespace wiring", () => {
     expect(window.location.pathname).toBe("/app");
   });
 
-  it("redirects /inicio to the public root", async () => {
-    setRoute("/inicio");
+  // As 4 rotas de redirecionamento têm a mesma forma (rota de origem,
+  // página de destino e caminho final): um único teste parametrizado
+  // (Sonar S5976) em vez de 4 testes quase idênticos.
+  it.each([
+    ["/inicio", "Landing page", "/"],
+    ["/trip/abc123", "Trip detail page", "/app/trip/abc123"],
+    ["/px", "Space PX home page", "/app/px"],
+    // O convite e links antigos usam o caminho legado /px/comunidades;
+    // ele precisa resolver para a rota aninhada /app/px/comunidades.
+    ["/px/comunidades", "Space PX communities page", "/app/px/comunidades"],
+  ] as const)("redirects %s to %s", async (route, pageText, expectedPath) => {
+    setRoute(route);
 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText("Landing page")).toBeInTheDocument();
+      expect(screen.getByText(pageText)).toBeInTheDocument();
     });
-    expect(window.location.pathname).toBe("/");
+    expect(window.location.pathname).toBe(expectedPath);
   });
 
   it("renders public auth routes outside the app namespace", () => {
@@ -170,15 +184,32 @@ describe("App route namespace wiring", () => {
     expect(window.location.hash).toBe("#summary");
   });
 
-  it("redirects legacy wildcard routes to matching app namespace routes", async () => {
-    setRoute("/trip/abc123");
+  it("renders the Space PX home tab under /app/px with the internal tab bar", () => {
+    setRoute("/app/px");
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByText("Trip detail page")).toBeInTheDocument();
-    });
-    expect(window.location.pathname).toBe("/app/trip/abc123");
+    expect(screen.getByText("Space PX home page")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "Navegação do Space PX" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Comunidades/i })).toBeInTheDocument();
+    expect(screen.getByText("Bottom navigation")).toBeInTheDocument();
+  });
+
+  it("renders each Space PX tab route", async () => {
+    const cases: Array<[string, string]> = [
+      ["/app/px/avisos", "Space PX notices page"],
+      ["/app/px/comunidades", "Space PX communities page"],
+      ["/app/px/mercado", "Space PX market page"],
+      ["/app/px/perfil", "Space PX profile page"],
+    ];
+
+    for (const [path, text] of cases) {
+      setRoute(path);
+      const { unmount } = render(<App />);
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(screen.getByRole("navigation", { name: "Navegação do Space PX" })).toBeInTheDocument();
+      unmount();
+    }
   });
 
   it("renders the top-level not found page for unknown public routes", () => {
