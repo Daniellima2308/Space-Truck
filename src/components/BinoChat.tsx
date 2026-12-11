@@ -9,16 +9,24 @@
 // Sem login, não chama a função. Sem sinal, a pergunta fica guardada no
 // celular e é enviada sozinha quando o sinal volta — nada do que foi
 // digitado se perde. Erro aqui nunca mostra texto técnico.
+//
+// Identidade: verde-limão vivo sobre preto, a cor do Bino. O cabeçalho
+// mostra quem está falando (avatar, nome e sinal), as bolhas separam
+// quem é o Bino e quem é o usuário, e a pesquisa é visivelmente uma
+// pesquisa — lupa, pequena e cinza — e nunca se confunde com o campo
+// de pergunta, que é grande e verde.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import {
   FontAwesomeIcon,
   iconArrowLeft,
-  iconHistory,
   iconMessageCircle,
+  iconMic,
   iconPencil,
   iconPlus,
+  iconRefreshCw,
+  iconSearch,
   iconSend,
   iconSettings,
   iconTrash2,
@@ -32,7 +40,11 @@ import {
   countPendingBinoMessages,
   createBinoConversation,
   deleteBinoConversation,
+  displayBinoTitle,
+  drawBinoSuggestions,
   filterBinoConversations,
+  formatBinoDate,
+  formatBinoTime,
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
@@ -47,7 +59,10 @@ import {
   titleFromMessage,
   type BinoChatMessage,
   type BinoConversation,
+  type BinoSuggestion,
 } from "@/lib/binoChat";
+import { stripBinoMarkdown } from "@/lib/binoMarkdown";
+import { BinoMessage } from "@/components/BinoMessage";
 
 type BinoView = "list" | "chat" | "settings";
 
@@ -67,6 +82,86 @@ const OFFLINE_OPTIONS = [
   { name: "Forte", model: "Qwen3.5-4B", size: "2,71 GB", hint: "Só para celular forte" },
 ];
 
+// Áudio gravado: no máximo 60 segundos por vez, e só vira data: (que
+// sobrevive ao fechar o app) se for curto — áudio longo fica só na
+// sessão, sem fingir que foi guardado para sempre.
+const MAX_AUDIO_SECONDS = 60;
+const MAX_AUDIO_DATA_URL_BYTES = 800_000;
+
+function formatAudioTime(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
+
+/** Avatar do Bino: círculo verde-limão com a inicial, sobre o preto. */
+function BinoAvatar({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
+  const sizes = {
+    sm: "h-9 min-w-9 text-base",
+    md: "h-12 min-w-12 text-xl",
+    lg: "h-14 min-w-14 text-2xl",
+  } as const;
+  return (
+    <span
+      aria-hidden="true"
+      className={`flex items-center justify-center rounded-full bg-gradient-to-br from-lime-300 to-green-500 font-black text-black shadow-md ${sizes[size]}`}
+    >
+      B
+    </span>
+  );
+}
+
+/**
+ * Indicador do Bino respondendo, com duas fases bem diferentes:
+ * - "Pensando…": a pergunta foi, a resposta ainda não voltou. O avatar
+ *   pulsa devagar e os pontinhos balançam devagar. Se demorar mais de
+ *   6 segundos, o texto muda e avisa que está tentando por outro caminho
+ *   (é a troca de provedor do fallback).
+ * - "Digitando…": a resposta já chegou e está aparecendo letra por letra
+ *   na bolha. O avatar balança e os pontinhos são rápidos.
+ * O indicador nunca bloqueia nada: fica fora da lista de mensagens e o
+ * campo de pergunta continua livre para digitar.
+ */
+function BinoStatusIndicator({
+  phase,
+}: {
+  phase: "thinking" | "thinking-long" | "typing";
+}) {
+  const isTyping = phase === "typing";
+  const label =
+    phase === "typing"
+      ? "Digitando…"
+      : phase === "thinking-long"
+        ? "Pensando… tá demorando — tentando por outro caminho"
+        : "Pensando…";
+  return (
+    <div className="flex items-center gap-2">
+      <span className="relative flex h-9 w-9 shrink-0">
+        {!isTyping && (
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-lime-400 opacity-40" />
+        )}
+        <span
+          className={`relative flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-lime-300 to-green-500 text-base font-black text-black shadow-md ${isTyping ? "animate-bounce" : ""}`}
+        >
+          B
+        </span>
+      </span>
+      <span className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 shadow-sm">
+        <span className="text-xs font-black text-foreground">{label}</span>
+        <span className="flex items-center gap-1" aria-hidden="true">
+          {[0, 1, 2].map((dot) => (
+            <span
+              key={dot}
+              className="h-1.5 w-1.5 animate-bounce rounded-full bg-primary"
+              style={{ animationDelay: `${dot * (isTyping ? 0.12 : 0.25)}s` }}
+            />
+          ))}
+        </span>
+      </span>
+    </div>
+  );
+}
+
 export function BinoChat() {
   const { user } = useAuth();
   const userId = user?.id ?? null;
@@ -83,6 +178,31 @@ export function BinoChat() {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  // Sugestões sorteadas: 3 por vez, sem repetir as 3 anteriores.
+  const [suggestions, setSuggestions] = useState<BinoSuggestion[]>(() =>
+    drawBinoSuggestions(),
+  );
+  // Gravação de áudio: o microfone é do aparelho, a UI é nossa. O Bino
+  // ainda não transcreve áudio (falta o backend) — o áudio fica guardado
+  // na conversa para ouvir depois, sem fingir que foi enviado para ele.
+  const [recording, setRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingSecondsRef = useRef(0);
+  const recordingCancelledRef = useRef(false);
+  // A resposta demora: depois de alguns segundos esperando, o indicador
+  // muda de "Pensando…" para o aviso de demora (troca de provedor no
+  // fallback). "Digitando…" é outra fase: a resposta já chegou e está
+  // aparecendo letra por letra na bolha.
+  const [thinkingLong, setThinkingLong] = useState(false);
+  const [typingMessageId, setTypingMessageId] = useState<string | null>(null);
+  // Última pergunta que falhou, para o botão "Tentar de novo".
+  const [failedSend, setFailedSend] = useState<{
+    text: string;
+    history: Array<{ role: "user" | "bino"; text: string }>;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine,
@@ -116,6 +236,7 @@ export function BinoChat() {
     () => filterBinoConversations(conversations, search),
     [conversations, search],
   );
+  const searching = search.trim().length > 0;
 
   // As conversas já nascem carregadas (inicializador do useState) e são
   // guardadas no celular sempre que mudam. Nenhum setState aqui dentro:
@@ -155,13 +276,27 @@ export function BinoChat() {
 
   const appendReply = useCallback(
     (conversationId: string, text: string) => {
+      const reply = newMessage("bino", text);
       updateConversation(conversationId, (chat) => ({
         ...chat,
-        messages: [...chat.messages, newMessage("bino", text)],
+        messages: [...chat.messages, reply],
       }));
+      // A resposta nova aparece digitando; o histórico antigo, não.
+      setTypingMessageId(reply.id);
+      return reply.id;
     },
     [updateConversation],
   );
+
+  // A resposta está demorando: avisa que pode ser a troca de provedor.
+  useEffect(() => {
+    if (!sending) {
+      setThinkingLong(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setThinkingLong(true), 6000);
+    return () => window.clearTimeout(timer);
+  }, [sending]);
 
   const flushPending = useCallback(async () => {
     if (flushingRef.current || !userId) return;
@@ -246,6 +381,10 @@ export function BinoChat() {
   const openChat = () => {
     setError(null);
     setOpen(true);
+    // A cada abertura, 3 sugestões novas.
+    setSuggestions((current) =>
+      drawBinoSuggestions(current.map((suggestion) => suggestion.label)),
+    );
     // Com sinal, tenta enviar na hora as perguntas guardadas.
     if (online) void flushPending();
     // Sem conversa nenhuma, abre direto um chat novo com a saudação.
@@ -270,6 +409,7 @@ export function BinoChat() {
     if (!text || sending || !active || !userId) return;
 
     setError(null);
+    setFailedSend(null);
     setInput("");
     const priorMessages = active.messages;
     const userMessage = newMessage("user", text, !online);
@@ -306,7 +446,27 @@ export function BinoChat() {
         }));
       } else {
         setError(friendly);
+        setFailedSend({ text, history: historyForBino(priorMessages) });
       }
+    } finally {
+      setSending(false);
+    }
+  };
+
+  // "Tentar de novo" reenvia a mesma pergunta, sem duplicar a mensagem
+  // do usuário na conversa: só a resposta é pedida outra vez.
+  const retrySend = async () => {
+    if (!failedSend || !active || sending || !userId) return;
+    setError(null);
+    setSending(true);
+    try {
+      const reply = await callBinoChat(failedSend.text, failedSend.history);
+      appendReply(active.id, reply);
+      setFailedSend(null);
+    } catch (caught) {
+      const friendly =
+        caught instanceof Error ? mapBinoChatError(undefined, caught.message) : mapBinoChatError();
+      setError(friendly);
     } finally {
       setSending(false);
     }
@@ -315,6 +475,111 @@ export function BinoChat() {
   const handleSubmit = (event?: React.FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
     void sendMessage(input);
+  };
+
+  const stopRecordingTracks = useCallback(() => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+    mediaStreamRef.current = null;
+    mediaRecorderRef.current = null;
+  }, []);
+
+  // Para de gravar quando o componente some, para o microfone não ficar
+  // aberto sem ninguém ver.
+  useEffect(() => () => stopRecordingTracks(), [stopRecordingTracks]);
+
+  const appendAudioMessage = useCallback(
+    (audioUrl: string, seconds: number) => {
+      if (!activeId) return;
+      const audioMessage: BinoChatMessage = {
+        ...newMessage("user", "[Áudio]"),
+        audioUrl,
+        audioDurationSeconds: seconds,
+      };
+      updateConversation(activeId, (chat) => ({
+        ...chat,
+        title: chat.messages.some((message) => message.role === "user")
+          ? chat.title
+          : "Áudio",
+        messages: [...chat.messages, audioMessage],
+      }));
+    },
+    [activeId, updateConversation],
+  );
+
+  const finishRecording = useCallback(
+    (chunks: Blob[]) => {
+      const blob = new Blob(chunks, { type: "audio/webm" });
+      const seconds = recordingSecondsRef.current;
+      if (blob.size === 0) return;
+      // Áudio curto vira data: e sobrevive ao fechar o app; áudio longo
+      // fica só nesta sessão (o endereço blob é descartado ao guardar).
+      if (blob.size <= MAX_AUDIO_DATA_URL_BYTES) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (typeof reader.result === "string") {
+            appendAudioMessage(reader.result, seconds);
+          }
+        };
+        reader.readAsDataURL(blob);
+      } else {
+        appendAudioMessage(URL.createObjectURL(blob), seconds);
+      }
+    },
+    [appendAudioMessage],
+  );
+
+  const stopRecording = useCallback(() => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+    stopRecordingTracks();
+    setRecording(false);
+  }, [stopRecordingTracks]);
+
+  const cancelRecording = useCallback(() => {
+    recordingCancelledRef.current = true;
+    mediaRecorderRef.current = null;
+    stopRecordingTracks();
+    setRecording(false);
+  }, [stopRecordingTracks]);
+
+  const startRecording = async () => {
+    if (recording || !userId || !active) return;
+    const MediaRecorderCtor =
+      typeof window !== "undefined" ? window.MediaRecorder : undefined;
+    if (!MediaRecorderCtor || !navigator.mediaDevices?.getUserMedia) {
+      setError("Este aparelho não grava áudio aqui. Escreve tua pergunta que eu respondo.");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const chunks: Blob[] = [];
+      const recorder = new MediaRecorderCtor(stream);
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunks.push(event.data);
+      };
+      recorder.onstop = () => {
+        if (!recordingCancelledRef.current) finishRecording(chunks);
+      };
+      mediaRecorderRef.current = recorder;
+      mediaStreamRef.current = stream;
+      recordingCancelledRef.current = false;
+      recordingSecondsRef.current = 0;
+      setRecordingSeconds(0);
+      recorder.start();
+      setRecording(true);
+      recordingTimerRef.current = window.setInterval(() => {
+        recordingSecondsRef.current += 1;
+        setRecordingSeconds(recordingSecondsRef.current);
+        if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) stopRecording();
+      }, 1000);
+    } catch {
+      setError("Não consegui acessar o microfone. Libera o microfone para o app e tenta de novo.");
+    }
   };
 
   const handleDelete = (conversationId: string) => {
@@ -344,10 +609,16 @@ export function BinoChat() {
           data-testid="bino-chat-button"
           onClick={openChat}
           aria-label="Abrir o chat do Bino"
-          className="fixed bottom-[84px] right-4 z-40 flex h-14 items-center gap-2 rounded-full bg-primary px-4 text-base font-black text-primary-foreground shadow-lg transition active:scale-[0.97]"
+          className="fixed bottom-[84px] right-4 z-40 flex h-14 items-center gap-2 rounded-full bg-gradient-to-r from-lime-400 to-green-500 pr-4 text-base font-black text-black shadow-[0_8px_24px_rgba(34,197,94,0.45)] transition active:scale-[0.97]"
         >
-          <FontAwesomeIcon icon={iconMessageCircle} className="h-6 w-6" />
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/15 text-xl font-black">
+            B
+          </span>
           <span>Bino</span>
+          <span
+            aria-hidden="true"
+            className={`h-2.5 w-2.5 rounded-full ${online ? "bg-black" : "bg-amber-500"}`}
+          />
         </button>
       )}
 
@@ -361,16 +632,24 @@ export function BinoChat() {
             if (event.key === "Escape") closeChat();
           }}
         >
-          <div className="absolute inset-x-2 bottom-2 flex max-h-[92vh] flex-col overflow-hidden rounded-[2rem] border border-primary/20 bg-background shadow-2xl">
-            <div className="border-b border-border bg-background/95 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
+          <div className="absolute inset-x-2 bottom-2 flex max-h-[92vh] flex-col overflow-hidden rounded-[2rem] border border-lime-400/25 bg-background shadow-2xl">
+            <div className="bg-gradient-to-r from-lime-400/15 via-background to-background p-4 pb-3">
+              <div className="flex items-center gap-3">
+                <BinoAvatar size="lg" />
+                <div className="min-w-0 flex-1">
                   <p className="text-[11px] font-black uppercase tracking-[0.2em] text-primary">
                     Space Truck
                   </p>
                   <h2 className="text-2xl font-black leading-tight text-foreground">Bino</h2>
-                  <p className="mt-1 text-xs text-muted-foreground">
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
                     Teu copiloto — frete, rota, tuas contas e o caminhão
+                  </p>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <span
+                      aria-hidden="true"
+                      className={`h-2 w-2 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`}
+                    />
+                    {online ? "Online" : "Sem sinal — guardando tuas perguntas"}
                   </p>
                 </div>
                 <button
@@ -385,22 +664,66 @@ export function BinoChat() {
             </div>
 
             {view === "list" && (
-              <div className="flex min-h-0 flex-1 flex-col p-4">
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <label htmlFor="bino-chat-search" className="sr-only">
-                      Pesquisar nas conversas com o Bino
-                    </label>
-                    <input
-                      id="bino-chat-search"
-                      data-testid="bino-chat-search"
-                      type="search"
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder="Pesquisar nas conversas…"
-                      className="h-14 w-full rounded-2xl border border-border bg-background px-4 py-3 text-base text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-primary"
-                    />
-                  </div>
+              <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
+                {/* Pesquisa: pequena, cinza e com lupa — visivelmente uma
+                    pesquisa, nunca um campo de pergunta. O campo de pergunta
+                    é grande, verde e fica só dentro da conversa. */}
+                <div className="flex items-center gap-2 rounded-full border border-border bg-muted/50 px-3">
+                  <FontAwesomeIcon
+                    icon={iconSearch}
+                    className="h-4 w-4 shrink-0 text-muted-foreground"
+                  />
+                  <label htmlFor="bino-chat-search" className="sr-only">
+                    Buscar conversa
+                  </label>
+                  <input
+                    id="bino-chat-search"
+                    data-testid="bino-chat-search"
+                    type="search"
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Buscar conversa"
+                    className="h-11 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
+                  />
+                  {searching && (
+                    <button
+                      type="button"
+                      data-testid="bino-chat-search-clear"
+                      onClick={() => setSearch("")}
+                      aria-label="Limpar busca"
+                      className="flex h-8 min-w-8 items-center justify-center rounded-full bg-muted text-foreground"
+                    >
+                      <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                {searching && (
+                  <p className="mt-2 flex items-center justify-between px-1 text-xs text-muted-foreground">
+                    <span>
+                      {visibleConversations.length === 0
+                        ? "Nada com esse texto."
+                        : `${visibleConversations.length} conversa${visibleConversations.length === 1 ? "" : "s"} encontrada${visibleConversations.length === 1 ? "" : "s"}.`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSearch("")}
+                      className="font-bold text-primary"
+                    >
+                      Limpar busca
+                    </button>
+                  </p>
+                )}
+
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="bino-chat-new"
+                    onClick={startNewChat}
+                    className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-lime-400 to-green-500 px-4 text-base font-black text-black shadow-[0_6px_20px_rgba(34,197,94,0.35)] transition active:scale-[0.98]"
+                  >
+                    <FontAwesomeIcon icon={iconPlus} className="h-5 w-5" />
+                    <span>Nova conversa</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setView("settings")}
@@ -411,117 +734,144 @@ export function BinoChat() {
                   </button>
                 </div>
 
-                <button
-                  type="button"
-                  data-testid="bino-chat-new"
-                  onClick={startNewChat}
-                  className="mt-3 flex h-14 items-center justify-center gap-2 rounded-2xl bg-primary px-4 text-base font-black text-primary-foreground shadow-sm transition active:scale-[0.98]"
-                >
-                  <FontAwesomeIcon icon={iconPlus} className="h-5 w-5" />
-                  <span>Nova conversa</span>
-                </button>
-
+                <p className="mt-4 px-1 text-[11px] font-black uppercase tracking-[0.18em] text-muted-foreground">
+                  Recentes
+                </p>
                 <div
                   data-testid="bino-chat-list"
-                  className="mt-3 min-h-0 flex-1 space-y-2 overflow-y-auto"
+                  className="mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto"
                 >
                   {visibleConversations.length === 0 && (
-                    <div className="rounded-2xl border border-border bg-card p-4 text-center">
-                      <p className="text-sm font-bold text-foreground">
-                        {search ? "Nenhuma conversa com esse texto." : "Nenhuma conversa ainda."}
+                    <div className="rounded-3xl border border-border bg-card p-5 text-center">
+                      <BinoAvatar size="md" />
+                      <p className="mt-3 text-sm font-bold text-foreground">
+                        {searching ? "Nenhuma conversa com esse texto." : "Nenhuma conversa ainda."}
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {search
-                          ? "Tenta outra palavra."
+                        {searching
+                          ? "Tenta outra palavra — a busca é por palavra, não pela frase inteira."
                           : "Toca em Nova conversa para falar com o Bino."}
                       </p>
+                      {searching && (
+                        <button
+                          type="button"
+                          onClick={() => setSearch("")}
+                          className="mt-3 inline-flex h-11 items-center rounded-2xl border border-border bg-background px-4 text-sm font-black text-foreground"
+                        >
+                          Ver todas as conversas
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {visibleConversations.map((chat) => (
-                    <div
-                      key={chat.id}
-                      className="flex items-center gap-2 rounded-2xl border border-border bg-card p-3"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openConversation(chat.id)}
-                        className="min-w-0 flex-1 text-left"
+                  {visibleConversations.map((chat) => {
+                    const displayTitle = displayBinoTitle(chat);
+                    const lastMessage = chat.messages[chat.messages.length - 1];
+                    const hasPending = chat.messages.some((message) => message.pending);
+                    return (
+                      <div
+                        key={chat.id}
+                        className="flex items-center gap-3 rounded-3xl border border-border bg-card p-3"
                       >
-                        <span className="flex items-center gap-2 text-sm font-black text-foreground">
-                          <FontAwesomeIcon icon={iconHistory} className="h-4 w-4 shrink-0 text-muted-foreground" />
-                          <span className="truncate">{chat.title}</span>
+                        <span
+                          aria-hidden="true"
+                          className="flex h-11 min-w-11 items-center justify-center rounded-full bg-gradient-to-br from-lime-300/30 to-green-500/20 text-base font-black text-primary"
+                        >
+                          {displayTitle.charAt(0).toUpperCase()}
                         </span>
-                        <span className="mt-1 block truncate text-xs text-muted-foreground">
-                          {chat.messages[chat.messages.length - 1]?.text ?? "Conversa vazia"}
-                        </span>
-                      </button>
-                      {renamingId === chat.id ? (
-                        <span className="flex items-center gap-1">
-                          <input
-                            data-testid="bino-chat-rename-input"
-                            value={renameValue}
-                            onChange={(event) => setRenameValue(event.target.value)}
-                            aria-label="Novo nome da conversa"
-                            className="h-11 w-28 rounded-xl border border-border bg-background px-2 text-sm text-foreground outline-none focus:border-primary"
-                          />
-                          <button
-                            type="button"
-                            aria-label="Salvar novo nome"
-                            onClick={() => {
-                              renameBinoConversation(userId, chat.id, renameValue);
-                              setConversations(listBinoConversations(userId));
-                              setRenamingId(null);
-                            }}
-                            className="flex h-11 min-w-11 items-center justify-center rounded-xl bg-primary px-2 text-sm font-black text-primary-foreground"
-                          >
-                            OK
-                          </button>
-                        </span>
-                      ) : (
                         <button
                           type="button"
-                          aria-label={`Renomear conversa ${chat.title}`}
-                          onClick={() => {
-                            setRenamingId(chat.id);
-                            setRenameValue(chat.title);
-                          }}
-                          className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
+                          onClick={() => openConversation(chat.id)}
+                          className="min-w-0 flex-1 text-left"
                         >
-                          <FontAwesomeIcon icon={iconPencil} className="h-4 w-4" />
+                          <span className="flex items-baseline justify-between gap-2">
+                            <span className="truncate text-sm font-black text-foreground">
+                              {displayTitle}
+                            </span>
+                            <span className="shrink-0 text-[11px] font-bold text-muted-foreground">
+                              {formatBinoDate(chat.updatedAt)}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-1.5">
+                            <span className="block truncate text-xs text-muted-foreground">
+                              {lastMessage
+                                ? stripBinoMarkdown(lastMessage.text)
+                                : "Conversa vazia"}
+                            </span>
+                            {hasPending && (
+                              <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-600">
+                                Guardada
+                              </span>
+                            )}
+                          </span>
                         </button>
-                      )}
-                      {confirmDeleteId === chat.id ? (
-                        <span className="flex items-center gap-1">
+                        {renamingId === chat.id ? (
+                          <span className="flex items-center gap-1">
+                            <input
+                              data-testid="bino-chat-rename-input"
+                              value={renameValue}
+                              onChange={(event) => setRenameValue(event.target.value)}
+                              aria-label="Novo nome da conversa"
+                              className="h-11 w-28 rounded-xl border border-border bg-background px-2 text-sm text-foreground outline-none focus:border-primary"
+                            />
+                            <button
+                              type="button"
+                              aria-label="Salvar novo nome"
+                              onClick={() => {
+                                renameBinoConversation(userId, chat.id, renameValue);
+                                setConversations(listBinoConversations(userId));
+                                setRenamingId(null);
+                              }}
+                              className="flex h-11 min-w-11 items-center justify-center rounded-xl bg-primary px-2 text-sm font-black text-primary-foreground"
+                            >
+                              OK
+                            </button>
+                          </span>
+                        ) : (
                           <button
                             type="button"
-                            aria-label="Confirmar exclusão da conversa"
-                            onClick={() => handleDelete(chat.id)}
-                            className="flex h-11 min-w-11 items-center justify-center rounded-xl bg-destructive px-2 text-sm font-black text-destructive-foreground"
-                          >
-                            Excluir
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="Cancelar exclusão"
-                            onClick={() => setConfirmDeleteId(null)}
+                            aria-label={`Renomear conversa ${displayTitle}`}
+                            onClick={() => {
+                              setRenamingId(chat.id);
+                              setRenameValue(displayTitle);
+                            }}
                             className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
                           >
-                            <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                            <FontAwesomeIcon icon={iconPencil} className="h-4 w-4" />
                           </button>
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          aria-label={`Excluir conversa ${chat.title}`}
-                          onClick={() => setConfirmDeleteId(chat.id)}
-                          className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
-                        >
-                          <FontAwesomeIcon icon={iconTrash2} className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                        )}
+                        {confirmDeleteId === chat.id ? (
+                          <span className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Confirmar exclusão da conversa"
+                              onClick={() => handleDelete(chat.id)}
+                              className="flex h-11 min-w-11 items-center justify-center rounded-xl bg-destructive px-2 text-sm font-black text-destructive-foreground"
+                            >
+                              Excluir
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Cancelar exclusão"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
+                            >
+                              <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            aria-label={`Excluir conversa ${displayTitle}`}
+                            onClick={() => setConfirmDeleteId(chat.id)}
+                            className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
+                          >
+                            <FontAwesomeIcon icon={iconTrash2} className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -537,7 +887,7 @@ export function BinoChat() {
                   Voltar para as conversas
                 </button>
 
-                <section className="rounded-2xl border border-border bg-card p-4">
+                <section className="rounded-3xl border border-border bg-card p-4">
                   <h3 className="text-base font-black text-foreground">IA offline</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     A IA offline ainda não chegou. Quando chegar, tu escolhe uma vez se quer
@@ -547,7 +897,7 @@ export function BinoChat() {
                     {OFFLINE_OPTIONS.map((option) => (
                       <li
                         key={option.name}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-border bg-background p-3"
+                        className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-background p-3"
                       >
                         <span className="text-sm font-bold text-foreground">
                           {option.name} — {option.model}
@@ -567,7 +917,7 @@ export function BinoChat() {
                   </p>
                 </section>
 
-                <section className="rounded-2xl border border-border bg-card p-4">
+                <section className="rounded-3xl border border-border bg-card p-4">
                   <h3 className="text-base font-black text-foreground">Apagar conversas</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     Apaga todas as tuas conversas com o Bino neste celular. Não dá para
@@ -612,18 +962,28 @@ export function BinoChat() {
                     type="button"
                     onClick={() => setView("list")}
                     aria-label="Voltar para as conversas"
-                    className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-card text-foreground"
+                    className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-card text-foreground"
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
-                  <p className="min-w-0 flex-1 truncate text-sm font-black text-foreground">
-                    {active?.title ?? "Conversa com o Bino"}
-                  </p>
+                  <BinoAvatar size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-black text-foreground">
+                      {active ? displayBinoTitle(active) : "Conversa com o Bino"}
+                    </p>
+                    <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <span
+                        aria-hidden="true"
+                        className={`h-1.5 w-1.5 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`}
+                      />
+                      {online ? "Online — lembra desta conversa" : "Sem sinal — guardando perguntas"}
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setView("settings")}
                     aria-label="Configurações do Bino"
-                    className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-card text-foreground"
+                    className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-card text-foreground"
                   >
                     <FontAwesomeIcon icon={iconSettings} className="h-4 w-4" />
                   </button>
@@ -633,8 +993,22 @@ export function BinoChat() {
                   data-testid="bino-chat-messages"
                   className="max-h-[55vh] flex-1 space-y-3 overflow-y-auto p-4"
                 >
+                  {!online && (
+                    <div
+                      data-testid="bino-chat-offline"
+                      role="status"
+                      className="rounded-3xl border border-amber-500/40 bg-amber-500/10 p-4"
+                    >
+                      <p className="text-sm font-black text-foreground">Sem sinal</p>
+                      <p className="mt-0.5 text-xs font-semibold text-muted-foreground">
+                        Tuas perguntas ficam guardadas neste celular e vão sozinhas quando o
+                        sinal voltar. Nada do que tu digitar se perde.
+                      </p>
+                    </div>
+                  )}
+
                   {!userId && (
-                    <div role="alert" className="rounded-2xl border border-warning/30 bg-warning/10 p-4 text-sm font-semibold text-foreground">
+                    <div role="alert" className="rounded-3xl border border-warning/30 bg-warning/10 p-4 text-sm font-semibold text-foreground">
                       Faça login para usar o Bino.
                     </div>
                   )}
@@ -642,42 +1016,108 @@ export function BinoChat() {
                   {messages.map((message) => (
                     <div
                       key={message.id}
-                      className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
+                      className={`flex gap-2 ${message.role === "user" ? "justify-end" : "justify-start"}`}
                     >
+                      {message.role === "bino" && <BinoAvatar size="sm" />}
                       <div
-                        className={`max-w-[85%] rounded-3xl p-4 text-sm leading-relaxed ${
+                        className={`max-w-[80%] rounded-3xl px-4 py-3 text-sm leading-relaxed ${
                           message.role === "user"
-                            ? "bg-primary text-primary-foreground"
-                            : "border border-border bg-card text-foreground"
+                            ? "rounded-br-md bg-gradient-to-br from-lime-400 to-green-500 font-semibold text-black shadow-sm"
+                            : "rounded-bl-md border border-border bg-card text-foreground shadow-sm"
                         }`}
                       >
-                        <p className="whitespace-pre-wrap break-words">{message.text}</p>
-                        {message.pending && (
-                          <p className="mt-2 text-[11px] font-bold opacity-80">
-                            Aguardando envio
-                          </p>
+                        {message.role === "bino" ? (
+                          <BinoMessage
+                            text={message.text}
+                            animate={message.id === typingMessageId}
+                            onTypingDone={() =>
+                              setTypingMessageId((current) =>
+                                current === message.id ? null : current,
+                              )
+                            }
+                          />
+                        ) : message.audioUrl ? (
+                          <span className="block">
+                            <audio
+                              controls
+                              preload="metadata"
+                              src={message.audioUrl}
+                              data-testid="bino-chat-audio"
+                              className="w-full"
+                            />
+                            <span className="mt-1 block text-[11px] font-bold text-black/60">
+                              Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)} — só
+                              tu ouve por enquanto, o Bino ainda não transcreve áudio.
+                            </span>
+                          </span>
+                        ) : (
+                          <p className="whitespace-pre-wrap break-words">{message.text}</p>
                         )}
+                        <p
+                          className={`mt-1 text-right text-[10px] font-bold ${
+                            message.role === "user" ? "text-black/60" : "text-muted-foreground"
+                          }`}
+                        >
+                          {message.pending ? "Aguardando envio" : formatBinoTime(message.createdAt)}
+                        </p>
                       </div>
                     </div>
                   ))}
 
-                  {sending && (
-                    <div className="flex justify-start">
-                      <div className="rounded-3xl border border-border bg-card p-4 text-sm text-muted-foreground">
-                        O Bino está digitando…
-                      </div>
-                    </div>
-                  )}
                   <div ref={messagesEndRef} />
                 </div>
+
+                {/* Indicador do Bino respondendo: fica fora da lista, sem
+                    bloquear o campo de pergunta. "Pensando…" enquanto a
+                    resposta não volta, "Digitando…" enquanto ela aparece
+                    letra por letra na bolha. */}
+                {(sending || typingMessageId) && (
+                  <div className="px-4 pb-1" role="status" aria-live="polite">
+                    <BinoStatusIndicator
+                      phase={
+                        sending
+                          ? thinkingLong
+                            ? "thinking-long"
+                            : "thinking"
+                          : "typing"
+                      }
+                    />
+                  </div>
+                )}
 
                 {error && (
                   <div
                     role="alert"
                     data-testid="bino-chat-error"
-                    className="mx-4 mb-2 rounded-2xl border border-warning/30 bg-warning/10 p-3 text-sm font-semibold text-foreground"
+                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
                   >
-                    {error}
+                    <p className="text-sm font-black text-foreground">
+                      Não consegui responder
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-foreground">{error}</p>
+                    <span className="mt-2 flex gap-2">
+                      {failedSend && (
+                        <button
+                          type="button"
+                          data-testid="bino-chat-retry"
+                          onClick={() => void retrySend()}
+                          className="flex h-11 flex-1 items-center justify-center rounded-2xl bg-primary px-4 text-sm font-black text-primary-foreground"
+                        >
+                          Tentar de novo
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Fechar erro"
+                        onClick={() => {
+                          setError(null);
+                          setFailedSend(null);
+                        }}
+                        className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-background text-foreground"
+                      >
+                        <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                      </button>
+                    </span>
                   </div>
                 )}
 
@@ -692,11 +1132,91 @@ export function BinoChat() {
                   </div>
                 )}
 
+                {/* Sugestões sorteadas: 3 por vez, sem repetir as 3
+                    anteriores. Tocar manda a pergunta e sorteia outras 3. */}
+                <div
+                  data-testid="bino-chat-suggestions"
+                  className="flex gap-2 overflow-x-auto border-t border-border px-4 pt-3"
+                >
+                  {suggestions.map((suggestion) => (
+                    <button
+                      key={suggestion.label}
+                      type="button"
+                      onClick={() => {
+                        setSuggestions((current) =>
+                          drawBinoSuggestions(
+                            current.map((item) => item.label),
+                          ),
+                        );
+                        void sendMessage(suggestion.prompt);
+                      }}
+                      className="h-10 shrink-0 rounded-full border border-lime-400/40 bg-lime-400/10 px-3 text-xs font-black text-foreground transition active:scale-[0.97]"
+                    >
+                      {suggestion.label}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    data-testid="bino-chat-more-suggestions"
+                    aria-label="Mais sugestões"
+                    onClick={() =>
+                      setSuggestions((current) =>
+                        drawBinoSuggestions(
+                          current.map((item) => item.label),
+                        ),
+                      )
+                    }
+                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-black text-foreground transition active:scale-[0.97]"
+                  >
+                    <FontAwesomeIcon icon={iconRefreshCw} className="h-3.5 w-3.5" />
+                    Mais
+                  </button>
+                </div>
+
                 <form onSubmit={handleSubmit} className="border-t border-border bg-background p-4">
                   <label htmlFor="bino-chat-input" className="sr-only">
                     Escreva tua pergunta para o Bino
                   </label>
-                  <div className="flex items-end gap-2">
+                  {recording ? (
+                    <div
+                      data-testid="bino-chat-recording"
+                      className="flex h-14 items-center gap-3 rounded-3xl border-2 border-red-500/50 bg-red-500/10 px-4"
+                    >
+                      <span className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-red-500" />
+                      <span className="text-base font-black text-foreground">
+                        {formatAudioTime(recordingSeconds)}
+                      </span>
+                      <span className="flex-1 text-xs font-bold text-muted-foreground">
+                        Gravando… até {formatAudioTime(MAX_AUDIO_SECONDS)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={stopRecording}
+                        className="flex h-11 items-center rounded-2xl bg-primary px-3 text-sm font-black text-primary-foreground"
+                      >
+                        Parar e enviar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelRecording}
+                        aria-label="Cancelar gravação"
+                        className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-background text-foreground"
+                      >
+                        <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                  <div className="flex items-end gap-1 rounded-3xl border-2 border-primary/40 bg-card px-2 py-2 shadow-sm focus-within:border-primary">
+                    <button
+                      type="button"
+                      data-testid="bino-chat-mic"
+                      onClick={() => void startRecording()}
+                      disabled={!userId}
+                      aria-label="Gravar áudio"
+                      className="flex h-11 min-w-11 items-center justify-center rounded-full text-foreground transition active:scale-[0.97] disabled:opacity-50"
+                    >
+                      <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
+                    </button>
                     <textarea
                       ref={inputRef}
                       id="bino-chat-input"
@@ -710,20 +1230,24 @@ export function BinoChat() {
                         }
                       }}
                       placeholder="Pergunta pro Bino…"
-                      rows={2}
-                      disabled={sending || !userId}
-                      className="min-h-14 flex-1 resize-none rounded-2xl border border-border bg-background px-4 py-3 text-base text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-primary"
+                      rows={1}
+                      // O campo nunca trava enquanto o Bino responde: dá
+                      // para ir digitando a próxima pergunta. Só sem login
+                      // ele fica bloqueado.
+                      disabled={!userId}
+                      className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-1 py-2 text-base text-foreground outline-none placeholder:text-muted-foreground/70"
                     />
                     <button
                       type="submit"
                       data-testid="bino-chat-send"
                       disabled={sending || !userId || input.trim().length === 0}
                       aria-label="Enviar pergunta para o Bino"
-                      className="flex h-14 min-w-14 items-center justify-center rounded-2xl bg-primary px-4 text-primary-foreground shadow-sm transition active:scale-[0.98] disabled:opacity-50"
+                      className="flex h-11 min-w-11 items-center justify-center rounded-full bg-gradient-to-br from-lime-400 to-green-500 text-black shadow-sm transition active:scale-[0.98] disabled:opacity-50"
                     >
                       <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
                     </button>
                   </div>
+                  )}
                   <p className="mt-2 text-[11px] text-muted-foreground">
                     O Bino lembra desta conversa. Sem sinal, tua pergunta fica guardada e é enviada sozinha quando o sinal voltar.
                   </p>

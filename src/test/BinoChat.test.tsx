@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BinoChat } from "@/components/BinoChat";
 import { BINO_GREETING_FIRST } from "@/lib/binoChat";
@@ -25,8 +25,10 @@ vi.mock("@/lib/icons", () => ({
   iconArrowLeft: {},
   iconHistory: {},
   iconMessageCircle: {},
+  iconMic: {},
   iconPencil: {},
   iconPlus: {},
+  iconRefreshCw: {},
   iconSearch: {},
   iconSend: {},
   iconSettings: {},
@@ -171,6 +173,79 @@ describe("chat do Bino", () => {
     fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
     expect(screen.getByText("Tem sim, no km 120.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Voltar para as conversas/i })).toBeInTheDocument();
+  });
+
+  it("a pesquisa não some com a lista: mostra quantas achou e limpa a busca", () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:00:00.000Z" },
+        ],
+      },
+      {
+        id: "chat-2",
+        title: "Quanto sobra desse frete?",
+        createdAt: "2026-12-11T00:02:00.000Z",
+        updatedAt: "2026-12-11T00:03:00.000Z",
+        messages: [
+          { id: "m3", role: "user", text: "Quanto sobra desse frete?", createdAt: "2026-12-11T00:02:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+
+    // A pesquisa é visivelmente uma pesquisa: campo "Buscar conversa".
+    expect(screen.getByPlaceholderText("Buscar conversa")).toBeInTheDocument();
+
+    // Uma frase que não existe igualzinha, com palavras de conversas
+    // diferentes, não acha nada — e a tela explica e deixa voltar.
+    fireEvent.change(screen.getByTestId("bino-chat-search"), {
+      target: { value: "blitz frete" },
+    });
+    expect(screen.getByText("Nenhuma conversa com esse texto.")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Ver todas as conversas"));
+    // Título e prévia da conversa têm o mesmo texto.
+    expect(screen.getAllByText("Tem blitz na BR-101?")).toHaveLength(2);
+    expect(screen.getAllByText("Quanto sobra desse frete?")).toHaveLength(2);
+
+    // Busca por palavra acha e mostra quantas, e o botão limpar volta tudo.
+    fireEvent.change(screen.getByTestId("bino-chat-search"), {
+      target: { value: "blitz" },
+    });
+    expect(screen.getByText("1 conversa encontrada.")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-chat-search-clear"));
+    expect(screen.getAllByText("Tem blitz na BR-101?")).toHaveLength(2);
+    expect(screen.getAllByText("Quanto sobra desse frete?")).toHaveLength(2);
+  });
+
+  it("desenha o markdown da resposta do Bino em vez de mostrar os asteriscos", () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Onde lança o diesel?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m1", role: "user", text: "Onde lança o diesel?", createdAt: "2026-12-11T00:00:00.000Z" },
+          { id: "m2", role: "bino", text: "Vai em **Operação** e abre o detalhe da viagem.", createdAt: "2026-12-11T00:01:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Onde lança o diesel?"));
+
+    expect(document.body.textContent).not.toContain("**");
+    const bold = screen.getByText("Operação");
+    expect(bold.tagName).toBe("STRONG");
+    expect(screen.getByText(/abre o detalhe da viagem/)).toBeInTheDocument();
   });
 
   it("exclui uma conversa da lista com confirmação", () => {
@@ -538,5 +613,166 @@ describe("cobertura do chat do Bino", () => {
     // Título da conversa e prévia da última mensagem têm o mesmo texto.
     expect(screen.getAllByText("Frete para SP")).toHaveLength(2);
     expect(screen.queryByText("Tem blitz na BR-101?")).not.toBeInTheDocument();
+  });
+
+  it("mostra Pensando… enquanto espera e Digitando… quando a resposta chega", async () => {
+    let resolveReply: (value: string) => void = () => {};
+    callBinoChatMock.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveReply = resolve;
+        }),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Oi" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    expect(screen.getByText("Pensando…")).toBeInTheDocument();
+    // O campo não trava enquanto o Bino responde: dá para ir digitando.
+    expect(screen.getByTestId("bino-chat-input")).not.toBeDisabled();
+
+    act(() => {
+      resolveReply("Pode deixar, vou te ajudar com esse frete.");
+    });
+    expect(await screen.findByText("Digitando…")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
+    ).toBeInTheDocument();
+  });
+
+  it("quando a resposta demora, avisa que está tentando por outro caminho", async () => {
+    let resolveReply: (value: string) => void = () => {};
+    callBinoChatMock.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveReply = resolve;
+        }),
+    );
+    vi.useFakeTimers();
+    try {
+      render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Oi" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(screen.getByText("Pensando…")).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(6000);
+      });
+      expect(screen.getByText(/tentando por outro caminho/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+    act(() => {
+      resolveReply("Pode deixar, vou te ajudar com esse frete.");
+    });
+    expect(
+      await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
+    ).toBeInTheDocument();
+  });
+
+  it("erro mostra Tentar de novo e reenvia sem duplicar a pergunta", async () => {
+    callBinoChatMock
+      .mockRejectedValueOnce(new Error("503"))
+      .mockResolvedValue("Pode deixar, vou te ajudar com esse frete.");
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Oi" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-chat-retry"));
+    expect(
+      await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
+    ).toBeInTheDocument();
+    // A pergunta "Oi" aparece uma vez nas mensagens (o título da conversa
+    // também usa "Oi", mas isso não é duplicar a pergunta).
+    expect(
+      within(screen.getByTestId("bino-chat-messages")).getAllByText("Oi"),
+    ).toHaveLength(1);
+  });
+
+  it("sem sinal mostra o aviso offline dentro do chat", () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    expect(screen.getByTestId("bino-chat-offline")).toHaveTextContent(/Sem sinal/);
+  });
+
+  it("mostra 3 sugestões sorteadas e o botão Mais troca elas", () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      const suggestions = screen.getByTestId("bino-chat-suggestions");
+      expect(suggestions.querySelectorAll("button")).toHaveLength(4);
+      expect(screen.getByText("Quanto sobra do frete?")).toBeInTheDocument();
+      // O sorteio é aleatório, não sequencial: com o aleatório fixo, o
+      // "Mais" volta aos primeiros da lista — o que importa é que nenhuma
+      // das 3 anteriores se repete.
+      fireEvent.click(screen.getByTestId("bino-chat-more-suggestions"));
+      expect(screen.queryByText("Quanto sobra do frete?")).not.toBeInTheDocument();
+      expect(screen.getByText("Esse frete vale a pena?")).toBeInTheDocument();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("tocar numa sugestão manda a pergunta dela para o Bino", async () => {
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByText("Quanto sobra do frete?"));
+      expect(callBinoChatMock).toHaveBeenCalledWith(
+        "Quanto sobra desse frete depois de diesel e pedágio?",
+        expect.any(Array),
+      );
+      expect(
+        await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
+      ).toBeInTheDocument();
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it("sem suporte a áudio, o microfone explica em vez de travar", async () => {
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByTestId("bino-chat-mic"));
+    expect(await screen.findByText(/não grava áudio/i)).toBeInTheDocument();
+  });
+
+  it("mensagem de áudio mostra o player e o aviso de que o Bino ainda não ouve", () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Áudio",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Áudio]",
+            audioUrl: "data:audio/webm;base64,AAAA",
+            audioDurationSeconds: 12,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Áudio"));
+    expect(screen.getByTestId("bino-chat-audio")).toBeInTheDocument();
+    expect(screen.getByText(/ainda não transcreve áudio/i)).toBeInTheDocument();
   });
 });

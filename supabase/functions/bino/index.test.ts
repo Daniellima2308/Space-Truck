@@ -349,6 +349,14 @@ Deno.test("persona: chat continua com respostas curtas", () => {
   assert(SYSTEM_PROMPTS.chat.includes("no máximo 5 frases"));
 });
 
+Deno.test("persona: nunca escrever caminho de código nem lista numerada longa", () => {
+  assert(BINO_PERSONA_BASE.includes("Nunca escreva caminho de código"));
+  assert(BINO_PERSONA_BASE.includes("no máximo 3, cada um numa frase curta"));
+  // O mapa interno pode ter os endereços, mas a resposta não pode citá-los.
+  assert(!BINO_PERSONA_BASE.includes("/app/"));
+  assert(!BINO_PERSONA_BASE.includes("/login"));
+});
+
 // ---------------------------------------------------------------------------
 // Nunca encerrar a conversa (reclamação do Daniel, 2026-12-10)
 // ---------------------------------------------------------------------------

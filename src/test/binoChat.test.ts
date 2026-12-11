@@ -10,6 +10,10 @@ import {
   clearPendingBinoMessagesForChat,
   createBinoConversation,
   deleteBinoConversation,
+  displayBinoTitle,
+  drawBinoSuggestions,
+  BINO_SUGGESTIONS,
+  formatBinoDate,
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
@@ -107,6 +111,65 @@ describe("várias conversas do Bino", () => {
     expect(searchBinoConversations("conta-a", "pedágio")).toEqual([]);
   });
 
+  it("a busca é por palavra: uma frase inteira não some com a lista", () => {
+    const chatA = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Tem blitz na BR-101?",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const chatB = createBinoConversation({
+      id: "m2",
+      role: "user",
+      text: "Quanto sobra desse frete?",
+      createdAt: "2026-12-11T00:01:00.000Z",
+    });
+    saveBinoConversations("conta-a", [chatA, chatB]);
+    // Frase que ninguém escreveu igualzinha, mas com palavras que existem.
+    expect(searchBinoConversations("conta-a", "tem blitz na br")).toEqual([chatA]);
+    // Cada palavra precisa aparecer: "blitz" está na A, "frete" na B, nenhuma tem as duas.
+    expect(searchBinoConversations("conta-a", "blitz frete")).toEqual([]);
+  });
+
+  it("conversa sem título mostra o primeiro assunto, não outra 'Conversa nova'", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "bino",
+      text: "Opa, e aí? Sou o Bino.",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect(chat.title).toBe("Conversa nova");
+    expect(displayBinoTitle(chat)).toBe("Conversa de 11/12");
+    const withSubject: typeof chat = {
+      ...chat,
+      messages: [
+        ...chat.messages,
+        { id: "m2", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:01:00.000Z" },
+      ],
+    };
+    expect(displayBinoTitle(withSubject)).toBe("Tem blitz na BR-101?");
+    expect(formatBinoDate("2026-12-11T00:00:00.000Z")).toBe("11/12");
+  });
+
+  it("sorteia 3 sugestões sem repetir as 3 anteriores", () => {
+    expect(BINO_SUGGESTIONS.length).toBeGreaterThanOrEqual(18);
+    const random = vi.spyOn(Math, "random").mockReturnValue(0);
+    try {
+      const first = drawBinoSuggestions();
+      expect(first.map((suggestion) => suggestion.label)).toEqual(
+        BINO_SUGGESTIONS.slice(0, 3).map((suggestion) => suggestion.label),
+      );
+      const second = drawBinoSuggestions(first.map((suggestion) => suggestion.label));
+      expect(second.map((suggestion) => suggestion.label)).toEqual(
+        BINO_SUGGESTIONS.slice(3, 6).map((suggestion) => suggestion.label),
+      );
+      const labels = [...first, ...second].map((suggestion) => suggestion.label);
+      expect(new Set(labels).size).toBe(6);
+    } finally {
+      random.mockRestore();
+    }
+  });
+
   it("renomeia e exclui uma conversa sem tocar nas outras", () => {
     const chatA = createBinoConversation({
       id: "m1",
@@ -122,9 +185,13 @@ describe("várias conversas do Bino", () => {
     });
     saveBinoConversations("conta-a", [chatA, chatB]);
     renameBinoConversation("conta-a", chatA.id, "Blitz na 101");
-    expect(listBinoConversations("conta-a")[0].title).toBe("Blitz na 101");
+    // Busca por id: a lista é ordenada por atualização, e renomear muda a
+    // hora — a posição pode variar quando tudo acontece no mesmo milissegundo.
+    const renamed = () =>
+      listBinoConversations("conta-a").find((chat) => chat.id === chatA.id);
+    expect(renamed()?.title).toBe("Blitz na 101");
     renameBinoConversation("conta-a", chatA.id, "   ");
-    expect(listBinoConversations("conta-a")[0].title).toBe("Blitz na 101");
+    expect(renamed()?.title).toBe("Blitz na 101");
     deleteBinoConversation("conta-a", chatA.id);
     expect(listBinoConversations("conta-a")).toEqual([chatB]);
   });
