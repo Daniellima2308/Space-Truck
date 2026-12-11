@@ -1,0 +1,49 @@
+name: Dependency Cruiser
+
+# Dependency Cruiser (grátis, open-source, MIT): guarda de arquitetura.
+# Valida os imports de src/ contra `.dependency-cruiser.js` — dependência
+# circular, arquivo órfão e fronteiras de camada (tela não importa o
+# supabaseClient direto, lib não importa de pages, domain não importa
+# de UI/dados). O ESLint tem regras de import parciais e o Knip acha
+# código sem uso, mas nenhum impõe fronteira de arquitetura nem detecta
+# ciclo. Roda em modo warning-only no primeiro ciclo (`|| true`): o
+# resultado fica no log do job e nunca reprova a PR, até a calibragem
+# inicial estar validada em PRs reais.
+# Só roda em PR pronta (draft == false).
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: depcruise-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-cruiser:
+    name: Dependency Cruiser (arquitetura, warning-only)
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+
+      # Warning-only no primeiro ciclo: não reprova a PR.
+      - name: Run Dependency Cruiser
+        run: npx depcruise --config .dependency-cruiser.js --output-type err src || true
