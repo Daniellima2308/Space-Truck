@@ -15,6 +15,8 @@ name: Squawk — lint de migrations
 on:
   pull_request:
     branches: [main]
+    paths:
+      - "supabase/migrations/*.sql"
     types: [opened, reopened, ready_for_review, synchronize]
 
 permissions:
