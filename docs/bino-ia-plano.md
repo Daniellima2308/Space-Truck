@@ -23,7 +23,7 @@ A decisão já foi tomada pelo Daniel em 10 de dezembro de 2026: o cérebro prin
 | Opção | Papel no Bino | Custo por 1.000 conversas | Custo por usuário ativo por mês | Grátis para desenvolver? | Português | O provedor treina com os dados? |
 | --- | --- | --- | --- | --- | --- | --- |
 | Gemini 3.1 Flash-Lite | Principal | R$ 4,05 (US$ 0,70) | R$ 1,21 (US$ 0,21) | Sim, sem cartão | Melhor dos baratos | No grátis: sim. No pago: não |
-| Groq gpt-oss-20b | Reserva 1 | R$ 0,98 (US$ 0,17) | R$ 0,29 (US$ 0,05) | Sim, sem cartão | Bom, mais fraco que o Gemini | Não, nem no grátis |
+| Groq openai/gpt-oss-20b | Reserva 1 | R$ 0,98 (US$ 0,17) | R$ 0,29 (US$ 0,05) | Sim, sem cartão | Bom, mais fraco que o Gemini | Não, nem no grátis |
 | OpenRouter Qwen3.7 Flash | Reserva 2 | R$ 0,40 (US$ 0,07) | R$ 0,12 (US$ 0,02) | Sim, com limite de 50 por dia | Varia por modelo | Depende do modelo; verificar na página do modelo |
 | Claude Haiku 5.5 | Upgrade futuro | R$ 1,45 (US$ 0,25) | R$ 0,46 (US$ 0,08) | Não, só um crédito pequeno de teste | Melhor português por real entre os pagos | Não |
 
@@ -87,9 +87,13 @@ O papel `admin` só funciona para o Daniel. A verificação de quem é admin aco
 Se o modelo principal falhar, a função tenta o próximo sozinha, sem o usuário perceber:
 
 1. Gemini 3.1 Flash-Lite (principal).
-2. Groq gpt-oss-20b (reserva 1), quando o Gemini der erro 429 (limite atingido), erro 5xx (falha do servidor) ou estiver fora do ar.
+2. Groq openai/gpt-oss-20b (reserva 1), quando o Gemini der erro 429 (limite atingido), erro 5xx (falha do servidor) ou estiver fora do ar.
 3. OpenRouter Qwen3.7 Flash (reserva 2), só se os dois acima falharem.
 4. Se todos falharem, o Bino responde com uma mensagem honesta em português simples, dizendo que não conseguiu responder agora e pedindo para tentar de novo. Ele nunca inventa uma resposta.
+
+Só erro TRANSITÓRIO troca de provedor: 429, 408, 5xx, timeout, erro de rede ou resposta vazia. Erro 4xx definitivo (400, 401, 403, 404) não troca — o problema é a configuração ou o pedido, e trocar só queimaria a cota do outro provedor. A resposta do provedor que respondeu vem nos campos `provider` e `model` da resposta, e a lista de provedores tentados fica no log do servidor.
+
+Dois detalhes do Groq confirmados em 11/12/2026 e já no código: o ID do modelo inclui o prefixo `openai/` — `openai/gpt-oss-20b` (padrão, o mais rápido e barato) e `openai/gpt-oss-120b` (mais qualidade, via `BINO_GROQ_MODEL`); sem o prefixo o Groq devolve 404. E o gpt-oss é um modelo de raciocínio: ele "pensa" antes de responder e esse raciocínio sai do mesmo orçamento de tokens, por isso a função manda `reasoning_effort: "low"` e 1.024 tokens de saída para o Groq (em vez de 500). Preço pago do Groq para o 20b: US$ 0,075 por 1 milhão de tokens de entrada e US$ 0,30 por 1 milhão de saída — confere com o custo da tabela acima.
 
 O Gemini 3.5 Flash-Lite (R$ 6,07 por 1.000 conversas, ou US$ 1,05) é o degrau dentro do próprio Google: só é usado quando o 3.1 não der conta de uma tarefa específica.
 
@@ -262,7 +266,7 @@ Base de cálculo: usuário ativo faz 10 conversas por dia, 300 por mês. Uma con
 
 ### Custo por mês, por quantidade de usuários ativos
 
-| Usuários ativos | Conversas por mês | Gemini 3.1 Flash-Lite | Groq gpt-oss-20b | OpenRouter Qwen3.7 Flash |
+| Usuários ativos | Conversas por mês | Gemini 3.1 Flash-Lite | Groq openai/gpt-oss-20b | OpenRouter Qwen3.7 Flash |
 | --- | --- | --- | --- | --- |
 | 10 | 3.000 | R$ 12,14 (US$ 2,10) | R$ 2,95 (US$ 0,51) | R$ 1,21 (US$ 0,21) |
 | 100 | 30.000 | R$ 121,38 (US$ 21,00) | R$ 29,48 (US$ 5,10) | R$ 12,14 (US$ 2,10) |
@@ -274,7 +278,7 @@ Com 100 usuários ativos, a conta total esperada fica entre R$ 29 e R$ 202 por m
 
 Os limites gratuitos são por projeto, não por usuário, então não crescem junto com a base:
 
-- Groq grátis: cerca de 150 conversas por dia no total. Com 10 usuários ativos já fica no limite.
+- Groq grátis: 30 pedidos por minuto, 1.000 por dia e 200.000 tokens por dia, por modelo. Com 10 usuários ativos (300 conversas por dia) já fica perto do limite — o fallback salva o dia, mas não aguenta a base inteira sozinho no grátis.
 - OpenRouter grátis: 50 por dia; depois do desbloqueio de US$ 10,80, 1.000 por dia.
 - Gemini grátis: o limite diário não é publicado pelo Google; só aparece no console do AI Studio, por projeto. Ler esse número no console é o check mais importante antes do lançamento.
 
@@ -312,7 +316,7 @@ Cada fase só começa quando a anterior estiver validada. Nada de pular fase par
 - [ ] Daniel cria a chave do Gemini no AI Studio, sem cartão, e entrega para guardar no servidor com `supabase secrets set`.
 - [ ] Ligar o Gemini 3.1 Flash-Lite como principal, com limite de saída de 300 a 500 tokens e temperatura 0,2 para moderação e admin, 0,7 para chat.
 - [ ] Ler no console do AI Studio o limite diário gratuito do projeto e anotar neste documento.
-- [ ] Ligar o fallback para o Groq gpt-oss-20b em erro 429, 5xx ou indisponibilidade.
+- [x] Ligar o fallback para o Groq openai/gpt-oss-20b em erro 429, 5xx ou indisponibilidade. Implementado em 11/12/2026 (PR do fallback): cadeia Gemini → Groq → OpenRouter só em erro transitório, mesmo prompt/persona/histórico para qualquer provedor, 10 testes Deno com chamadas simuladas. Falta só a chave `GROQ_API_KEY` no Supabase para o fallback funcionar de verdade — sem ela, a função se comporta como antes.
 - [ ] Ligar o fallback para o OpenRouter Qwen3.7 Flash quando os dois acima falharem.
 - [ ] Testar a troca de modelo por variável de ambiente, sem mudar código.
 - [ ] Conferir no `ai_logs` se o custo por conversa bate com a estimativa de R$ 4,05 por 1.000 conversas.
@@ -367,7 +371,7 @@ Cada fase só começa quando a anterior estiver validada. Nada de pular fase par
 ### O que falta decidir ou verificar
 
 - Limite diário gratuito do Gemini no projeto do Daniel: só aparece no console do AI Studio, por projeto. É o check mais importante antes do lançamento.
-- Preços pagos do Groq: a página pública de preços foi removida em agosto de 2026; os valores aqui vieram de fontes secundárias e precisam ser conferidos no console do Groq antes de orçar.
+- Preços pagos do Groq: US$ 0,075 por 1 milhão de tokens de entrada e US$ 0,30 por 1 milhão de saída para o openai/gpt-oss-20b (US$ 0,15 / US$ 0,60 para o 120b), confirmados em 11/12/2026. Os valores mudam sem aviso — conferir no console do Groq antes de orçar.
 - Nomes e preços dos modelos mudaram várias vezes em 2026: revalidar o nome exato do modelo e o preço na hora de construir cada fase.
 - Precisão da moderação em português para golpe e política: nenhum fornecedor publica esse número. A precisão real só aparece medindo com posts verdadeiros do Space PX depois do lançamento, com a fila humana segurando os casos de dúvida.
 - Números exatos de encerramento de aviso por confirmação "Já saiu": ponto a definir no desenho do Space PX, capítulo 25.
