@@ -64,6 +64,17 @@ const routePathMemoryCache = new Map<string, RememberedRouteGeometry>();
 function mapRouteInvokeErrorToUserReason(errorMessage: string): string {
   const normalized = errorMessage.toLowerCase();
 
+  // HTTP 429 = quota diária da Edge Function (ver
+  // supabase/functions/_shared/rateLimit.ts). O fluxo não trava: a viagem
+  // continua podendo ser lançada, só a previsão da rota fica para amanhã.
+  if (
+    normalized.includes("429") ||
+    normalized.includes("rate_limit_exceeded") ||
+    normalized.includes("limite diário")
+  ) {
+    return "Você atingiu o limite diário de cálculos de rota (100 por dia). Tente novamente amanhã — o limite zera à meia-noite.";
+  }
+
   if (normalized.includes("tomtom_api_key") || normalized.includes("api key")) {
     return "Serviço de rota indisponível no momento. Você pode seguir lançando a viagem normalmente e tentar novamente mais tarde.";
   }

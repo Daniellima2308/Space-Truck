@@ -41,4 +41,4 @@ jobs:
           version: latest
 
       - name: Deploy Supabase Edge Function
-        run: supabase functions deploy "${{ github.event.inputs.function_name }}" --project-ref "$SUPABASE_PROJECT_REF"
+        run: supabase functions deploy "${{ github.event.inputs.function_name }}" --project-ref "$SUPABASE_PROJECT_REF" --yes
