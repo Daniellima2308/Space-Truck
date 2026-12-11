@@ -89,6 +89,17 @@ que o repo não tem.
   uso — sintoma de arquitetura que apodreceu.
 - **Reviewpad / Labeler**: labels de tipo, área, risco e tamanho.
 
+**Onda 2 (2026-12-11):** o Dependency Cruiser entrou aqui.
+
+- **Dependency Cruiser** (`.github/workflows/dependency-cruiser.yml`,
+  novo na Onda 2, warning-only): guarda de arquitetura em
+  `.dependency-cruiser.js` — dependência circular, arquivo órfão e
+  fronteiras de camada (tela não importa o `supabaseClient` direto,
+  `src/lib` não importa de `src/pages`, `src/domain` não importa de
+  UI/dados). O ESLint tem regras de import parciais e o Knip acha
+  código sem uso, mas nenhum impõe fronteira de arquitetura nem
+  detecta ciclo.
+
 ## 4. Testes funcionais e regressões
 
 - **CI** (`ci.yml`): lint, build, testes com cobertura, upload Codecov.
@@ -99,6 +110,18 @@ que o repo não tem.
 - **UI health** (`ui-health.yml`): acessibilidade crítica na tela inicial.
 - **Lighthouse** (`lighthouse.yml`): performance e práticas da página.
 - **Codecov**: cobertura de patch (60%) e de projeto; comenta na PR.
+
+**Onda 2 (2026-12-11):** o Stryker entrou aqui.
+
+- **Stryker** (`.github/workflows/stryker.yml`, novo na Onda 2,
+  warning-only): mutation testing com Vitest (`stryker.config.mjs`,
+  escopo inicial estreito: `freightStatus.ts`, `calculations.ts` e
+  `domain/operation/financialSummaries.ts`, `break: 30`). Ele muda o
+  código de propósito e vê se os testes pegam — é a única forma de
+  saber se os testes são bons ou só passam. Na PR roda só os arquivos
+  de `src/lib`/`src/domain` mudados nela. O Codecov mede cobertura
+  (quanto código os testes tocam); o Stryker mede se os testes
+  detectam bug.
 
 ### Coveralls — próximo passo, não nesta PR
 
