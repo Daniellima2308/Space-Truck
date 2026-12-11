@@ -316,7 +316,7 @@ describe("fila offline e histórico do Bino", () => {
 
   it("guarda o histórico por usuário e lembra quem já usou o Bino", () => {
     const messages: BinoChatMessage[] = [
-      { id: "1", role: "bino", text: "Fala!", createdAt: "2026-12-10T00:00:00.000Z" },
+      { id: "1", role: "bino", text: "Opa, e aí?", createdAt: "2026-12-10T00:00:00.000Z" },
       { id: "2", role: "user", text: "Oi", createdAt: "2026-12-10T00:01:00.000Z" },
     ];
     saveBinoHistory("conta-a", messages);

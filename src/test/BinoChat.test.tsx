@@ -55,7 +55,7 @@ describe("chat do Bino", () => {
 
     expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
     expect(
-      screen.getByText(/Fala! Sou o Bino, teu copiloto aqui no Space-Truck/i),
+      screen.getByText(/Opa, e aí\? Sou o Bino, teu copiloto aqui no Space-Truck/i),
     ).toBeInTheDocument();
     // Saudação e subtítulo do cabeçalho usam "tuas contas", nunca "dinheiro".
     expect(screen.getAllByText(/tuas contas/i)).toHaveLength(2);

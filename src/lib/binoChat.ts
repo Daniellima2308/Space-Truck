@@ -13,13 +13,13 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export const BINO_GREETING_FIRST =
-  "Fala! Sou o Bino, teu copiloto aqui no Space-Truck. Posso te ajudar com frete, rota, tuas contas e com o caminhão. O que tu precisa agora?";
+  "Opa, e aí? Sou o Bino, teu copiloto aqui no Space-Truck. Posso te ajudar com frete, rota, tuas contas e com o caminhão. O que tu precisa agora?";
 
 export const BINO_GREETING_RETURNING =
-  "Fala, de volta na estrada? O que tu precisa agora?";
+  "Opa, e aí? De volta na estrada? O que tu precisa agora?";
 
 export const BINO_GREETING_OFFLINE =
-  "Fala! Tô sem internet agora, então vou te ajudar com o básico que eu sei aqui no celular. Quando o sinal voltar, eu busco o resto pra ti.";
+  "Opa, e aí? Tô sem internet agora, então vou te ajudar com o básico que eu sei aqui no celular. Quando o sinal voltar, eu busco o resto pra ti.";
 
 export const BINO_PENDING_NOTICE =
   "Sem sinal: tua pergunta ficou guardada e será enviada sozinha quando o sinal voltar.";
