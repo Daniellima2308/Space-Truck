@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "@/hooks/use-toast";
+import { appPath } from "@/lib/routes";
 
 const PXInvitePage = () => {
   const { channelId } = useParams();
@@ -11,7 +12,10 @@ const PXInvitePage = () => {
       toast({ title: "Entrando no canal...", description: "Redirecionando para o Space PX." });
       // Store the channel ID so SpacePXCommunitiesPage can pick it up
       sessionStorage.setItem("px_invite_channel", channelId);
-      navigate("/px/comunidades", { replace: true });
+      // Navega direto para a rota aninhada /app/px/comunidades, sem
+      // depender do redirect legado de /px/* (que também existe, para
+      // links antigos e favoritos — ver AppRouting.test.tsx).
+      navigate(appPath("/px/comunidades"), { replace: true });
     }
   }, [channelId, navigate]);
 

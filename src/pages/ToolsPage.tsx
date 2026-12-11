@@ -74,7 +74,7 @@ const TOOL_GROUPS: ToolGroup[] = [
       {
         icon: iconRadio,
         label: "Space PX",
-        description: "Comunidades do Trecho",
+        description: "Comunidade, avisos e mercado do caminhoneiro",
         path: "/px",
         available: true,
       },

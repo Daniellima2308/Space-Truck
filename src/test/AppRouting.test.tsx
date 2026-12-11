@@ -224,6 +224,19 @@ describe("App route namespace wiring", () => {
     expect(window.location.pathname).toBe("/app/px");
   });
 
+  it("redirects the legacy /px/comunidades route to the nested communities tab", async () => {
+    // O convite e links antigos usam o caminho legado /px/comunidades;
+    // ele precisa resolver para a rota aninhada /app/px/comunidades.
+    setRoute("/px/comunidades");
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Space PX communities page")).toBeInTheDocument();
+    });
+    expect(window.location.pathname).toBe("/app/px/comunidades");
+  });
+
   it("renders the top-level not found page for unknown public routes", () => {
     setRoute("/unknown-public-route");
 
