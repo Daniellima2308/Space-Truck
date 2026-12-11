@@ -37,7 +37,7 @@ Valores em reais calculados com o dólar a R$ 5,78, cotação de 10/12/2026. Uma
 - Com um pré-pagamento único de US$ 5 (cerca de R$ 29), a mesma chave vira paga e o Google para de usar os dados para treinar. Nada muda no código: só a conta muda de grátis para paga.
 - Tem contexto de 1 milhão de tokens, o que permite mandar histórico maior quando for preciso.
 
-### Por que o OpenRouter é a reserva 1
+### Por que o OpenRouter é a reserva 2
 
 - É grátis de verdade para desenvolver: conta com e-mail ou GitHub, sem cartão, e os modelos com ID terminado em `:free` custam R$ 0,00 por token.
 - Dá acesso a centenas de modelos com uma chave só, e o roteador `openrouter/free` escolhe um modelo grátis disponível — a lista de modelos grátis gira, e o roteador acompanha a rotação.
@@ -46,12 +46,21 @@ Valores em reais calculados com o dólar a R$ 5,78, cotação de 10/12/2026. Uma
 - O desbloqueio custa US$ 10,80 (cerca de R$ 62) uma única vez, por causa da taxa de 5,5% com mínimo de US$ 0,80 — e é opcional: sem ele, os modelos grátis funcionam com o teto de 50 por dia.
 - Em 11/12/2026 a lista pública de modelos do OpenRouter tinha 11 modelos `:free`, entre eles `google/gemma-4-26b-a4b-it:free` e `google/gemma-4-31b-it:free`. A lista gira — por isso o código usa o roteador e ainda tenta o Gemma 4 26B grátis se o roteador falhar.
 
-### Por que o Groq é a reserva 2
+### Por que o Groq é a reserva 1
 
 - É o mais barato e o mais rápido das opções pagas.
 - Não treina com os dados nem no plano grátis, então é a reserva mais segura em privacidade.
 - Fala a mesma linguagem de API que a maioria dos modelos (padrão OpenAI), o que facilita a troca.
-- Virou reserva 2 em 11/12/2026 porque o cadastro dele está bloqueado para o Daniel: o console.groq.com devolve "Não conseguimos concluir sua inscrição", código `signup_blocked`, em qualquer jeito de entrar (Google, GitHub, de novo ou aba anônima). Sem a conta, não há chave `GROQ_API_KEY` — a reserva 2 só funciona se ele conseguir criar a conta depois.
+- Voltou a ser reserva 1 em 11/12/2026, na ordem decidida pelo Daniel (Gemini → Groq → OpenRouter → Cloudflare). Antes era reserva 2 porque o cadastro dele está bloqueado para o Daniel: o console.groq.com devolve "Não conseguimos concluir sua inscrição", código `signup_blocked`, em qualquer jeito de entrar (Google, GitHub, de novo ou aba anônima). Sem a conta, não há chave `GROQ_API_KEY` — a reserva 1 é pulada sozinha e a ordem efetiva hoje é Gemini → OpenRouter → Cloudflare.
+
+### Por que o Cloudflare Workers AI é a reserva 3
+
+- É grátis de verdade para desenvolver: conta com e-mail, sem cartão, com 10.000 Neurons por dia para todos os modelos juntos, zerando às 00:00 UTC. No plano grátis, quando a cota acaba o pedido falha — não há cobrança surpresa.
+- Usa o mesmo modelo gpt-oss-20b do Groq (`@cf/openai/gpt-oss-20b`), pelo endpoint OpenAI-compatível do Workers AI — por isso o código é quase igual ao do Groq, incluindo `reasoning_effort: "low"` e 1.024 tokens de saída.
+- Não treina com os dados: a página do modelo gpt-oss-120b/20b no catálogo do Workers AI marca "Zero data retention".
+- Limite confirmado na página oficial de preços do Workers AI em 11/12/2026: 10.000 Neurons por dia, grátis, em qualquer plano (Free ou Paid). O 20b custa 18.182 Neurons por 1 milhão de tokens de entrada e 27.273 por 1 milhão de saída; o 120b custa 31.818 e 68.182. Para uma conversa do Bino (cerca de 1.300 tokens de entrada e 300 de saída), o 20b gasta cerca de 32 Neurons — uns 300 pedidos por dia — e o 120b cerca de 62 Neurons — uns 160 por dia. Por isso o padrão é o 20b, e o 120b fica como opção via `BINO_CLOUDFLARE_MODEL`.
+- Precisa de DUAS credenciais, não só uma: o token Workers AI (`CLOUDFLARE_API_TOKEN`) e o ID da conta (`CLOUDFLARE_ACCOUNT_ID`), porque o account ID vai na URL da chamada. Sem as duas, a reserva 3 é pulada sozinha, sem quebrar nada.
+- Para criar: conta em dash.cloudflare.com, página Workers AI → Use REST API → Create a Workers AI API Token, e copiar o Account ID da mesma página. Sem cartão. Depois, guardar os dois valores no Supabase como segredos `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`.
 
 ### Por que o Claude Haiku 5.5 fica para depois
 
@@ -71,7 +80,7 @@ Toda a inteligência do app passa por uma única Edge Function no Supabase, cham
 
 A função `bino` usa `verify_jwt = true` no `supabase/config.toml`, igual às funções `calculate-route` e `calculate-toll` já fazem. Isso significa que só entra quem está logado no Supabase Auth, com um token válido.
 
-Dentro da função, um único auxiliar, chamado `callBrain()`, faz a chamada para o modelo. Trocar de modelo é trocar uma variável de ambiente, não reescrever o código. Todos os três modelos de reserva falam o padrão OpenAI de chamadas; o Gemini usa o endpoint compatível com esse padrão ou o SDK do Google.
+Dentro da função, um único auxiliar, chamado `callBrain()`, faz a chamada para o modelo. Trocar de modelo é trocar uma variável de ambiente, não reescrever o código. Todos os modelos de reserva falam o padrão OpenAI de chamadas; o Gemini usa o endpoint compatível com esse padrão ou o SDK do Google.
 
 ### Os quatro papéis
 
@@ -91,15 +100,18 @@ O papel `admin` só funciona para o Daniel. A verificação de quem é admin aco
 Se o modelo principal falhar, a função tenta o próximo sozinha, sem o usuário perceber:
 
 1. Gemini 3.1 Flash-Lite (principal).
-2. OpenRouter (reserva 1): o roteador `openrouter/free` escolhe um modelo grátis disponível; se o roteador falhar, tenta o Gemma 4 26B grátis (`google/gemma-4-26b-a4b-it:free`). Só entra quando o Gemini der erro 429 (limite atingido), erro 5xx (falha do servidor) ou estiver fora do ar.
-3. Groq openai/gpt-oss-20b (reserva 2), só se houver `GROQ_API_KEY` salva — o Daniel não conseguiu criar a conta do Groq em 11/12/2026 (cadastro bloqueado, `signup_blocked`), então hoje esta reserva não existe.
-4. Se todos falharem, o Bino responde com uma mensagem honesta em português simples, dizendo que não conseguiu responder agora e pedindo para tentar de novo. Ele nunca inventa uma resposta.
+2. Groq openai/gpt-oss-20b (reserva 1), só se houver `GROQ_API_KEY` salva — o Daniel não conseguiu criar a conta do Groq em 11/12/2026 (cadastro bloqueado, `signup_blocked`), então hoje esta reserva não existe e é pulada sozinha.
+3. OpenRouter (reserva 2): o roteador `openrouter/free` escolhe um modelo grátis disponível; se o roteador falhar, tenta o Gemma 4 26B grátis (`google/gemma-4-26b-a4b-it:free`). Só entra quando o Gemini der erro 429 (limite atingido), erro 5xx (falha do servidor) ou estiver fora do ar.
+4. Cloudflare Workers AI `@cf/openai/gpt-oss-20b` (reserva 3), só se houver `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID` salvos — o Daniel ainda não criou a conta do Cloudflare, então hoje esta reserva não existe e é pulada sozinha.
+5. Se todos falharem, o Bino responde com uma mensagem honesta em português simples, dizendo que não conseguiu responder agora e pedindo para tentar de novo. Ele nunca inventa uma resposta.
 
 Só erro TRANSITÓRIO troca de provedor: 429, 408, 5xx, timeout, erro de rede ou resposta vazia. Erro 4xx definitivo (400, 401, 403, 404) não troca — o problema é a configuração ou o pedido, e trocar só queimaria a cota do outro provedor. A resposta do provedor que respondeu vem nos campos `provider` e `model` da resposta, e a lista de provedores tentados fica no log do servidor.
 
 Dois detalhes do Groq confirmados em 11/12/2026 e já no código: o ID do modelo inclui o prefixo `openai/` — `openai/gpt-oss-20b` (padrão, o mais rápido e barato) e `openai/gpt-oss-120b` (mais qualidade, via `BINO_GROQ_MODEL`); sem o prefixo o Groq devolve 404. E o gpt-oss é um modelo de raciocínio: ele "pensa" antes de responder e esse raciocínio sai do mesmo orçamento de tokens, por isso a função manda `reasoning_effort: "low"` e 1.024 tokens de saída para o Groq (em vez de 500). Preço pago do Groq para o 20b: US$ 0,075 por 1 milhão de tokens de entrada e US$ 0,30 por 1 milhão de saída — confere com o custo da tabela acima.
 
-Dois detalhes do OpenRouter confirmados em 11/12/2026 e já no código: o modelo padrão antigo (`qwen/qwen3.5-flash`) não é `:free` — era pago — e o fallback do OpenRouter nunca funcionaria com ele; o padrão agora é o roteador `openrouter/free`, com o Gemma 4 26B grátis (`google/gemma-4-26b-a4b-it:free`) de reserva se o roteador falhar (por exemplo, 404 porque o modelo sumiu da lista grátis, ou 5xx porque o provedor dele caiu). Um 429 no grátis é o teto diário e não adianta gastar outra chamada no mesmo provedor: a cadeia segue direto para o Groq, se houver chave dele. A ordem padrão é `gemini,openrouter,groq` (variável `BINO_PROVIDER_ORDER`).
+Dois detalhes do OpenRouter confirmados em 11/12/2026 e já no código: o modelo padrão antigo (`qwen/qwen3.5-flash`) não é `:free` — era pago — e o fallback do OpenRouter nunca funcionaria com ele; o padrão agora é o roteador `openrouter/free`, com o Gemma 4 26B grátis (`google/gemma-4-26b-a4b-it:free`) de reserva se o roteador falhar (por exemplo, 404 porque o modelo sumiu da lista grátis, ou 5xx porque o provedor dele caiu). Um 429 no grátis é o teto diário e não adianta gastar outra chamada no mesmo provedor: a cadeia segue direto para o Cloudflare, se houver as credenciais dele. A ordem padrão é `gemini,groq,openrouter,cloudflare` (variável `BINO_PROVIDER_ORDER`).
+
+Dois detalhes do Cloudflare confirmados na documentação oficial em 11/12/2026 e já no código: o endpoint é o de Chat Completions compatível com OpenAI — `POST https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions` — com o token no header `Authorization: Bearer` e o account ID na URL (developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/); e o ID do modelo inclui o prefixo `@cf/` — `@cf/openai/gpt-oss-20b` (padrão) e `@cf/openai/gpt-oss-120b` (mais qualidade, via `BINO_CLOUDFLARE_MODEL`); sem o prefixo o Cloudflare devolve 404. O gpt-oss é um modelo de raciocínio, igual ao do Groq: a função manda `reasoning_effort: "low"` e 1.024 tokens de saída para ele, senão o raciocínio come o orçamento e a resposta vem vazia ou cortada.
 
 O Gemini 3.5 Flash-Lite (R$ 6,07 por 1.000 conversas, ou US$ 1,05) é o degrau dentro do próprio Google: só é usado quando o 3.1 não der conta de uma tarefa específica.
 
@@ -155,6 +167,7 @@ Os identificadores ficam só no Postgres, com RLS, e nunca saem de lá para o mo
 | Gemini pago (US$ 5) | Não | Retenção padrão da API |
 | Groq grátis e pago | Não, proibido por contrato | Não fica guardado por padrão; logs de abuso até 30 dias |
 | OpenRouter | Depende do modelo usado | Conforme o provedor do modelo |
+| Cloudflare Workers AI grátis | Não; o gpt-oss marca "Zero data retention" no catálogo | Não fica guardado (retenção zero no gpt-oss) |
 | Claude pago | Não | Até 30 dias |
 | Modelo no celular (offline) | Não, nada sai do celular | Só no celular |
 
@@ -288,6 +301,7 @@ Os limites gratuitos são por projeto, não por usuário, então não crescem ju
 
 - Groq grátis: 30 pedidos por minuto, 1.000 por dia e 200.000 tokens por dia, por modelo. Com 10 usuários ativos (300 conversas por dia) já fica perto do limite — o fallback salva o dia, mas não aguenta a base inteira sozinho no grátis. Hoje esta reserva nem existe: o cadastro do Groq está bloqueado para o Daniel (11/12/2026, `signup_blocked`).
 - OpenRouter grátis: 20 pedidos por minuto e 50 por dia; depois de comprar US$ 10 de créditos no total (o teto maior já vale a partir de US$ 9), 1.000 por dia. O teto conta pedidos, não tokens, e zera à 00:00 UTC. A lista de modelos grátis gira — o roteador `openrouter/free` acompanha a rotação, e o código ainda tenta o Gemma 4 26B grátis se o roteador falhar.
+- Cloudflare Workers AI grátis: 10.000 Neurons por dia, para todos os modelos juntos, zerando às 00:00 UTC. Com o gpt-oss-20b, rende cerca de 300 conversas do Bino por dia; com o 120b, cerca de 160. Hoje esta reserva nem existe: o Daniel ainda não criou a conta do Cloudflare (11/12/2026).
 - Gemini grátis: o limite diário não é publicado pelo Google; só aparece no console do AI Studio, por projeto. Ler esse número no console é o check mais importante antes do lançamento.
 
 Com 100 usuários ativos, cerca de 1.000 conversas por dia, todos os planos gratuitos de chat já quebraram. É aí que o pré-pago de US$ 5 do Gemini e o desbloqueio de US$ 10,80 do OpenRouter pagam o mês inteiro.
@@ -299,6 +313,7 @@ Escrever os gatilhos agora evita decidir no susto depois:
 - Limite gratuito do Gemini atingido 3 dias seguidos: pagar os US$ 5 do pré-pago.
 - Erros 429 frequentes no Groq: ligar o plano pago do Groq.
 - Erros 429 frequentes no OpenRouter grátis: comprar os US$ 10 de créditos para subir o teto de 50 para 1.000 pedidos por dia.
+- Erros 429 frequentes no Cloudflare grátis: a cota de 10.000 Neurons por dia acabou — esperar a virada à 00:00 UTC ou trocar o modelo para o 20b (o 120b gasta o dobro de Neurons por conversa).
 - Fila de moderação acima de 50 casos por dia: colocar o Claude Haiku 5.5 como segundo juiz.
 - Conta mensal acima de US$ 200 (cerca de R$ 1.156): avaliar hospedar o próprio modelo, como um Qwen num servidor Hetzner de cerca de 214 euros por mês, mantendo Gemini e Haiku só para os casos difíceis.
 - Supabase pausando o projeto ou estourando chamadas: assinar o Supabase Pro, US$ 25 por mês.
@@ -327,6 +342,7 @@ Cada fase só começa quando a anterior estiver validada. Nada de pular fase par
 - [ ] Ler no console do AI Studio o limite diário gratuito do projeto e anotar neste documento.
 - [x] Ligar o fallback para o Groq openai/gpt-oss-20b em erro 429, 5xx ou indisponibilidade. Implementado em 11/12/2026 (PR do fallback): cadeia Gemini → Groq → OpenRouter só em erro transitório, mesmo prompt/persona/histórico para qualquer provedor, 10 testes Deno com chamadas simuladas. Cadastro do Groq bloqueado para o Daniel em 11/12/2026 (`signup_blocked`) — a chave `GROQ_API_KEY` continua sem existir; a reserva 2 só funciona se ele conseguir criar a conta depois.
 - [x] Ligar o fallback para o OpenRouter quando o Gemini falhar. Implementado em 11/12/2026 (nova PR): cadeia Gemini → OpenRouter → Groq, mesmo prompt/persona/histórico para qualquer provedor, 7 testes Deno novos com chamadas simuladas. O OpenRouter virou a reserva 1 porque o Groq está bloqueado: modelo padrão `openrouter/free` (roteador de modelos grátis), com `google/gemma-4-26b-a4b-it:free` de reserva se o roteador falhar. Falta só a chave `OPENROUTER_API_KEY` no Supabase para o fallback funcionar de verdade — sem ela, a função se comporta como antes.
+- [x] Ligar o fallback para o Cloudflare Workers AI quando Gemini, Groq e OpenRouter falharem. Implementado em 11/12/2026 (nova PR): cadeia Gemini → Groq → OpenRouter → Cloudflare, mesmo prompt/persona/histórico para qualquer provedor, 6 testes Deno novos com chamadas simuladas. O Cloudflare é a reserva 3: modelo padrão `@cf/openai/gpt-oss-20b` pelo endpoint OpenAI-compatível, com `reasoning_effort: "low"` e 1.024 tokens de saída. Precisa de DUAS credenciais (`CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`) — sem as duas, a reserva é pulada sem quebrar nada. Falta o Daniel criar a conta e salvar os dois segredos no Supabase para o fallback funcionar de verdade.
 - [ ] Testar a troca de modelo por variável de ambiente, sem mudar código.
 - [ ] Conferir no `ai_logs` se o custo por conversa bate com a estimativa de R$ 4,05 por 1.000 conversas.
 
@@ -374,7 +390,8 @@ Cada fase só começa quando a anterior estiver validada. Nada de pular fase par
 
 - Criar a chave do Gemini no AI Studio, sem cartão, grátis, e entregar para guardar no servidor. Sem essa chave, a Fase 2 não começa. Nenhuma chave, token ou dado privado vai neste documento nem no repositório.
 - Pagar o pré-pago de US$ 5 (cerca de R$ 29) no Google antes do lançamento, para virar a chave para paga e o Google parar de usar os dados para treinar. Só antes do lançamento; durante o desenvolvimento, o grátis basta.
-- Depois, para ligar a reserva 1: criar a chave do OpenRouter em openrouter.ai/keys — conta com e-mail ou GitHub, sem cartão, grátis — e guardar como `OPENROUTER_API_KEY` no Supabase. O desbloqueio único de US$ 10,80 (cerca de R$ 62) é opcional e só serve para subir o teto dos modelos grátis de 50 para 1.000 pedidos por dia. A chave do Groq (`GROQ_API_KEY`) fica para depois: o cadastro do Groq está bloqueado para o Daniel (11/12/2026, `signup_blocked`).
+- Depois, para ligar a reserva 2: criar a chave do OpenRouter em openrouter.ai/keys — conta com e-mail ou GitHub, sem cartão, grátis — e guardar como `OPENROUTER_API_KEY` no Supabase. O desbloqueio único de US$ 10,80 (cerca de R$ 62) é opcional e só serve para subir o teto dos modelos grátis de 50 para 1.000 pedidos por dia. A chave do Groq (`GROQ_API_KEY`) fica para depois: o cadastro do Groq está bloqueado para o Daniel (11/12/2026, `signup_blocked`).
+- Depois, para ligar a reserva 3: criar a conta do Cloudflare em dash.cloudflare.com — conta com e-mail, sem cartão, grátis — abrir a página Workers AI, clicar em Use REST API, depois em Create a Workers AI API Token, copiar o token e o Account ID da mesma página, e guardar os dois no Supabase como segredos `CLOUDFLARE_API_TOKEN` e `CLOUDFLARE_ACCOUNT_ID`. Nunca colar o token no chat: ele aparece uma vez só na criação. Sem os dois segredos, a reserva 3 é pulada e a função se comporta como antes.
 - Decidir os números que ainda são proposta: limite diário de 30 chats e 100 moderações por usuário, teto de gasto diário e confiança mínima de 0,8 para rejeitar sozinho.
 
 ### O que falta decidir ou verificar

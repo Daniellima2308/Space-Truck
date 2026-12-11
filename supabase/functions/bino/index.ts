@@ -1,21 +1,26 @@
 // Bino — a IA do Space-Truck (Fase 2: persona v1 aplicada).
 //
 // Um cérebro só, uma Edge Function só. Papéis: "chat" | "moderator" | "feed" | "admin".
-// Cérebro principal: Gemini Flash-Lite. Fallbacks: OpenRouter (reserva 1) e
-// Groq openai/gpt-oss-20b (reserva 2, só com chave).
-// Nenhuma chave fica no app: todas vêm de variáveis de ambiente do Supabase.
-// Fallback (Gemini → OpenRouter → Groq): só erro TRANSITÓRIO troca de provedor
-// (429, 408, 5xx, timeout, rede ou resposta vazia — é o "o Gemini caiu").
-// Erro 4xx definitivo (400, 401, 403, 404) NÃO troca: o problema é a
-// configuração ou o pedido, não uma queda, e trocar só queimaria a cota do
-// outro provedor sem resolver. Sem a chave do OpenRouter, não há reserva 1;
-// sem a do Groq, não há reserva 2: a função devolve o erro em pt-BR de
-// sempre, sem quebrar.
-// O Groq virou reserva 2 em 11/12/2026 porque o cadastro dele está bloqueado
+// Cérebro principal: Gemini Flash-Lite. Fallbacks, na ordem: Groq
+// openai/gpt-oss-20b (reserva 1, só com chave), OpenRouter (reserva 2) e
+// Cloudflare Workers AI @cf/openai/gpt-oss-20b (reserva 3, só com token e
+// account ID). Nenhuma chave fica no app: todas vêm de variáveis de ambiente
+// do Supabase.
+// Fallback (Gemini → Groq → OpenRouter → Cloudflare): só erro TRANSITÓRIO
+// troca de provedor (429, 408, 5xx, timeout, rede ou resposta vazia — é o
+// "o Gemini caiu"). Erro 4xx definitivo (400, 401, 403, 404) NÃO troca: o
+// problema é a configuração ou o pedido, não uma queda, e trocar só
+// queimaria a cota do outro provedor sem resolver. Sem a chave de uma
+// reserva, ela é pulada: a função devolve o erro em pt-BR de sempre, sem
+// quebrar.
+// O Groq virou reserva 1 em 11/12/2026 porque o cadastro dele está bloqueado
 // para o Daniel (console.groq.com devolve "signup_blocked" em qualquer jeito
-// de entrar: Google, GitHub, de novo ou aba anônima). O OpenRouter virou
-// reserva 1 porque a conta dele é só e-mail ou GitHub, sem cartão, e os
-// modelos grátis (:free) funcionam sem comprar nada.
+// de entrar: Google, GitHub, de novo ou aba anônima). Sem a chave, ele é
+// pulado e a ordem efetiva hoje é Gemini → OpenRouter → Cloudflare.
+// O Cloudflare virou reserva 3 em 11/12/2026 a pedido do Daniel: é grátis
+// sem cartão (10.000 Neurons por dia) e usa o mesmo modelo gpt-oss-20b do
+// Groq, pelo endpoint OpenAI-compatível do Workers AI. Sem o token e o
+// account ID, ele é pulado.
 // A personalidade é UM texto só (BINO_PERSONA_BASE), igual para todos os
 // usuários e todos os papéis — o documento completo está em
 // docs/bino-persona-completa.md e a versão do prompt é um resumo dele, para
@@ -27,7 +32,7 @@
 // Variáveis de ambiente:
 //   GEMINI_API_KEY            (obrigatória para ligar a IA)
 //   BINO_GEMINI_MODEL         (opcional, padrão "gemini-3.1-flash-lite")
-//   OPENROUTER_API_KEY        (opcional, reserva 1 — sem ela, não há reserva 1)
+//   OPENROUTER_API_KEY        (opcional, reserva 2 — sem ela, não há reserva 2)
 //   BINO_OPENROUTER_MODEL     (opcional, padrão "openrouter/free" — roteador
 //                              dos modelos grátis do OpenRouter: ele escolhe
 //                              um modelo grátis disponível e já cai para outro
@@ -37,14 +42,24 @@
 //                              — modelo grátis tentado se o roteador falhar;
 //                              confirmado na lista pública de modelos do
 //                              OpenRouter em 11/12/2026)
-//   GROQ_API_KEY              (opcional, reserva 2 — sem ela, não há reserva 2;
+//   GROQ_API_KEY              (opcional, reserva 1 — sem ela, não há reserva 1;
 //                              cadastro do Groq bloqueado para o Daniel em
 //                              11/12/2026, "signup_blocked")
 //   BINO_GROQ_MODEL           (opcional, padrão "openai/gpt-oss-20b"; use
 //                              "openai/gpt-oss-120b" se precisar de mais qualidade)
 //                              ATENÇÃO: o ID no Groq inclui o prefixo "openai/".
 //                              Sem ele ("gpt-oss-20b" sozinho) o Groq devolve 404.
-//   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,openrouter,groq")
+//   CLOUDFLARE_API_TOKEN      (opcional, reserva 3 — sem ele, não há reserva 3;
+//                              token Workers AI, permissão Workers AI Read)
+//   CLOUDFLARE_ACCOUNT_ID     (opcional, reserva 3 — sem ele, não há reserva 3;
+//                              o ID da conta Cloudflare; o token sozinho não basta)
+//   BINO_CLOUDFLARE_MODEL     (opcional, padrão "@cf/openai/gpt-oss-20b"; use
+//                              "@cf/openai/gpt-oss-120b" se precisar de mais
+//                              qualidade — ele gasta o dobro de Neurons por
+//                              conversa, então a cota grátis dura metade)
+//                              ATENÇÃO: o ID no Workers AI inclui o prefixo
+//                              "@cf/". Sem ele o Cloudflare devolve 404.
+//   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,groq,openrouter,cloudflare")
 //   BINO_DAILY_LIMIT_CHAT         (opcional, padrão 30)
 //   BINO_DAILY_LIMIT_MODERATION   (opcional, padrão 100)
 //   BINO_ADMIN_USER_IDS       (opcional, user_ids separados por vírgula)
@@ -99,6 +114,15 @@ export const DEFAULT_GROQ_MODEL_QUALITY = "openai/gpt-oss-120b";
 export const DEFAULT_OPENROUTER_MODEL = "openrouter/free";
 export const DEFAULT_OPENROUTER_MODEL_FALLBACK =
   "google/gemma-4-26b-a4b-it:free";
+// Reserva 3 do Cloudflare Workers AI: o mesmo gpt-oss-20b do Groq, com o ID
+// do catálogo do Workers AI ("@cf/openai/gpt-oss-20b"). O 20b é o padrão
+// porque gasta metade dos Neurons do 120b por conversa: com a cota grátis de
+// 10.000 Neurons por dia, o 20b rende cerca de 300 conversas por dia e o
+// 120b cerca de 160 (estimativa para 1.300 tokens de entrada e 300 de
+// saída). O 120b (DEFAULT_CLOUDFLARE_MODEL_QUALITY) é a opção de mais
+// qualidade, via BINO_CLOUDFLARE_MODEL.
+export const DEFAULT_CLOUDFLARE_MODEL = "@cf/openai/gpt-oss-20b";
+export const DEFAULT_CLOUDFLARE_MODEL_QUALITY = "@cf/openai/gpt-oss-120b";
 
 export const DEFAULT_DAILY_LIMIT_CHAT = 30;
 export const DEFAULT_DAILY_LIMIT_MODERATION = 100;
@@ -735,15 +759,18 @@ const BRAIN_TEMPERATURE: Record<BinoRole, number> = {
 interface ProviderConfig {
   name: string;
   apiKey: string | undefined;
+  /** Só o Cloudflare usa: o ID da conta vai na URL, não no header. */
+  accountId?: string;
   model: string;
 }
 
 function getProviderConfigs(): ProviderConfig[] {
-  const order = (Deno.env.get("BINO_PROVIDER_ORDER") ?? "gemini,openrouter,groq")
+  const order = (Deno.env.get("BINO_PROVIDER_ORDER") ?? "gemini,groq,openrouter,cloudflare")
     .split(",")
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
 
+  const cloudflareAccountId = Deno.env.get("CLOUDFLARE_ACCOUNT_ID");
   const byName: Record<string, ProviderConfig> = {
     gemini: {
       name: "gemini",
@@ -760,13 +787,25 @@ function getProviderConfigs(): ProviderConfig[] {
       apiKey: Deno.env.get("OPENROUTER_API_KEY"),
       model: Deno.env.get("BINO_OPENROUTER_MODEL") ?? DEFAULT_OPENROUTER_MODEL,
     },
+    // O Cloudflare precisa das DUAS credenciais: token e account ID. Sem
+    // o account ID a URL nem pode ser montada, então o token sozinho não
+    // configura a reserva — ela é pulada como se não existisse.
+    cloudflare: {
+      name: "cloudflare",
+      apiKey: cloudflareAccountId
+        ? Deno.env.get("CLOUDFLARE_API_TOKEN")
+        : undefined,
+      accountId: cloudflareAccountId,
+      model: Deno.env.get("BINO_CLOUDFLARE_MODEL") ??
+        DEFAULT_CLOUDFLARE_MODEL,
+    },
   };
 
   const ordered = order
     .map((name) => byName[name])
     .filter((config): config is ProviderConfig => Boolean(config));
   // Provedores fora da ordem configurada entram no fim, na ordem padrão.
-  for (const name of ["gemini", "openrouter", "groq"]) {
+  for (const name of ["gemini", "groq", "openrouter", "cloudflare"]) {
     if (!order.includes(name)) ordered.push(byName[name]);
   }
   return ordered;
@@ -993,6 +1032,80 @@ async function callOpenRouter(
   };
 }
 
+async function callCloudflare(
+  config: ProviderConfig,
+  role: BinoRole,
+  prompt: string,
+  history: BinoHistoryMessage[] = [],
+): Promise<BrainResult> {
+  // Reserva 3 do Bino (Workers AI, docs oficiais da Cloudflare, conferido
+  // em 11/12/2026):
+  // - Endpoint OpenAI-compatível de Chat Completions:
+  //   POST https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions
+  //   (developers.cloudflare.com/workers-ai/configuration/open-ai-compatibility/)
+  // - Autenticação: API token com permissão Workers AI Read, no header
+  //   "Authorization: Bearer {token}"; o account ID vai na URL. O token é
+  //   criado no painel em Workers AI → Use REST API → Create a Workers AI
+  //   API Token (developers.cloudflare.com/workers-ai/get-started/rest-api/).
+  // - Modelo: "@cf/openai/gpt-oss-20b" (catálogo do Workers AI,
+  //   developers.cloudflare.com/workers-ai/models/gpt-oss-120b/ para o 120b).
+  //   O gpt-oss é modelo de raciocínio: igual ao Groq, usa reasoning_effort
+  //   "low" e 1.024 tokens de saída, senão o raciocínio come o orçamento e
+  //   a resposta vem vazia ou cortada.
+  // - Resposta no mesmo formato de chat completions do Groq/OpenRouter:
+  //   choices[0].message.content.
+  // - Grátis: 10.000 Neurons por dia, sem cartão, zerando às 00:00 UTC
+  //   (developers.cloudflare.com/workers-ai/platform/pricing/). Quando a
+  //   cota acaba, o Workers Free devolve erro e a função responde o
+  //   "ia_indisponivel" de sempre — não há cobrança surpresa no plano grátis.
+  const url =
+    `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(config.accountId ?? "")}/ai/v1/chat/completions`;
+
+  const isReasoningModel = config.model.includes("gpt-oss");
+
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${config.apiKey ?? ""}`,
+    },
+    body: JSON.stringify({
+      model: config.model,
+      messages: [
+        { role: "system", content: SYSTEM_PROMPTS[role] },
+        ...history.map((message) => ({
+          role: message.role === "bino" ? "assistant" : "user",
+          content: message.text,
+        })),
+        { role: "user", content: prompt },
+      ],
+      temperature: BRAIN_TEMPERATURE[role],
+      max_tokens: isReasoningModel ? 1024 : 500,
+      ...(isReasoningModel ? { reasoning_effort: "low" } : {}),
+    }),
+    signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      provider: "cloudflare",
+      model: config.model,
+      status: response.status,
+    };
+  }
+
+  const data = await response.json() as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  const text = (data.choices?.[0]?.message?.content ?? "").trim();
+
+  if (!text) {
+    return { ok: false, provider: "cloudflare", model: config.model };
+  }
+  return { ok: true, text, provider: "cloudflare", model: config.model };
+}
+
 export async function callBrain(
   role: BinoRole,
   prompt: string,
@@ -1013,18 +1126,26 @@ export async function callBrain(
     };
   }
 
-  // Cadeia Gemini → OpenRouter → Groq, na ordem configurada. O MESMO prompt,
-  // a MESMA persona e o MESMO histórico vão para qualquer provedor — o
-  // usuário não percebe a troca, só o log registra quem respondeu.
+  // Cadeia Gemini → Groq → OpenRouter → Cloudflare, na ordem configurada.
+  // O MESMO prompt, a MESMA persona e o MESMO histórico vão para qualquer
+  // provedor — o usuário não percebe a troca, só o log registra quem
+  // respondeu. Provedor sem credencial nem entra na lista `configured`:
+  // hoje o Groq é pulado (sem GROQ_API_KEY) e o Cloudflare também é pulado
+  // até o Daniel criar o token e o account ID.
   const attempted: string[] = [];
   for (const provider of configured) {
     attempted.push(provider.name);
     try {
-      const result = provider.name === "gemini"
-        ? await callGemini(provider, role, prompt, history)
-        : provider.name === "groq"
-        ? await callGroq(provider, role, prompt, history)
-        : await callOpenRouter(provider, role, prompt, history);
+      let result: BrainResult;
+      if (provider.name === "gemini") {
+        result = await callGemini(provider, role, prompt, history);
+      } else if (provider.name === "groq") {
+        result = await callGroq(provider, role, prompt, history);
+      } else if (provider.name === "cloudflare") {
+        result = await callCloudflare(provider, role, prompt, history);
+      } else {
+        result = await callOpenRouter(provider, role, prompt, history);
+      }
       if (result.ok) return { ...result, attempts: attempted };
       console.error("[bino] brain_provider_failed", {
         provider: provider.name,

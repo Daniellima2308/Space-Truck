@@ -13,6 +13,8 @@ import {
   callBrain,
   checkRateLimit,
   decodeJwtSub,
+  DEFAULT_CLOUDFLARE_MODEL,
+  DEFAULT_CLOUDFLARE_MODEL_QUALITY,
   DEFAULT_GROQ_MODEL,
   DEFAULT_GROQ_MODEL_QUALITY,
   DEFAULT_OPENROUTER_MODEL,
@@ -672,11 +674,14 @@ const FALLBACK_ENV_KEYS = [
   "GEMINI_API_KEY",
   "GROQ_API_KEY",
   "OPENROUTER_API_KEY",
+  "CLOUDFLARE_API_TOKEN",
+  "CLOUDFLARE_ACCOUNT_ID",
   "BINO_PROVIDER_ORDER",
   "BINO_GEMINI_MODEL",
   "BINO_GROQ_MODEL",
   "BINO_OPENROUTER_MODEL",
   "BINO_OPENROUTER_MODEL_FALLBACK",
+  "BINO_CLOUDFLARE_MODEL",
 ];
 
 function setFallbackEnv(values: Record<string, string>): () => void {
@@ -739,6 +744,12 @@ function groqOk(text: string): Response {
 
 // O OpenRouter devolve o mesmo formato de chat completions do Groq.
 function openRouterOk(text: string): Response {
+  return groqOk(text);
+}
+
+// O Cloudflare Workers AI, no endpoint OpenAI-compatível, devolve o mesmo
+// formato de chat completions do Groq/OpenRouter.
+function cloudflareOk(text: string): Response {
   return groqOk(text);
 }
 
@@ -1093,9 +1104,15 @@ Deno.test("fallback: OpenRouter roteador 404 → Gemma grátis responde", async 
 });
 
 Deno.test("fallback: Gemini 503 → OpenRouter 429 → Groq responde", async () => {
+  // Ordem forçada neste teste: a ordem padrão agora é
+  // gemini,groq,openrouter,cloudflare, e nela o Groq seria tentado antes do
+  // OpenRouter. O que este teste prova é o comportamento do 429 no OpenRouter
+  // (teto diário): ele não gasta outra chamada no mesmo provedor, a cadeia
+  // segue para o próximo.
   const restoreEnv = setFallbackEnv({
     ...OPENROUTER_KEYS,
     GROQ_API_KEY: "teste-groq",
+    BINO_PROVIDER_ORDER: "gemini,openrouter,groq",
   });
   const { calls, restore } = stubFetch({
     "generativelanguage.googleapis.com": () => httpError(503),
@@ -1148,6 +1165,176 @@ Deno.test("fallback: Gemini 400 não aciona o OpenRouter", async () => {
     // Erro definitivo: a cadeia para no Gemini, sem queimar a cota do OpenRouter.
     assertEquals(calls.length, 1);
     assertEquals(result.attempts, ["gemini"]);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Fallback Gemini → Groq → OpenRouter → Cloudflare (reserva 3 desde
+// 11/12/2026, a pedido do Daniel: o Cloudflare Workers AI é grátis sem
+// cartão, 10.000 Neurons por dia, e usa o mesmo gpt-oss-20b do Groq)
+// ---------------------------------------------------------------------------
+
+const CLOUDFLARE_KEYS = {
+  GEMINI_API_KEY: "teste-gemini",
+  GROQ_API_KEY: "teste-groq",
+  OPENROUTER_API_KEY: "teste-openrouter",
+  CLOUDFLARE_API_TOKEN: "teste-cloudflare-token",
+  CLOUDFLARE_ACCOUNT_ID: "conta-teste-cloudflare",
+};
+
+Deno.test("fallback: modelo padrão do Cloudflare é o gpt-oss-20b do Workers AI", () => {
+  // O ID no Workers AI inclui o prefixo "@cf/" — sem ele o Cloudflare
+  // devolve 404. O 20b é o padrão porque gasta metade dos Neurons do 120b
+  // por conversa, então a cota grátis de 10.000 Neurons dura o dobro.
+  assertEquals(DEFAULT_CLOUDFLARE_MODEL, "@cf/openai/gpt-oss-20b");
+  assertEquals(DEFAULT_CLOUDFLARE_MODEL_QUALITY, "@cf/openai/gpt-oss-120b");
+});
+
+Deno.test("fallback: Gemini 503 → Groq 503 → OpenRouter 503 → Cloudflare responde com o mesmo prompt, persona e histórico", async () => {
+  const restoreEnv = setFallbackEnv(CLOUDFLARE_KEYS);
+  const history = [
+    { role: "user" as const, text: "Meu caminhão é um Volvo FH." },
+    { role: "bino" as const, text: "Anotado, Volvo FH." },
+  ];
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "api.groq.com": () => httpError(503),
+    "openrouter.ai": () => httpError(503),
+    "api.cloudflare.com": () => cloudflareOk("Resposta do Cloudflare, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?", history);
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "cloudflare");
+    assertEquals(result.model, "@cf/openai/gpt-oss-20b");
+    assertEquals(result.text, "Resposta do Cloudflare, parceiro.");
+    assertEquals(result.attempts, ["gemini", "groq", "openrouter", "cloudflare"]);
+    // Gemini 1 + Groq 1 + OpenRouter 2 (roteador e Gemma) + Cloudflare 1.
+    assertEquals(calls.length, 5);
+
+    // O Cloudflare recebeu o MESMO prompt, a MESMA persona e o MESMO
+    // histórico — e o account ID foi na URL, não no header.
+    const cloudflareCall = calls[4];
+    assert(
+      cloudflareCall.url.includes(
+        "api.cloudflare.com/client/v4/accounts/conta-teste-cloudflare/ai/v1/chat/completions",
+      ),
+      `URL do Cloudflare sem o account ID: ${cloudflareCall.url}`,
+    );
+    const cloudflareBody = cloudflareCall.body as {
+      model: string;
+      messages: Array<{ role: string; content: string }>;
+      reasoning_effort?: string;
+      max_tokens?: number;
+    };
+    assertEquals(cloudflareBody.model, "@cf/openai/gpt-oss-20b");
+    assertEquals(cloudflareBody.messages[0], {
+      role: "system",
+      content: SYSTEM_PROMPTS.chat,
+    });
+    assertEquals(cloudflareBody.messages[1], {
+      role: "user",
+      content: "Meu caminhão é um Volvo FH.",
+    });
+    assertEquals(cloudflareBody.messages[2], {
+      role: "assistant",
+      content: "Anotado, Volvo FH.",
+    });
+    assertEquals(cloudflareBody.messages[3], {
+      role: "user",
+      content: "Opa, como q usa esse app?",
+    });
+    // Modelo de raciocínio, igual ao Groq: raciocínio curto e orçamento
+    // maior, senão a resposta vinha vazia ou cortada.
+    assertEquals(cloudflareBody.reasoning_effort, "low");
+    assertEquals(cloudflareBody.max_tokens, 1024);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: sem credenciais do Cloudflare, Gemini 503 → OpenRouter 503 → erro sem chamar o Cloudflare", async () => {
+  const restoreEnv = setFallbackEnv(OPENROUTER_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "openrouter.ai": () => httpError(503),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    assertEquals(result.attempts, ["gemini", "openrouter"]);
+    // Nenhuma chamada ao Cloudflare: a reserva 3 nem existe sem as credenciais.
+    assert(calls.every((call) => !call.url.includes("cloudflare")));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: token do Cloudflare sem account ID não liga a reserva 3", async () => {
+  const restoreEnv = setFallbackEnv({
+    ...OPENROUTER_KEYS,
+    CLOUDFLARE_API_TOKEN: "teste-cloudflare-token",
+  });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "openrouter.ai": () => httpError(503),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    assertEquals(result.attempts, ["gemini", "openrouter"]);
+    assert(calls.every((call) => !call.url.includes("cloudflare")));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 400 não aciona o Cloudflare", async () => {
+  const restoreEnv = setFallbackEnv(CLOUDFLARE_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(400),
+    "api.groq.com": () => groqOk("Não devia ser chamado."),
+    "openrouter.ai": () => openRouterOk("Não devia ser chamado."),
+    "api.cloudflare.com": () => cloudflareOk("Não devia ser chamado."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    // Erro definitivo: a cadeia para no Gemini, sem queimar a cota de ninguém.
+    assertEquals(calls.length, 1);
+    assertEquals(result.attempts, ["gemini"]);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 503 → Groq 503 → OpenRouter 503 → Cloudflare 503 → erro em pt-BR", async () => {
+  const restoreEnv = setFallbackEnv(CLOUDFLARE_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "api.groq.com": () => httpError(503),
+    "openrouter.ai": () => httpError(503),
+    "api.cloudflare.com": () => httpError(503),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.status, 503);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    assert(result.reason !== undefined && result.reason.includes("indisponível"));
+    assertEquals(result.attempts, ["gemini", "groq", "openrouter", "cloudflare"]);
+    // Gemini 1 + Groq 1 + OpenRouter 2 (roteador e Gemma) + Cloudflare 1.
+    assertEquals(calls.length, 5);
   } finally {
     restore();
     restoreEnv();
