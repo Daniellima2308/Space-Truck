@@ -10,10 +10,14 @@ import {
   applyRules,
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
+  callBrain,
   checkRateLimit,
   decodeJwtSub,
+  DEFAULT_GROQ_MODEL,
+  DEFAULT_GROQ_MODEL_QUALITY,
   endsWithClosingPhrase,
   isAdminUserId,
+  isTransientProviderStatus,
   MAX_HISTORY_MESSAGES,
   removeTrailingClosingPhrase,
   resetRateLimits,
@@ -647,4 +651,312 @@ Deno.test("bateria: guarda corta mais variantes de encerramento genérico", () =
     endsWithClosingPhrase("O frete paga R$ 2.500. Qual é a origem e o destino?"),
     false,
   );
+});
+
+// ---------------------------------------------------------------------------
+// Fallback Gemini → Groq (chamadas simuladas, sem rede e sem chave real)
+// ---------------------------------------------------------------------------
+// O fetch é trocado por uma simulação dentro de cada teste e restaurado no
+// fim — nenhuma chamada sai do computador.
+
+interface CapturedCall {
+  url: string;
+  body: Record<string, unknown>;
+}
+
+type FetchHandler = (call: CapturedCall) => Response | Error;
+
+const FALLBACK_ENV_KEYS = [
+  "GEMINI_API_KEY",
+  "GROQ_API_KEY",
+  "OPENROUTER_API_KEY",
+  "BINO_PROVIDER_ORDER",
+  "BINO_GEMINI_MODEL",
+  "BINO_GROQ_MODEL",
+  "BINO_OPENROUTER_MODEL",
+];
+
+function setFallbackEnv(values: Record<string, string>): () => void {
+  const previous = new Map<string, string | undefined>();
+  for (const key of FALLBACK_ENV_KEYS) {
+    previous.set(key, Deno.env.get(key));
+    Deno.env.delete(key);
+  }
+  for (const [key, value] of Object.entries(values)) {
+    Deno.env.set(key, value);
+  }
+  return () => {
+    for (const [key, value] of previous) {
+      if (value === undefined) Deno.env.delete(key);
+      else Deno.env.set(key, value);
+    }
+  };
+}
+
+function stubFetch(handlers: Record<string, FetchHandler>): {
+  calls: CapturedCall[];
+  restore: () => void;
+} {
+  const originalFetch = globalThis.fetch;
+  const calls: CapturedCall[] = [];
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    const url = typeof input === "string" ? input : input.toString();
+    const body = init?.body
+      ? JSON.parse(init.body as string) as Record<string, unknown>
+      : {};
+    const call = { url, body };
+    calls.push(call);
+    const key = Object.keys(handlers).find((part) => url.includes(part));
+    if (!key) throw new Error(`fetch não esperado no teste: ${url}`);
+    const result = handlers[key](call);
+    if (result instanceof Error) throw result;
+    return result;
+  }) as typeof fetch;
+  return { calls, restore: () => { globalThis.fetch = originalFetch; } };
+}
+
+function geminiOk(text: string): Response {
+  return new Response(
+    JSON.stringify({
+      candidates: [{ content: { parts: [{ text }] } }],
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+function groqOk(text: string): Response {
+  return new Response(
+    JSON.stringify({ choices: [{ message: { content: text } }] }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+function httpError(status: number): Response {
+  return new Response(JSON.stringify({ error: { message: "erro" } }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const FALLBACK_KEYS = {
+  GEMINI_API_KEY: "teste-gemini",
+  GROQ_API_KEY: "teste-groq",
+};
+
+Deno.test("fallback: modelo padrão do Groq tem o prefixo openai/", () => {
+  // Sem o prefixo o Groq devolve 404 — o ID certo é "openai/gpt-oss-20b".
+  assertEquals(DEFAULT_GROQ_MODEL, "openai/gpt-oss-20b");
+  assertEquals(DEFAULT_GROQ_MODEL_QUALITY, "openai/gpt-oss-120b");
+});
+
+Deno.test("fallback: transitório é só 429, 408, 5xx e sem status", () => {
+  assertEquals(isTransientProviderStatus(503), true);
+  assertEquals(isTransientProviderStatus(429), true);
+  assertEquals(isTransientProviderStatus(408), true);
+  assertEquals(isTransientProviderStatus(500), true);
+  assertEquals(isTransientProviderStatus(undefined), true);
+  assertEquals(isTransientProviderStatus(400), false);
+  assertEquals(isTransientProviderStatus(401), false);
+  assertEquals(isTransientProviderStatus(403), false);
+  assertEquals(isTransientProviderStatus(404), false);
+});
+
+Deno.test("fallback: Gemini OK não chama o Groq", async () => {
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiOk("Tô aqui, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "gemini");
+    assertEquals(result.text, "Tô aqui, parceiro.");
+    assertEquals(calls.length, 1);
+    assertEquals(result.attempts, ["gemini"]);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 503 → Groq responde com o mesmo prompt, persona e histórico", async () => {
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const history = [
+    { role: "user" as const, text: "Meu caminhão é um Volvo FH." },
+    { role: "bino" as const, text: "Anotado, Volvo FH." },
+  ];
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "api.groq.com": () => groqOk("Resposta do Groq, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?", history);
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "groq");
+    assertEquals(result.model, "openai/gpt-oss-20b");
+    assertEquals(result.text, "Resposta do Groq, parceiro.");
+    assertEquals(result.attempts, ["gemini", "groq"]);
+    assertEquals(calls.length, 2);
+
+    // O Gemini recebeu o pedido primeiro, com a mesma persona e histórico.
+    const geminiBody = calls[0].body as {
+      system_instruction: { parts: Array<{ text: string }> };
+      contents: Array<{ role: string; parts: Array<{ text: string }> }>;
+    };
+    assertEquals(geminiBody.system_instruction.parts[0].text, SYSTEM_PROMPTS.chat);
+    assertEquals(geminiBody.contents[0], {
+      role: "user",
+      parts: [{ text: "Meu caminhão é um Volvo FH." }],
+    });
+    assertEquals(geminiBody.contents[1], {
+      role: "model",
+      parts: [{ text: "Anotado, Volvo FH." }],
+    });
+    assertEquals(geminiBody.contents[2], {
+      role: "user",
+      parts: [{ text: "Opa, como q usa esse app?" }],
+    });
+
+    // O Groq recebeu o MESMO prompt, a MESMA persona e o MESMO histórico.
+    const groqBody = calls[1].body as {
+      model: string;
+      messages: Array<{ role: string; content: string }>;
+      reasoning_effort?: string;
+      max_tokens?: number;
+    };
+    assertEquals(groqBody.model, "openai/gpt-oss-20b");
+    assertEquals(groqBody.messages[0], {
+      role: "system",
+      content: SYSTEM_PROMPTS.chat,
+    });
+    assertEquals(groqBody.messages[1], {
+      role: "user",
+      content: "Meu caminhão é um Volvo FH.",
+    });
+    assertEquals(groqBody.messages[2], {
+      role: "assistant",
+      content: "Anotado, Volvo FH.",
+    });
+    assertEquals(groqBody.messages[3], {
+      role: "user",
+      content: "Opa, como q usa esse app?",
+    });
+    // Modelo de raciocínio: raciocínio curto e orçamento maior, senão a
+    // resposta vinha vazia ou cortada.
+    assertEquals(groqBody.reasoning_effort, "low");
+    assertEquals(groqBody.max_tokens, 1024);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 503 → Groq 503 → erro em pt-BR", async () => {
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+    "api.groq.com": () => httpError(503),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.status, 503);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    assert(result.reason !== undefined && result.reason.includes("indisponível"));
+    assertEquals(result.attempts, ["gemini", "groq"]);
+    assertEquals(calls.length, 2);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: sem GROQ_API_KEY, Gemini 503 → erro sem chamar outro provedor", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    assertEquals(calls.length, 1);
+    assertEquals(result.attempts, ["gemini"]);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 400 não aciona o Groq", async () => {
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(400),
+    "api.groq.com": () => groqOk("Não devia ser chamado."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+    // Erro definitivo: a cadeia para no Gemini, sem queimar a cota do Groq.
+    assertEquals(calls.length, 1);
+    assertEquals(result.attempts, ["gemini"]);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: timeout do Gemini → Groq responde", async () => {
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => new TypeError("Network error"),
+    "api.groq.com": () => groqOk("Resposta do Groq, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "groq");
+    assertEquals(calls.length, 2);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: Gemini 429 → Groq responde", async () => {
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(429),
+    "api.groq.com": () => groqOk("Resposta do Groq, parceiro."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, true);
+    assertEquals(result.provider, "groq");
+    assertEquals(calls.length, 2);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("fallback: sem nenhuma chave não chama rede nenhuma", async () => {
+  const restoreEnv = setFallbackEnv({});
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiOk("Não devia ser chamado."),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_nao_configurada");
+    assertEquals(calls.length, 0);
+    assertEquals(result.attempts, []);
+  } finally {
+    restore();
+    restoreEnv();
+  }
 });

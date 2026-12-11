@@ -1,8 +1,14 @@
 // Bino — a IA do Space-Truck (Fase 2: persona v1 aplicada).
 //
 // Um cérebro só, uma Edge Function só. Papéis: "chat" | "moderator" | "feed" | "admin".
-// Cérebro principal: Gemini Flash-Lite. Fallbacks: Groq gpt-oss-20b, OpenRouter.
+// Cérebro principal: Gemini Flash-Lite. Fallbacks: Groq openai/gpt-oss-20b, OpenRouter.
 // Nenhuma chave fica no app: todas vêm de variáveis de ambiente do Supabase.
+// Fallback (Gemini → Groq → OpenRouter): só erro TRANSITÓRIO troca de provedor
+// (429, 408, 5xx, timeout, rede ou resposta vazia — é o "o Gemini caiu").
+// Erro 4xx definitivo (400, 401, 403, 404) NÃO troca: o problema é a
+// configuração ou o pedido, não uma queda, e trocar só queimaria a cota do
+// outro provedor sem resolver. Sem a chave do Groq, o fallback não existe:
+// a função devolve o erro em pt-BR de sempre, sem quebrar.
 // A personalidade é UM texto só (BINO_PERSONA_BASE), igual para todos os
 // usuários e todos os papéis — o documento completo está em
 // docs/bino-persona-completa.md e a versão do prompt é um resumo dele, para
@@ -14,8 +20,11 @@
 // Variáveis de ambiente:
 //   GEMINI_API_KEY            (obrigatória para ligar a IA)
 //   BINO_GEMINI_MODEL         (opcional, padrão "gemini-3.1-flash-lite")
-//   GROQ_API_KEY              (opcional, fallback 1)
-//   BINO_GROQ_MODEL           (opcional, padrão "gpt-oss-20b")
+//   GROQ_API_KEY              (opcional, fallback 1 — sem ela, não há fallback)
+//   BINO_GROQ_MODEL           (opcional, padrão "openai/gpt-oss-20b"; use
+//                              "openai/gpt-oss-120b" se precisar de mais qualidade)
+//                              ATENÇÃO: o ID no Groq inclui o prefixo "openai/".
+//                              Sem ele ("gpt-oss-20b" sozinho) o Groq devolve 404.
 //   OPENROUTER_API_KEY        (opcional, fallback 2)
 //   BINO_OPENROUTER_MODEL     (opcional, padrão "qwen/qwen3.5-flash" — confirmar o slug no OpenRouter)
 //   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,groq,openrouter")
@@ -57,7 +66,12 @@ export const MAX_TEXT_LENGTH = 4000;
 
 // Modelo padrão do Gemini. Confirmar o ID no AI Studio antes de ligar (ver topo).
 export const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
-export const DEFAULT_GROQ_MODEL = "gpt-oss-20b";
+// Modelo padrão do Groq. O ID inclui o prefixo "openai/" — é o ID que o
+// Groq aceita; sem o prefixo a chamada falha com 404. O 20b é o padrão
+// porque é o mais rápido e o mais barato; o 120b (DEFAULT_GROQ_MODEL_QUALITY)
+// é a opção de mais qualidade, via BINO_GROQ_MODEL, se o 20b não der conta.
+export const DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b";
+export const DEFAULT_GROQ_MODEL_QUALITY = "openai/gpt-oss-120b";
 export const DEFAULT_OPENROUTER_MODEL = "qwen/qwen3.5-flash";
 
 export const DEFAULT_DAILY_LIMIT_CHAT = 30;
@@ -464,6 +478,26 @@ export interface BrainResult {
   status?: number;
   reason?: string;
   reasonCode?: string;
+  /** Provedores tentados, na ordem (para o log — nunca vai para o usuário). */
+  attempts?: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Fallback — o que é "o provedor caiu" (e o que NÃO é)
+// ---------------------------------------------------------------------------
+// Transitório (troca de provedor): 429 (limite), 408 (tempo esgotado),
+// 5xx (falha do servidor, incluindo o 503 de sobrecarga do Gemini) e
+// ausência de status (timeout, erro de rede ou resposta vazia).
+// Definitivo (NÃO troca): qualquer outro 4xx — 400 (pedido inválido),
+// 401/403 (chave sem permissão) e 404 (modelo não existe). Nesses casos o
+// problema é a configuração ou o pedido, e o outro provedor receberia o
+// mesmo pedido; trocar só esconderia o erro real e queimaria a cota dele.
+
+export function isTransientProviderStatus(
+  status: number | undefined,
+): boolean {
+  if (status === undefined) return true;
+  return status === 408 || status === 429 || (status >= 500 && status <= 599);
 }
 
 const BRAIN_TIMEOUT_MS = 20_000;
@@ -783,6 +817,15 @@ async function callOpenAiCompatible(
     ? "https://api.groq.com/openai/v1/chat/completions"
     : "https://openrouter.ai/api/v1/chat/completions";
 
+  // Modelos gpt-oss do Groq são modelos de RACIOCÍNIO: eles gastam tokens
+  // "pensando" antes de responder, e esse raciocínio sai do mesmo orçamento
+  // de max_tokens. Com 500 tokens o raciocínio comia o orçamento todo e a
+  // resposta vinha vazia ou cortada — por isso o Groq usa 1024 tokens e
+  // reasoning_effort "low" (raciocínio curto, resposta direta). O OpenRouter
+  // não recebe reasoning_effort: o modelo dele não é de raciocínio.
+  const isGroqReasoningModel = config.name === "groq" &&
+    config.model.startsWith("openai/gpt-oss");
+
   const response = await fetch(url, {
     method: "POST",
     headers: {
@@ -800,7 +843,8 @@ async function callOpenAiCompatible(
         { role: "user", content: prompt },
       ],
       temperature: BRAIN_TEMPERATURE[role],
-      max_tokens: 500,
+      max_tokens: isGroqReasoningModel ? 1024 : 500,
+      ...(isGroqReasoningModel ? { reasoning_effort: "low" } : {}),
     }),
     signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
   });
@@ -841,24 +885,37 @@ export async function callBrain(
       reasonCode: "ia_nao_configurada",
       reason:
         "A IA do Bino ainda não foi ligada. Falta configurar a chave do Gemini.",
+      attempts: [],
     };
   }
 
-  let lastStatus: number | undefined;
+  // Cadeia Gemini → Groq → OpenRouter, na ordem configurada. O MESMO prompt,
+  // a MESMA persona e o MESMO histórico vão para qualquer provedor — o
+  // usuário não percebe a troca, só o log registra quem respondeu.
+  const attempted: string[] = [];
   for (const provider of configured) {
+    attempted.push(provider.name);
     try {
       const result = provider.name === "gemini"
         ? await callGemini(provider, role, prompt, history)
         : await callOpenAiCompatible(provider, role, prompt, history);
-      if (result.ok) return result;
-      lastStatus = result.status;
+      if (result.ok) return { ...result, attempts: attempted };
       console.error("[bino] brain_provider_failed", {
         provider: provider.name,
         model: provider.model,
         status: result.status ?? null,
       });
+      // Erro definitivo (4xx que não é transitório): o problema é a
+      // configuração ou o pedido — para a cadeia aqui, não adianta tentar
+      // o próximo provedor com o mesmo pedido.
+      if (
+        result.status !== undefined &&
+        !isTransientProviderStatus(result.status)
+      ) {
+        break;
+      }
     } catch (error) {
-      // Timeout ou falha de rede: tenta o próximo provedor.
+      // Timeout ou falha de rede: transitório, tenta o próximo provedor.
       console.error("[bino] brain_provider_error", {
         provider: provider.name,
         model: provider.model,
@@ -867,14 +924,15 @@ export async function callBrain(
     }
   }
 
-  // 429/5xx ou falha em todos os provedores: erro de serviço, sem detalhe interno.
-  void lastStatus;
+  // Todos os provedores configurados falharam (ou o erro foi definitivo):
+  // erro de serviço em pt-BR, sem detalhe interno para o usuário.
   return {
     ok: false,
     status: 503,
     reasonCode: "ia_indisponivel",
     reason:
       "A IA do Bino está indisponível no momento. Tente de novo em alguns minutos.",
+    attempts: attempted,
   };
 }
 
@@ -1063,6 +1121,7 @@ async function handleRequest(req: Request): Promise<Response> {
       reason: brain.reasonCode,
       provider: brain.provider ?? null,
       model: brain.model ?? null,
+      attempts: brain.attempts ?? [],
     });
     return jsonResponse(
       {
