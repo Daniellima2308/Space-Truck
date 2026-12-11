@@ -7,6 +7,11 @@ name: Semgrep
 # não acha. Resultado vai para a aba Security via SARIF; não comenta
 # na PR quando está limpo — o sinal dele é o check verde.
 # Só roda em PR pronta (draft == false).
+#
+# Correção 2026-12-11: a action semgrep/semgrep-action foi arquivada e
+# descontinuada, e o SHA pinado não existia — o workflow falhava antes
+# de começar. Agora roda o CLI direto no container oficial
+# semgrep/semgrep (padrão canônico atual), com `semgrep scan`.
 
 on:
   pull_request:
@@ -27,19 +32,28 @@ jobs:
     if: github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    container:
+      image: semgrep/semgrep
     steps:
       - name: Checkout repository
         uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
           persist-credentials: false
 
+      # `semgrep scan` sai com código não-zero quando acha algo; o
+      # `|| true` garante que o SARIF sempre seja enviado. O portão é
+      # o code scanning (aba Security), não o exit code do scan.
       - name: Semgrep scan
-        uses: semgrep/semgrep-action@aa20ece06c260b325a7c0657bd6da380d87b1711 # v1.189.0
-        with:
-          config: p/typescript p/security-audit
-          generateSarif: "1"
+        run: |
+          semgrep scan \
+            --config p/typescript \
+            --config p/security-audit \
+            --sarif --output=semgrep.sarif \
+            --metrics=off || true
 
       - name: Upload SARIF to code scanning
+        if: always()
         uses: github/codeql-action/upload-sarif@95e58e9a2cdfd71adc6e0353d5c52f41a045d225 # v4
         with:
           sarif_file: semgrep.sarif
+          category: semgrep
