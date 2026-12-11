@@ -219,6 +219,10 @@ export function BinoChat() {
   // áudio, sem reaparecer a cada salvamento (o id fica marcado).
   const [audioDroppedNotice, setAudioDroppedNotice] = useState(false);
   const notifiedAudioIdsRef = useRef<Set<string>>(new Set());
+  // Celular sem espaço nenhum: avisa uma vez por episódio — se o save
+  // voltar a funcionar, o aviso pode aparecer de novo numa próxima vez.
+  const [storageFullNotice, setStorageFullNotice] = useState(false);
+  const storageFullNotifiedRef = useRef(false);
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
@@ -270,11 +274,20 @@ export function BinoChat() {
 
   // As conversas já nascem carregadas (inicializador do useState) e são
   // guardadas no celular sempre que mudam. Nenhum setState aqui dentro,
-  // fora o aviso de áudio descartado: se o celular não teve espaço e o
-  // save descartou o áudio para salvar o texto, o usuário precisa saber
-  // — antes, o histórico só sumia ao fechar o app, sem avisar nada.
+  // fora os avisos de salvamento: se o celular não teve espaço e o save
+  // descartou o áudio para salvar o texto, o usuário precisa saber —
+  // antes, o histórico só sumia ao fechar o app, sem avisar nada. E se
+  // nem o texto coube, o aviso é outro, honesto: nada foi salvo.
   useEffect(() => {
     const result = saveBinoConversations(userId, conversations);
+    if (!result.ok) {
+      if (!storageFullNotifiedRef.current) {
+        storageFullNotifiedRef.current = true;
+        setStorageFullNotice(true);
+      }
+      return;
+    }
+    storageFullNotifiedRef.current = false;
     if (result.audioDropped) {
       const dataAudioIds = conversations.flatMap((chat) =>
         chat.messages
@@ -1189,6 +1202,30 @@ export function BinoChat() {
                         <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
                       </button>
                     </span>
+                  </div>
+                )}
+
+                {storageFullNotice && (
+                  <div
+                    role="alert"
+                    data-testid="bino-chat-storage-full"
+                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
+                  >
+                    <p className="text-sm font-black text-foreground">
+                      Não consegui salvar a conversa neste celular
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-foreground">
+                      O celular está sem espaço — o que tu escrever agora pode
+                      se perder ao fechar o app. Libera espaço e tenta de novo.
+                    </p>
+                    <button
+                      type="button"
+                      aria-label="Entendi, fechar aviso"
+                      onClick={() => setStorageFullNotice(false)}
+                      className="mt-2 flex h-11 items-center justify-center rounded-2xl border border-border bg-background px-4 text-sm font-black text-foreground"
+                    >
+                      Entendi
+                    </button>
                   </div>
                 )}
 

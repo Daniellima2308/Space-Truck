@@ -906,6 +906,57 @@ describe("cobertura do chat do Bino", () => {
     }
   });
 
+  it("sem espaço nem para o texto, avisa que nada foi salvo — sem falar que o texto ficou", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Áudio",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Áudio]",
+            audioUrl: "data:audio/webm;base64,AAAA",
+            audioDurationSeconds: 12,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Áudio"));
+
+    // A partir daqui, o celular não aceita nada — nem o texto sem áudio.
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+    try {
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Oi" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(
+        await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
+      ).toBeInTheDocument();
+      // O aviso é honesto: nada foi salvo — e não aparece o aviso de
+      // áudio descartado, que diria que o texto continua salvo.
+      expect(screen.getByTestId("bino-chat-storage-full")).toHaveTextContent(
+        /Não consegui salvar a conversa neste celular/i,
+      );
+      expect(screen.queryByTestId("bino-chat-audio-dropped")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Entendi, fechar aviso/i }));
+      expect(screen.queryByTestId("bino-chat-storage-full")).not.toBeInTheDocument();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
   it("fechar o erro limpa a mensagem sem reenviar", async () => {
     callBinoChatMock.mockRejectedValue(new Error("503"));
     render(<BinoChat />);
