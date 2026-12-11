@@ -1,4 +1,4 @@
-const { danger, markdown, warn } = require("danger");
+const { danger, markdown, message, warn } = require("danger");
 
 const pr = danger.github.pr;
 const body = pr.body || "";
@@ -99,6 +99,11 @@ if (changedPackageJson && !changedPackageLock) {
 if (changedPackageLock && !changedPackageJson) {
   warn("`package-lock.json` mudou sem `package.json`. Confirme se a alteração de lockfile é intencional.");
 }
+
+message(
+  `Danger JS conferiu esta PR: ${uniqueFiles.length} arquivo(s), +${additions} / -${deletions} linhas. ` +
+    `Sem avisos acima = PR dentro do padrão de higiene esperado.`
+);
 
 markdown(`### Danger JS — conferência leve 🚛\n\n` +
   `- Arquivos alterados: **${uniqueFiles.length}**\n` +

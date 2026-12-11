@@ -1,0 +1,67 @@
+name: PR-Agent review
+
+# PR-Agent (Qodo, open-source, MIT) self-hosted via GitHub Action, com a
+# chave gratuita do Gemini que o repo já usa (secret GEMINI_API_KEY).
+# Substitui o app hospedado Qodo Merge (pago/pausado) e o Kody: mesmo motor
+# de review, sem mensalidade e sem crédito externo.
+# Só revisa PR pronta (draft == false), como o gemini-review.yml, e comenta
+# mesmo sem achados — ninguém precisa pedir a revisão.
+#
+# Segurança 2026-12-11: o evento issue_comment só dispara para
+# OWNER/MEMBER/COLLABORATOR, num comentário de PR. Antes, qualquer
+# comentador não-bot podia disparar a action com permissões de escrita
+# e o secret GEMINI_API_KEY.
+#
+# Correção 2026-12-11 (achado do Gitar): o grupo de `concurrency` era
+# compartilhado entre `pull_request` e `issue_comment` com
+# `cancel-in-progress: true` — qualquer comentário na PR cancelava a
+# revisão automática em andamento. Agora o grupo é separado por evento
+# (`pr-agent-<evento>-<nº da PR>`) e o `issue_comment` só reage a
+# comentários que começam com `/` (comando do PR-Agent, ex.: /review).
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-agent-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-agent:
+    name: PR-Agent review
+    # Em pull_request: só PR pronta e autor humano. Em issue_comment: só
+    # comandos (/review, /describe, ...) de OWNER/MEMBER/COLLABORATOR
+    # num comentário de PR — o PR-Agent interpreta o comando; sem comando
+    # ele não faz nada.
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      ((github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        startsWith(github.event.comment.body, '/') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+       (github.event_name == 'pull_request' &&
+        github.event.pull_request.draft == false &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Run PR-Agent
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0 # v0.51.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GOOGLE_AI_STUDIO.GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          config.model: "gemini/gemini-3.5-flash-lite"
+          config.fallback_models: '["gemini/gemini-3.8-flash"]'
+          github_action_config.auto_review: "true"
+          github_action_config.auto_describe: "false"
+          github_action_config.auto_improve: "false"
+          github_action_config.pr_actions: '["opened", "reopened", "ready_for_review", "synchronize"]'

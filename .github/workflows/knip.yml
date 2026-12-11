@@ -1,0 +1,43 @@
+name: Knip
+
+# Knip (open-source, ISC, gratuito): acha código morto — exports, arquivos
+# e dependências sem uso. Roda em modo warning-only por enquanto: o
+# resultado fica no log do job e nunca reprova a PR, até a calibragem
+# inicial (entry points de Vite/Storybook) estar validada em PRs reais.
+# Só roda em PR pronta (draft == false). Não altera package.json.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knip-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  knip:
+    name: Knip (código morto, warning-only)
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+
+      - name: Run Knip
+        run: npx --yes knip@5 --no-progress || true
