@@ -4,7 +4,7 @@ Esta automação adiciona uma camada leve de revisão automática em pull reques
 
 ## Objetivo
 
-O Danger JS atua como um conferente de carga antes da PR seguir viagem. Ele não substitui CI, revisores IA, Reviewpad, CodeRabbit, Qodo, Kody, Codacy, Octopus ou revisão humana.
+O Danger JS atua como um conferente de carga antes da PR seguir viagem. Ele não substitui CI, revisores IA, Reviewpad, CodeRabbit, PR-Agent, Gemini, Codacy, Sourcery ou revisão humana.
 
 O papel dele é apontar esquecimentos comuns no corpo da PR:
 
