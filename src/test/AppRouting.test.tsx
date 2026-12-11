@@ -124,15 +124,25 @@ describe("App route namespace wiring", () => {
     expect(window.location.pathname).toBe("/app");
   });
 
-  it("redirects /inicio to the public root", async () => {
-    setRoute("/inicio");
+  // As 4 rotas de redirecionamento têm a mesma forma (rota de origem,
+  // página de destino e caminho final): um único teste parametrizado
+  // (Sonar S5976) em vez de 4 testes quase idênticos.
+  it.each([
+    ["/inicio", "Landing page", "/"],
+    ["/trip/abc123", "Trip detail page", "/app/trip/abc123"],
+    ["/px", "Space PX home page", "/app/px"],
+    // O convite e links antigos usam o caminho legado /px/comunidades;
+    // ele precisa resolver para a rota aninhada /app/px/comunidades.
+    ["/px/comunidades", "Space PX communities page", "/app/px/comunidades"],
+  ] as const)("redirects %s to %s", async (route, pageText, expectedPath) => {
+    setRoute(route);
 
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByText("Landing page")).toBeInTheDocument();
+      expect(screen.getByText(pageText)).toBeInTheDocument();
     });
-    expect(window.location.pathname).toBe("/");
+    expect(window.location.pathname).toBe(expectedPath);
   });
 
   it("renders public auth routes outside the app namespace", () => {
@@ -174,17 +184,6 @@ describe("App route namespace wiring", () => {
     expect(window.location.hash).toBe("#summary");
   });
 
-  it("redirects legacy wildcard routes to matching app namespace routes", async () => {
-    setRoute("/trip/abc123");
-
-    render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Trip detail page")).toBeInTheDocument();
-    });
-    expect(window.location.pathname).toBe("/app/trip/abc123");
-  });
-
   it("renders the Space PX home tab under /app/px with the internal tab bar", () => {
     setRoute("/app/px");
 
@@ -211,30 +210,6 @@ describe("App route namespace wiring", () => {
       expect(screen.getByRole("navigation", { name: "Navegação do Space PX" })).toBeInTheDocument();
       unmount();
     }
-  });
-
-  it("redirects the legacy /px route to the Space PX home", async () => {
-    setRoute("/px");
-
-    render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Space PX home page")).toBeInTheDocument();
-    });
-    expect(window.location.pathname).toBe("/app/px");
-  });
-
-  it("redirects the legacy /px/comunidades route to the nested communities tab", async () => {
-    // O convite e links antigos usam o caminho legado /px/comunidades;
-    // ele precisa resolver para a rota aninhada /app/px/comunidades.
-    setRoute("/px/comunidades");
-
-    render(<App />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Space PX communities page")).toBeInTheDocument();
-    });
-    expect(window.location.pathname).toBe("/app/px/comunidades");
   });
 
   it("renders the top-level not found page for unknown public routes", () => {

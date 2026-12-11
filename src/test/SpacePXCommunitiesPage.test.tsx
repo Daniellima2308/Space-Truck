@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import SpacePXCommunitiesPage from "@/pages/space-px/SpacePXCommunitiesPage";
 
@@ -12,16 +12,23 @@ const sharedMocks = vi.hoisted(() => ({
   fromMock: vi.fn(),
   channelMock: vi.fn(),
   removeChannelMock: vi.fn(),
+  storageUploadMock: vi.fn(),
+  storageGetPublicUrlMock: vi.fn(),
 }));
 
 // Controle dos testes: usuário logado, porta do insert (para simular
 // rede lenta) e erro do insert (para simular falha do Supabase).
 // channelsGate segura a resposta do SELECT de canais (fetch inicial).
+// realtimeHandler guarda o callback do canal em tempo real, para o
+// teste disparar uma mensagem como se viesse do Supabase.
+// uploadError simula falha no upload do áudio para o Storage.
 const testControl = vi.hoisted(() => ({
   currentUser: { id: "user-1" } as { id: string } | null,
   insertGate: null as null | Promise<void>,
   insertError: null as null | { message: string },
   channelsGate: null as null | Promise<void>,
+  realtimeHandler: null as null | ((payload: { new: Record<string, unknown> }) => void),
+  uploadError: null as null | { message: string },
 }));
 
 type Row = Record<string, unknown>;
@@ -102,6 +109,18 @@ function makeBuilder(table: "px_channels" | "px_messages" | "profiles") {
       resolve: (value: { data: Row[] | null; error: null }) => unknown,
       reject?: (reason: unknown) => unknown,
     ) => {
+      // Insert de mensagem (texto ou áudio): registra no estado para o
+      // teste afirmar que o envio aconteceu (a tela não adiciona a
+      // mensagem de forma otimista; ela chega pelo tempo real ou refetch).
+      if (state.mode === "insert" && table === "px_messages" && state.insertValues) {
+        dbState.messages.push({
+          id: `message-${dbState.messages.length + 1}`,
+          created_at: new Date().toISOString(),
+          text: null,
+          audio_url: null,
+          ...state.insertValues,
+        });
+      }
       // Foto do momento em que a query é aguardada: o SELECT inicial de
       // canais parte antes de um insert do usuário e não traz o canal novo.
       const filtered = rows().filter((row) =>
@@ -127,8 +146,27 @@ function makeBuilder(table: "px_channels" | "px_messages" | "profiles") {
 sharedMocks.fromMock.mockImplementation((table: string) =>
   makeBuilder(table as "px_channels" | "px_messages" | "profiles"),
 );
+// Guarda o callback do `.on("postgres_changes", ...)` para o teste
+// disparar uma mensagem em tempo real como se viesse do Supabase.
 sharedMocks.channelMock.mockImplementation(() => ({
-  on: vi.fn(() => ({ subscribe: vi.fn() })),
+  on: vi.fn(
+    (
+      _event: string,
+      _filter: unknown,
+      handler: (payload: { new: Record<string, unknown> }) => void,
+    ) => {
+      testControl.realtimeHandler = handler;
+      return { subscribe: vi.fn() };
+    },
+  ),
+}));
+
+sharedMocks.storageUploadMock.mockImplementation(async (fileName: string) => {
+  if (testControl.uploadError) return { error: testControl.uploadError };
+  return { error: null, data: { path: fileName } };
+});
+sharedMocks.storageGetPublicUrlMock.mockImplementation((fileName: string) => ({
+  data: { publicUrl: `https://storage.test/${fileName}` },
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
@@ -136,8 +174,82 @@ vi.mock("@/integrations/supabase/client", () => ({
     from: sharedMocks.fromMock,
     channel: sharedMocks.channelMock,
     removeChannel: sharedMocks.removeChannelMock,
+    storage: {
+      from: () => ({
+        upload: sharedMocks.storageUploadMock,
+        getPublicUrl: sharedMocks.storageGetPublicUrlMock,
+      }),
+    },
   },
 }));
+
+// MediaRecorder fake: jsdom não implementa gravação de áudio. O fake
+// entrega um pedaço de áudio ao iniciar e dispara `onstop` ao parar,
+// como um MediaRecorder real faria.
+class FakeMediaRecorder {
+  ondataavailable: ((e: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  constructor(public stream: unknown) {}
+  start() {
+    this.ondataavailable?.({ data: new Blob(["audio"], { type: "audio/webm" }) });
+  }
+  stop() {
+    this.onstop?.();
+  }
+}
+
+const fakeAudioStream = {
+  getTracks: () => [{ stop: vi.fn() }],
+};
+
+// Instala os mocks de áudio (MediaRecorder + microfone) para o teste.
+// `getUserMediaImpl` resolve com o stream fake ou rejeita (microfone negado).
+function installAudioMocks(getUserMediaImpl: () => Promise<unknown>) {
+  vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+  Object.defineProperty(window.navigator, "mediaDevices", {
+    value: { getUserMedia: vi.fn(getUserMediaImpl) },
+    configurable: true,
+  });
+}
+
+function findMicButton(container: HTMLElement) {
+  const button = Array.from(container.querySelectorAll("button")).find((b) =>
+    b.querySelector('[data-icon="microphone"], [data-icon="microphone-slash"]'),
+  );
+  expect(button).toBeDefined();
+  return button!;
+}
+
+function seedChannel(overrides: Partial<Record<string, unknown>> = {}) {
+  const channel = {
+    id: "channel-1",
+    name: "CH Geral",
+    type: "public",
+    category: "global",
+    region: null,
+    creator_id: null,
+    expires_at: null,
+    created_at: "2026-03-01T00:00:00.000Z",
+    ...overrides,
+  };
+  dbState.channels.push(channel);
+  return channel;
+}
+
+function seedMessage(overrides: Partial<Record<string, unknown>> = {}) {
+  const message = {
+    id: `message-${dbState.messages.length + 1}`,
+    channel_id: "channel-1",
+    user_id: "user-2",
+    display_name: "Ana",
+    text: "Cheguei no posto!",
+    audio_url: null,
+    created_at: new Date().toISOString(),
+    ...overrides,
+  };
+  dbState.messages.push(message);
+  return message;
+}
 
 describe("SpacePXCommunitiesPage — criação de comunidade (B2)", () => {
   beforeEach(() => {
@@ -150,10 +262,17 @@ describe("SpacePXCommunitiesPage — criação de comunidade (B2)", () => {
     testControl.insertGate = null;
     testControl.insertError = null;
     testControl.channelsGate = null;
+    testControl.realtimeHandler = null;
+    testControl.uploadError = null;
+    sessionStorage.clear();
   });
 
   afterEach(() => {
     vi.clearAllMocks();
+    vi.unstubAllGlobals();
+    // Remove o mediaDevices instalado pelos testes de áudio.
+    delete (window.navigator as unknown as Record<string, unknown>).mediaDevices;
+    sessionStorage.clear();
   });
 
   it("mostra estado vazio com botão para criar comunidade", async () => {
@@ -420,5 +539,249 @@ describe("SpacePXCommunitiesPage — criação de comunidade (B2)", () => {
     expect(
       await screen.findByPlaceholderText("Mensagem..."),
     ).toBeInTheDocument();
+  });
+
+  it("convite via sessionStorage entra direto no canal", async () => {
+    seedChannel();
+    sessionStorage.setItem("px_invite_channel", "channel-1");
+
+    render(<SpacePXCommunitiesPage />);
+
+    // O fetch inicial encontra o convite e seleciona o canal sozinho.
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: "CH Geral" }),
+    ).toBeInTheDocument();
+    expect(sessionStorage.getItem("px_invite_channel")).toBeNull();
+  });
+
+  it("convite para canal inexistente não quebra a lista", async () => {
+    seedChannel();
+    sessionStorage.setItem("px_invite_channel", "canal-inexistente");
+
+    render(<SpacePXCommunitiesPage />);
+
+    expect(await screen.findByText("CH Geral")).toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText("Mensagem..."),
+    ).not.toBeInTheDocument();
+    expect(sessionStorage.getItem("px_invite_channel")).toBeNull();
+  });
+
+  it("mensagem em tempo real aparece na conversa", async () => {
+    seedChannel();
+    render(<SpacePXCommunitiesPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+
+    expect(testControl.realtimeHandler).toBeDefined();
+    act(() => {
+      testControl.realtimeHandler!({
+        new: {
+          id: "message-1",
+          channel_id: "channel-1",
+          user_id: "user-2",
+          display_name: "Ana",
+          text: "Cheguei no posto!",
+          audio_url: null,
+          created_at: new Date().toISOString(),
+        },
+      });
+    });
+
+    expect(await screen.findByText("Cheguei no posto!")).toBeInTheDocument();
+    expect(screen.getByText("Ana")).toBeInTheDocument();
+  });
+
+  it("exibe as mensagens do canal com nome e horário", async () => {
+    seedChannel();
+    seedMessage({
+      id: "message-1",
+      user_id: "user-2",
+      display_name: "Ana",
+      text: "Cheguei no posto!",
+    });
+    seedMessage({
+      id: "message-2",
+      user_id: "user-1",
+      display_name: "Motorista Teste",
+      text: "Boa! Tô chegando aí.",
+    });
+
+    render(<SpacePXCommunitiesPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+
+    expect(await screen.findByText("Cheguei no posto!")).toBeInTheDocument();
+    expect(screen.getByText("Boa! Tô chegando aí.")).toBeInTheDocument();
+    // Nome de quem não sou eu aparece; a minha mensagem não mostra nome.
+    expect(screen.getByText("Ana")).toBeInTheDocument();
+  });
+
+  it("aba Áudios lista só as mensagens de voz", async () => {
+    seedChannel();
+    seedMessage({
+      id: "message-1",
+      user_id: "user-2",
+      display_name: "Ana",
+      text: "Mensagem de texto",
+      audio_url: null,
+    });
+    seedMessage({
+      id: "message-2",
+      user_id: "user-2",
+      display_name: "Ana",
+      text: null,
+      audio_url: "https://storage.test/audio1.webm",
+    });
+
+    const { container } = render(<SpacePXCommunitiesPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    expect(
+      await screen.findByText("Mensagem de texto"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Áudios" }));
+    await waitFor(() => {
+      expect(
+        container.querySelector('audio[src="https://storage.test/audio1.webm"]'),
+      ).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Mensagem de texto")).not.toBeInTheDocument();
+  });
+
+  it("rótulos de categoria cobrem privado e categoria desconhecida", async () => {
+    seedChannel({ id: "channel-1", name: "Canal Fechado", category: "private" });
+    seedChannel({ id: "channel-2", name: "Canal X", category: "regional" });
+
+    render(<SpacePXCommunitiesPage />);
+
+    expect(await screen.findByText("Canal Fechado")).toBeInTheDocument();
+    expect(screen.getByText("Privado")).toBeInTheDocument();
+    // Categoria sem rótulo próprio mostra o valor cru.
+    expect(screen.getByText("regional")).toBeInTheDocument();
+  });
+
+  it("envia mensagem de texto com Enter e pelo botão, e limpa o campo", async () => {
+    seedChannel();
+    const { container } = render(<SpacePXCommunitiesPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    const input = await screen.findByPlaceholderText("Mensagem...");
+    expect(input).toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: "Olá pessoal" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(input).toHaveValue("");
+    });
+    expect(dbState.messages).toHaveLength(1);
+    expect(dbState.messages[0]).toMatchObject({
+      channel_id: "channel-1",
+      user_id: "user-1",
+      text: "Olá pessoal",
+    });
+
+    // O botão de enviar aparece quando há texto e faz o mesmo envio.
+    fireEvent.change(input, { target: { value: "Alguém por perto?" } });
+    const sendButton = Array.from(container.querySelectorAll("button")).find((b) =>
+      b.querySelector('[data-icon="paper-plane"]'),
+    );
+    expect(sendButton).toBeDefined();
+    fireEvent.click(sendButton!);
+
+    await waitFor(() => {
+      expect(input).toHaveValue("");
+    });
+    expect(dbState.messages).toHaveLength(2);
+    expect(dbState.messages[1]).toMatchObject({ text: "Alguém por perto?" });
+  });
+
+  it("grava e envia mensagem de voz", async () => {
+    installAudioMocks(() => Promise.resolve(fakeAudioStream));
+    seedChannel();
+    const { container } = render(<SpacePXCommunitiesPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+
+    const micButton = findMicButton(container);
+    fireEvent.pointerDown(micButton);
+    // A gravação começou (ícone de microfone cortado).
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-icon="microphone-slash"]'),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.pointerUp(micButton);
+    await waitFor(() => {
+      expect(dbState.messages).toHaveLength(1);
+    });
+    expect(dbState.messages[0]).toMatchObject({
+      channel_id: "channel-1",
+      user_id: "user-1",
+      text: null,
+    });
+    expect(dbState.messages[0].audio_url).toMatch(
+      /^https:\/\/storage\.test\/audio\/user-1\/\d+\.webm$/,
+    );
+    expect(sharedMocks.storageUploadMock).toHaveBeenCalled();
+    // Voltou ao microfone normal (gravação encerrada).
+    expect(
+      container.querySelector('[data-icon="microphone"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("microfone negado mostra erro sem quebrar a tela", async () => {
+    installAudioMocks(() => Promise.reject(new Error("Permission denied")));
+    seedChannel();
+    const { container } = render(<SpacePXCommunitiesPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+
+    fireEvent.pointerDown(findMicButton(container));
+
+    await waitFor(() => {
+      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Erro",
+          description: "Não foi possível acessar o microfone.",
+        }),
+      );
+    });
+    expect(dbState.messages).toHaveLength(0);
+  });
+
+  it("falha no upload do áudio mostra erro e não insere a mensagem", async () => {
+    testControl.uploadError = { message: "falha no storage" };
+    installAudioMocks(() => Promise.resolve(fakeAudioStream));
+    seedChannel();
+    const { container } = render(<SpacePXCommunitiesPage />);
+    fireEvent.click(await screen.findByText("CH Geral"));
+    expect(
+      await screen.findByPlaceholderText("Mensagem..."),
+    ).toBeInTheDocument();
+
+    fireEvent.pointerDown(findMicButton(container));
+    await waitFor(() => {
+      expect(
+        container.querySelector('[data-icon="microphone-slash"]'),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.pointerUp(findMicButton(container));
+    await waitFor(() => {
+      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Erro no upload" }),
+      );
+    });
+    expect(dbState.messages).toHaveLength(0);
   });
 });

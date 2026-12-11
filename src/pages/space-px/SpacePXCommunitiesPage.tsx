@@ -105,7 +105,9 @@ const SpacePXCommunitiesPage = () => {
         }
       }
     };
-    fetchChannels();
+    // Disparo intencional sem await dentro do efeito (Sonar S9383):
+    // o fetch resolve sozinho e atualiza o estado.
+    void fetchChannels();
   }, []);
 
   // Criar comunidade (B2): o PX nascia vazio e não havia como criar canal.
@@ -176,7 +178,8 @@ const SpacePXCommunitiesPage = () => {
         .limit(100);
       if (data) setMessages(data as PxMessage[]);
     };
-    fetchMessages();
+    // Disparo intencional sem await dentro do efeito (Sonar S9383).
+    void fetchMessages();
 
     const channel = supabase
       .channel(`px-${activeChannelId}`)
@@ -195,7 +198,9 @@ const SpacePXCommunitiesPage = () => {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel);
+      // `removeChannel` devolve uma Promise: o `void` marca o
+      // descarte como intencional (Sonar S9383).
+      void supabase.removeChannel(channel);
     };
   }, [activeChannelId]);
 

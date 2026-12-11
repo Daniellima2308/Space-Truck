@@ -15,7 +15,9 @@ const PXInvitePage = () => {
       // Navega direto para a rota aninhada /app/px/comunidades, sem
       // depender do redirect legado de /px/* (que também existe, para
       // links antigos e favoritos — ver AppRouting.test.tsx).
-      navigate(appPath("/px/comunidades"), { replace: true });
+      // `navigate` devolve uma Promise (react-router v7): o `void`
+      // marca o descarte como intencional (Sonar S9383).
+      void navigate(appPath("/px/comunidades"), { replace: true });
     }
   }, [channelId, navigate]);
 
