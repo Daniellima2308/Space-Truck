@@ -215,4 +215,24 @@ describe("routeApi diagnostics", () => {
     expect(upsertMock).toHaveBeenCalledTimes(1);
     expect(supabase.from).toHaveBeenCalledWith("route_cache");
   });
+
+  it("explica o limite diário quando a edge retorna 429", async () => {
+    maybeSingleMock.mockResolvedValue({ data: null, error: null });
+    vi.mocked(invokeEdgeFunction).mockRejectedValue(
+      new Error(
+        "Falha ao acessar calculate-route: HTTP 429 (Edge Function returned a non-2xx status code)",
+      ),
+    );
+
+    const result = await getRouteDistanceDiagnosticWithCache({
+      origin: "Canoas - RS",
+      destination: "São Paulo - SP",
+      userId: "user-1",
+    });
+
+    expect(result.distanceKm).toBeNull();
+    expect(result.reason).toContain("limite diário");
+    expect(result.reason).not.toContain("Edge Function");
+    expect(result.source).toBe("provider");
+  });
 });
