@@ -6,6 +6,11 @@ name: PR-Agent review
 # de review, sem mensalidade e sem crédito externo.
 # Só revisa PR pronta (draft == false), como o gemini-review.yml, e comenta
 # mesmo sem achados — ninguém precisa pedir a revisão.
+#
+# Segurança 2026-12-11: o evento issue_comment só dispara para
+# OWNER/MEMBER/COLLABORATOR, num comentário de PR. Antes, qualquer
+# comentador não-bot podia disparar a action com permissões de escrita
+# e o secret GEMINI_API_KEY.
 
 on:
   pull_request:
@@ -26,9 +31,15 @@ concurrency:
 jobs:
   pr-agent:
     name: PR-Agent review
+    # Em pull_request: só PR pronta e autor humano. Em issue_comment: só
+    # comandos (/review, /describe, ...) de OWNER/MEMBER/COLLABORATOR
+    # num comentário de PR — o PR-Agent interpreta o comando; sem comando
+    # ele não faz nada.
     if: >-
       github.event.sender.type != 'Bot' &&
-      (github.event_name == 'issue_comment' ||
+      ((github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.draft == false &&
         github.event.pull_request.head.repo.full_name == github.repository))
