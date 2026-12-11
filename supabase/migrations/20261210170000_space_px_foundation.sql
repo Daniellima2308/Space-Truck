@@ -217,6 +217,38 @@ CREATE POLICY "Users can update own alerts" ON public.space_px_alerts
 CREATE POLICY "Users can delete own alerts" ON public.space_px_alerts
   FOR DELETE USING (auth.uid() = author_id);
 
+-- Trava as colunas de tempo de vida do aviso (created_at, expires_at,
+-- last_confirmed_at) contra o autor: no INSERT, created_at é sempre now(),
+-- expires_at é sempre NULL (a expiração é calculada do tipo + base, e um
+-- expires_at gravado teria prioridade) e last_confirmed_at é sempre NULL;
+-- no UPDATE, created_at e expires_at são sempre os valores antigos, e
+-- last_confirmed_at só muda quando a atualização vem do trigger de
+-- confirmação (que marca a sessão antes de atualizar). Sem isso, o autor
+-- fixaria o relógio e o aviso nunca expiraria.
+CREATE OR REPLACE FUNCTION public.space_px_alerts_pin_lifetime()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.created_at := now();
+    NEW.expires_at := NULL;
+    NEW.last_confirmed_at := NULL;
+  ELSE
+    NEW.created_at := OLD.created_at;
+    NEW.expires_at := OLD.expires_at;
+    IF current_setting('space_px.confirmation_update', true) IS DISTINCT FROM 'true' THEN
+      NEW.last_confirmed_at := OLD.last_confirmed_at;
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER space_px_alerts_pin_lifetime
+  BEFORE INSERT OR UPDATE ON public.space_px_alerts
+  FOR EACH ROW EXECUTE FUNCTION public.space_px_alerts_pin_lifetime();
+
 -- ========================
 -- CONFIRMAÇÕES DE AVISO ("Ainda tá lá" / "Já saiu")
 -- ========================
@@ -244,6 +276,35 @@ CREATE POLICY "Users can update own alert confirmations" ON public.space_px_aler
 
 CREATE POLICY "Users can delete own alert confirmations" ON public.space_px_alert_confirmations
   FOR DELETE USING (auth.uid() = user_id);
+
+-- Confirmação "Ainda tá lá" reinicia o relógio de expiração do aviso:
+-- atualiza last_confirmed_at para agora, então a expiração passa a ser
+-- calculada do tipo + última confirmação. SECURITY DEFINER porque a
+-- atualização do aviso precisa furar o RLS (só o autor pode atualizar o
+-- próprio aviso, mas quem confirma é outro usuário); a função só toca
+-- last_confirmed_at do aviso confirmado. Marca a sessão antes de atualizar
+-- para o trigger de trava (space_px_alerts_pin_lifetime) permitir a mudança.
+CREATE OR REPLACE FUNCTION public.space_px_alert_confirmations_touch_alert()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  IF NEW.verdict = 'ainda_la' THEN
+    PERFORM set_config('space_px.confirmation_update', 'true', true);
+    UPDATE public.space_px_alerts
+      SET last_confirmed_at = now()
+      WHERE id = NEW.alert_id;
+    PERFORM set_config('space_px.confirmation_update', 'false', true);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER space_px_alert_confirmations_touch_alert
+  AFTER INSERT OR UPDATE ON public.space_px_alert_confirmations
+  FOR EACH ROW EXECUTE FUNCTION public.space_px_alert_confirmations_touch_alert();
 
 -- ========================
 -- SALVOS (atalho vivo: aponta para o original, nunca cópia)
@@ -325,21 +386,30 @@ CREATE INDEX space_px_ads_author_id_idx ON public.space_px_ads (author_id);
 CREATE INDEX space_px_ads_month_key_idx ON public.space_px_ads (author_id, month_key);
 CREATE INDEX space_px_ads_status_created_at_idx ON public.space_px_ads (status, created_at DESC);
 
--- Mantém month_key a partir de created_at (mês de Brasília). Dispara no
--- INSERT e quando created_at muda; o valor é sempre recalculado, nunca
--- confiado no que veio na escrita.
+-- Mantém month_key a partir de created_at (mês de Brasília) e trava
+-- created_at contra o cliente: no INSERT, created_at é sempre now() (o
+-- autor não pode mandar data passada para burlar o limite de 5 anúncios
+-- grátis/mês); no UPDATE, created_at é sempre o valor antigo (imutável).
+-- Dispara em qualquer INSERT ou UPDATE — não só em UPDATE OF created_at —
+-- então nem um UPDATE direto em month_key passa: o valor é sempre
+-- recalculado do created_at travado, nunca confiado no que veio na escrita.
 CREATE OR REPLACE FUNCTION public.space_px_ads_set_month_key()
 RETURNS trigger
 LANGUAGE plpgsql
 AS $$
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    NEW.created_at := now();
+  ELSE
+    NEW.created_at := OLD.created_at;
+  END IF;
   NEW.month_key := to_char((NEW.created_at AT TIME ZONE 'America/Sao_Paulo')::date, 'YYYY-MM');
   RETURN NEW;
 END;
 $$;
 
 CREATE TRIGGER space_px_ads_month_key
-  BEFORE INSERT OR UPDATE OF created_at ON public.space_px_ads
+  BEFORE INSERT OR UPDATE ON public.space_px_ads
   FOR EACH ROW EXECUTE FUNCTION public.space_px_ads_set_month_key();
 
 ALTER TABLE public.space_px_ads ENABLE ROW LEVEL SECURITY;

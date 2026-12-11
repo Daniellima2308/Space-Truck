@@ -7,7 +7,7 @@
 -- banco Postgres/Supabase: execute contra um banco descartável com a
 -- migration aplicada, como no workflow sql-finish-trip-rpc-disposable.yml.
 BEGIN;
-SELECT plan(29);
+SELECT plan(35);
 
 -- 1. As 15 tabelas do Space PX existem.
 SELECT is(
@@ -282,6 +282,86 @@ SELECT ok(
       AND cmd = 'SELECT' AND qual LIKE '%deleted_at IS NULL OR author_id = auth.uid()%'
   ),
   'comments: autor vê os próprios comentários apagados'
+);
+
+-- 30. O trigger de month_key dispara em QUALQUER update, não só em
+-- UPDATE OF created_at: sem isso, um UPDATE direto em month_key passava
+-- e burlava o limite de 5 anúncios grátis/mês.
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'public.space_px_ads'::regclass
+      AND tgname = 'space_px_ads_month_key'
+      AND NOT tgisinternal
+      AND pg_get_triggerdef(oid) LIKE '%BEFORE INSERT OR UPDATE ON%'
+      AND pg_get_triggerdef(oid) NOT LIKE '%UPDATE OF%'
+  ),
+  'ads: trigger de month_key dispara em qualquer UPDATE (não só UPDATE OF created_at)'
+);
+
+-- 31. O trigger de month_key trava created_at: now() no INSERT (o autor
+-- não manda data passada) e OLD no UPDATE (created_at é imutável).
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_proc
+    WHERE proname = 'space_px_ads_set_month_key'
+      AND prosrc LIKE '%NEW.created_at := now()%'
+      AND prosrc LIKE '%NEW.created_at := OLD.created_at%'
+  ),
+  'ads: trigger fixa created_at (now() no INSERT, OLD no UPDATE)'
+);
+
+-- 32. O trigger que trava o tempo de vida do aviso existe.
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'public.space_px_alerts'::regclass
+      AND tgname = 'space_px_alerts_pin_lifetime'
+      AND NOT tgisinternal
+  ),
+  'alerts: trigger space_px_alerts_pin_lifetime existe'
+);
+
+-- 33. A trava do aviso fixa created_at e zera expires_at/last_confirmed_at
+-- no INSERT, e mantém os valores antigos no UPDATE (o autor não fixa o
+-- relógio para o aviso nunca expirar).
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_proc
+    WHERE proname = 'space_px_alerts_pin_lifetime'
+      AND prosrc LIKE '%NEW.created_at := now()%'
+      AND prosrc LIKE '%NEW.expires_at := NULL%'
+      AND prosrc LIKE '%NEW.last_confirmed_at := NULL%'
+      AND prosrc LIKE '%NEW.created_at := OLD.created_at%'
+      AND prosrc LIKE '%NEW.expires_at := OLD.expires_at%'
+      AND prosrc LIKE '%NEW.last_confirmed_at := OLD.last_confirmed_at%'
+  ),
+  'alerts: trava fixa o tempo de vida (now()/NULL no INSERT, OLD no UPDATE)'
+);
+
+-- 34. A confirmação "Ainda tá lá" reinicia o relógio: existe trigger
+-- AFTER INSERT OR UPDATE em confirmações que toca o aviso.
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_trigger
+    WHERE tgrelid = 'public.space_px_alert_confirmations'::regclass
+      AND tgname = 'space_px_alert_confirmations_touch_alert'
+      AND NOT tgisinternal
+      AND pg_get_triggerdef(oid) LIKE '%AFTER INSERT OR UPDATE ON%'
+  ),
+  'alert_confirmations: trigger que reinicia o relógio do aviso existe'
+);
+
+-- 35. A função do trigger de confirmação é SECURITY DEFINER: ela precisa
+-- furar o RLS para atualizar last_confirmed_at do aviso, porque só o
+-- autor pode atualizar o próprio aviso e quem confirma é outro usuário.
+SELECT ok(
+  EXISTS (
+    SELECT 1 FROM pg_proc
+    WHERE proname = 'space_px_alert_confirmations_touch_alert'
+      AND prosecdef
+  ),
+  'alert_confirmations: função do trigger é SECURITY DEFINER'
 );
 
 SELECT * FROM finish();
