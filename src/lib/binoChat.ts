@@ -36,7 +36,11 @@ export interface BinoChatMessage {
   /**
    * Áudio gravado pelo usuário. Só vale como data: (ou blob na sessão):
    * endereço blob morre quando o app fecha, então ao guardar no celular
-   * ele é descartado e a mensagem fica só com o texto "[Áudio]".
+   * ele é descartado e a mensagem fica só com o texto "[Áudio]". Áudio
+   * em data: só vale se for bem curto (ver MAX_AUDIO_DATA_URL_BYTES no
+   * componente) — e se o celular não tiver espaço, o save descarta o
+   * áudio e guarda só o texto, avisando o usuário. Áudio guardado fica
+   * neste celular: cuidado se outra pessoa usar o aparelho.
    * O Bino ainda não ouve áudio — ver docs/bino-ia-plano.md.
    */
   audioUrl?: string;
@@ -63,12 +67,15 @@ function readJsonArray(key: string): unknown[] {
   }
 }
 
-function writeJsonArray(key: string, value: unknown[]): void {
+function writeJsonArray(key: string, value: unknown[]): boolean {
   try {
     localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch {
     // Celular sem espaço ou armazenamento bloqueado: o chat continua
-    // funcionando nesta sessão, só não guarda o histórico.
+    // funcionando nesta sessão, só não guarda o histórico. Quem chama
+    // recebe `false` e decide o que fazer (ver saveBinoConversations).
+    return false;
   }
 }
 
@@ -233,10 +240,17 @@ export function listBinoConversations(
   return [migrated];
 }
 
+export interface BinoSaveResult {
+  /** `false` quando nem sem o áudio o histórico coube no celular. */
+  ok: boolean;
+  /** `true` quando algum áudio em data: foi descartado para salvar o resto. */
+  audioDropped: boolean;
+}
+
 export function saveBinoConversations(
   userId: string | null | undefined,
   conversations: BinoConversation[],
-): void {
+): BinoSaveResult {
   const sorted = [...conversations]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, MAX_CONVERSATIONS)
@@ -255,12 +269,34 @@ export function saveBinoConversations(
   if (sorted.length === 0) {
     try {
       localStorage.removeItem(scopedKey(CONVERSATIONS_PREFIX, userId));
+      return { ok: true, audioDropped: false };
     } catch {
       // Armazenamento indisponível: nada a apagar.
+      return { ok: false, audioDropped: false };
     }
-    return;
   }
-  writeJsonArray(scopedKey(CONVERSATIONS_PREFIX, userId), sorted);
+  const key = scopedKey(CONVERSATIONS_PREFIX, userId);
+  if (writeJsonArray(key, sorted)) return { ok: true, audioDropped: false };
+  // Não coube: áudio em data: é o culpado mais provável — um áudio
+  // curto já vira ~1,3x em base64 e todas as conversas ficam numa
+  // única chave (limite ~5 MB). Antes, o erro era engolido em silêncio
+  // e na tela parecia salvo, mas sumia ao fechar o app. Agora descarta
+  // só o áudio e tenta salvar o texto de novo, avisando quem chamou.
+  const hadDataAudio = sorted.some((chat) =>
+    chat.messages.some((message) => message.audioUrl?.startsWith("data:")),
+  );
+  const withoutAudio = sorted.map((chat) => ({
+    ...chat,
+    messages: chat.messages.map((message) =>
+      message.audioUrl?.startsWith("data:")
+        ? { ...message, audioUrl: undefined }
+        : message,
+    ),
+  }));
+  if (writeJsonArray(key, withoutAudio)) {
+    return { ok: true, audioDropped: hadDataAudio };
+  }
+  return { ok: false, audioDropped: hadDataAudio };
 }
 
 export function deleteBinoConversation(

@@ -82,10 +82,14 @@ const OFFLINE_OPTIONS = [
 ];
 
 // Áudio gravado: no máximo 60 segundos por vez, e só vira data: (que
-// sobrevive ao fechar o app) se for curto — áudio longo fica só na
-// sessão, sem fingir que foi guardado para sempre.
+// sobrevive ao fechar o app) se for bem curto — 100 KB de áudio viram
+// ~133 KB em base64, e todas as conversas ficam numa única chave do
+// celular (limite ~5 MB): com o limite antigo de 800 KB, uns 4 áudios
+// já estouravam a cota e o histórico parava de salvar sem avisar.
+// Áudio maior que isso fica só nesta sessão, e se o celular não tiver
+// espaço o save descarta o áudio e avisa (ver saveBinoConversations).
 const MAX_AUDIO_SECONDS = 60;
-const MAX_AUDIO_DATA_URL_BYTES = 800_000;
+const MAX_AUDIO_DATA_URL_BYTES = 100_000;
 
 function formatAudioTime(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
@@ -197,12 +201,24 @@ export function BinoChat() {
   // aparecendo letra por letra na bolha.
   const [thinkingLong, setThinkingLong] = useState(false);
   const [typingMessageId, setTypingMessageId] = useState<string | null>(null);
-  // Última pergunta que falhou, para o botão "Tentar de novo".
+  // Última pergunta que falhou, para o botão "Tentar de novo". Guarda a
+  // conversa junto: sem o id, trocar de conversa e depois errar de novo
+  // (ex. microfone negado) fazia o "Tentar de novo" reenviar a pergunta
+  // da conversa A e colar a resposta na conversa B. Ao trocar ou criar
+  // conversa, o failedSend é limpo — e o retry usa o id guardado.
   const [failedSend, setFailedSend] = useState<{
+    conversationId: string;
     text: string;
     history: Array<{ role: "user" | "bino"; text: string }>;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Título do erro: "Não consegui responder" não serve para erro de
+  // microfone — cada tipo de erro tem o seu título.
+  const [errorTitle, setErrorTitle] = useState<string | null>(null);
+  // Áudio descartado ao salvar por falta de espaço: avisa uma vez por
+  // áudio, sem reaparecer a cada salvamento (o id fica marcado).
+  const [audioDroppedNotice, setAudioDroppedNotice] = useState(false);
+  const notifiedAudioIdsRef = useRef<Set<string>>(new Set());
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
@@ -221,7 +237,22 @@ export function BinoChat() {
     setActiveId(null);
     setView("list");
     setSearch("");
+    // Erro e "Tentar de novo" são da conta anterior: não valem aqui.
+    setFailedSend(null);
+    setError(null);
+    setErrorTitle(null);
   }
+  // Mostra um erro com o título certo para o tipo dele; limpar o erro
+  // limpa também o "Tentar de novo" (só vale para erro de envio).
+  const showError = (title: string, message: string) => {
+    setErrorTitle(title);
+    setError(message);
+  };
+  const clearError = () => {
+    setError(null);
+    setErrorTitle(null);
+    setFailedSend(null);
+  };
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const flushingRef = useRef(false);
@@ -238,10 +269,24 @@ export function BinoChat() {
   const searching = search.trim().length > 0;
 
   // As conversas já nascem carregadas (inicializador do useState) e são
-  // guardadas no celular sempre que mudam. Nenhum setState aqui dentro:
-  // só sincroniza com o armazenamento, fora do React.
+  // guardadas no celular sempre que mudam. Nenhum setState aqui dentro,
+  // fora o aviso de áudio descartado: se o celular não teve espaço e o
+  // save descartou o áudio para salvar o texto, o usuário precisa saber
+  // — antes, o histórico só sumia ao fechar o app, sem avisar nada.
   useEffect(() => {
-    saveBinoConversations(userId, conversations);
+    const result = saveBinoConversations(userId, conversations);
+    if (result.audioDropped) {
+      const dataAudioIds = conversations.flatMap((chat) =>
+        chat.messages
+          .filter((message) => message.audioUrl?.startsWith("data:"))
+          .map((message) => message.id),
+      );
+      const fresh = dataAudioIds.filter(
+        (id) => !notifiedAudioIdsRef.current.has(id),
+      );
+      fresh.forEach((id) => notifiedAudioIdsRef.current.add(id));
+      if (fresh.length > 0) setAudioDroppedNotice(true);
+    }
   }, [conversations, userId]);
 
   const messageCount = messages.length;
@@ -303,6 +348,7 @@ export function BinoChat() {
     flushingRef.current = true;
     setFlushing(true);
     setError(null);
+    setErrorTitle(null);
     try {
       for (const item of pending) {
         const chat = listBinoConversations(userId).find(
@@ -325,7 +371,8 @@ export function BinoChat() {
             queueBinoMessageForChat(userId, item.conversationId, text),
           );
         } catch (caught) {
-          setError(
+          showError(
+            "Não consegui responder",
             caught instanceof Error ? mapBinoChatError(undefined, caught.message) : mapBinoChatError(),
           );
           return;
@@ -372,12 +419,12 @@ export function BinoChat() {
     setConversations((current) => [chat, ...current]);
     setActiveId(chat.id);
     setView("chat");
-    setError(null);
+    clearError();
     markBinoAsUsed(userId);
   };
 
   const openChat = () => {
-    setError(null);
+    clearError();
     setOpen(true);
     // A cada abertura, 3 sugestões novas.
     setSuggestions((current) =>
@@ -399,7 +446,10 @@ export function BinoChat() {
   const openConversation = (conversationId: string) => {
     setActiveId(conversationId);
     setView("chat");
-    setError(null);
+    // Trocar de conversa limpa o "Tentar de novo": ele era da conversa
+    // anterior, e reenviar a pergunta dela aqui colaria a resposta na
+    // conversa errada.
+    clearError();
   };
 
   const sendMessage = async (rawText: string) => {
@@ -407,6 +457,7 @@ export function BinoChat() {
     if (!text || sending || !active || !userId) return;
 
     setError(null);
+    setErrorTitle(null);
     setFailedSend(null);
     setInput("");
     const priorMessages = active.messages;
@@ -443,8 +494,8 @@ export function BinoChat() {
           ),
         }));
       } else {
-        setError(friendly);
-        setFailedSend({ text, history: historyForBino(priorMessages) });
+        showError("Não consegui responder", friendly);
+        setFailedSend({ conversationId: active.id, text, history: historyForBino(priorMessages) });
       }
     } finally {
       setSending(false);
@@ -453,19 +504,29 @@ export function BinoChat() {
   };
 
   // "Tentar de novo" reenvia a mesma pergunta, sem duplicar a mensagem
-  // do usuário na conversa: só a resposta é pedida outra vez.
+  // do usuário na conversa: só a resposta é pedida outra vez. A resposta
+  // vai para a conversa guardada no failedSend, nunca para a conversa
+  // que estiver aberta na hora — se a conversa sumiu, desiste e avisa.
   const retrySend = async () => {
-    if (!failedSend || !active || sending || !userId) return;
+    if (!failedSend || sending || !userId) return;
+    if (!conversations.some((chat) => chat.id === failedSend.conversationId)) {
+      setFailedSend(null);
+      showError("Não consegui responder", "Essa conversa não existe mais.");
+      return;
+    }
     setError(null);
+    setErrorTitle(null);
     setSending(true);
     try {
       const reply = await callBinoChat(failedSend.text, failedSend.history);
-      appendReply(active.id, reply);
+      appendReply(failedSend.conversationId, reply);
       setFailedSend(null);
+      setActiveId(failedSend.conversationId);
+      setView("chat");
     } catch (caught) {
       const friendly =
         caught instanceof Error ? mapBinoChatError(undefined, caught.message) : mapBinoChatError();
-      setError(friendly);
+      showError("Não consegui responder", friendly);
     } finally {
       setSending(false);
       setThinkingLong(false);
@@ -515,8 +576,10 @@ export function BinoChat() {
       const blob = new Blob(chunks, { type: "audio/webm" });
       const seconds = recordingSecondsRef.current;
       if (blob.size === 0) return;
-      // Áudio curto vira data: e sobrevive ao fechar o app; áudio longo
-      // fica só nesta sessão (o endereço blob é descartado ao guardar).
+      // Áudio bem curto vira data: e sobrevive ao fechar o app; áudio
+      // maior fica só nesta sessão (o endereço blob é descartado ao
+      // guardar). Se nem o curto couber no celular, o save descarta o
+      // áudio e avisa — ver saveBinoConversations.
       if (blob.size <= MAX_AUDIO_DATA_URL_BYTES) {
         const reader = new FileReader();
         reader.onload = () => {
@@ -552,7 +615,10 @@ export function BinoChat() {
     const MediaRecorderCtor =
       typeof window !== "undefined" ? window.MediaRecorder : undefined;
     if (!MediaRecorderCtor || !navigator.mediaDevices?.getUserMedia) {
-      setError("Este aparelho não grava áudio aqui. Escreve tua pergunta que eu respondo.");
+      // Erro de microfone não é erro de envio: sem "Tentar de novo" e
+      // sem o título "Não consegui responder".
+      showError("Não consegui gravar o áudio", "Este aparelho não grava áudio aqui. Escreve tua pergunta que eu respondo.");
+      setFailedSend(null);
       return;
     }
     try {
@@ -578,7 +644,8 @@ export function BinoChat() {
         if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) stopRecording();
       }, 1000);
     } catch {
-      setError("Não consegui acessar o microfone. Libera o microfone para o app e tenta de novo.");
+      showError("Não consegui gravar o áudio", "Não consegui acessar o microfone. Libera o microfone para o app e tenta de novo.");
+      setFailedSend(null);
     }
   };
 
@@ -586,6 +653,8 @@ export function BinoChat() {
     deleteBinoConversation(userId, conversationId);
     setConversations((current) => current.filter((chat) => chat.id !== conversationId));
     setConfirmDeleteId(null);
+    // A conversa apagada leva o "Tentar de novo" dela junto.
+    if (failedSend?.conversationId === conversationId) setFailedSend(null);
     if (activeId === conversationId) {
       setActiveId(null);
       setView("list");
@@ -598,6 +667,7 @@ export function BinoChat() {
     setActiveId(null);
     setPendingCount(0);
     setConfirmClearAll(false);
+    clearError();
     setView("list");
   };
 
@@ -1049,6 +1119,10 @@ export function BinoChat() {
                               Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)} — só
                               tu ouve por enquanto, o Bino ainda não transcreve áudio.
                             </span>
+                            <span className="mt-0.5 block text-[11px] font-bold text-black/60">
+                              Fica guardado neste celular — cuidado se outra pessoa usar o
+                              aparelho.
+                            </span>
                           </span>
                         ) : (
                           <p className="whitespace-pre-wrap break-words">{message.text}</p>
@@ -1092,7 +1166,7 @@ export function BinoChat() {
                     className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
                   >
                     <p className="text-sm font-black text-foreground">
-                      Não consegui responder
+                      {errorTitle ?? "Não consegui responder"}
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-foreground">{error}</p>
                     <span className="mt-2 flex gap-2">
@@ -1109,15 +1183,36 @@ export function BinoChat() {
                       <button
                         type="button"
                         aria-label="Fechar erro"
-                        onClick={() => {
-                          setError(null);
-                          setFailedSend(null);
-                        }}
+                        onClick={clearError}
                         className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-background text-foreground"
                       >
                         <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
                       </button>
                     </span>
+                  </div>
+                )}
+
+                {audioDroppedNotice && (
+                  <div
+                    role="status"
+                    data-testid="bino-chat-audio-dropped"
+                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
+                  >
+                    <p className="text-sm font-black text-foreground">
+                      O áudio não coube no celular
+                    </p>
+                    <p className="mt-0.5 text-sm font-semibold text-foreground">
+                      Apaguei o áudio para o resto da conversa não se perder. O
+                      texto continua salvo.
+                    </p>
+                    <button
+                      type="button"
+                      aria-label="Entendi, fechar aviso"
+                      onClick={() => setAudioDroppedNotice(false)}
+                      className="mt-2 flex h-11 items-center justify-center rounded-2xl border border-border bg-background px-4 text-sm font-black text-foreground"
+                    >
+                      Entendi
+                    </button>
                   </div>
                 )}
 

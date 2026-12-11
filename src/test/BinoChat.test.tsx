@@ -795,6 +795,114 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.queryByText(/503/)).not.toBeInTheDocument();
   });
 
+  it("trocar de conversa limpa o Tentar de novo: o erro não segue para a outra conversa", async () => {
+    callBinoChatMock.mockRejectedValue(new Error("503"));
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:00:00.000Z" },
+        ],
+      },
+      {
+        id: "chat-2",
+        title: "Quanto sobra desse frete?",
+        createdAt: "2026-12-11T00:02:00.000Z",
+        updatedAt: "2026-12-11T00:03:00.000Z",
+        messages: [
+          { id: "m3", role: "user", text: "Quanto sobra desse frete?", createdAt: "2026-12-11T00:02:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Oi" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+
+    // Volta para a lista e abre a outra conversa: o erro e o retry eram
+    // da conversa anterior e não podem aparecer aqui.
+    fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+    fireEvent.click(screen.getAllByText("Quanto sobra desse frete?")[0]);
+    expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+
+    // Um erro de microfone aqui não ressuscita o retry da conversa
+    // anterior — e o título é de gravação, não de resposta.
+    fireEvent.click(screen.getByTestId("bino-chat-mic"));
+    expect(await screen.findByText("Não consegui gravar o áudio")).toBeInTheDocument();
+    expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem espaço no celular, o áudio é descartado, o texto fica salvo e o Bino avisa", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Áudio",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Áudio]",
+            audioUrl: "data:audio/webm;base64,AAAA",
+            audioDurationSeconds: 12,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Áudio"));
+    expect(screen.getByTestId("bino-chat-audio")).toBeInTheDocument();
+
+    // A partir daqui, o celular não aceita mais nada com áudio em base64.
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation((key: string, value: string) => {
+        if (value.includes("data:audio")) throw new Error("QuotaExceededError");
+        return originalSetItem.call(localStorage, key, value);
+      });
+    try {
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Oi" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(
+        await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
+      ).toBeInTheDocument();
+      // O Bino avisou que o áudio não coube — e o aviso some ao fechar.
+      expect(screen.getByTestId("bino-chat-audio-dropped")).toHaveTextContent(
+        /não coube no celular/i,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Entendi, fechar aviso/i }));
+      expect(screen.queryByTestId("bino-chat-audio-dropped")).not.toBeInTheDocument();
+      // O texto ficou salvo, sem o áudio.
+      const saved = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<{ text: string; audioUrl?: string }> }>;
+      expect(saved).toHaveLength(1);
+      expect(saved[0].messages.map((message) => message.text)).toContain("Oi");
+      expect(
+        saved[0].messages.some((message) => message.audioUrl?.startsWith("data:")),
+      ).toBe(false);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
   it("fechar o erro limpa a mensagem sem reenviar", async () => {
     callBinoChatMock.mockRejectedValue(new Error("503"));
     render(<BinoChat />);
@@ -931,6 +1039,15 @@ describe("cobertura do chat do Bino", () => {
       expect(await screen.findByText(/Não consegui acessar o microfone/i)).toBeInTheDocument();
     });
 
+    it("microfone negado tem título de gravação e nenhum Tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockRejectedValue(new Error("negado"));
+      setupAudio(getUserMedia);
+      openChat();
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      expect(await screen.findByText("Não consegui gravar o áudio")).toBeInTheDocument();
+      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+    });
+
     it("áudio longo fica só na sessão, sem virar data:", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
@@ -943,6 +1060,25 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({
           data: new Blob([new Uint8Array(900_000)], { type: "audio/webm" }),
+        });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+      expect(createObjectURL).toHaveBeenCalled();
+    });
+
+    it("áudio de 150 KB já fica só na sessão: o limite de data: baixou para 100 KB", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      const createObjectURL = vi.fn().mockReturnValue("blob:audio-150k");
+      URL.createObjectURL = createObjectURL;
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({
+          data: new Blob([new Uint8Array(150_000)], { type: "audio/webm" }),
         });
       });
       fireEvent.click(screen.getByText("Parar e enviar"));

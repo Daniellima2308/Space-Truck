@@ -203,6 +203,79 @@ describe("várias conversas do Bino", () => {
     expect(listBinoConversations("conta-a")).toEqual([chatB]);
   });
 
+  it("sem espaço, descarta só o áudio e salva o texto, avisando quem chamou", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "[Áudio]",
+      audioUrl: "data:audio/webm;base64,AAAA",
+      audioDurationSeconds: 12,
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation((key: string, value: string) => {
+        // Simula a cota do celular estourando por causa do áudio em base64.
+        if (value.includes("data:audio")) throw new Error("QuotaExceededError");
+        return originalSetItem.call(localStorage, key, value);
+      });
+    try {
+      expect(saveBinoConversations("conta-a", [chat])).toEqual({
+        ok: true,
+        audioDropped: true,
+      });
+      const saved = listBinoConversations("conta-a");
+      expect(saved).toHaveLength(1);
+      expect(saved[0].messages[0].text).toBe("[Áudio]");
+      expect(saved[0].messages[0].audioUrl).toBeUndefined();
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("sem espaço nem para o texto, avisa que não salvou nada", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Tem blitz?",
+      audioUrl: "data:audio/webm;base64,AAAA",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new Error("QuotaExceededError");
+      });
+    try {
+      expect(saveBinoConversations("conta-a", [chat])).toEqual({
+        ok: false,
+        audioDropped: true,
+      });
+      expect(listBinoConversations("conta-a")).toEqual([]);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("com espaço, o áudio curto continua salvo junto com o texto", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "[Áudio]",
+      audioUrl: "data:audio/webm;base64,AAAA",
+      audioDurationSeconds: 12,
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect(saveBinoConversations("conta-a", [chat])).toEqual({
+      ok: true,
+      audioDropped: false,
+    });
+    expect(listBinoConversations("conta-a")[0].messages[0].audioUrl).toBe(
+      "data:audio/webm;base64,AAAA",
+    );
+  });
+
   it("migra o histórico antigo para uma conversa e apaga tudo nas configurações", () => {
     const messages: BinoChatMessage[] = [
       { id: "1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-10T00:00:00.000Z" },
