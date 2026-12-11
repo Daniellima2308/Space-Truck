@@ -19,7 +19,6 @@ import {
   iconMessageCircle,
   iconPencil,
   iconPlus,
-  iconSearch,
   iconSend,
   iconSettings,
   iconTrash2,
