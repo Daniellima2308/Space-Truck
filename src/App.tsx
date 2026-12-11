@@ -8,6 +8,7 @@ import { AppProvider } from "@/context/AppContext";
 import { AccessGuard } from "@/components/AccessGuard";
 import { AuthGuard } from "@/components/AuthGuard";
 import { BottomNav } from "@/components/BottomNav";
+import { BinoChat } from "@/components/BinoChat";
 import { OnboardingTour } from "@/components/OnboardingTour";
 import { DevPreviewBadge } from "@/components/DevPreviewBadge";
 import { TollDiagnosticFloatingPanel } from "@/components/TollDiagnosticFloatingPanel";
@@ -115,6 +116,7 @@ function ProtectedApp() {
         </Routes>
         <OnboardingTour />
         <BottomNav />
+        <BinoChat />
         <TollDiagnosticFloatingPanel />
         <DevPreviewBadge />
       </AppProvider>

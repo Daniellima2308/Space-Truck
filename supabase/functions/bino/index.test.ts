@@ -8,11 +8,14 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   applyRules,
+  BINO_PERSONA_BASE,
   checkRateLimit,
   decodeJwtSub,
   isAdminUserId,
   resetRateLimits,
+  ROLES,
   sanitizeText,
+  SYSTEM_PROMPTS,
   validateBinoBody,
 } from "./index.ts";
 
@@ -291,4 +294,44 @@ Deno.test("admin: só user_id listado é admin", () => {
   assertEquals(isAdminUserId("daniel-id", "daniel-id, outro-id"), true);
   assertEquals(isAdminUserId("qualquer-um", "daniel-id, outro-id"), false);
   assertEquals(isAdminUserId("daniel-id", ""), false);
+});
+
+// ---------------------------------------------------------------------------
+// Persona v1 — a mesma para todos os papéis e todos os usuários
+// ---------------------------------------------------------------------------
+
+Deno.test("persona: todos os papéis carregam a mesma base do Bino", () => {
+  for (const role of ROLES) {
+    assert(
+      SYSTEM_PROMPTS[role].startsWith(BINO_PERSONA_BASE),
+      `papel ${role} não começa com a base da persona`,
+    );
+  }
+});
+
+Deno.test("persona: o Bino se apresenta como ele mesmo, nunca como outra IA", () => {
+  for (const role of ROLES) {
+    assert(SYSTEM_PROMPTS[role].includes("alienígena verde do Space-Truck"));
+    assert(SYSTEM_PROMPTS[role].includes("Sou o Bino, a IA do Space-Truck"));
+    assert(SYSTEM_PROMPTS[role].includes("nunca se apresente como Gemini, ChatGPT ou outra IA"));
+  }
+});
+
+Deno.test("persona: nunca inventar e nunca falar como robô de empresa", () => {
+  for (const role of ROLES) {
+    assert(SYSTEM_PROMPTS[role].includes("Não sei isso, não vou inventar"));
+    assert(SYSTEM_PROMPTS[role].includes("Nunca fale como robô de empresa"));
+    // "Prezado usuário" só aparece como exemplo do que é proibido.
+    assert(SYSTEM_PROMPTS[role].includes("nada de 'Prezado usuário'"));
+  }
+});
+
+Deno.test("persona: moderador continua respondendo só em JSON e segurando na dúvida", () => {
+  assert(SYSTEM_PROMPTS.moderator.includes("SOMENTE com JSON válido"));
+  assert(SYSTEM_PROMPTS.moderator.includes('"hold"'));
+  assert(SYSTEM_PROMPTS.moderator.includes("confiança abaixo de 0,8"));
+});
+
+Deno.test("persona: chat continua com respostas curtas", () => {
+  assert(SYSTEM_PROMPTS.chat.includes("no máximo 5 frases"));
 });
