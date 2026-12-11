@@ -3,15 +3,26 @@ import {
   BINO_GREETING_FIRST,
   BINO_GREETING_OFFLINE,
   BINO_GREETING_RETURNING,
+  clearAllBinoConversations,
   clearPendingBinoMessages,
+  createBinoConversation,
+  deleteBinoConversation,
   getBinoGreeting,
   hasUsedBinoBefore,
+  historyForBino,
+  listBinoConversations,
   mapBinoChatError,
   markBinoAsUsed,
   queueBinoMessage,
+  queueBinoMessageForChat,
   readBinoHistory,
   readPendingBinoMessages,
+  readPendingBinoMessagesForChat,
+  renameBinoConversation,
+  saveBinoConversations,
   saveBinoHistory,
+  searchBinoConversations,
+  titleFromMessage,
   type BinoChatMessage,
 } from "@/lib/binoChat";
 
@@ -41,6 +52,109 @@ describe("erros do chat do Bino", () => {
     expect(mapBinoChatError(undefined, "Failed to fetch")).toContain("Sem sinal");
     expect(mapBinoChatError("erro_qualquer")).toContain("Não consegui falar com o Bino");
     expect(mapBinoChatError("limite_diario")).not.toContain("429");
+  });
+});
+
+describe("várias conversas do Bino", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("cria o título da primeira pergunta e guarda por usuário", () => {
+    expect(titleFromMessage("Tem blitz na BR-101?")).toBe("Tem blitz na BR-101?");
+    expect(titleFromMessage("   ")).toBe("Conversa nova");
+    expect(titleFromMessage("a".repeat(50))).toBe(`${"a".repeat(40)}…`);
+
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Esse frete vale a pena?",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect(chat.title).toBe("Esse frete vale a pena?");
+    saveBinoConversations("conta-a", [chat]);
+    expect(listBinoConversations("conta-a")).toEqual([chat]);
+    expect(listBinoConversations("conta-b")).toEqual([]);
+  });
+
+  it("pesquisa por palavra no título e no conteúdo, sem acento", () => {
+    const chatA = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Tem blitz na BR-101?",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const chatB = createBinoConversation({
+      id: "m2",
+      role: "user",
+      text: "Quanto sobra desse frete?",
+      createdAt: "2026-12-11T00:01:00.000Z",
+    });
+    saveBinoConversations("conta-a", [chatA, chatB]);
+    expect(searchBinoConversations("conta-a", "blitz")).toEqual([chatA]);
+    expect(searchBinoConversations("conta-a", "FRETE")).toEqual([chatB]);
+    expect(searchBinoConversations("conta-a", "")).toHaveLength(2);
+    expect(searchBinoConversations("conta-a", "pedágio")).toEqual([]);
+  });
+
+  it("renomeia e exclui uma conversa sem tocar nas outras", () => {
+    const chatA = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Tem blitz?",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    const chatB = createBinoConversation({
+      id: "m2",
+      role: "user",
+      text: "Frete bom?",
+      createdAt: "2026-12-11T00:01:00.000Z",
+    });
+    saveBinoConversations("conta-a", [chatA, chatB]);
+    renameBinoConversation("conta-a", chatA.id, "Blitz na 101");
+    expect(listBinoConversations("conta-a")[0].title).toBe("Blitz na 101");
+    renameBinoConversation("conta-a", chatA.id, "   ");
+    expect(listBinoConversations("conta-a")[0].title).toBe("Blitz na 101");
+    deleteBinoConversation("conta-a", chatA.id);
+    expect(listBinoConversations("conta-a")).toEqual([chatB]);
+  });
+
+  it("migra o histórico antigo para uma conversa e apaga tudo nas configurações", () => {
+    const messages: BinoChatMessage[] = [
+      { id: "1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-10T00:00:00.000Z" },
+    ];
+    saveBinoHistory("conta-a", messages);
+    const migrated = listBinoConversations("conta-a");
+    expect(migrated).toHaveLength(1);
+    expect(migrated[0].title).toBe("Tem blitz na BR-101?");
+    expect(migrated[0].messages).toEqual(messages);
+    clearAllBinoConversations("conta-a");
+    // Depois de apagar, a migração não recria nada: o histórico foi embora.
+    expect(listBinoConversations("conta-a")).toEqual([]);
+    expect(readBinoHistory("conta-a")).toEqual([]);
+  });
+
+  it("o histórico enviado ao Bino lembra a conversa, sem a pergunta pendente", () => {
+    const messages: BinoChatMessage[] = [
+      { id: "1", role: "user", text: "Meu caminhão é um Volvo FH", createdAt: "2026-12-11T00:00:00.000Z" },
+      { id: "2", role: "bino", text: "Anotado, Volvo FH.", createdAt: "2026-12-11T00:01:00.000Z" },
+      { id: "3", role: "user", text: "Tem blitz?", createdAt: "2026-12-11T00:02:00.000Z", pending: true },
+    ];
+    expect(historyForBino(messages)).toEqual([
+      { role: "user", text: "Meu caminhão é um Volvo FH" },
+      { role: "bino", text: "Anotado, Volvo FH." },
+    ]);
+  });
+
+  it("a fila offline guarda a pergunta na conversa certa", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Tem blitz na BR-101?");
+    queueBinoMessageForChat("conta-a", "chat-2", "Quanto sobra?");
+    expect(readPendingBinoMessagesForChat("conta-a", "chat-1")).toEqual([
+      "Tem blitz na BR-101?",
+    ]);
+    expect(readPendingBinoMessagesForChat("conta-a", "chat-2")).toEqual([
+      "Quanto sobra?",
+    ]);
   });
 });
 

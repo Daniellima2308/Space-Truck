@@ -136,6 +136,226 @@ export function clearPendingBinoMessages(
   }
 }
 
+export interface BinoConversation {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  messages: BinoChatMessage[];
+}
+
+const CONVERSATIONS_PREFIX = "bino-chats:v1:";
+const PENDING_V2_PREFIX = "bino-chat-pendentes-v2:";
+const MAX_CONVERSATIONS = 50;
+const MAX_HISTORY_SENT = 10;
+
+export function newBinoConversationId(): string {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function titleFromMessage(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return "Conversa nova";
+  return clean.length > 40 ? `${clean.slice(0, 40).trim()}…` : clean;
+}
+
+export function createBinoConversation(
+  firstMessage?: BinoChatMessage,
+): BinoConversation {
+  const now = new Date().toISOString();
+  return {
+    id: newBinoConversationId(),
+    title: firstMessage && firstMessage.role === "user"
+      ? titleFromMessage(firstMessage.text)
+      : "Conversa nova",
+    createdAt: now,
+    updatedAt: now,
+    messages: firstMessage ? [firstMessage] : [],
+  };
+}
+
+export function listBinoConversations(
+  userId: string | null | undefined,
+): BinoConversation[] {
+  const list = readJsonArray(scopedKey(CONVERSATIONS_PREFIX, userId)).filter(
+    (item): item is BinoConversation =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as BinoConversation).id === "string" &&
+      Array.isArray((item as BinoConversation).messages),
+  );
+  if (list.length > 0) return list;
+  // Migração: quem já conversava numa conversa só não perde o histórico.
+  const legacy = readBinoHistory(userId);
+  if (legacy.length === 0) return [];
+  const firstUser = legacy.find((message) => message.role === "user");
+  const migrated: BinoConversation = {
+    id: newBinoConversationId(),
+    title: firstUser ? titleFromMessage(firstUser.text) : "Conversa nova",
+    createdAt: legacy[0]?.createdAt ?? new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    messages: legacy,
+  };
+  saveBinoConversations(userId, [migrated]);
+  return [migrated];
+}
+
+export function saveBinoConversations(
+  userId: string | null | undefined,
+  conversations: BinoConversation[],
+): void {
+  const sorted = [...conversations]
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_CONVERSATIONS);
+  writeJsonArray(scopedKey(CONVERSATIONS_PREFIX, userId), sorted);
+}
+
+export function deleteBinoConversation(
+  userId: string | null | undefined,
+  conversationId: string,
+): void {
+  saveBinoConversations(
+    userId,
+    listBinoConversations(userId).filter((chat) => chat.id !== conversationId),
+  );
+  clearPendingBinoMessagesForChat(userId, conversationId);
+}
+
+export function renameBinoConversation(
+  userId: string | null | undefined,
+  conversationId: string,
+  title: string,
+): void {
+  const clean = title.replace(/\s+/g, " ").trim().slice(0, 60);
+  if (!clean) return;
+  saveBinoConversations(
+    userId,
+    listBinoConversations(userId).map((chat) =>
+      chat.id === conversationId
+        ? { ...chat, title: clean, updatedAt: new Date().toISOString() }
+        : chat,
+    ),
+  );
+}
+
+function normalizeForSearch(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+}
+
+export function filterBinoConversations(
+  conversations: BinoConversation[],
+  query: string,
+): BinoConversation[] {
+  const clean = normalizeForSearch(query.trim());
+  if (!clean) return conversations;
+  return conversations.filter((chat) => {
+    const haystack = normalizeForSearch(
+      [chat.title, ...chat.messages.map((message) => message.text)].join("\n"),
+    );
+    return haystack.includes(clean);
+  });
+}
+
+export function searchBinoConversations(
+  userId: string | null | undefined,
+  query: string,
+): BinoConversation[] {
+  return filterBinoConversations(listBinoConversations(userId), query);
+}
+
+/** Últimas mensagens da conversa, no formato que a função `bino` aceita. */
+export function historyForBino(
+  messages: BinoChatMessage[],
+): Array<{ role: "user" | "bino"; text: string }> {
+  return messages
+    .filter((message) => !message.pending)
+    .slice(-MAX_HISTORY_SENT)
+    .map((message) => ({ role: message.role, text: message.text }));
+}
+
+export interface BinoPendingMessage {
+  conversationId: string;
+  text: string;
+}
+
+export function readPendingBinoMessagesForChat(
+  userId: string | null | undefined,
+  conversationId: string,
+): string[] {
+  return readJsonArray(scopedKey(PENDING_V2_PREFIX, userId))
+    .filter(
+      (item): item is BinoPendingMessage =>
+        typeof item === "object" &&
+        item !== null &&
+        (item as BinoPendingMessage).conversationId === conversationId &&
+        typeof (item as BinoPendingMessage).text === "string",
+    )
+    .map((item) => item.text);
+}
+
+export function queueBinoMessageForChat(
+  userId: string | null | undefined,
+  conversationId: string,
+  text: string,
+): void {
+  const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
+    (item): item is BinoPendingMessage =>
+      typeof item === "object" && item !== null &&
+      typeof (item as BinoPendingMessage).text === "string",
+  );
+  pending.push({ conversationId, text });
+  writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), pending);
+}
+
+export function clearPendingBinoMessagesForChat(
+  userId: string | null | undefined,
+  conversationId: string,
+): void {
+  const remaining = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
+    (item) =>
+      !(
+        typeof item === "object" &&
+        item !== null &&
+        (item as BinoPendingMessage).conversationId === conversationId
+      ),
+  );
+  writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), remaining);
+}
+
+export function countPendingBinoMessages(
+  userId: string | null | undefined,
+): number {
+  return readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).length;
+}
+
+export function listPendingBinoMessages(
+  userId: string | null | undefined,
+): BinoPendingMessage[] {
+  return readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
+    (item): item is BinoPendingMessage =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof (item as BinoPendingMessage).conversationId === "string" &&
+      typeof (item as BinoPendingMessage).text === "string",
+  );
+}
+
+export function clearAllBinoConversations(
+  userId: string | null | undefined,
+): void {
+  try {
+    localStorage.removeItem(scopedKey(CONVERSATIONS_PREFIX, userId));
+    localStorage.removeItem(scopedKey(PENDING_V2_PREFIX, userId));
+    localStorage.removeItem(scopedKey(HISTORY_PREFIX, userId));
+    localStorage.removeItem(scopedKey(PENDING_PREFIX, userId));
+  } catch {
+    // Armazenamento indisponível: nada a apagar.
+  }
+}
+
 export class BinoChatError extends Error {
   readonly reasonCode?: string;
 
@@ -193,17 +413,22 @@ async function readErrorReasonCode(error: unknown): Promise<string | undefined> 
 
 /**
  * Envia uma pergunta para o Bino (papel "chat") e devolve a resposta dele.
+ * O `history` é o que o Bino lembra desta conversa: as últimas mensagens
+ * vão junto, para ele não tratar cada pergunta como se fosse a primeira.
  * Quando a função devolve "reject" ou "hold" pelas regras, a resposta é o
  * motivo em português — não é erro. Erro de rede ou de servidor vira
  * BinoChatError com mensagem simples.
  */
-export async function callBinoChat(text: string): Promise<string> {
+export async function callBinoChat(
+  text: string,
+  history: Array<{ role: "user" | "bino"; text: string }> = [],
+): Promise<string> {
   let data: BinoChatResponse | null = null;
   let error: unknown = null;
 
   try {
     const result = await supabase.functions.invoke("bino", {
-      body: { role: "chat", text },
+      body: { role: "chat", text, history },
     });
     data = result.data as BinoChatResponse | null;
     error = result.error;
