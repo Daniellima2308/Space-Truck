@@ -1156,6 +1156,27 @@ describe("cobertura do chat do Bino", () => {
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
     });
 
+    it("abrir as configurações também para a gravação, sem deixar o microfone ativo", async () => {
+      const trackStop = vi.fn();
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: trackStop }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Configurações do Bino/i }));
+      expect(trackStop).toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      // As configurações abriram — e o áudio gravado até ali ficou salvo.
+      expect(screen.getByRole("heading", { name: "IA offline" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      fireEvent.click(screen.getAllByText("[Áudio]")[0]);
+      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+    });
+
     it("microfone negado mostra erro simples em vez de travar", async () => {
       const getUserMedia = vi.fn().mockRejectedValue(new Error("negado"));
       setupAudio(getUserMedia);

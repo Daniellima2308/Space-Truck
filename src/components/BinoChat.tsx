@@ -454,8 +454,6 @@ export function BinoChat() {
     }
   };
 
-  const closeChat = () => setOpen(false);
-
   const openConversation = (conversationId: string) => {
     setActiveId(conversationId);
     setView("chat");
@@ -652,16 +650,21 @@ export function BinoChat() {
     setRecording(false);
   }, [stopRecordingTracks]);
 
-  // Fechar o chat — ou sair da conversa para a lista ou as
-  // configurações — não pode deixar o microfone aberto escondido: a
-  // gravação para e o áudio gravado até ali fica salvo na conversa,
-  // como "Parar e enviar". Sem isso, fechar o chat deixava o
+  // Sair da tela da conversa (fechar o chat, voltar para a lista ou
+  // abrir as configurações) para a gravação: o microfone não pode ficar
+  // aberto escondido. Fica nos handlers que trocam de tela, não num
+  // efeito — setState síncrono dentro de useEffect é o que a Codacy
+  // aponta como performance. Sem isso, fechar o chat deixava o
   // componente montado e o microfone ativo até os 60 s, sem nenhum
   // controle visível na tela.
-  useEffect(() => {
-    if ((open && view === "chat") || !recording) return;
-    stopRecording();
-  }, [open, view, recording, stopRecording]);
+  const stopRecordingOnLeave = () => {
+    if (recording) stopRecording();
+  };
+
+  const closeChat = () => {
+    stopRecordingOnLeave();
+    setOpen(false);
+  };
 
   const startRecording = async () => {
     if (recording || !userId || !active) return;
@@ -1083,7 +1086,10 @@ export function BinoChat() {
                 <div className="flex items-center gap-2 px-4 pt-3">
                   <button
                     type="button"
-                    onClick={() => setView("list")}
+                    onClick={() => {
+                      stopRecordingOnLeave();
+                      setView("list");
+                    }}
                     aria-label="Voltar para as conversas"
                     className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-card text-foreground"
                   >
@@ -1104,7 +1110,10 @@ export function BinoChat() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setView("settings")}
+                    onClick={() => {
+                      stopRecordingOnLeave();
+                      setView("settings");
+                    }}
                     aria-label="Configurações do Bino"
                     className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-card text-foreground"
                   >
