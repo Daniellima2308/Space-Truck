@@ -4,6 +4,8 @@
 
 [config]
 response_language = "pt-BR"
+model = "gemini/gemini-3.5-flash-lite"
+fallback_models = ["gemini/gemini-3.8-flash"]
 
 [pr_reviewer]
 require_score_review = false
