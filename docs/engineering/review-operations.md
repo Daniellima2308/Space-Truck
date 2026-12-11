@@ -78,7 +78,9 @@ Uso esperado: conferir mudanças visuais, Storybook e diferenças de UI antes de
 
 ### Segurança
 
-Inclui Snyk, CodeQL, GitGuardian, Gitleaks, Semgrep, OpenSSF Scorecard, Harden-Runner, zizmor e actionlint, conforme estiverem configurados.
+Inclui Snyk, CodeQL (default setup, sem workflow), GitGuardian,
+Gitleaks, Semgrep, Dependency Review, OpenSSF Scorecard, Harden-Runner,
+zizmor e actionlint, conforme estiverem configurados.
 
 Função: reduzir risco de vulnerabilidade, segredo vazado, workflow perigoso e dependência problemática.
 
@@ -88,7 +90,11 @@ Uso esperado: falha de segurança deve ser investigada com prioridade. Falso pos
 
 ### Revisores IA e análise de PR
 
-Inclui CodeRabbit, Kody, Codacy, Gemini Code Assist, Octopus, Sourcery, LlamaPReview (Llama PR Review), Codex, Qodo e outros revisores habilitados.
+Inclui Gemini review (workflow próprio), PR-Agent self-hosted com
+Gemini, CodeRabbit, Codacy, Sourcery, Gitar e outros revisores
+habilitados. Removidos em 2026-12-11 por plano pago ou falta de
+crédito: Kody, Octopus (por créditos), Qodo Merge hospedado, ChatGPT
+Codex e Bito — ver `docs/engineering/revisores-stack.md`.
 
 Função: ampliar a visão sobre código, testes, arquitetura, segurança, documentação e possíveis regressões.
 
@@ -103,6 +109,24 @@ Uso esperado: os comentários devem ser lidos e classificados como:
 - ruído recorrente que precisa de ajuste de configuração.
 
 Ter muitos revisores não significa aceitar todas as sugestões nem tratar todos com o mesmo peso. A revisão final deve priorizar sinal útil, reduzir duplicidade e ajustar ferramentas que gerarem ruído recorrente.
+
+### PR-Agent, Semgrep, Dependency Review, Knip e Bundle size
+
+Função: cobrir as 9 categorias da esteira sem depender de app pago.
+
+- **PR-Agent** (`pr-agent.yml`): review de IA self-hosted com Gemini
+  gratuito, só em PR pronta, comentando mesmo sem achados.
+- **Semgrep** (`semgrep.yml`): SAST por padrões, resultado na aba
+  Security via SARIF.
+- **Dependency Review** (`dependency-review.yml`): bloqueia CVE alta
+  ou crítica em dependência nova e comenta o resumo na PR.
+- **Knip** (`knip.yml`, warning-only): código morto, sem reprovar a PR.
+- **Bundle size** (`bundle-size.yml`, informativo): comenta o tamanho
+  do bundle gerado, sem reprovar a PR.
+
+Modo atual: workflows versionados no repo, com actions pinadas por SHA.
+O mapa completo por categoria está em
+`docs/engineering/revisores-stack.md`.
 
 ## Ritual para revisar uma PR
 
