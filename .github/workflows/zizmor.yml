@@ -7,9 +7,11 @@ name: Workflow security audit
 # o Semgrep/CodeQL olham o código da aplicação, o actionlint só
 # valida sintaxe YAML.
 #
-# Onda 1 (2026-12-11): upgrade da action v0.2.0 → v0.8.1 (SHA pinado)
-# e do CLI para 1.33.1 (nunca `latest` sem pin; a 1.27.0 vazava token
-# no log, corrigido na 1.28.0). SARIF ligado: resultado vai para a aba
+# Onda 1 (2026-12-11): upgrade da action v0.2.0 → v0.8.1 (SHA pinado).
+# Sem `version:` — a action usa a versão do CLI que ela mesma conhece
+# (a 1.33.1 pedida antes não era reconhecida pela v0.8.1: "Unknown
+# version 1.33.1"). Nunca pedir `latest` sem pin; a 1.27.0 vazava token
+# no log, corrigido na 1.28.0. SARIF ligado: resultado vai para a aba
 # Security (advanced-security: true). Modo report — não bloqueia o
 # merge; achados viram alerta na aba Security, não reprovação.
 # Só roda em PR pronta (draft == false); push em workflow e o
@@ -54,7 +56,6 @@ jobs:
       - name: Run zizmor advisory scan
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
-          version: "1.33.1"
           persona: pedantic
           min-severity: medium
           advanced-security: true
