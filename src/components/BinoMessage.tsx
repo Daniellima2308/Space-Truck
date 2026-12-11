@@ -52,19 +52,16 @@ export function BinoMessage({
   animate?: boolean;
   onTypingDone?: () => void;
 }) {
-  const [visibleLength, setVisibleLength] = useState(animate ? 0 : text.length);
+  // Quanto da resposta já foi digitado. O tamanho mostrado é derivado
+  // na renderização: enquanto anima, é o quanto já foi digitado; quando
+  // a fase vira para pronta, é o texto cheio — sem setState síncrono
+  // dentro do efeito (que a Codacy aponta como performance) nem durante
+  // a renderização. O texto de uma mensagem nunca muda depois de criada,
+  // e a fase só vai de digitando para pronta, então nada aqui precisa
+  // ser zerado depois da montagem.
+  const [typedLength, setTypedLength] = useState(0);
   const doneRef = useRef(false);
-  // Texto ou animação mudou: recomeça do zero (ajuste de estado durante
-  // a renderização, padrão do React para "prop mudou" — sem setState
-  // síncrono dentro do useEffect, que a Codacy aponta como performance).
-  const [prevText, setPrevText] = useState(text);
-  const [prevAnimate, setPrevAnimate] = useState(animate);
-  if (prevText !== text || prevAnimate !== animate) {
-    setPrevText(text);
-    setPrevAnimate(animate);
-    setVisibleLength(animate ? 0 : text.length);
-    doneRef.current = false;
-  }
+  const visibleLength = animate ? typedLength : text.length;
 
   useEffect(() => {
     if (!animate) return;
@@ -72,12 +69,14 @@ export function BinoMessage({
     // sem travar a tela: o intervalo só mexe no texto visível.
     const step = Math.max(4, Math.ceil(text.length / 25));
     const timer = window.setInterval(() => {
-      setVisibleLength((current) => {
+      setTypedLength((current) => {
         const next = Math.min(text.length, current + step);
-        if (next >= text.length && !doneRef.current) {
-          doneRef.current = true;
+        if (next >= text.length) {
           window.clearInterval(timer);
-          window.setTimeout(() => onTypingDone?.(), 0);
+          if (!doneRef.current) {
+            doneRef.current = true;
+            window.setTimeout(() => onTypingDone?.(), 0);
+          }
         }
         return next;
       });
