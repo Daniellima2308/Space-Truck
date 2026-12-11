@@ -1,10 +1,27 @@
 name: Varredura de secrets
 
+# Gitleaks (grátis, open-source, MIT): caça segredo commitado — API
+# keys, tokens, senhas, chaves privadas — no código atual e em todo
+# o histórico do git (222 regras embutidas + `.gitleaks.toml` do repo).
+# É o guarda contra o acidente clássico (subir `.env` ou chave do
+# Gemini/Supabase). Complementa o Semgrep e o secret scanning do
+# GitHub, que não varrem o histórico com regras dedicadas.
+#
+# Onda 1 (2026-12-11): upgrade da action v2 → v3 (SHA pinado). A v2
+# quebrou em 16/09/2026 com a remoção do Node 20; a v3 usa Node 24.
+# Repo de conta pessoal: não precisa de GITLEAKS_LICENSE (só para
+# organizações). Warning-only neste primeiro ciclo
+# (`continue-on-error: true`): achado vira alerta, não reprova a PR;
+# depois de calibrar, vira gate.
+# Só roda em PR pronta (draft == false); push na main e o
+# agendamento semanal continuam como antes.
+
 on:
   pull_request:
     branches:
       - main
       - s2/245-transactional-finish-trip
+    types: [opened, reopened, ready_for_review, synchronize]
   push:
     branches:
       - main
@@ -22,6 +39,7 @@ concurrency:
 jobs:
   gitleaks:
     name: Escanear secrets com Gitleaks
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -32,8 +50,10 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Warning-only no primeiro ciclo: não reprova a PR.
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: .gitleaks.toml

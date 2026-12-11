@@ -1,0 +1,51 @@
+name: Squawk — lint de migrations
+
+# Squawk (grátis, open-source, Apache 2.0/MIT, sem plano pago):
+# linter de migrations PostgreSQL. É a única ferramenta da esteira
+# que protege a integridade dos dados antes do merge — pega o erro
+# que quebra o banco em produção (ex.: `DROP COLUMN` que quebra o
+# app antigo, `CREATE INDEX` sem `CONCURRENTLY` travando escrita,
+# campo NOT NULL sem default). O pgTAP testa o banco, mas não o
+# risco da migration; o Semgrep não lê SQL de migration.
+# Comenta as violações na PR. Warning-only neste primeiro ciclo
+# (`continue-on-error: true`): achado vira alerta, não reprova a PR;
+# depois de calibrar, vira gate.
+# Só roda em PR pronta (draft == false).
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "supabase/migrations/*.sql"
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: squawk-${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  squawk:
+    name: Lint migrations com Squawk
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      # Warning-only no primeiro ciclo: não reprova a PR.
+      - name: Lint migrations
+        uses: sbdchd/squawk-action@8d113898e16c6cfd417ceba848b0edad97882be3 # v2.1.0
+        continue-on-error: true
+        with:
+          pattern: "supabase/migrations/*.sql"
+          version: "2.75.0"

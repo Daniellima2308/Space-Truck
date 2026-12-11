@@ -1,9 +1,27 @@
 name: Workflow security audit
 
+# zizmor (grátis, open-source, MIT): audita os próprios workflows do
+# GitHub Actions — template injection, permissões excessivas, actions
+# sem pin de SHA, `pull_request_target` perigoso, vazamento de
+# credencial. É o único que olha para a segurança da esteira em si:
+# o Semgrep/CodeQL olham o código da aplicação, o actionlint só
+# valida sintaxe YAML.
+#
+# Onda 1 (2026-12-11): upgrade da action v0.2.0 → v0.8.1 (SHA pinado).
+# Sem `version:` — a action usa a versão do CLI que ela mesma conhece
+# (a 1.33.1 pedida antes não era reconhecida pela v0.8.1: "Unknown
+# version 1.33.1"). Nunca pedir `latest` sem pin; a 1.27.0 vazava token
+# no log, corrigido na 1.28.0. SARIF ligado: resultado vai para a aba
+# Security (advanced-security: true). Modo report — não bloqueia o
+# merge; achados viram alerta na aba Security, não reprovação.
+# Só roda em PR pronta (draft == false); push em workflow e o
+# agendamento semanal continuam como antes.
+
 on:
   pull_request:
     branches:
       - main
+    types: [opened, reopened, ready_for_review, synchronize]
   push:
     branches:
       - main
@@ -24,8 +42,12 @@ concurrency:
 jobs:
   zizmor:
     name: Audit GitHub Actions security
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      security-events: write
 
     steps:
       - name: Checkout repository
@@ -34,9 +56,8 @@ jobs:
           persist-credentials: false
 
       - name: Run zizmor advisory scan
-        uses: zizmorcore/zizmor-action@e673c3917a1aef3c65c972347ed84ccd013ecda4 # v0.2.0
-        continue-on-error: true
+        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1
         with:
           persona: pedantic
           min-severity: medium
-          advanced-security: false
+          advanced-security: true
