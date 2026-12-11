@@ -73,9 +73,10 @@ export function BinoChat() {
   const userId = user?.id ?? null;
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<BinoView>("list");
-  const [conversations, setConversations] = useState<BinoConversation[]>([]);
+  const [conversations, setConversations] = useState<BinoConversation[]>(() =>
+    listBinoConversations(userId),
+  );
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [loaded, setLoaded] = useState(false);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -87,8 +88,22 @@ export function BinoChat() {
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingCount, setPendingCount] = useState(() =>
+    countPendingBinoMessages(userId),
+  );
   const [flushing, setFlushing] = useState(false);
+  // Conta de onde as conversas carregadas vieram: quando ela muda,
+  // recarrega as conversas daquela conta (ajuste de estado durante a
+  // renderização, padrão do React para "prop mudou" — sem useEffect).
+  const [prevUserId, setPrevUserId] = useState(userId);
+  if (prevUserId !== userId) {
+    setPrevUserId(userId);
+    setConversations(listBinoConversations(userId));
+    setPendingCount(countPendingBinoMessages(userId));
+    setActiveId(null);
+    setView("list");
+    setSearch("");
+  }
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const flushingRef = useRef(false);
@@ -103,36 +118,12 @@ export function BinoChat() {
     [conversations, search],
   );
 
+  // As conversas já nascem carregadas (inicializador do useState) e são
+  // guardadas no celular sempre que mudam. Nenhum setState aqui dentro:
+  // só sincroniza com o armazenamento, fora do React.
   useEffect(() => {
-    const handleOnline = () => setOnline(true);
-    const handleOffline = () => setOnline(false);
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-    return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (loaded) return;
-    setConversations(listBinoConversations(userId));
-    setPendingCount(countPendingBinoMessages(userId));
-    setLoaded(true);
-  }, [userId, loaded]);
-
-  // Quando troca de usuário, recarrega as conversas daquela conta.
-  useEffect(() => {
-    setLoaded(false);
-    setActiveId(null);
-    setView("list");
-    setSearch("");
-  }, [userId]);
-
-  useEffect(() => {
-    if (!loaded) return;
     saveBinoConversations(userId, conversations);
-  }, [conversations, userId, loaded]);
+  }, [conversations, userId]);
 
   const messageCount = messages.length;
 
@@ -223,10 +214,22 @@ export function BinoChat() {
     }
   }, [userId, appendReply]);
 
+  // O sinal voltou: envia as perguntas guardadas. O envio acontece
+  // dentro do callback do evento (o efeito só assina o evento), que é
+  // o padrão do React para sincronizar com sistemas externos.
   useEffect(() => {
-    if (!online || !open || !userId) return;
-    void flushPending();
-  }, [online, open, userId, flushPending]);
+    const handleOnline = () => {
+      setOnline(true);
+      void flushPending();
+    };
+    const handleOffline = () => setOnline(false);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [flushPending]);
 
   const startNewChat = () => {
     const greeting = getBinoGreeting({
@@ -244,6 +247,8 @@ export function BinoChat() {
   const openChat = () => {
     setError(null);
     setOpen(true);
+    // Com sinal, tenta enviar na hora as perguntas guardadas.
+    if (online) void flushPending();
     // Sem conversa nenhuma, abre direto um chat novo com a saudação.
     // Com conversas, mostra a lista de recentes primeiro.
     if (conversations.length === 0) {

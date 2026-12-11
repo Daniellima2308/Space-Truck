@@ -532,6 +532,10 @@ export const BINO_PERSONA_BASE =
 // Só os caminhos abaixo existem. Não existe busca de fretes por região ou
 // tipo de carga na tela inicial, não existe aba de mapa e rotas, e cadastro
 // novo nasce em lista de espera até aprovação — não cai direto no app.
+// Também não existe lista de fretes disponíveis por região, botão "Aceitar"
+// para negociar frete, menu lateral, nem aba "Oficina" com parceiros:
+// manutenção fica em Ferramentas → Manutenção (C34, interação real
+// 2026-12-11 01:08 — o Bino inventou tudo isso).
 // Este mapa vai só para os papéis chat e feed, nunca para o moderador (JSON).
 
 export const BINO_APP_MAP =
@@ -545,6 +549,9 @@ export const BINO_APP_MAP =
   "Nova Viagem (/app/new-trip): cadastra a viagem. " +
   "Detalhe da viagem (/app/trip/:id): abas de fretes, abastecimentos e despesas. " +
   "Fretes cadastrados ficam no detalhe da viagem, aba Fretes — não existe lista nem busca de fretes solta no app. " +
+  "Não existe lista de fretes disponíveis por região, não existe botão 'Aceitar' para negociar frete, " +
+  "não existe menu lateral e não existe aba 'Oficina' nem indicação de parceiros de oficina: " +
+  "manutenção fica em Ferramentas → Manutenção. " +
   "Não existe botão de denunciar no app: se alguém ofender no PX, o Bino diz que o caso vai para revisão do Daniel, sem citar botão nenhum. " +
   "Ferramentas (/app/tools): Análise de Frete, Veículos, Manutenção, Gastos Pessoais, PX Digital; " +
   "Relatórios, Documentos e Pedágios aparecem como 'Em breve'. " +

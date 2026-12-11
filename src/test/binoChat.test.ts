@@ -1,16 +1,20 @@
-import { describe, expect, it, beforeEach } from "vitest";
+import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   BINO_GREETING_FIRST,
   BINO_GREETING_OFFLINE,
   BINO_GREETING_RETURNING,
+  BinoChatError,
+  callBinoChat,
   clearAllBinoConversations,
   clearPendingBinoMessages,
+  clearPendingBinoMessagesForChat,
   createBinoConversation,
   deleteBinoConversation,
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
   listBinoConversations,
+  listPendingBinoMessages,
   mapBinoChatError,
   markBinoAsUsed,
   queueBinoMessage,
@@ -25,6 +29,12 @@ import {
   titleFromMessage,
   type BinoChatMessage,
 } from "@/lib/binoChat";
+
+const invokeMock = vi.hoisted(() => vi.fn());
+
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { functions: { invoke: invokeMock } },
+}));
 
 describe("saudação do Bino", () => {
   it("cumprimenta pela primeira vez, sem a palavra dinheiro solta", () => {
@@ -155,6 +165,135 @@ describe("várias conversas do Bino", () => {
     expect(readPendingBinoMessagesForChat("conta-a", "chat-2")).toEqual([
       "Quanto sobra?",
     ]);
+  });
+
+  it("limpa só a fila da conversa apagada e lista as pendentes", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Tem blitz na BR-101?");
+    queueBinoMessageForChat("conta-a", "chat-2", "Quanto sobra?");
+    // Item sujo no armazenamento não entra na lista de pendentes.
+    const raw = JSON.parse(
+      localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+    ) as unknown[];
+    raw.push("texto solto");
+    localStorage.setItem("bino-chat-pendentes-v2:conta-a", JSON.stringify(raw));
+
+    expect(listPendingBinoMessages("conta-a")).toEqual([
+      { conversationId: "chat-1", text: "Tem blitz na BR-101?" },
+      { conversationId: "chat-2", text: "Quanto sobra?" },
+    ]);
+    clearPendingBinoMessagesForChat("conta-a", "chat-1");
+    expect(readPendingBinoMessagesForChat("conta-a", "chat-1")).toEqual([]);
+    expect(readPendingBinoMessagesForChat("conta-a", "chat-2")).toEqual([
+      "Quanto sobra?",
+    ]);
+  });
+
+  it("histórico corrompido no celular não quebra a leitura", () => {
+    localStorage.setItem("bino-chats:v1:conta-a", "{json quebrado");
+    expect(listBinoConversations("conta-a")).toEqual([]);
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify({ nao: "lista" }));
+    expect(listBinoConversations("conta-a")).toEqual([]);
+  });
+
+  it("armazenamento indisponível não quebra a saudação", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("acesso negado");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("sem espaço");
+    });
+    expect(hasUsedBinoBefore("conta-a")).toBe(false);
+    expect(() => markBinoAsUsed("conta-a")).not.toThrow();
+    vi.restoreAllMocks();
+  });
+});
+
+describe("chamada ao Bino (função bino)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("devolve a resposta da função, sem espaço sobrando", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "  Pode deixar, parceiro.  " },
+      error: null,
+    });
+    await expect(callBinoChat("Esse frete vale a pena?", [])).resolves.toBe(
+      "Pode deixar, parceiro.",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: { role: "chat", text: "Esse frete vale a pena?", history: [] },
+    });
+  });
+
+  it("quando a regra segura o texto, devolve o motivo em português", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, decision: "hold", reason: "Isso vai para revisão." },
+      error: null,
+    });
+    await expect(callBinoChat("Aprova meu anúncio?", [])).resolves.toBe(
+      "Isso vai para revisão.",
+    );
+    invokeMock.mockResolvedValue({
+      data: { ok: true, decision: "reject" },
+      error: null,
+    });
+    await expect(callBinoChat("Pix dobrado é legítimo?", [])).resolves.toBe(
+      "Não consegui responder isso agora.",
+    );
+  });
+
+  it("quando a função devolve erro, vira frase simples com o código guardado", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "Limite do dia.", reasonCode: "limite_diario" },
+      error: null,
+    });
+    await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
+      name: "BinoChatError",
+      message: "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+      reasonCode: "limite_diario",
+    });
+    expect(new BinoChatError("teste", "codigo")).toMatchObject({
+      name: "BinoChatError",
+      reasonCode: "codigo",
+    });
+  });
+
+  it("resposta vazia da função vira erro simples", async () => {
+    invokeMock.mockResolvedValue({ data: { ok: true, reply: "   " }, error: null });
+    await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
+      name: "BinoChatError",
+      message: "Não consegui falar com o Bino agora. Tente de novo em alguns minutos.",
+    });
+  });
+
+  it("falha de rede com código no contexto usa o código para traduzir", async () => {
+    const authError = Object.assign(
+      new Error("Edge Function returned a non-2xx status code"),
+      { context: { json: () => Promise.resolve({ reasonCode: "limite_diario" }) } },
+    );
+    invokeMock.mockResolvedValue({ data: null, error: authError });
+    await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
+      message: "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+      reasonCode: "limite_diario",
+    });
+  });
+
+  it("falha sem código no contexto vira erro simples sem código", async () => {
+    const networkError = Object.assign(new Error("Failed to fetch"), {
+      context: { json: () => Promise.reject(new Error("sem corpo")) },
+    });
+    invokeMock.mockResolvedValue({ data: null, error: networkError });
+    await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
+      message: expect.stringContaining("Sem sinal"),
+      reasonCode: undefined,
+    });
+    invokeMock.mockRejectedValue(new Error("caiu a conexão"));
+    await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
+      name: "BinoChatError",
+      reasonCode: undefined,
+    });
   });
 });
 

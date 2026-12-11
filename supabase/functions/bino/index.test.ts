@@ -442,6 +442,11 @@ Deno.test("histórico: body com history válido é aceito", () => {
 // região/tipo na tela inicial, aba de mapa e rotas, e cadastro direto.
 // O mapa real vem do código: Início mostra viagem em andamento, Nova Viagem,
 // Resumo e Histórico — nunca busca de fretes. Cadastro novo é lista de espera.
+// Segunda interação real (C34, 2026-12-11 01:08, "Opa, como q usa esse app?"):
+// o Bino inventou lista de fretes por região na tela inicial, botão "Aceitar"
+// para negociar frete, menu lateral e aba "Oficina" com parceiros — nada
+// disso existe no código (zero ocorrências em src/). O mapa agora nega cada
+// uma dessas invenções pelo nome, e a manutenção fica em Ferramentas → Manutenção.
 
 Deno.test("mapa do app: o prompt do chat conhece as telas reais", () => {
   assert(SYSTEM_PROMPTS.chat.includes(BINO_APP_MAP));
@@ -458,6 +463,17 @@ Deno.test("mapa do app: o prompt nega a tela inicial inventada", () => {
   assert(BINO_APP_MAP.includes("sem inventar tela, aba ou botão"));
   // O moderador responde só em JSON: o mapa não vai para ele.
   assert(!SYSTEM_PROMPTS.moderator.includes(BINO_APP_MAP));
+});
+
+Deno.test("mapa do app: regressão C34 — nega lista de fretes, Aceitar, menu lateral e Oficina", () => {
+  assert(BINO_APP_MAP.includes("Não existe lista de fretes disponíveis por região"));
+  assert(BINO_APP_MAP.includes("não existe botão 'Aceitar' para negociar frete"));
+  assert(BINO_APP_MAP.includes("não existe menu lateral"));
+  assert(BINO_APP_MAP.includes("não existe aba 'Oficina'"));
+  assert(BINO_APP_MAP.includes("manutenção fica em Ferramentas → Manutenção"));
+  // O mapa vai para o chat (e o feed), que é quem responde "como usa o app".
+  assert(SYSTEM_PROMPTS.chat.includes(BINO_APP_MAP));
+  assert(SYSTEM_PROMPTS.feed.includes(BINO_APP_MAP));
 });
 
 // ---------------------------------------------------------------------------

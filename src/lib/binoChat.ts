@@ -207,6 +207,16 @@ export function saveBinoConversations(
   const sorted = [...conversations]
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .slice(0, MAX_CONVERSATIONS);
+  // Sem conversa nenhuma, não deixa um "[]" no celular: apagar tudo
+  // apaga de verdade, e a leitura volta a ser lista vazia.
+  if (sorted.length === 0) {
+    try {
+      localStorage.removeItem(scopedKey(CONVERSATIONS_PREFIX, userId));
+    } catch {
+      // Armazenamento indisponível: nada a apagar.
+    }
+    return;
+  }
   writeJsonArray(scopedKey(CONVERSATIONS_PREFIX, userId), sorted);
 }
 
