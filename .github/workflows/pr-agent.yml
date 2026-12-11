@@ -11,6 +11,13 @@ name: PR-Agent review
 # OWNER/MEMBER/COLLABORATOR, num comentário de PR. Antes, qualquer
 # comentador não-bot podia disparar a action com permissões de escrita
 # e o secret GEMINI_API_KEY.
+#
+# Correção 2026-12-11 (achado do Gitar): o grupo de `concurrency` era
+# compartilhado entre `pull_request` e `issue_comment` com
+# `cancel-in-progress: true` — qualquer comentário na PR cancelava a
+# revisão automática em andamento. Agora o grupo é separado por evento
+# (`pr-agent-<evento>-<nº da PR>`) e o `issue_comment` só reage a
+# comentários que começam com `/` (comando do PR-Agent, ex.: /review).
 
 on:
   pull_request:
@@ -25,7 +32,7 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+  group: pr-agent-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number }}
   cancel-in-progress: true
 
 jobs:
@@ -39,6 +46,7 @@ jobs:
       github.event.sender.type != 'Bot' &&
       ((github.event_name == 'issue_comment' &&
         github.event.issue.pull_request != null &&
+        startsWith(github.event.comment.body, '/') &&
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
        (github.event_name == 'pull_request' &&
         github.event.pull_request.draft == false &&
