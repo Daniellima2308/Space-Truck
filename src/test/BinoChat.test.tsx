@@ -67,15 +67,18 @@ describe("chat do Bino", () => {
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
+    // A pergunta não pode ser igual ao rótulo de uma sugestão ("Esse
+    // frete vale a pena?"): quando o sorteio mostra esse chip, ele vira
+    // um terceiro elemento com o mesmo texto e o teste falha às vezes.
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
-      target: { value: "Esse frete vale a pena?" },
+      target: { value: "Esse frete vale a pena mesmo?" },
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
     // A pergunta aparece no título do chat e no balão da mensagem.
-    expect(await screen.findAllByText("Esse frete vale a pena?")).toHaveLength(2);
+    expect(await screen.findAllByText("Esse frete vale a pena mesmo?")).toHaveLength(2);
     // O Bino lembra da conversa: a saudação vai junto como histórico.
-    expect(callBinoChatMock).toHaveBeenCalledWith("Esse frete vale a pena?", [
+    expect(callBinoChatMock).toHaveBeenCalledWith("Esse frete vale a pena mesmo?", [
       { role: "bino", text: BINO_GREETING_FIRST },
     ]);
     expect(
