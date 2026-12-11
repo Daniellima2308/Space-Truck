@@ -539,7 +539,36 @@ export function BinoChat() {
     } catch (caught) {
       const friendly =
         caught instanceof Error ? mapBinoChatError(undefined, caught.message) : mapBinoChatError();
-      showError("Não consegui responder", friendly);
+      if (friendly === BINO_PENDING_NOTICE) {
+        // Perda de sinal no retry: a pergunta vai para a fila offline
+        // de verdade e a mensagem fica marcada como pendente — antes,
+        // a tela mostrava o aviso de entrega automática sem enfileirar
+        // nada, e a pergunta se perdia quando o sinal voltava.
+        const { conversationId, text } = failedSend;
+        queueBinoMessageForChat(userId, conversationId, text);
+        setPendingCount(countPendingBinoMessages(userId));
+        updateConversation(conversationId, (chat) => {
+          let lastIndex = -1;
+          for (let index = chat.messages.length - 1; index >= 0; index -= 1) {
+            const message = chat.messages[index];
+            if (message.role === "user" && message.text === text && !message.pending) {
+              lastIndex = index;
+              break;
+            }
+          }
+          return {
+            ...chat,
+            messages: chat.messages.map((message, index) =>
+              index === lastIndex ? { ...message, pending: true } : message,
+            ),
+          };
+        });
+        setFailedSend(null);
+        setError(null);
+        setErrorTitle(null);
+      } else {
+        showError("Não consegui responder", friendly);
+      }
     } finally {
       setSending(false);
       setThinkingLong(false);
@@ -622,6 +651,17 @@ export function BinoChat() {
     stopRecordingTracks();
     setRecording(false);
   }, [stopRecordingTracks]);
+
+  // Fechar o chat — ou sair da conversa para a lista ou as
+  // configurações — não pode deixar o microfone aberto escondido: a
+  // gravação para e o áudio gravado até ali fica salvo na conversa,
+  // como "Parar e enviar". Sem isso, fechar o chat deixava o
+  // componente montado e o microfone ativo até os 60 s, sem nenhum
+  // controle visível na tela.
+  useEffect(() => {
+    if ((open && view === "chat") || !recording) return;
+    stopRecording();
+  }, [open, view, recording, stopRecording]);
 
   const startRecording = async () => {
     if (recording || !userId || !active) return;

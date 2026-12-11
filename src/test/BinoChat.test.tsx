@@ -798,6 +798,35 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.queryByText(/503/)).not.toBeInTheDocument();
   });
 
+  it("Tentar de novo sem sinal guarda a pergunta na fila de verdade", async () => {
+    callBinoChatMock
+      .mockRejectedValueOnce(new Error("503"))
+      .mockRejectedValueOnce(new Error("sem sinal"));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Oi" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-chat-retry"));
+    // O aviso de entrega automática só aparece porque a pergunta foi
+    // enfileirada de verdade — e a mensagem fica marcada como pendente.
+    // Antes, o aviso aparecia sem enfileirar nada e a pergunta se perdia.
+    expect(await screen.findByTestId("bino-chat-pending-notice")).toHaveTextContent(
+      /Sem sinal/,
+    );
+    expect(screen.getByText("Aguardando envio")).toBeInTheDocument();
+    expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+    await waitFor(() => {
+      const pending = JSON.parse(
+        localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+      ) as Array<{ conversationId: string; text: string }>;
+      expect(pending.map((item) => item.text)).toEqual(["Oi"]);
+    });
+  });
+
   it("trocar de conversa limpa o Tentar de novo: o erro não segue para a outra conversa", async () => {
     callBinoChatMock.mockRejectedValue(new Error("503"));
     const seeded = [
@@ -1083,6 +1112,48 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(screen.getByRole("button", { name: /Cancelar gravação/i }));
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
       expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("fechar o chat para a gravação e salva o áudio gravado até ali", async () => {
+      const trackStop = vi.fn();
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: trackStop }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Fechar o chat do Bino/i }));
+      // O microfone foi solto na hora — antes, fechar o chat deixava
+      // ele ativo escondido até os 60 s, sem controle nenhum na tela.
+      expect(trackStop).toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      // O áudio gravado até ali ficou salvo na conversa, como
+      // "Parar e enviar": reabre e ele está lá, com player.
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getAllByText("[Áudio]")[0]);
+      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+    });
+
+    it("voltar para a lista também para a gravação, sem deixar o microfone ativo", async () => {
+      const trackStop = vi.fn();
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: trackStop }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      expect(trackStop).toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      // O áudio gravado até ali ficou salvo na conversa.
+      fireEvent.click(screen.getAllByText("[Áudio]")[0]);
+      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
     });
 
     it("microfone negado mostra erro simples em vez de travar", async () => {
