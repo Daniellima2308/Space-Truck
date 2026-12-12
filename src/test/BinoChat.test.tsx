@@ -1497,6 +1497,38 @@ describe("cobertura do chat do Bino", () => {
       expect(createObjectURL).toHaveBeenCalled();
     });
 
+    it("fila antiga com perguntas repetidas iguais entrega as duas", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Tem blitz?",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "Tem blitz?", pending: true, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "Tem blitz?", pending: true, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      // Fila antiga, sem messageId, com o mesmo texto duas vezes.
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "Tem blitz?" },
+          { conversationId: "chat-1", text: "Tem blitz?" },
+        ]),
+      );
+      openChat();
+      await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(2));
+      await waitFor(() => {
+        expect(
+          JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+        ).toEqual([]);
+      });
+    });
+
     it("sair com a permissão do microfone pendente não grava fora de vista", async () => {
       const trackStop = vi.fn();
       let releasePermission: (value: unknown) => void = () => {};

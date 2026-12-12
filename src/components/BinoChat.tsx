@@ -457,7 +457,6 @@ export function BinoChat() {
     // entre um item e outro.
     const delivered = new Map<string, BinoChatMessage[]>();
     const deliveredIds = new Set<string>();
-    const attempted = new Set<string>();
     const historyWithDelivered = (
       conversationId: string,
       messages: BinoChatMessage[],
@@ -565,19 +564,14 @@ export function BinoChat() {
 
     try {
       // Drena até esvaziar, relendo a fila a cada volta: item guardado
-      // DURANTE o envio entra na mesma drenagem. Item já tentado
-      // nesta drenagem nunca é tentado de novo nela.
+      // DURANTE o envio entra na mesma drenagem. Cada volta pega o
+      // primeiro item: entrega ou erro terminal remove ele (ou a
+      // drenagem para se a remoção não gravar), e erro temporário
+      // para a drenagem — nunca há volta sem progresso, mesmo com
+      // perguntas repetidas iguais na fila antiga, sem messageId.
       for (;;) {
-        const item = listPendingBinoMessages(userId).find(
-          (entry) =>
-            !attempted.has(
-              `${entry.conversationId}:${entry.messageId ?? entry.text}:${entry.audio?.data ?? ""}`,
-            ),
-        );
+        const [item] = listPendingBinoMessages(userId);
         if (!item) break;
-        attempted.add(
-          `${item.conversationId}:${item.messageId ?? item.text}:${item.audio?.data ?? ""}`,
-        );
         if (!(await deliver(item))) break;
       }
     } finally {
