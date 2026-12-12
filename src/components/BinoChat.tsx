@@ -238,9 +238,11 @@ export function BinoChat() {
   const sendingCountRef = useRef(0);
   // Envio da gravação só com escolha explícita ("Parar e enviar" ou
   // o teto de 60 s): evento stop por fim das trilhas não envia.
-  const recordingSendAuthorizedRef = useRef(false);
+  const authorizedRecorderRef = useRef<MediaRecorder | null>(null);
   const userIdRef = useRef(userId);
-  userIdRef.current = userId;
+  useEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
   // A resposta demora: depois de alguns segundos esperando, o indicador
   // muda de "Pensando…" para o aviso de demora (troca de provedor no
   // fallback). "Digitando…" é outra fase: a resposta já chegou e está
@@ -882,6 +884,7 @@ export function BinoChat() {
   // aberto sem ninguém ver.
   useEffect(
     () => () => {
+      userIdRef.current = null;
       recordingRequestRef.current += 1;
       recordingCancelledRef.current = true;
       stopRecordingTracks();
@@ -1012,9 +1015,17 @@ export function BinoChat() {
 
   // "Parar e enviar": só este caminho envia a gravação.
   const stopRecording = useCallback(() => {
-    recordingSendAuthorizedRef.current = true;
     const recorder = mediaRecorderRef.current;
-    if (recorder && recorder.state !== "inactive") recorder.stop();
+    if (!recorder || recorder.state === "inactive") {
+      // Já parou sozinho: nada para enviar, e a autorização não pode
+      // ficar presa para a próxima gravação.
+      authorizedRecorderRef.current = null;
+      stopRecordingTracks();
+      setRecording(false);
+      return;
+    }
+    authorizedRecorderRef.current = recorder;
+    recorder.stop();
     stopRecordingTracks();
     setRecording(false);
   }, [stopRecordingTracks]);
@@ -1024,7 +1035,7 @@ export function BinoChat() {
   const cancelRecording = useCallback(() => {
     // Envio já escolhido ("Parar e enviar") não é cancelado por
     // fechar o chat logo depois, antes do evento stop chegar.
-    if (recordingSendAuthorizedRef.current) return;
+    if (authorizedRecorderRef.current !== null) return;
     recordingRequestRef.current += 1;
     recordingCancelledRef.current = true;
     const recorder = mediaRecorderRef.current;
@@ -1051,7 +1062,9 @@ export function BinoChat() {
   };
 
   const startRecording = async () => {
-    if (recording || !userId || !active) return;
+    // Envio escolhido ainda esperando o evento stop: começar outra
+    // gravação agora apagaria a autorização e derrubaria o envio.
+    if (recording || authorizedRecorderRef.current !== null || !userId || !active) return;
     const MediaRecorderCtor =
       typeof window !== "undefined" ? window.MediaRecorder : undefined;
     if (!MediaRecorderCtor || !navigator.mediaDevices?.getUserMedia) {
@@ -1079,16 +1092,28 @@ export function BinoChat() {
         if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
-        const authorized = recordingSendAuthorizedRef.current;
-        recordingSendAuthorizedRef.current = false;
+        const authorized = authorizedRecorderRef.current === recorder;
+        if (authorized) authorizedRecorderRef.current = null;
         if (authorized && !recordingCancelledRef.current) {
           finishRecording(chunks, recorder.mimeType || "", conversationId);
+          return;
+        }
+        // Parou sem escolha de enviar (trilhas terminaram): limpa a
+        // tela e avisa, em vez de fingir que continua gravando.
+        stopRecordingTracks();
+        setRecording(false);
+        if (!recordingCancelledRef.current) {
+          showError(
+            "Não consegui gravar o áudio",
+            "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve tua pergunta.",
+          );
+          setFailedSend(null);
         }
       };
       mediaRecorderRef.current = recorder;
       mediaStreamRef.current = stream;
       recordingCancelledRef.current = false;
-      recordingSendAuthorizedRef.current = false;
+      authorizedRecorderRef.current = null;
       recordingSecondsRef.current = 0;
       setRecordingSeconds(0);
       recorder.start();
