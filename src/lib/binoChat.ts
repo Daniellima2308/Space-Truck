@@ -500,18 +500,41 @@ export function queueBinoMessageForChat(
   text: string,
   audio?: BinoAudioPayload,
   messageId?: string,
+  options?: {
+    /**
+     * Envio que estava em andamento e falhou por rede: ele volta
+     * para a fila ANTES dos itens da mesma conversa guardados
+     * durante a chamada (ids que não estavam na fila no início),
+     * sem furar os itens mais antigos que já esperavam.
+     */
+    queuedBeforeMessageIds?: ReadonlySet<string>;
+  },
 ): boolean {
   const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
     (item): item is BinoPendingMessage =>
       typeof item === "object" && item !== null &&
       typeof (item as BinoPendingMessage).text === "string",
   );
-  pending.push({
+  const entry: BinoPendingMessage = {
     conversationId,
     text,
     ...(audio ? { audio } : {}),
     ...(messageId ? { messageId } : {}),
-  });
+  };
+  const beforeIds = options?.queuedBeforeMessageIds;
+  const insertAt = beforeIds
+    ? pending.findIndex(
+        (item) =>
+          item.conversationId === conversationId &&
+          item.messageId !== undefined &&
+          !beforeIds.has(item.messageId),
+      )
+    : -1;
+  if (insertAt >= 0) {
+    pending.splice(insertAt, 0, entry);
+  } else {
+    pending.push(entry);
+  }
   // Devolve se guardou de verdade: áudio em base64 é grande e o
   // celular pode não ter espaço — quem chama avisa em vez de prometer
   // envio automático de uma pergunta que não foi guardada.

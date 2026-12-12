@@ -236,6 +236,12 @@ export function BinoChat() {
   // Envios sobrepostos (texto + áudio) contam juntos: o fim de um não
   // apaga o "enviando" do outro.
   const sendingCountRef = useRef(0);
+  // Envios diretos (texto, retry, áudio) separados da drenagem: a
+  // fila não pode drenar no meio de um envio direto sem o contexto
+  // dele — a drenagem pedida nesse intervalo fica adiada e sai no
+  // fim do envio, com a entrega dele como contexto (seed).
+  const directSendingCountRef = useRef(0);
+  const flushDeferredRef = useRef(false);
   // Envio da gravação só com escolha explícita ("Parar e enviar" ou
   // o teto de 60 s): evento stop por fim das trilhas não envia.
   const authorizedRecorderRef = useRef<MediaRecorder | null>(null);
@@ -467,6 +473,7 @@ export function BinoChat() {
       audio: BinoAudioPayload,
       history: Array<{ role: "user" | "bino"; text: string }>,
       pendingWhenQueued: boolean,
+      queuedBeforeMessageIds?: ReadonlySet<string>,
     ): boolean => {
       if (!userId) return false;
       // Conversa apagada depois do envio começar: nunca volta para
@@ -478,6 +485,7 @@ export function BinoChat() {
         "[Áudio]",
         audio,
         messageId,
+        queuedBeforeMessageIds ? { queuedBeforeMessageIds } : undefined,
       );
       setPendingCount(countPendingBinoMessages(userId));
       setMessagePending(
@@ -513,9 +521,34 @@ export function BinoChat() {
     replyText: string;
     replyId: string;
   };
+  // Ids já na fila desta conversa no início de um envio direto: se
+  // ele falhar por rede, volta para a fila antes dos itens guardados
+  // durante a chamada, sem furar os mais antigos.
+  const queuedMessageIds = useCallback(
+    (conversationId: string) =>
+      new Set(
+        (userId ? listPendingBinoMessages(userId) : [])
+          .filter((item) => item.conversationId === conversationId)
+          .map((item) => item.messageId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    [userId],
+  );
+
   const flushPending = useCallback(async (seed?: DeliveredSeed) => {
     if (flushingRef.current || !userId) return;
     if (listPendingBinoMessages(userId).length === 0) return;
+    // Envio direto em andamento sem entrega para semear o histórico:
+    // drenar agora mandaria o próximo áudio sem a transcrição e a
+    // resposta do anterior (e ele poderia responder primeiro). Adia
+    // para o fim do envio direto, que drena com o seed dele — ou,
+    // se ele falhar de forma terminal, drena os seguintes mesmo
+    // assim, para não ficarem presos com sinal.
+    if (directSendingCountRef.current > 0 && !seed) {
+      flushDeferredRef.current = true;
+      return;
+    }
+    flushDeferredRef.current = false;
     const ownerId = userId;
     flushingRef.current = true;
     setFlushing(true);
@@ -716,6 +749,29 @@ export function BinoChat() {
     endSending,
   ]);
 
+  const beginDirectSending = useCallback(() => {
+    directSendingCountRef.current += 1;
+    beginSending();
+  }, [beginSending]);
+  const endDirectSending = useCallback(() => {
+    directSendingCountRef.current = Math.max(
+      0,
+      directSendingCountRef.current - 1,
+    );
+    endSending();
+    // Drenagem adiada durante o envio direto (sinal voltou, ou erro
+    // terminal com áudio guardado atrás): sai agora, em ordem.
+    if (
+      directSendingCountRef.current === 0 &&
+      flushDeferredRef.current &&
+      typeof navigator !== "undefined" &&
+      navigator.onLine
+    ) {
+      flushDeferredRef.current = false;
+      void flushPending();
+    }
+  }, [endSending, flushPending]);
+
   // Pergunta que acabou de entrar na fila com sinal já de volta:
   // drena na hora. Sem isto, se o evento "online" chegou durante o
   // envio pendente (fila ainda vazia naquela hora), a pergunta
@@ -862,7 +918,8 @@ export function BinoChat() {
       return;
     }
 
-    beginSending();
+    const queuedBefore = queuedMessageIds(active.id);
+    beginDirectSending();
     try {
       // O Bino lembra da conversa: o histórico vai junto.
       const reply = await callBinoChat(text, historyForBino(priorMessages));
@@ -889,6 +946,7 @@ export function BinoChat() {
           text,
           undefined,
           userMessage.id,
+          { queuedBeforeMessageIds: queuedBefore },
         );
         setPendingCount(countPendingBinoMessages(userId));
         if (queued) {
@@ -903,6 +961,9 @@ export function BinoChat() {
           // Só drena já se o sinal voltou durante este envio; sem
           // reconexão observada, pode ser resposta perdida e o
           // reenvio imediato cobraria cota/provedor em dobro.
+          if (onlineTransitionsRef.current === transitionsAtSendStart) {
+            flushDeferredRef.current = false;
+          }
           flushQueueIfOnline(transitionsAtSendStart);
         } else {
           showError("Não consegui responder", QUEUE_FULL_NOTICE);
@@ -918,7 +979,7 @@ export function BinoChat() {
         setFailedSend({ conversationId: active.id, text, history: historyForBino(priorMessages) });
       }
     } finally {
-      endSending();
+      endDirectSending();
     }
   };
 
@@ -936,7 +997,8 @@ export function BinoChat() {
     setError(null);
     setErrorTitle(null);
     const transitionsAtSendStart = onlineTransitionsRef.current;
-    beginSending();
+    const queuedBefore = queuedMessageIds(failedSend.conversationId);
+    beginDirectSending();
     try {
       let seed: DeliveredSeed;
       if (failedSend.audio) {
@@ -989,6 +1051,7 @@ export function BinoChat() {
           text,
           audio,
           failedSend.messageId,
+          { queuedBeforeMessageIds: queuedBefore },
         );
         setPendingCount(countPendingBinoMessages(userId));
         if (!queued) {
@@ -1018,6 +1081,9 @@ export function BinoChat() {
         setFailedSend(null);
         setError(null);
         setErrorTitle(null);
+        if (onlineTransitionsRef.current === transitionsAtSendStart) {
+          flushDeferredRef.current = false;
+        }
         flushQueueIfOnline(transitionsAtSendStart);
       } else if (!deletedConversationIdsRef.current.has(failedSend.conversationId)) {
         showError("Não consegui responder", friendly);
@@ -1028,10 +1094,14 @@ export function BinoChat() {
           false,
         );
         // Definitivo: sem "Tentar de novo" — repetir não resolve.
-        if (isTerminalAudioError(error_)) setFailedSend(null);
+        // Áudio guardado atrás deste sai no fim do envio, com sinal.
+        if (isTerminalAudioError(error_)) {
+          setFailedSend(null);
+          flushDeferredRef.current = true;
+        }
       }
     } finally {
-      endSending();
+      endDirectSending();
     }
   };
 
@@ -1128,7 +1198,8 @@ export function BinoChat() {
         return;
       }
       const transitionsAtSendStart = onlineTransitionsRef.current;
-      beginSending();
+      const queuedBefore = queuedMessageIds(conversationId);
+      beginDirectSending();
       try {
         const result = await callBinoAudio(audio, history);
         applyTranscript(conversationId, messageId, result.transcript);
@@ -1162,6 +1233,7 @@ export function BinoChat() {
             audio,
             history,
             true,
+            queuedBefore,
           );
           // O sinal pode ter voltado antes de a falha chegar aqui:
           // drena já, sem esperar o próximo evento de reconexão — mas
@@ -1170,6 +1242,9 @@ export function BinoChat() {
           // "Tentar de novo" deste áudio.
           // Só drena já com reconexão observada durante a chamada:
           // sem ela, pode ser resposta perdida (cota em dobro).
+          if (onlineTransitionsRef.current === transitionsAtSendStart) {
+            flushDeferredRef.current = false;
+          }
           if (
             queued &&
             typeof navigator !== "undefined" &&
@@ -1189,9 +1264,14 @@ export function BinoChat() {
               ? null
               : { conversationId, text: "[Áudio]", history, audio, messageId },
           );
+          // Terminal com áudio válido guardado atrás: ele drena no
+          // fim deste envio, sem esperar reabrir o chat/reconectar.
+          if (isTerminalAudioError(error_)) {
+            flushDeferredRef.current = true;
+          }
         }
       } finally {
-        endSending();
+        endDirectSending();
       }
     },
     [
@@ -1201,8 +1281,9 @@ export function BinoChat() {
       queueAudioOrFail,
       setMessagePending,
       flushPending,
-      beginSending,
-      endSending,
+      beginDirectSending,
+      endDirectSending,
+      queuedMessageIds,
     ],
   );
 
@@ -1931,7 +2012,10 @@ export function BinoChat() {
                               Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)}
                             </span>
                             {message.text !== "[Áudio]" && (
-                              <span className="mt-0.5 block whitespace-pre-wrap break-words">
+                              <span
+                                aria-live="polite"
+                                className="mt-0.5 block whitespace-pre-wrap break-words"
+                              >
                                 {message.text}
                               </span>
                             )}
@@ -2117,6 +2201,9 @@ export function BinoChat() {
                     <p className="mb-2 text-xs font-bold text-foreground">
                       Não fala CPF, placa nem conta no áudio
                     </p>
+                    <span role="status" aria-live="polite" className="sr-only">
+                      Gravando áudio. Ao atingir 1 minuto, envia sozinho.
+                    </span>
                     <div
                       data-testid="bino-chat-recording"
                       className="flex h-14 items-center gap-3 rounded-3xl border-2 border-red-500/50 bg-red-500/10 px-4"

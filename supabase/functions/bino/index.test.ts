@@ -1704,3 +1704,18 @@ Deno.test("áudio: API_KEY_INVALID no 400 é configuração definitiva", async (
     restoreEnv();
   }
 });
+
+Deno.test("áudio: transcrição longa demais não é cortada em silêncio", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiOk("a".repeat(4001)),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_muito_longo");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});

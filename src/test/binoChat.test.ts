@@ -642,6 +642,20 @@ describe("áudio do Bino (função bino)", () => {
     ]);
   });
 
+  it("envio que falhou volta para a fila antes do guardado durante a chamada", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Antiga", undefined, "m-antiga");
+    const before = new Set(["m-antiga"]);
+    queueBinoMessageForChat("conta-a", "chat-1", "B", undefined, "m-b");
+    queueBinoMessageForChat("conta-a", "chat-1", "A", undefined, "m-a", {
+      queuedBeforeMessageIds: before,
+    });
+    expect(listPendingBinoMessages("conta-a").map((item) => item.text)).toEqual([
+      "Antiga",
+      "A",
+      "B",
+    ]);
+  });
+
   it("remover da fila devolve false quando a escrita falha", () => {
     queueBinoMessageForChat("conta-a", "chat-1", "Oi", undefined, "m1");
     const original = Storage.prototype.setItem;

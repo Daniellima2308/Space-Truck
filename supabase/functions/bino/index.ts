@@ -1611,9 +1611,23 @@ export async function transcribeAudio(
     };
   }
 
+  // Transcrição longa demais não é cortada em silêncio: pergunta
+  // incompleta geraria resposta errada. Terminal, sem retry do
+  // mesmo arquivo (a transcrição já foi cobrada).
+  if (text.length > MAX_TEXT_LENGTH) {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_muito_longo",
+      reason: "Esse áudio ficou longo demais. Grava um mais curto, de até 1 minuto.",
+    };
+  }
+
   return {
     ok: true,
-    text: text.slice(0, MAX_TEXT_LENGTH),
+    text,
     provider: "gemini",
     model: gemini.model,
   };
