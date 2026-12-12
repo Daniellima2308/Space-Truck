@@ -120,11 +120,44 @@ describe("várias conversas do Bino", () => {
     queueBinoMessageForChat("conta-a", "chat-0", "Pergunta 0", undefined, "m-0");
     saveBinoConversations("conta-a", chats);
     const saved = listBinoConversations("conta-a");
-    expect(saved).toHaveLength(50);
+    // A com fila fica fora do corte: 50 sem fila + ela = 51, e
+    // nenhuma conversa nova some por causa da pendente antiga.
+    expect(saved).toHaveLength(51);
     expect(saved.some((chat) => chat.id === "chat-0")).toBe(true);
-    // Quem cai é a segunda mais antiga, sem nada na fila.
-    expect(saved.some((chat) => chat.id === "chat-1")).toBe(false);
+    expect(saved.some((chat) => chat.id === "chat-1")).toBe(true);
     expect(listPendingBinoMessages("conta-a")).toHaveLength(1);
+  });
+
+  it("51 conversas pendentes e uma nova: nenhuma some no corte", () => {
+    const chats = Array.from({ length: 52 }, (_, index) => ({
+      id: `chat-${index}`,
+      title: `Conversa ${index}`,
+      createdAt: "2026-12-11T00:00:00.000Z",
+      updatedAt: new Date(Date.UTC(2026, 11, 11, 0, index)).toISOString(),
+      messages: [
+        {
+          id: `m-${index}`,
+          role: "user" as const,
+          text: `Pergunta ${index}`,
+          createdAt: "2026-12-11T00:00:00.000Z",
+        },
+      ],
+    }));
+    // 51 mais antigas com fila; a mais nova (chat-51) sem fila.
+    for (let index = 0; index < 51; index += 1) {
+      queueBinoMessageForChat(
+        "conta-a",
+        `chat-${index}`,
+        `Pergunta ${index}`,
+        undefined,
+        `m-${index}`,
+      );
+    }
+    saveBinoConversations("conta-a", chats);
+    const saved = listBinoConversations("conta-a");
+    expect(saved).toHaveLength(52);
+    expect(saved.some((chat) => chat.id === "chat-0")).toBe(true);
+    expect(saved.some((chat) => chat.id === "chat-51")).toBe(true);
   });
 
   it("pesquisa por palavra no título e no conteúdo, sem acento", () => {
@@ -177,7 +210,7 @@ describe("várias conversas do Bino", () => {
     expect(chat.title).toBe("Conversa nova");
     // Data fixa na conversa: sem isso o teste só passava no dia 11/12.
     expect(
-      displayBinoTitle({ ...chat, createdAt: "2026-12-11T12:00:00.000Z" }),
+      displayBinoTitle({ ...chat, createdAt: new Date(2026, 11, 11, 12).toISOString() }),
     ).toBe("Conversa de 11/12");
     const withSubject: typeof chat = {
       ...chat,
@@ -187,7 +220,7 @@ describe("várias conversas do Bino", () => {
       ],
     };
     expect(displayBinoTitle(withSubject)).toBe("Tem blitz na BR-101?");
-    expect(formatBinoDate("2026-12-11T00:00:00.000Z")).toBe("11/12");
+    expect(formatBinoDate(new Date(2026, 11, 11, 12).toISOString())).toBe("11/12");
   });
 
   it("data ou hora inválida não quebra o título nem a lista", () => {

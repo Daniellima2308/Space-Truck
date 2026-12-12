@@ -1581,7 +1581,7 @@ Deno.test("gemini: parts fora de array ou com null não vira 500", async () => {
         mimeType: "audio/webm",
       });
       assertEquals(result.ok, false);
-      assertEquals(result.reasonCode, "audio_sem_fala");
+      assertEquals(result.reasonCode, "audio_indisponivel");
     } finally {
       restore();
     }
@@ -1658,6 +1658,47 @@ Deno.test("áudio: recusa do Gemini não vira sem fala", async () => {
     const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
     assertEquals(result.ok, false);
     assertEquals(result.reasonCode, "audio_invalido");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("áudio: marcador de sem fala com aspas e pontuação é sem fala", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiOk('"[sem fala]."'),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_sem_fala");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("áudio: API_KEY_INVALID no 400 é configuração definitiva", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 400,
+            message: "API key not valid",
+            details: [{ reason: "API_KEY_INVALID" }],
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_configuracao");
+    assertEquals(result.definitive, true);
   } finally {
     restore();
     restoreEnv();

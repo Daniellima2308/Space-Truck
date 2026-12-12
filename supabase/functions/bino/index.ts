@@ -1483,8 +1483,34 @@ export async function transcribeAudio(
       model: gemini.model,
       status: response.status,
     });
-    // 400 é o áudio que o Gemini não aceitou; o resto é queda/limite.
+    // 400 com API_KEY_INVALID é configuração, não áudio ruim: o
+    // Gemini responde assim para chave inválida. Definitivo, com
+    // estorno — gravar de novo não resolve chave errada.
     if (response.status === 400) {
+      let errorReason = "";
+      try {
+        const errorBody = await response.json() as {
+          error?: { details?: Array<{ reason?: string }> };
+        };
+        errorReason =
+          errorBody?.error?.details?.find((detail) => detail?.reason)
+            ?.reason ?? "";
+      } catch {
+        // Corpo ilegível: segue como áudio inválido abaixo.
+      }
+      if (errorReason === "API_KEY_INVALID") {
+        return {
+          ok: false,
+          provider: "gemini",
+          model: gemini.model,
+          status: 502,
+          reasonCode: "audio_configuracao",
+          reason:
+            "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          definitive: true,
+        };
+      }
+      // 400 é o áudio que o Gemini não aceitou; o resto é queda/limite.
       return {
         ok: false,
         provider: "gemini",
@@ -1555,7 +1581,12 @@ export async function transcribeAudio(
       reason: "Não consegui entender esse áudio. Tenta gravar de novo.",
     };
   }
-  if (!text || text === NO_SPEECH_MARKER) {
+  // Marcador de sem fala mesmo com aspas/pontuação do Gemini
+  // ('"[sem fala]."') continua sendo sem fala, não transcrição.
+  const normalizedMarker = text
+    .replace(/^[\s"'“”‘’]+/, "")
+    .replace(/[\s"'“”‘’.,;:!?]+$/, "");
+  if (normalizedMarker === NO_SPEECH_MARKER) {
     return {
       ok: false,
       provider: "gemini",
@@ -1564,6 +1595,19 @@ export async function transcribeAudio(
       reasonCode: "audio_sem_fala",
       reason:
         "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.",
+    };
+  }
+  if (!text) {
+    // Resposta vazia/malformada (parts [null], sem candidato) NÃO é
+    // sem fala: é falha recuperável, com retry e item na fila.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
     };
   }
 

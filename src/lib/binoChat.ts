@@ -257,10 +257,12 @@ export function saveBinoConversations(
   const byRecency = [...conversations].sort((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt),
   );
-  // Conversa com pergunta guardada na fila offline nunca cai no
+  // Conversa com pergunta guardada na fila offline fica FORA do
   // corte das 50: sem a conversa salva, a drenagem descartaria a
-  // pergunta como "conversa apagada" e ela se perderia. As com fila
-  // entram primeiro; o resto preenche por recência.
+  // pergunta como "conversa apagada" e ela se perderia — nem com
+  // 51 conversas pendentes. E conversa nova sem fila também não
+  // some: o limite de 50 vale só para as sem pendências, por
+  // recência.
   const pendingConversationIds = new Set(
     listPendingBinoMessages(userId).map((item) => item.conversationId),
   );
@@ -270,9 +272,10 @@ export function saveBinoConversations(
   const withoutPending = byRecency.filter(
     (chat) => !pendingConversationIds.has(chat.id),
   );
-  const kept = [...withPending, ...withoutPending]
-    .slice(0, MAX_CONVERSATIONS)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const kept = [
+    ...withPending,
+    ...withoutPending.slice(0, MAX_CONVERSATIONS),
+  ].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const sorted = kept
     .map((chat) => ({
       ...chat,
