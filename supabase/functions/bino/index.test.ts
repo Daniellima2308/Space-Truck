@@ -1564,6 +1564,48 @@ Deno.test("áudio: resposta 2xx malformada vira audio_indisponivel, não 500", a
   }
 });
 
+Deno.test("gemini: parts fora de array ou com null não vira 500", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  // Áudio: parts como objeto (não array) e parts com item null.
+  for (const parts of [{ text: "oi" }, [null], "oi", null]) {
+    const { restore } = stubFetch({
+      "generativelanguage.googleapis.com": () =>
+        new Response(
+          JSON.stringify({ candidates: [{ content: { parts } }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+    try {
+      const result = await transcribeAudio({
+        data: "AAAA",
+        mimeType: "audio/webm",
+      });
+      assertEquals(result.ok, false);
+      assertEquals(result.reasonCode, "audio_sem_fala");
+    } finally {
+      restore();
+    }
+  }
+  // Chat: mesmo formato torto vira indisponível tratável, sem exceção.
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: 42 }, null] } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  try {
+    const result = await callBrain("chat", "Opa, como q usa esse app?");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_indisponivel");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
 Deno.test("privacidade: placa soletrada na transcrição é mascarada", () => {
   for (const ditada of ["A B C 1 D 2 3", "A, B, C, 1, D, 2, 3", "A B C 1 2 3 4"]) {
     const result = sanitizeText(`Minha placa é ${ditada}, ok?`);

@@ -239,6 +239,12 @@ export function BinoChat() {
   // Envio da gravação só com escolha explícita ("Parar e enviar" ou
   // o teto de 60 s): evento stop por fim das trilhas não envia.
   const authorizedRecorderRef = useRef<MediaRecorder | null>(null);
+  // Conversas apagadas nesta sessão: leitura de áudio ainda pendente
+  // delas é descartada — apagar a conversa (ou tudo) antes de o
+  // FileReader terminar não pode enviar/enfileirar o áudio mesmo
+  // assim. Ids de conversa são únicos, então o conjunto não precisa
+  // ser limpo.
+  const deletedConversationIdsRef = useRef<Set<string>>(new Set());
   const userIdRef = useRef(userId);
   useEffect(() => {
     userIdRef.current = userId;
@@ -495,6 +501,11 @@ export function BinoChat() {
     const ownerId = userId;
     flushingRef.current = true;
     setFlushing(true);
+    // A drenagem conta como envio: sem isto, pergunta nova furava a
+    // fila e ia sem o histórico/ordem das guardadas. O contador de
+    // envios sobrepostos mantém o "enviando" até a drenagem acabar,
+    // mesmo se um envio direto terminar no meio.
+    beginSending();
     setError(null);
     setErrorTitle(null);
     // Entregas desta drenagem, por conversa: o próximo item da mesma
@@ -604,6 +615,11 @@ export function BinoChat() {
             replyId,
           );
         }
+        // Entrega deu certo: nenhum erro/"Tentar de novo" antigo
+        // desta conversa sobra na tela para reenviar pergunta velha.
+        setFailedSend((current) =>
+          current?.conversationId === item.conversationId ? null : current,
+        );
       } catch (error_) {
         showError("Não consegui responder", friendlyBinoError(error_));
         if (!isTerminalAudioError(error_)) return false;
@@ -635,9 +651,28 @@ export function BinoChat() {
     } finally {
       flushingRef.current = false;
       setFlushing(false);
+      endSending();
       setPendingCount(countPendingBinoMessages(ownerId));
     }
-  }, [userId, appendReply, applyTranscript, setMessagePending, updateConversation]);
+  }, [
+    userId,
+    appendReply,
+    applyTranscript,
+    setMessagePending,
+    updateConversation,
+    beginSending,
+    endSending,
+  ]);
+
+  // Pergunta que acabou de entrar na fila com sinal já de volta:
+  // drena na hora. Sem isto, se o evento "online" chegou durante o
+  // envio pendente (fila ainda vazia naquela hora), a pergunta
+  // enfileirada depois ficava esperando o próximo envio/reconexão.
+  const flushQueueIfOnline = () => {
+    if (typeof navigator !== "undefined" && navigator.onLine) {
+      void flushPending();
+    }
+  };
 
   // O sinal voltou: envia as perguntas guardadas. O envio acontece
   // dentro do callback do evento (o efeito só assina o evento), que é
@@ -698,7 +733,10 @@ export function BinoChat() {
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
-    if (!text || sending || !active || !userId) return;
+    // Drenagem da fila em andamento conta como envio (flushPending
+    // marca sending), mas a trava pelo ref vale já no mesmo instante,
+    // antes de a tela atualizar: pergunta nova não fura a fila.
+    if (!text || sending || flushingRef.current || !active || !userId) return;
 
     setError(null);
     setErrorTitle(null);
@@ -741,6 +779,10 @@ export function BinoChat() {
           history: historyForBino(priorMessages),
           messageId: userMessage.id,
         });
+      } else {
+        // O sinal pode ter voltado sem o estado acompanhar: se já
+        // tem sinal, a pergunta guardada sai agora, não depois.
+        flushQueueIfOnline();
       }
       return;
     }
@@ -770,6 +812,9 @@ export function BinoChat() {
                 : message,
             ),
           }));
+          // O sinal pode ter voltado durante este envio: o evento
+          // "online" drenou a fila vazia e não volta — drena agora.
+          flushQueueIfOnline();
         } else {
           showError("Não consegui responder", QUEUE_FULL_NOTICE);
           setFailedSend({
@@ -793,7 +838,7 @@ export function BinoChat() {
   // vai para a conversa guardada no failedSend, nunca para a conversa
   // que estiver aberta na hora — se a conversa sumiu, desiste e avisa.
   const retrySend = async () => {
-    if (!failedSend || sending || !userId) return;
+    if (!failedSend || sending || flushingRef.current || !userId) return;
     if (!conversations.some((chat) => chat.id === failedSend.conversationId)) {
       setFailedSend(null);
       showError("Não consegui responder", "Essa conversa não existe mais.");
@@ -861,6 +906,9 @@ export function BinoChat() {
         setFailedSend(null);
         setError(null);
         setErrorTitle(null);
+        // Sinal voltou durante o retry: drena já, sem esperar o
+        // próximo evento de reconexão.
+        flushQueueIfOnline();
       } else {
         showError("Não consegui responder", friendly);
         // Definitivo: sem "Tentar de novo" — repetir não resolve.
@@ -915,7 +963,24 @@ export function BinoChat() {
       // conta. Fechar só a janela do chat não troca a conta, então
       // o envio já escolhido continua.
       if (userIdRef.current !== userId) return;
+      // Conversa apagada (ou tudo apagado) com a leitura pendente:
+      // o áudio não é enviado nem enfileirado depois da exclusão.
+      if (deletedConversationIdsRef.current.has(conversationId)) return;
+      // Envio novo supersede erro/"Tentar de novo" de pergunta
+      // anterior: se este áudio der certo, nenhum retry velho sobra
+      // na tela para reenviar a pergunta antiga. Se falhar, o erro
+      // novo é mostrado no lugar.
+      setError(null);
+      setErrorTitle(null);
+      setFailedSend(null);
       if (typeof navigator !== "undefined" && !navigator.onLine) {
+        queueAudioOrFail(conversationId, messageId, audio, history, true);
+        return;
+      }
+      if (flushingRef.current) {
+        // Fila drenando: o áudio entra atrás das perguntas guardadas
+        // e sai na mesma drenagem, com histórico e ordem certos —
+        // enviar direto furaria a fila.
         queueAudioOrFail(conversationId, messageId, audio, history, true);
         return;
       }
@@ -1010,6 +1075,10 @@ export function BinoChat() {
         // sem bolha na conversa da outra conta e sem enviar o áudio
         // de quem gravou cobrando a cota de quem entrou depois.
         if (userIdRef.current !== ownerId) return;
+        // Apagou a conversa (ou tudo) durante a leitura: descarta
+        // também — exclusão não pode ser seguida de envio/fila do
+        // áudio da conversa apagada.
+        if (deletedConversationIdsRef.current.has(conversationId)) return;
         if (typeof reader.result !== "string") return;
         const dataUrl = reader.result;
         const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
@@ -1036,6 +1105,7 @@ export function BinoChat() {
       };
       reader.onerror = () => {
         if (userIdRef.current !== ownerId) return;
+        if (deletedConversationIdsRef.current.has(conversationId)) return;
         showError(
           "Não consegui gravar o áudio",
           "Não consegui ler a gravação neste celular. Grava de novo ou escreve tua pergunta.",
@@ -1194,6 +1264,9 @@ export function BinoChat() {
   };
 
   const handleDelete = (conversationId: string) => {
+    // Antes de apagar: leitura de áudio ainda pendente desta
+    // conversa fica invalidada e não envia/enfileira depois.
+    deletedConversationIdsRef.current.add(conversationId);
     deleteBinoConversation(userId, conversationId);
     setConversations((current) => current.filter((chat) => chat.id !== conversationId));
     setConfirmDeleteId(null);
@@ -1206,6 +1279,11 @@ export function BinoChat() {
   };
 
   const handleClearAll = () => {
+    // Idem para todas: nenhuma leitura pendente envia depois de
+    // apagar tudo.
+    conversations.forEach((chat) =>
+      deletedConversationIdsRef.current.add(chat.id),
+    );
     clearAllBinoConversations(userId);
     setConversations([]);
     setActiveId(null);

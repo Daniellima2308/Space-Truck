@@ -254,9 +254,26 @@ export function saveBinoConversations(
   userId: string | null | undefined,
   conversations: BinoConversation[],
 ): BinoSaveResult {
-  const sorted = [...conversations]
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  const byRecency = [...conversations].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt),
+  );
+  // Conversa com pergunta guardada na fila offline nunca cai no
+  // corte das 50: sem a conversa salva, a drenagem descartaria a
+  // pergunta como "conversa apagada" e ela se perderia. As com fila
+  // entram primeiro; o resto preenche por recência.
+  const pendingConversationIds = new Set(
+    listPendingBinoMessages(userId).map((item) => item.conversationId),
+  );
+  const withPending = byRecency.filter((chat) =>
+    pendingConversationIds.has(chat.id),
+  );
+  const withoutPending = byRecency.filter(
+    (chat) => !pendingConversationIds.has(chat.id),
+  );
+  const kept = [...withPending, ...withoutPending]
     .slice(0, MAX_CONVERSATIONS)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const sorted = kept
     .map((chat) => ({
       ...chat,
       // Áudio em blob morre quando o app fecha: não guarda endereço

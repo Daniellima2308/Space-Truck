@@ -474,6 +474,98 @@ describe("cobertura do chat do Bino", () => {
     });
   });
 
+  it("sinal volta durante o envio: pergunta enfileirada depois drena na hora", async () => {
+    let rejectFirst: (error: Error) => void = () => {};
+    callBinoChatMock
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectFirst = reject; }),
+      )
+      .mockResolvedValueOnce("Tem sim, no km 120.");
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Tem blitz na BR-101?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    // O sinal volta enquanto o envio está pendente: o evento drena a
+    // fila ainda vazia e não volta mais.
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    // Só depois a falha de rede chega e a pergunta entra na fila.
+    await act(async () => {
+      rejectFirst(new BinoChatError(BINO_PENDING_NOTICE));
+    });
+    // Sem esperar outro envio/reconexão: ela sai na hora e responde.
+    expect(await screen.findByText("Tem sim, no km 120.")).toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+    });
+  });
+
+  it("durante a drenagem da fila, pergunta nova não fura a ordem", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", pending: true, createdAt: "2026-12-11T00:01:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([{ conversationId: "chat-1", text: "Tem blitz na BR-101?", messageId: "m1" }]),
+    );
+    let releaseFlush: (value: string) => void = () => {};
+    callBinoChatMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { releaseFlush = resolve; }),
+      )
+      .mockResolvedValueOnce("Pedágio só depois de Porto Alegre.");
+    openList();
+    // A drenagem começou ao abrir com sinal.
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+    // A drenagem conta como envio: o botão de enviar fica travado e
+    // a pergunta nova não sai na frente da guardada.
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "E pedágio?" },
+    });
+    expect(screen.getByTestId("bino-chat-send")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(callBinoChatMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      releaseFlush("Tem sim, no km 120.");
+    });
+    expect(await screen.findByText("Tem sim, no km 120.")).toBeInTheDocument();
+    // Depois da drenagem, enviar volta a funcionar — com o histórico
+    // já incluindo a pergunta guardada e a resposta dela.
+    await waitFor(() =>
+      expect(screen.getByTestId("bino-chat-send")).not.toBeDisabled(),
+    );
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(
+      await screen.findByText("Pedágio só depois de Porto Alegre."),
+    ).toBeInTheDocument();
+    expect(callBinoChatMock.mock.calls[1][0]).toBe("E pedágio?");
+    expect(callBinoChatMock.mock.calls[1][1]).toEqual(
+      expect.arrayContaining([
+        { role: "user", text: "Tem blitz na BR-101?" },
+        { role: "bino", text: "Tem sim, no km 120." },
+      ]),
+    );
+  });
+
   it("ao abrir com sinal, envia as perguntas guardadas e limpa a fila", async () => {
     const seeded = [
       {
@@ -835,6 +927,9 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
     expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    // Sem sinal de verdade: com sinal, a pergunta enfileirada drenaria
+    // na hora em vez de ficar guardada.
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     fireEvent.click(screen.getByTestId("bino-chat-retry"));
     // O aviso de entrega automática só aparece porque a pergunta foi
     // enfileirada de verdade — e a mensagem fica marcada como pendente.
@@ -1852,6 +1947,139 @@ describe("cobertura do chat do Bino", () => {
       expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
       expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    // Leitura do arquivo controlada pelo teste: o "Parar e enviar"
+    // acontece, mas o base64 só fica pronto quando o teste libera.
+    class DeferredFileReader {
+      static instance: DeferredFileReader | null = null;
+      result: string | ArrayBuffer | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      readAsDataURL() {
+        DeferredFileReader.instance = this;
+      }
+      release() {
+        this.result = "data:audio/webm;base64,AAAA";
+        this.onload?.();
+      }
+    }
+
+    const setupDeferredReader = () => {
+      DeferredFileReader.instance = null;
+      Object.defineProperty(window, "FileReader", {
+        configurable: true,
+        value: DeferredFileReader,
+      });
+    };
+
+    const seedChatForAudio = () => {
+      localStorage.setItem(
+        "bino-chats:v1:conta-a",
+        JSON.stringify([
+          {
+            id: "chat-1",
+            title: "Tem blitz na BR-101?",
+            createdAt: "2026-12-11T00:00:00.000Z",
+            updatedAt: "2026-12-11T00:01:00.000Z",
+            messages: [
+              { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+              { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:01:00.000Z" },
+            ],
+          },
+        ]),
+      );
+    };
+
+    it("apagar a conversa com a leitura do áudio pendente não envia nem enfileira", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      setupDeferredReader();
+      seedChatForAudio();
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(DeferredFileReader.instance).not.toBeNull();
+      // Apaga a conversa antes de a leitura terminar.
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
+      );
+      act(() => {
+        DeferredFileReader.instance?.release();
+      });
+      // Nada foi ao Bino e nada ficou guardado na fila.
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+    });
+
+    it("apagar tudo com a leitura do áudio pendente não envia nem enfileira", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      setupDeferredReader();
+      seedChatForAudio();
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(DeferredFileReader.instance).not.toBeNull();
+      // Apaga tudo nas configurações antes de a leitura terminar.
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Configurações do Bino/i }));
+      fireEvent.click(screen.getByTestId("bino-chat-clear"));
+      fireEvent.click(screen.getByTestId("bino-chat-clear-confirm"));
+      act(() => {
+        DeferredFileReader.instance?.release();
+      });
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+    });
+
+    it("áudio que dá certo limpa o erro e o Tentar de novo da pergunta anterior", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoChatMock.mockRejectedValue(new Error("caiu"));
+      openChat();
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Tem blitz?" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-error")).toBeInTheDocument();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(
+        await screen.findByText("Ouvi sim, parceiro. Pode deixar."),
+      ).toBeInTheDocument();
+      // Nenhum retry velho sobra para reenviar a pergunta antiga.
+      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
     });
 
     it("gravação longa para sozinha aos 60 segundos sem enviar áudio vazio", async () => {

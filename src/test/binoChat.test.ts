@@ -99,6 +99,34 @@ describe("várias conversas do Bino", () => {
     expect(listBinoConversations("conta-b")).toEqual([]);
   });
 
+  it("conversa com pergunta na fila não cai no corte das 50 conversas", () => {
+    // A conversa mais antiga tem pergunta guardada sem sinal: se ela
+    // caísse no corte, a drenagem descartaria a pergunta como
+    // conversa apagada e ela se perderia.
+    const chats = Array.from({ length: 51 }, (_, index) => ({
+      id: `chat-${index}`,
+      title: `Conversa ${index}`,
+      createdAt: "2026-12-11T00:00:00.000Z",
+      updatedAt: new Date(Date.UTC(2026, 11, 11, 0, index)).toISOString(),
+      messages: [
+        {
+          id: `m-${index}`,
+          role: "user" as const,
+          text: `Pergunta ${index}`,
+          createdAt: "2026-12-11T00:00:00.000Z",
+        },
+      ],
+    }));
+    queueBinoMessageForChat("conta-a", "chat-0", "Pergunta 0", undefined, "m-0");
+    saveBinoConversations("conta-a", chats);
+    const saved = listBinoConversations("conta-a");
+    expect(saved).toHaveLength(50);
+    expect(saved.some((chat) => chat.id === "chat-0")).toBe(true);
+    // Quem cai é a segunda mais antiga, sem nada na fila.
+    expect(saved.some((chat) => chat.id === "chat-1")).toBe(false);
+    expect(listPendingBinoMessages("conta-a")).toHaveLength(1);
+  });
+
   it("pesquisa por palavra no título e no conteúdo, sem acento", () => {
     const chatA = createBinoConversation({
       id: "m1",

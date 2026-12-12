@@ -978,6 +978,26 @@ function getProviderConfigs(): ProviderConfig[] {
   return ordered;
 }
 
+// Texto da resposta do Gemini, sem confiar no formato: `parts`
+// fora de array, item null ou `text` não-string viram texto vazio
+// (erro tratável de quem chama), nunca exceção/500 solto.
+function geminiResponseText(data: unknown): string {
+  const candidates = (data as { candidates?: unknown } | null)?.candidates;
+  if (!Array.isArray(candidates)) return "";
+  const parts = (candidates[0] as { content?: { parts?: unknown } } | null)
+    ?.content?.parts;
+  if (!Array.isArray(parts)) return "";
+  return parts
+    .map((part) =>
+      part && typeof part === "object" &&
+        typeof (part as { text?: unknown }).text === "string"
+        ? (part as { text: string }).text
+        : ""
+    )
+    .join("")
+    .trim();
+}
+
 async function callGemini(
   config: ProviderConfig,
   role: BinoRole,
@@ -1040,12 +1060,7 @@ async function callGemini(
       status: 503,
     };
   }
-  const text = (Array.isArray(data?.candidates)
-    ? data.candidates[0]?.content?.parts ?? []
-    : [])
-    .map((part) => part.text ?? "")
-    .join("")
-    .trim();
+  const text = geminiResponseText(data);
 
   if (!text) return { ok: false, provider: "gemini", model: config.model };
   return { ok: true, text, provider: "gemini", model: config.model };
@@ -1526,12 +1541,7 @@ export async function transcribeAudio(
         "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
     };
   }
-  const text = (Array.isArray(data?.candidates)
-    ? data.candidates[0]?.content?.parts ?? []
-    : [])
-    .map((part) => part.text ?? "")
-    .join("")
-    .trim();
+  const text = geminiResponseText(data);
 
   if (data?.promptFeedback?.blockReason) {
     // Recusa do Gemini não é "sem fala": gravar de novo igual não
