@@ -41,7 +41,10 @@ export interface BinoChatMessage {
    * componente) — e se o celular não tiver espaço, o save descarta o
    * áudio e guarda só o texto, avisando o usuário. Áudio guardado fica
    * neste celular: cuidado se outra pessoa usar o aparelho.
-   * O Bino ainda não ouve áudio — ver docs/bino-ia-plano.md.
+   * O Bino ouve o áudio: ele vai para a função `bino`, é transcrito
+   * lá e a transcrição vira o `text` desta mensagem (ver
+   * docs/bino-ia-plano.md §5.1). O arquivo em si não é guardado no
+   * servidor — só fica neste celular, se couber.
    */
   audioUrl?: string;
   audioDurationSeconds?: number;
@@ -425,14 +428,35 @@ export function historyForBino(
   messages: BinoChatMessage[],
 ): Array<{ role: "user" | "bino"; text: string }> {
   return messages
-    .filter((message) => !message.pending)
+    .filter(
+      (message) =>
+        !message.pending &&
+        // Só o placeholder do áudio sai; "[Áudio]" digitado é pergunta.
+        !(
+          message.role === "user" &&
+          message.text === "[Áudio]" &&
+          // Áudio maior perde o audioUrl ao salvar, mas mantém a
+          // duração: continua placeholder, não pergunta digitada.
+          (message.audioUrl || message.audioDurationSeconds !== undefined)
+        ),
+    )
     .slice(-MAX_HISTORY_SENT)
     .map((message) => ({ role: message.role, text: message.text }));
+}
+
+export interface BinoAudioPayload {
+  /** Áudio em base64, sem o prefixo data:. */
+  data: string;
+  mimeType: string;
 }
 
 export interface BinoPendingMessage {
   conversationId: string;
   text: string;
+  /** Pergunta em áudio guardada sem sinal: o áudio vai junto na fila. */
+  audio?: BinoAudioPayload;
+  /** Bolha dona desta pergunta: a transcrição entra só nela. */
+  messageId?: string;
 }
 
 export function readPendingBinoMessagesForChat(
@@ -454,14 +478,47 @@ export function queueBinoMessageForChat(
   userId: string | null | undefined,
   conversationId: string,
   text: string,
-): void {
+  audio?: BinoAudioPayload,
+  messageId?: string,
+): boolean {
   const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
     (item): item is BinoPendingMessage =>
       typeof item === "object" && item !== null &&
       typeof (item as BinoPendingMessage).text === "string",
   );
-  pending.push({ conversationId, text });
-  writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), pending);
+  pending.push({
+    conversationId,
+    text,
+    ...(audio ? { audio } : {}),
+    ...(messageId ? { messageId } : {}),
+  });
+  // Devolve se guardou de verdade: áudio em base64 é grande e o
+  // celular pode não ter espaço — quem chama avisa em vez de prometer
+  // envio automático de uma pergunta que não foi guardada.
+  return writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), pending);
+}
+
+/**
+ * Tira da fila só o item que acabou de ser enviado, relendo a fila
+ * atual: pergunta guardada enquanto o envio estava na rede não pode
+ * ser apagada por uma foto antiga da fila.
+ */
+export function removePendingBinoMessage(
+  userId: string | null | undefined,
+  sent: BinoPendingMessage,
+): boolean {
+  const current = listPendingBinoMessages(userId);
+  const index = current.findIndex((item) =>
+    sent.messageId
+      ? item.messageId === sent.messageId
+      : item.conversationId === sent.conversationId &&
+        item.text === sent.text &&
+        item.audio?.data === sent.audio?.data,
+  );
+  if (index >= 0) current.splice(index, 1);
+  // Devolve se a remoção foi gravada: se a escrita falhar, quem drena
+  // a fila precisa parar em vez de reler e reenviar o mesmo item.
+  return writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), current);
 }
 
 export function clearPendingBinoMessagesForChat(
@@ -533,6 +590,21 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   if (/limite_diario|\b429\b/.test(haystack)) {
     return "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.";
   }
+  if (/audio_sem_fala/.test(haystack)) {
+    return "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.";
+  }
+  if (/audio_muito_longo/.test(haystack)) {
+    return "Esse áudio ficou longo demais. Grava um de até 1 minuto.";
+  }
+  if (/audio_invalido|audio_formato_nao_suportado|audio_so_no_chat/.test(haystack)) {
+    return "Não consegui entender esse áudio. Tenta gravar de novo.";
+  }
+  if (/audio_configuracao/.test(haystack)) {
+    return "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.";
+  }
+  if (/audio_indisponivel/.test(haystack)) {
+    return "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.";
+  }
   if (/ia_nao_configurada|ia_indisponivel|\b503\b/.test(haystack)) {
     return "A IA do Bino está indisponível no momento. Tente de novo em alguns minutos.";
   }
@@ -545,6 +617,8 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
 interface BinoChatResponse {
   ok?: boolean;
   reply?: string;
+  /** O que o Bino ouviu no áudio, já sem dado sensível. */
+  transcript?: string;
   decision?: string;
   reason?: string;
   reasonCode?: string;
@@ -573,24 +647,36 @@ async function readErrorReasonCode(error: unknown): Promise<string | undefined> 
  * motivo em português — não é erro. Erro de rede ou de servidor vira
  * BinoChatError com mensagem simples.
  */
-export async function callBinoChat(
-  text: string,
-  history: Array<{ role: "user" | "bino"; text: string }> = [],
-): Promise<string> {
+function isNetworkFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = (error as { name?: unknown }).name;
+  const message = error instanceof Error ? error.message : "";
+  // O SDK do Supabase embrulha a queda de conexão em
+  // FunctionsFetchError, cuja mensagem não casa com os padrões de
+  // rede do mapBinoChatError — sem isto, cair a conexão no meio do
+  // envio não enfileirava a pergunta para quando o sinal voltasse.
+  return (
+    name === "FunctionsFetchError" ||
+    /Failed to fetch|NetworkError|Network request failed/i.test(message)
+  );
+}
+
+async function invokeBino(body: Record<string, unknown>): Promise<BinoChatResponse> {
   let data: BinoChatResponse | null = null;
   let error: unknown = null;
 
   try {
-    const result = await supabase.functions.invoke("bino", {
-      body: { role: "chat", text, history },
-    });
+    const result = await supabase.functions.invoke("bino", { body });
     data = result.data as BinoChatResponse | null;
     error = result.error;
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
 
   if (error) {
+    if (isNetworkFailure(error)) {
+      throw new BinoChatError(BINO_PENDING_NOTICE);
+    }
     const reasonCode = await readErrorReasonCode(error);
     throw new BinoChatError(
       mapBinoChatError(reasonCode, error instanceof Error ? error.message : undefined),
@@ -605,13 +691,58 @@ export async function callBinoChat(
     );
   }
 
-  if (data && (data.decision === "reject" || data.decision === "hold")) {
+  if (!data) {
+    throw new BinoChatError(mapBinoChatError());
+  }
+  return data;
+}
+
+export async function callBinoChat(
+  text: string,
+  history: Array<{ role: "user" | "bino"; text: string }> = [],
+): Promise<string> {
+  const data = await invokeBino({ role: "chat", text, history });
+
+  if (data.decision === "reject" || data.decision === "hold") {
     return data.reason ?? "Não consegui responder isso agora.";
   }
 
-  const reply = typeof data?.reply === "string" ? data.reply.trim() : "";
+  const reply = typeof data.reply === "string" ? data.reply.trim() : "";
   if (!reply) {
     throw new BinoChatError(mapBinoChatError());
   }
   return reply;
+}
+
+export interface BinoAudioResult {
+  reply: string;
+  /** O que o Bino ouviu, para mostrar na conversa. */
+  transcript: string;
+}
+
+/**
+ * Envia um áudio para o Bino (papel "chat"): a função transcreve,
+ * trata a transcrição como a pergunta e devolve a resposta junto com
+ * o que ouviu. Mesmo login, mesmo limite diário e mesma privacidade
+ * de uma pergunta digitada. Erro vira BinoChatError em pt-BR simples.
+ */
+export async function callBinoAudio(
+  audio: BinoAudioPayload,
+  history: Array<{ role: "user" | "bino"; text: string }> = [],
+): Promise<BinoAudioResult> {
+  const data = await invokeBino({ role: "chat", audio, history });
+  const transcript = typeof data.transcript === "string" ? data.transcript.trim() : "";
+
+  if (data.decision === "reject" || data.decision === "hold") {
+    return {
+      reply: data.reason ?? "Não consegui responder isso agora.",
+      transcript,
+    };
+  }
+
+  const reply = typeof data.reply === "string" ? data.reply.trim() : "";
+  if (!reply) {
+    throw new BinoChatError(mapBinoChatError());
+  }
+  return { reply, transcript };
 }
