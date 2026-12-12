@@ -21,6 +21,15 @@
 // sem cartão (10.000 Neurons por dia) e usa o mesmo modelo gpt-oss-20b do
 // Groq, pelo endpoint OpenAI-compatível do Workers AI. Sem o token e o
 // account ID, ele é pulado.
+// Áudio (2026-12-12, backend do áudio): o papel "chat" aceita áudio no
+// lugar do texto — { audio: { data: base64, mimeType } }, até 60 s no app.
+// Quem transcreve é o próprio Gemini (multimodal, aceita audio/webm e
+// audio/mp4 inline — conferido na doc oficial em 12/12/2026), com a mesma
+// chave que já está no Supabase: nenhum provedor novo, nenhuma chave nova.
+// A transcrição passa pelas MESMAS regras e sanitização de uma pergunta
+// digitada antes de virar prompt, e a resposta segue a cadeia de fallback
+// normal. O áudio não é guardado no servidor: vai inline na chamada e some
+// — quem guarda (se couber) é o celular do usuário, na conversa dele.
 // A personalidade é UM texto só (BINO_PERSONA_BASE), igual para todos os
 // usuários e todos os papéis — o documento completo está em
 // docs/bino-persona-completa.md e a versão do prompt é um resumo dele, para
@@ -466,9 +475,102 @@ export function isAdminUserId(userId: string, adminIdsCsv: string): boolean {
 // Validação do body (função pura)
 // ---------------------------------------------------------------------------
 
+export interface BinoAudioInput {
+  /** Áudio em base64, sem o prefixo data:. */
+  data: string;
+  mimeType: string;
+}
+
+// Teto do áudio: o app grava no máximo 60 s. 2 MB cobre 60 s de webm/opus
+// ou mp4/aac com folga e barra upload gigante queimando cota da IA.
+export const MAX_AUDIO_BYTES = 2_000_000;
+
+// Formatos que o Gemini aceita inline e que o MediaRecorder produz
+// (Android/Chrome: audio/webm; iPhone/Safari: audio/mp4).
+export const SUPPORTED_AUDIO_MIME_TYPES = [
+  "audio/webm",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/aac",
+  "audio/ogg",
+  "audio/opus",
+  "audio/wav",
+  "audio/flac",
+] as const;
+
 export type ValidateBodyResult =
-  | { ok: true; role: BinoRole; text: string; history: BinoHistoryMessage[] }
+  | {
+    ok: true;
+    role: BinoRole;
+    text: string;
+    history: BinoHistoryMessage[];
+    audio?: BinoAudioInput;
+  }
   | { ok: false; reason: string; reasonCode: string };
+
+function validateBinoAudio(
+  value: unknown,
+): { ok: true; audio: BinoAudioInput } | { ok: false; reason: string; reasonCode: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  const record = value as Record<string, unknown>;
+  const data = record.data;
+  const rawMime = record.mimeType ?? record.mime_type;
+  // O MediaRecorder manda "audio/webm;codecs=opus": o tipo é o que vem
+  // antes do ";".
+  const mimeType = typeof rawMime === "string"
+    ? rawMime.split(";")[0].trim().toLowerCase()
+    : "";
+  if (
+    !(SUPPORTED_AUDIO_MIME_TYPES as readonly string[]).includes(mimeType)
+  ) {
+    return {
+      ok: false,
+      reason: "Esse formato de áudio não funciona aqui. Tenta gravar de novo.",
+      reasonCode: "audio_formato_nao_suportado",
+    };
+  }
+  if (typeof data !== "string" || data.trim().length === 0) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  const clean = data.replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean) || clean.length % 4 === 1) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  // Tamanho decodificado aproximado a partir do base64.
+  const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+  const decodedBytes = Math.floor((clean.length * 3) / 4) - padding;
+  if (decodedBytes <= 0) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  if (decodedBytes > MAX_AUDIO_BYTES) {
+    return {
+      ok: false,
+      reason: "Esse áudio ficou longo demais. Grava um de até 1 minuto.",
+      reasonCode: "audio_muito_longo",
+    };
+  }
+  return { ok: true, audio: { data: clean, mimeType } };
+}
 
 export function validateBinoBody(body: unknown): ValidateBodyResult {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -487,6 +589,26 @@ export function validateBinoBody(body: unknown): ValidateBodyResult {
       ok: false,
       reason: "Papel inválido. Use chat, moderator, feed ou admin.",
       reasonCode: "invalid_role",
+    };
+  }
+
+  // Áudio só no chat: moderador/feed/admin continuam só com texto.
+  if (record.audio !== undefined && record.audio !== null) {
+    if (role !== "chat") {
+      return {
+        ok: false,
+        reason: "Áudio só funciona no chat com o Bino.",
+        reasonCode: "audio_so_no_chat",
+      };
+    }
+    const audio = validateBinoAudio(record.audio);
+    if (!audio.ok) return audio;
+    return {
+      ok: true,
+      role: role as BinoRole,
+      text: "",
+      history: validateBinoHistory(record.history),
+      audio: audio.audio,
     };
   }
 
@@ -1188,6 +1310,156 @@ export async function callBrain(
 }
 
 // ---------------------------------------------------------------------------
+// Transcrição de áudio — o próprio Gemini ouve (multimodal)
+// ---------------------------------------------------------------------------
+// Sem provedor novo: a chave do Gemini já está no Supabase e o modelo
+// aceita áudio inline (audio/webm do Android, audio/mp4 do iPhone). As
+// reservas de texto (Groq/OpenRouter/Cloudflare) não ouvem áudio neste
+// caminho — se o Gemini estiver fora, o áudio espera, com erro em pt-BR.
+// A transcrição NÃO é a resposta: ela vira a pergunta do usuário e passa
+// pelas mesmas regras e sanitização de um texto digitado.
+
+export interface TranscribeResult {
+  ok: boolean;
+  text?: string;
+  provider?: string;
+  model?: string;
+  status?: number;
+  reason?: string;
+  reasonCode?: string;
+}
+
+const TRANSCRIBE_TIMEOUT_MS = 30_000;
+export const NO_SPEECH_MARKER = "[sem fala]";
+
+export async function transcribeAudio(
+  audio: BinoAudioInput,
+): Promise<TranscribeResult> {
+  const gemini = getProviderConfigs().find(
+    (provider) => provider.name === "gemini",
+  );
+  if (!gemini?.apiKey) {
+    // Sem chave, NÃO chama rede nenhuma.
+    return {
+      ok: false,
+      status: 503,
+      reasonCode: "ia_nao_configurada",
+      reason:
+        "A IA do Bino ainda não foi ligada. Falta configurar a chave do Gemini.",
+    };
+  }
+
+  const url =
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gemini.model)}:generateContent`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": gemini.apiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text:
+                  "Transcreva exatamente o que a pessoa falou neste áudio, em português do Brasil. " +
+                  "Responda SOMENTE com a transcrição, sem comentários, sem aspas e sem rótulos. " +
+                  `Se não houver fala compreensível, responda somente: ${NO_SPEECH_MARKER}`,
+              },
+              {
+                inline_data: {
+                  mime_type: audio.mimeType,
+                  data: audio.data,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0, maxOutputTokens: 1000 },
+      }),
+      signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.error("[bino] transcribe_error", {
+      provider: "gemini",
+      model: gemini.model,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+    };
+  }
+
+  if (!response.ok) {
+    console.error("[bino] transcribe_failed", {
+      provider: "gemini",
+      model: gemini.model,
+      status: response.status,
+    });
+    // 400 é o áudio que o Gemini não aceitou; o resto é queda/limite.
+    if (response.status === 400) {
+      return {
+        ok: false,
+        provider: "gemini",
+        model: gemini.model,
+        status: 422,
+        reasonCode: "audio_invalido",
+        reason: "Não consegui entender esse áudio. Tenta gravar de novo.",
+      };
+    }
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+    };
+  }
+
+  const data = await response.json() as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+  const text = (data.candidates?.[0]?.content?.parts ?? [])
+    .map((part) => part.text ?? "")
+    .join("")
+    .trim();
+
+  if (!text || text === NO_SPEECH_MARKER) {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_sem_fala",
+      reason:
+        "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.",
+    };
+  }
+
+  return {
+    ok: true,
+    text: text.slice(0, MAX_TEXT_LENGTH),
+    provider: "gemini",
+    model: gemini.model,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Log estruturado (nunca loga o texto do usuário nem dados removidos)
 // ---------------------------------------------------------------------------
 
@@ -1264,7 +1536,8 @@ async function handleRequest(req: Request): Promise<Response> {
       400,
     );
   }
-  const { role, text, history } = validated;
+  const { role, history, audio } = validated;
+  let text = validated.text;
 
   // Papel admin (Fase 1): rejeitado, salvo se o user_id estiver na lista de
   // admins. O painel de controle do Daniel vem depois — Fase 1 não tem painel.
@@ -1308,6 +1581,40 @@ async function handleRequest(req: Request): Promise<Response> {
     );
   }
 
+  // Áudio: transcreve primeiro (conta no mesmo limite diário do chat,
+  // já cobrado acima) e a transcrição vira a pergunta — daqui para
+  // baixo é idêntico a um texto digitado: regras, sanitização e a
+  // cadeia de fallback da resposta.
+  let transcript: string | undefined;
+  if (audio) {
+    const heard = await transcribeAudio(audio);
+    if (!heard.ok || !heard.text) {
+      logBino({
+        role,
+        user_id: userId,
+        decision: "error",
+        reason: heard.reasonCode,
+        provider: heard.provider ?? null,
+        model: heard.model ?? null,
+        audio: true,
+      });
+      return jsonResponse(
+        {
+          ok: false,
+          reason: heard.reason ??
+            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+          reasonCode: heard.reasonCode ?? "audio_indisponivel",
+        },
+        heard.status ?? 503,
+      );
+    }
+    text = heard.text;
+    // O que volta para a tela é a transcrição já sanitizada: se a
+    // pessoa falou CPF/placa/telefone, isso não fica guardado na
+    // conversa nem volta escrito para o celular.
+    transcript = sanitizeText(text).text;
+  }
+
   // Camada de regras (grátis, antes de qualquer IA).
   const rules = applyRules(text);
 
@@ -1325,6 +1632,7 @@ async function handleRequest(req: Request): Promise<Response> {
       reason: rules.reason,
       category: rules.category,
       role,
+      ...(transcript ? { transcript } : {}),
     });
   }
 
@@ -1348,6 +1656,7 @@ async function handleRequest(req: Request): Promise<Response> {
         reason: rules.reason,
         category: rules.category,
         role,
+        ...(transcript ? { transcript } : {}),
       });
     }
   }
@@ -1392,6 +1701,7 @@ async function handleRequest(req: Request): Promise<Response> {
     provider: brain.provider,
     model: brain.model,
     sanitized: sanitized.removed,
+    ...(audio ? { audio: true } : {}),
   });
 
   if (role === "moderator") {
@@ -1456,6 +1766,7 @@ async function handleRequest(req: Request): Promise<Response> {
     reply: removeTrailingClosingPhrase(brain.text ?? ""),
     model: brain.model,
     provider: brain.provider,
+    ...(transcript ? { transcript } : {}),
   });
 }
 

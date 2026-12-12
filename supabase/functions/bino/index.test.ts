@@ -22,12 +22,14 @@ import {
   endsWithClosingPhrase,
   isAdminUserId,
   isTransientProviderStatus,
+  MAX_AUDIO_BYTES,
   MAX_HISTORY_MESSAGES,
   removeTrailingClosingPhrase,
   resetRateLimits,
   ROLES,
   sanitizeText,
   SYSTEM_PROMPTS,
+  transcribeAudio,
   validateBinoBody,
   validateBinoHistory,
 } from "./index.ts";
@@ -1345,6 +1347,137 @@ Deno.test("fallback: Gemini 503 → Groq 503 → OpenRouter 503 → Cloudflare 5
     assertEquals(calls.length, 5);
   } finally {
     restore();
+    restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Áudio — validação e transcrição no Gemini (chamadas simuladas)
+// ---------------------------------------------------------------------------
+
+Deno.test("áudio: chat aceita webm com codecs e mp4 do iPhone", () => {
+  const webm = validateBinoBody({
+    role: "chat",
+    audio: { data: "AAAA", mimeType: "audio/webm;codecs=opus" },
+  });
+  assert(webm.ok);
+  if (webm.ok) {
+    assertEquals(webm.audio?.mimeType, "audio/webm");
+    assertEquals(webm.text, "");
+  }
+  const mp4 = validateBinoBody({
+    role: "chat",
+    audio: { data: "AAAA", mimeType: "audio/mp4" },
+  });
+  assert(mp4.ok);
+});
+
+Deno.test("áudio: fora do chat, formato errado e base64 inválido são recusados", () => {
+  const moderator = validateBinoBody({
+    role: "moderator",
+    audio: { data: "AAAA", mimeType: "audio/webm" },
+  });
+  assert(!moderator.ok);
+  if (!moderator.ok) assertEquals(moderator.reasonCode, "audio_so_no_chat");
+
+  const formato = validateBinoBody({
+    role: "chat",
+    audio: { data: "AAAA", mimeType: "video/mp4" },
+  });
+  assert(!formato.ok);
+  if (!formato.ok) {
+    assertEquals(formato.reasonCode, "audio_formato_nao_suportado");
+  }
+
+  const base64 = validateBinoBody({
+    role: "chat",
+    audio: { data: "não é base64!!", mimeType: "audio/webm" },
+  });
+  assert(!base64.ok);
+  if (!base64.ok) assertEquals(base64.reasonCode, "audio_invalido");
+});
+
+Deno.test("áudio: acima do teto de tamanho é recusado antes de chamar a IA", () => {
+  const big = "A".repeat(Math.ceil(((MAX_AUDIO_BYTES + 1) * 4) / 3));
+  const result = validateBinoBody({
+    role: "chat",
+    audio: { data: big, mimeType: "audio/webm" },
+  });
+  assert(!result.ok);
+  if (!result.ok) assertEquals(result.reasonCode, "audio_muito_longo");
+});
+
+Deno.test("áudio: sem chave do Gemini não chama rede nenhuma", async () => {
+  const restoreEnv = setFallbackEnv({});
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiOk("não devia chamar"),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "ia_nao_configurada");
+    assertEquals(calls.length, 0);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("áudio: Gemini transcreve com o áudio inline e devolve só o texto", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      geminiOk("Tem blitz na BR-101?"),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, true);
+    assertEquals(result.text, "Tem blitz na BR-101?");
+    assertEquals(result.provider, "gemini");
+    assertEquals(calls.length, 1);
+    const parts = (calls[0].body.contents as Array<{
+      parts: Array<Record<string, unknown>>;
+    }>)[0].parts;
+    const inline = parts.find((part) => "inline_data" in part) as {
+      inline_data: { mime_type: string; data: string };
+    };
+    assertEquals(inline.inline_data.mime_type, "audio/webm");
+    assertEquals(inline.inline_data.data, "AAAA");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("áudio: sem fala, áudio recusado e Gemini fora viram erro em pt-BR", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  try {
+    let stub = stubFetch({
+      "generativelanguage.googleapis.com": () => geminiOk("[sem fala]"),
+    });
+    let result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    stub.restore();
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_sem_fala");
+    assertEquals(result.status, 422);
+
+    stub = stubFetch({
+      "generativelanguage.googleapis.com": () => httpError(400),
+    });
+    result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    stub.restore();
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_invalido");
+
+    stub = stubFetch({
+      "generativelanguage.googleapis.com": () => httpError(503),
+    });
+    result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    stub.restore();
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_indisponivel");
+    assertEquals(result.status, 503);
+  } finally {
     restoreEnv();
   }
 });

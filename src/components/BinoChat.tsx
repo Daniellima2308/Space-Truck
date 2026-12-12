@@ -33,6 +33,8 @@ import {
 } from "@/lib/icons";
 import {
   BINO_PENDING_NOTICE,
+  BinoChatError,
+  callBinoAudio,
   callBinoChat,
   clearAllBinoConversations,
   clearPendingBinoMessagesForChat,
@@ -52,10 +54,11 @@ import {
   mapBinoChatError,
   markBinoAsUsed,
   queueBinoMessageForChat,
-  readPendingBinoMessagesForChat,
+  replacePendingBinoMessages,
   renameBinoConversation,
   saveBinoConversations,
   titleFromMessage,
+  type BinoAudioPayload,
   type BinoChatMessage,
   type BinoConversation,
   type BinoSuggestion,
@@ -73,6 +76,16 @@ function newMessage(role: BinoChatMessage["role"], text: string, pending = false
     pending,
     createdAt: new Date().toISOString(),
   };
+}
+
+// Erro que já veio traduzido da biblioteca (BinoChatError) não é
+// traduzido de novo: traduzir a frase pronta apagava o motivo real
+// (ex. "Não ouvi fala nesse áudio" virava o erro genérico).
+function friendlyBinoError(caught: unknown): string {
+  if (caught instanceof BinoChatError) return caught.message;
+  return caught instanceof Error
+    ? mapBinoChatError(undefined, caught.message)
+    : mapBinoChatError();
 }
 
 const OFFLINE_OPTIONS = [
@@ -185,9 +198,9 @@ export function BinoChat() {
   const [suggestions, setSuggestions] = useState<BinoSuggestion[]>(() =>
     drawBinoSuggestions(),
   );
-  // Gravação de áudio: o microfone é do aparelho, a UI é nossa. O Bino
-  // ainda não transcreve áudio (falta o backend) — o áudio fica guardado
-  // na conversa para ouvir depois, sem fingir que foi enviado para ele.
+  // Gravação de áudio: o microfone é do aparelho, a UI é nossa. Ao
+  // parar, o áudio vai para a função `bino`, que transcreve e responde
+  // — a transcrição aparece na bolha, junto do player.
   const [recording, setRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -195,6 +208,7 @@ export function BinoChat() {
   const recordingTimerRef = useRef<number | null>(null);
   const recordingSecondsRef = useRef(0);
   const recordingCancelledRef = useRef(false);
+  const recordingMimeRef = useRef("audio/webm");
   // A resposta demora: depois de alguns segundos esperando, o indicador
   // muda de "Pensando…" para o aviso de demora (troca de provedor no
   // fallback). "Digitando…" é outra fase: a resposta já chegou e está
@@ -210,6 +224,9 @@ export function BinoChat() {
     conversationId: string;
     text: string;
     history: Array<{ role: "user" | "bino"; text: string }>;
+    /** Quando a pergunta foi um áudio, o retry reenvia o mesmo áudio. */
+    audio?: BinoAudioPayload;
+    messageId?: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Título do erro: "Não consegui responder" não serve para erro de
@@ -257,6 +274,10 @@ export function BinoChat() {
     setErrorTitle(null);
     setFailedSend(null);
   };
+  const conversationsRef = useRef(conversations);
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const flushingRef = useRef(false);
@@ -363,30 +384,46 @@ export function BinoChat() {
     setError(null);
     setErrorTitle(null);
     try {
+      const remaining = [...pending];
       for (const item of pending) {
         const chat = listBinoConversations(userId).find(
           (entry) => entry.id === item.conversationId,
         );
         if (!chat) {
-          clearPendingBinoMessagesForChat(userId, item.conversationId);
+          remaining.splice(remaining.indexOf(item), 1);
+          replacePendingBinoMessages(userId, remaining);
           continue;
         }
         try {
-          const reply = await callBinoChat(
-            item.text,
-            historyForBino(chat.messages),
-          );
-          appendReply(item.conversationId, reply);
-          const remaining = readPendingBinoMessagesForChat(userId, item.conversationId)
-            .filter((text) => text !== item.text);
-          clearPendingBinoMessagesForChat(userId, item.conversationId);
-          remaining.forEach((text) =>
-            queueBinoMessageForChat(userId, item.conversationId, text),
-          );
+          if (item.audio) {
+            const result = await callBinoAudio(
+              item.audio,
+              historyForBino(chat.messages),
+            );
+            if (result.transcript) {
+              updateConversation(item.conversationId, (entry) => ({
+                ...entry,
+                messages: entry.messages.map((message) =>
+                  message.pending && message.audioUrl
+                    ? { ...message, text: result.transcript, pending: false }
+                    : message,
+                ),
+              }));
+            }
+            appendReply(item.conversationId, result.reply);
+          } else {
+            const reply = await callBinoChat(
+              item.text,
+              historyForBino(chat.messages),
+            );
+            appendReply(item.conversationId, reply);
+          }
+          remaining.splice(remaining.indexOf(item), 1);
+          replacePendingBinoMessages(userId, remaining);
         } catch (caught) {
           showError(
             "Não consegui responder",
-            caught instanceof Error ? mapBinoChatError(undefined, caught.message) : mapBinoChatError(),
+            friendlyBinoError(caught),
           );
           return;
         }
@@ -404,7 +441,7 @@ export function BinoChat() {
       flushingRef.current = false;
       setFlushing(false);
     }
-  }, [userId, appendReply]);
+  }, [userId, appendReply, updateConversation]);
 
   // O sinal voltou: envia as perguntas guardadas. O envio acontece
   // dentro do callback do evento (o efeito só assina o evento), que é
@@ -493,8 +530,7 @@ export function BinoChat() {
       const reply = await callBinoChat(text, historyForBino(priorMessages));
       appendReply(active.id, reply);
     } catch (caught) {
-      const friendly =
-        caught instanceof Error ? mapBinoChatError(undefined, caught.message) : mapBinoChatError();
+      const friendly = friendlyBinoError(caught);
       if (friendly === BINO_PENDING_NOTICE) {
         queueBinoMessageForChat(userId, active.id, text);
         setPendingCount(countPendingBinoMessages(userId));
@@ -529,27 +565,48 @@ export function BinoChat() {
     setErrorTitle(null);
     setSending(true);
     try {
-      const reply = await callBinoChat(failedSend.text, failedSend.history);
-      appendReply(failedSend.conversationId, reply);
+      if (failedSend.audio) {
+        const result = await callBinoAudio(failedSend.audio, failedSend.history);
+        if (result.transcript && failedSend.messageId) {
+          const messageId = failedSend.messageId;
+          updateConversation(failedSend.conversationId, (chat) => ({
+            ...chat,
+            title: chat.title === "Áudio"
+              ? titleFromMessage(result.transcript)
+              : chat.title,
+            messages: chat.messages.map((message) =>
+              message.id === messageId
+                ? { ...message, text: result.transcript, pending: false }
+                : message,
+            ),
+          }));
+        }
+        appendReply(failedSend.conversationId, result.reply);
+      } else {
+        const reply = await callBinoChat(failedSend.text, failedSend.history);
+        appendReply(failedSend.conversationId, reply);
+      }
       setFailedSend(null);
       setActiveId(failedSend.conversationId);
       setView("chat");
     } catch (caught) {
-      const friendly =
-        caught instanceof Error ? mapBinoChatError(undefined, caught.message) : mapBinoChatError();
+      const friendly = friendlyBinoError(caught);
       if (friendly === BINO_PENDING_NOTICE) {
         // Perda de sinal no retry: a pergunta vai para a fila offline
         // de verdade e a mensagem fica marcada como pendente — antes,
         // a tela mostrava o aviso de entrega automática sem enfileirar
         // nada, e a pergunta se perdia quando o sinal voltava.
-        const { conversationId, text } = failedSend;
-        queueBinoMessageForChat(userId, conversationId, text);
+        const { conversationId, text, audio } = failedSend;
+        queueBinoMessageForChat(userId, conversationId, text, audio);
         setPendingCount(countPendingBinoMessages(userId));
         updateConversation(conversationId, (chat) => {
           let lastIndex = -1;
           for (let index = chat.messages.length - 1; index >= 0; index -= 1) {
             const message = chat.messages[index];
-            if (message.role === "user" && message.text === text && !message.pending) {
+            const isFailed = failedSend.messageId
+              ? message.id === failedSend.messageId
+              : message.role === "user" && message.text === text;
+            if (isFailed && !message.pending) {
               lastIndex = index;
               break;
             }
@@ -592,47 +649,119 @@ export function BinoChat() {
   // aberto sem ninguém ver.
   useEffect(() => () => stopRecordingTracks(), [stopRecordingTracks]);
 
-  const appendAudioMessage = useCallback(
-    (audioUrl: string, seconds: number) => {
-      if (!activeId) return;
-      const audioMessage: BinoChatMessage = {
-        ...newMessage("user", "[Áudio]"),
-        audioUrl,
-        audioDurationSeconds: seconds,
-      };
-      updateConversation(activeId, (chat) => ({
-        ...chat,
-        title: chat.messages.some((message) => message.role === "user")
-          ? chat.title
-          : "Áudio",
-        messages: [...chat.messages, audioMessage],
-      }));
+  // Manda o áudio para o Bino ouvir: a função transcreve, a
+  // transcrição entra na bolha e a resposta vem logo abaixo. Sem
+  // sinal, o áudio fica na fila offline como uma pergunta de texto.
+  const sendAudioMessage = useCallback(
+    async (
+      conversationId: string,
+      messageId: string,
+      audio: BinoAudioPayload,
+      history: Array<{ role: "user" | "bino"; text: string }>,
+    ) => {
+      if (!userId) return;
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        queueBinoMessageForChat(userId, conversationId, "[Áudio]", audio);
+        setPendingCount(countPendingBinoMessages(userId));
+        return;
+      }
+      setSending(true);
+      try {
+        const result = await callBinoAudio(audio, history);
+        if (result.transcript) {
+          updateConversation(conversationId, (chat) => ({
+            ...chat,
+            title: chat.title === "Áudio"
+              ? titleFromMessage(result.transcript)
+              : chat.title,
+            messages: chat.messages.map((message) =>
+              message.id === messageId
+                ? { ...message, text: result.transcript, pending: false }
+                : message,
+            ),
+          }));
+        }
+        appendReply(conversationId, result.reply);
+      } catch (caught) {
+        const friendly = friendlyBinoError(caught);
+        if (friendly === BINO_PENDING_NOTICE) {
+          queueBinoMessageForChat(userId, conversationId, "[Áudio]", audio);
+          setPendingCount(countPendingBinoMessages(userId));
+          updateConversation(conversationId, (chat) => ({
+            ...chat,
+            messages: chat.messages.map((message) =>
+              message.id === messageId ? { ...message, pending: true } : message,
+            ),
+          }));
+        } else {
+          showError("Não consegui responder", friendly);
+          setFailedSend({
+            conversationId,
+            text: "[Áudio]",
+            history,
+            audio,
+            messageId,
+          });
+        }
+      } finally {
+        setSending(false);
+        setThinkingLong(false);
+      }
     },
-    [activeId, updateConversation],
+    [userId, appendReply, updateConversation],
   );
 
   const finishRecording = useCallback(
     (chunks: Blob[]) => {
-      const blob = new Blob(chunks, { type: "audio/webm" });
+      const mimeType = recordingMimeRef.current.split(";")[0] || "audio/webm";
+      const blob = new Blob(chunks, { type: mimeType });
       const seconds = recordingSecondsRef.current;
-      if (blob.size === 0) return;
-      // Áudio bem curto vira data: e sobrevive ao fechar o app; áudio
-      // maior fica só nesta sessão (o endereço blob é descartado ao
-      // guardar). Se nem o curto couber no celular, o save descarta o
-      // áudio e avisa — ver saveBinoConversations.
-      if (blob.size <= MAX_AUDIO_DATA_URL_BYTES) {
-        const reader = new FileReader();
-        reader.onload = () => {
-          if (typeof reader.result === "string") {
-            appendAudioMessage(reader.result, seconds);
-          }
-        };
-        reader.readAsDataURL(blob);
-      } else {
-        appendAudioMessage(URL.createObjectURL(blob), seconds);
-      }
+      if (blob.size === 0 || !activeId) return;
+      const conversationId = activeId;
+      const chat = conversationsRef.current.find(
+        (entry) => entry.id === conversationId,
+      );
+      const history = historyForBino(chat?.messages ?? []);
+      const offline =
+        typeof navigator !== "undefined" && !navigator.onLine;
+      const audioMessage: BinoChatMessage = {
+        ...newMessage("user", "[Áudio]", offline),
+        audioDurationSeconds: seconds,
+      };
+      // Lê o áudio inteiro em base64 para mandar para a função. Para
+      // guardar no celular vale a regra de antes: só áudio bem curto
+      // vira data: (sobrevive ao fechar o app); o maior fica só nesta
+      // sessão pelo endereço blob, e se nem o curto couber o save
+      // descarta o áudio e avisa — ver saveBinoConversations.
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string") return;
+        const dataUrl = reader.result;
+        const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+        const localUrl =
+          blob.size <= MAX_AUDIO_DATA_URL_BYTES
+            ? dataUrl
+            : URL.createObjectURL(blob);
+        updateConversation(conversationId, (entry) => ({
+          ...entry,
+          title: entry.messages.some((message) => message.role === "user")
+            ? entry.title
+            : "Áudio",
+          messages: [
+            ...entry.messages,
+            { ...audioMessage, audioUrl: localUrl },
+          ],
+        }));
+        void sendAudioMessage(
+          conversationId,
+          audioMessage.id,
+          { data: base64, mimeType },
+          history,
+        );
+      };
+      reader.readAsDataURL(blob);
     },
-    [appendAudioMessage],
+    [activeId, sendAudioMessage, updateConversation],
   );
 
   const stopRecording = useCallback(() => {
@@ -681,6 +810,7 @@ export function BinoChat() {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const chunks: Blob[] = [];
       const recorder = new MediaRecorderCtor(stream);
+      recordingMimeRef.current = recorder.mimeType || "audio/webm";
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunks.push(event.data);
       };
@@ -1178,9 +1308,13 @@ export function BinoChat() {
                               className="w-full"
                             />
                             <span className="mt-1 block text-[11px] font-bold text-black/60">
-                              Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)} — só
-                              tu ouve por enquanto, o Bino ainda não transcreve áudio.
+                              Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)}
                             </span>
+                            {message.text !== "[Áudio]" && (
+                              <span className="mt-0.5 block whitespace-pre-wrap break-words">
+                                {message.text}
+                              </span>
+                            )}
                             <span className="mt-0.5 block text-[11px] font-bold text-black/60">
                               Fica guardado neste celular — cuidado se outra pessoa usar o
                               aparelho.

@@ -4,6 +4,7 @@ import {
   BINO_GREETING_OFFLINE,
   BINO_GREETING_RETURNING,
   BinoChatError,
+  callBinoAudio,
   callBinoChat,
   clearAllBinoConversations,
   clearPendingBinoMessages,
@@ -66,6 +67,10 @@ describe("erros do chat do Bino", () => {
     expect(mapBinoChatError("ia_indisponivel")).toContain("indisponível no momento");
     expect(mapBinoChatError(undefined, "Failed to fetch")).toContain("Sem sinal");
     expect(mapBinoChatError("erro_qualquer")).toContain("Não consegui falar com o Bino");
+    expect(mapBinoChatError("audio_sem_fala")).toContain("Não ouvi fala");
+    expect(mapBinoChatError("audio_muito_longo")).toContain("longo demais");
+    expect(mapBinoChatError("audio_invalido")).toContain("Não consegui entender");
+    expect(mapBinoChatError("audio_indisponivel")).toContain("Não consegui ouvir");
     expect(mapBinoChatError("limite_diario")).not.toContain("429");
   });
 });
@@ -140,7 +145,10 @@ describe("várias conversas do Bino", () => {
       createdAt: "2026-12-11T00:00:00.000Z",
     });
     expect(chat.title).toBe("Conversa nova");
-    expect(displayBinoTitle(chat)).toBe("Conversa de 11/12");
+    // Data fixa na conversa: sem isso o teste só passava no dia 11/12.
+    expect(
+      displayBinoTitle({ ...chat, createdAt: "2026-12-11T12:00:00.000Z" }),
+    ).toBe("Conversa de 11/12");
     const withSubject: typeof chat = {
       ...chat,
       messages: [
@@ -441,6 +449,86 @@ describe("chamada ao Bino (função bino)", () => {
       name: "BinoChatError",
       reasonCode: undefined,
     });
+  });
+});
+
+describe("áudio do Bino (função bino)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("envia o áudio e devolve a resposta com a transcrição", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Tem sim, no km 120.",
+        transcript: "Tem blitz na BR-101?",
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).resolves.toEqual({
+      reply: "Tem sim, no km 120.",
+      transcript: "Tem blitz na BR-101?",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: {
+        role: "chat",
+        audio: { data: "AAAA", mimeType: "audio/webm" },
+        history: [],
+      },
+    });
+  });
+
+  it("áudio segurado pela regra devolve o motivo e a transcrição", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        decision: "reject",
+        reason: "Parece golpe.",
+        transcript: "Pix dobrado, deposita aí",
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/mp4" }, []),
+    ).resolves.toEqual({
+      reply: "Parece golpe.",
+      transcript: "Pix dobrado, deposita aí",
+    });
+  });
+
+  it("sem fala no áudio vira erro simples com o código guardado", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "sem fala", reasonCode: "audio_sem_fala" },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).rejects.toMatchObject({
+      name: "BinoChatError",
+      message: "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.",
+      reasonCode: "audio_sem_fala",
+    });
+  });
+
+  it("áudio guardado sem sinal fica na fila com o áudio junto", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "[Áudio]", {
+      data: "AAAA",
+      mimeType: "audio/webm",
+    });
+    expect(listPendingBinoMessages("conta-a")).toEqual([
+      {
+        conversationId: "chat-1",
+        text: "[Áudio]",
+        audio: { data: "AAAA", mimeType: "audio/webm" },
+      },
+    ]);
+    // Apagar a conversa apaga a fila dela — e o áudio junto.
+    clearPendingBinoMessagesForChat("conta-a", "chat-1");
+    expect(listPendingBinoMessages("conta-a")).toEqual([]);
   });
 });
 
