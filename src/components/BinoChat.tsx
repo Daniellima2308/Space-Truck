@@ -54,7 +54,7 @@ import {
   mapBinoChatError,
   markBinoAsUsed,
   queueBinoMessageForChat,
-  replacePendingBinoMessages,
+  removePendingBinoMessage,
   renameBinoConversation,
   saveBinoConversations,
   titleFromMessage,
@@ -81,6 +81,9 @@ function newMessage(role: BinoChatMessage["role"], text: string, pending = false
 // Erro que já veio traduzido da biblioteca (BinoChatError) não é
 // traduzido de novo: traduzir a frase pronta apagava o motivo real
 // (ex. "Não ouvi fala nesse áudio" virava o erro genérico).
+const QUEUE_FULL_NOTICE =
+  "Sem espaço neste celular para guardar essa pergunta. Tenta de novo quando tiver sinal.";
+
 function friendlyBinoError(caught: unknown): string {
   if (caught instanceof BinoChatError) return caught.message;
   return caught instanceof Error
@@ -384,14 +387,12 @@ export function BinoChat() {
     setError(null);
     setErrorTitle(null);
     try {
-      const remaining = [...pending];
       for (const item of pending) {
         const chat = listBinoConversations(userId).find(
           (entry) => entry.id === item.conversationId,
         );
         if (!chat) {
-          remaining.splice(remaining.indexOf(item), 1);
-          replacePendingBinoMessages(userId, remaining);
+          removePendingBinoMessage(userId, item);
           continue;
         }
         try {
@@ -401,10 +402,21 @@ export function BinoChat() {
               historyForBino(chat.messages),
             );
             if (result.transcript) {
+              // Só a bolha dona do áudio recebe a transcrição — sem o
+              // messageId (fila antiga), é a primeira bolha de áudio
+              // pendente, nunca todas.
+              const targetId =
+                item.messageId ??
+                chat.messages.find(
+                  (message) => message.pending && message.audioUrl,
+                )?.id;
               updateConversation(item.conversationId, (entry) => ({
                 ...entry,
+                title: entry.title === "Áudio"
+                  ? titleFromMessage(result.transcript)
+                  : entry.title,
                 messages: entry.messages.map((message) =>
-                  message.pending && message.audioUrl
+                  message.id === targetId
                     ? { ...message, text: result.transcript, pending: false }
                     : message,
                 ),
@@ -418,8 +430,7 @@ export function BinoChat() {
             );
             appendReply(item.conversationId, reply);
           }
-          remaining.splice(remaining.indexOf(item), 1);
-          replacePendingBinoMessages(userId, remaining);
+          removePendingBinoMessage(userId, item);
         } catch (caught) {
           showError(
             "Não consegui responder",
@@ -519,8 +530,33 @@ export function BinoChat() {
     }));
 
     if (!online) {
-      queueBinoMessageForChat(userId, active.id, text);
+      const queued = queueBinoMessageForChat(
+        userId,
+        active.id,
+        text,
+        undefined,
+        userMessage.id,
+      );
       setPendingCount(countPendingBinoMessages(userId));
+      if (!queued) {
+        // Não coube guardar: não promete envio automático — avisa e
+        // deixa o "Tentar de novo" com a pergunta.
+        updateConversation(active.id, (chat) => ({
+          ...chat,
+          messages: chat.messages.map((message) =>
+            message.id === userMessage.id
+              ? { ...message, pending: false }
+              : message,
+          ),
+        }));
+        showError("Não consegui responder", QUEUE_FULL_NOTICE);
+        setFailedSend({
+          conversationId: active.id,
+          text,
+          history: historyForBino(priorMessages),
+          messageId: userMessage.id,
+        });
+      }
       return;
     }
 
@@ -532,14 +568,32 @@ export function BinoChat() {
     } catch (caught) {
       const friendly = friendlyBinoError(caught);
       if (friendly === BINO_PENDING_NOTICE) {
-        queueBinoMessageForChat(userId, active.id, text);
+        const queued = queueBinoMessageForChat(
+          userId,
+          active.id,
+          text,
+          undefined,
+          userMessage.id,
+        );
         setPendingCount(countPendingBinoMessages(userId));
-        updateConversation(active.id, (chat) => ({
-          ...chat,
-          messages: chat.messages.map((message) =>
-            message.id === userMessage.id ? { ...message, pending: true } : message,
-          ),
-        }));
+        if (queued) {
+          updateConversation(active.id, (chat) => ({
+            ...chat,
+            messages: chat.messages.map((message) =>
+              message.id === userMessage.id
+                ? { ...message, pending: true }
+                : message,
+            ),
+          }));
+        } else {
+          showError("Não consegui responder", QUEUE_FULL_NOTICE);
+          setFailedSend({
+            conversationId: active.id,
+            text,
+            history: historyForBino(priorMessages),
+            messageId: userMessage.id,
+          });
+        }
       } else {
         showError("Não consegui responder", friendly);
         setFailedSend({ conversationId: active.id, text, history: historyForBino(priorMessages) });
@@ -597,8 +651,19 @@ export function BinoChat() {
         // a tela mostrava o aviso de entrega automática sem enfileirar
         // nada, e a pergunta se perdia quando o sinal voltava.
         const { conversationId, text, audio } = failedSend;
-        queueBinoMessageForChat(userId, conversationId, text, audio);
+        const queued = queueBinoMessageForChat(
+          userId,
+          conversationId,
+          text,
+          audio,
+          failedSend.messageId,
+        );
         setPendingCount(countPendingBinoMessages(userId));
+        if (!queued) {
+          // Não coube guardar: mantém o "Tentar de novo" e avisa.
+          showError("Não consegui responder", QUEUE_FULL_NOTICE);
+          return;
+        }
         updateConversation(conversationId, (chat) => {
           let lastIndex = -1;
           for (let index = chat.messages.length - 1; index >= 0; index -= 1) {
@@ -661,8 +726,32 @@ export function BinoChat() {
     ) => {
       if (!userId) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) {
-        queueBinoMessageForChat(userId, conversationId, "[Áudio]", audio);
+        const queued = queueBinoMessageForChat(
+          userId,
+          conversationId,
+          "[Áudio]",
+          audio,
+          messageId,
+        );
         setPendingCount(countPendingBinoMessages(userId));
+        if (!queued) {
+          updateConversation(conversationId, (chat) => ({
+            ...chat,
+            messages: chat.messages.map((message) =>
+              message.id === messageId
+                ? { ...message, pending: false }
+                : message,
+            ),
+          }));
+          showError("Não consegui responder", QUEUE_FULL_NOTICE);
+          setFailedSend({
+            conversationId,
+            text: "[Áudio]",
+            history,
+            audio,
+            messageId,
+          });
+        }
         return;
       }
       setSending(true);
@@ -685,14 +774,33 @@ export function BinoChat() {
       } catch (caught) {
         const friendly = friendlyBinoError(caught);
         if (friendly === BINO_PENDING_NOTICE) {
-          queueBinoMessageForChat(userId, conversationId, "[Áudio]", audio);
+          const queued = queueBinoMessageForChat(
+            userId,
+            conversationId,
+            "[Áudio]",
+            audio,
+            messageId,
+          );
           setPendingCount(countPendingBinoMessages(userId));
-          updateConversation(conversationId, (chat) => ({
-            ...chat,
-            messages: chat.messages.map((message) =>
-              message.id === messageId ? { ...message, pending: true } : message,
-            ),
-          }));
+          if (queued) {
+            updateConversation(conversationId, (chat) => ({
+              ...chat,
+              messages: chat.messages.map((message) =>
+                message.id === messageId
+                  ? { ...message, pending: true }
+                  : message,
+              ),
+            }));
+          } else {
+            showError("Não consegui responder", QUEUE_FULL_NOTICE);
+            setFailedSend({
+              conversationId,
+              text: "[Áudio]",
+              history,
+              audio,
+              messageId,
+            });
+          }
         } else {
           showError("Não consegui responder", friendly);
           setFailedSend({

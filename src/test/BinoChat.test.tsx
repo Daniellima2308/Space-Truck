@@ -1163,6 +1163,73 @@ describe("cobertura do chat do Bino", () => {
       expect(callBinoAudioMock).toHaveBeenCalledTimes(2);
     });
 
+    it("dois áudios guardados sem sinal: cada transcrição entra na sua bolha", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", audioDurationSeconds: 5, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,BBBB", audioDurationSeconds: 6, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "BBBB", mimeType: "audio/webm" }, messageId: "m2" },
+        ]),
+      );
+      callBinoAudioMock
+        .mockResolvedValueOnce({ reply: "Tem sim.", transcript: "Tem blitz?" })
+        .mockResolvedValueOnce({ reply: "Só depois.", transcript: "E pedágio?" });
+      openChat();
+      fireEvent.click(screen.getAllByText("Áudio")[0]);
+      expect(await screen.findAllByText("Tem blitz?")).toHaveLength(2);
+      expect(await screen.findByText("E pedágio?")).toBeInTheDocument();
+      expect(await screen.findByText("Tem sim.")).toBeInTheDocument();
+      expect(await screen.findByText("Só depois.")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      });
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+    });
+
+    it("áudio sem sinal e sem espaço para guardar: avisa e deixa tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+        return original.call(this, key, value);
+      };
+      try {
+        openChat();
+        const recorder = await startFakeRecording();
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        fireEvent.click(screen.getByText("Parar e enviar"));
+        expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+          /Sem espaço neste celular/i,
+        );
+        expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+      } finally {
+        Storage.prototype.setItem = original;
+      }
+    });
+
     it("cancelar a gravação não envia áudio nenhum", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],

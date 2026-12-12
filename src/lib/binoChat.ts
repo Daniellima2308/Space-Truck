@@ -444,6 +444,8 @@ export interface BinoPendingMessage {
   text: string;
   /** Pergunta em áudio guardada sem sinal: o áudio vai junto na fila. */
   audio?: BinoAudioPayload;
+  /** Bolha dona desta pergunta: a transcrição entra só nela. */
+  messageId?: string;
 }
 
 export function readPendingBinoMessagesForChat(
@@ -466,21 +468,44 @@ export function queueBinoMessageForChat(
   conversationId: string,
   text: string,
   audio?: BinoAudioPayload,
-): void {
+  messageId?: string,
+): boolean {
   const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
     (item): item is BinoPendingMessage =>
       typeof item === "object" && item !== null &&
       typeof (item as BinoPendingMessage).text === "string",
   );
-  pending.push(audio ? { conversationId, text, audio } : { conversationId, text });
-  writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), pending);
+  pending.push({
+    conversationId,
+    text,
+    ...(audio ? { audio } : {}),
+    ...(messageId ? { messageId } : {}),
+  });
+  // Devolve se guardou de verdade: áudio em base64 é grande e o
+  // celular pode não ter espaço — quem chama avisa em vez de prometer
+  // envio automático de uma pergunta que não foi guardada.
+  return writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), pending);
 }
 
-export function replacePendingBinoMessages(
+/**
+ * Tira da fila só o item que acabou de ser enviado, relendo a fila
+ * atual: pergunta guardada enquanto o envio estava na rede não pode
+ * ser apagada por uma foto antiga da fila.
+ */
+export function removePendingBinoMessage(
   userId: string | null | undefined,
-  items: BinoPendingMessage[],
+  sent: BinoPendingMessage,
 ): void {
-  writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), items);
+  const current = listPendingBinoMessages(userId);
+  const index = current.findIndex((item) =>
+    sent.messageId
+      ? item.messageId === sent.messageId
+      : item.conversationId === sent.conversationId &&
+        item.text === sent.text &&
+        item.audio?.data === sent.audio?.data,
+  );
+  if (index >= 0) current.splice(index, 1);
+  writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), current);
 }
 
 export function clearPendingBinoMessagesForChat(

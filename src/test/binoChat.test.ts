@@ -28,6 +28,7 @@ import {
   readBinoHistory,
   readPendingBinoMessages,
   readPendingBinoMessagesForChat,
+  removePendingBinoMessage,
   renameBinoConversation,
   saveBinoConversations,
   saveBinoHistory,
@@ -529,6 +530,43 @@ describe("áudio do Bino (função bino)", () => {
     // Apagar a conversa apaga a fila dela — e o áudio junto.
     clearPendingBinoMessagesForChat("conta-a", "chat-1");
     expect(listPendingBinoMessages("conta-a")).toEqual([]);
+  });
+
+  it("fila cheia: guardar devolve false em vez de fingir que guardou", () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+      return original.call(this, key, value);
+    };
+    try {
+      expect(
+        queueBinoMessageForChat("conta-a", "chat-1", "[Áudio]", {
+          data: "AAAA",
+          mimeType: "audio/webm",
+        }, "m1"),
+      ).toBe(false);
+    } finally {
+      Storage.prototype.setItem = original;
+    }
+    expect(listPendingBinoMessages("conta-a")).toEqual([]);
+  });
+
+  it("tirar da fila só o enviado preserva o que entrou durante o envio", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "[Áudio]", {
+      data: "AAAA",
+      mimeType: "audio/webm",
+    }, "m1");
+    // Pergunta guardada enquanto a primeira estava na rede.
+    queueBinoMessageForChat("conta-a", "chat-1", "E o pedágio?", undefined, "m2");
+    removePendingBinoMessage("conta-a", {
+      conversationId: "chat-1",
+      text: "[Áudio]",
+      audio: { data: "AAAA", mimeType: "audio/webm" },
+      messageId: "m1",
+    });
+    expect(listPendingBinoMessages("conta-a")).toEqual([
+      { conversationId: "chat-1", text: "E o pedágio?", messageId: "m2" },
+    ]);
   });
 });
 
