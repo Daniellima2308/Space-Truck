@@ -1739,6 +1739,58 @@ describe("cobertura do chat do Bino", () => {
       expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
     });
 
+    it("trocar de conta durante a gravação cancela gravador, timer e microfone", async () => {
+      const trackStop = vi.fn();
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: trackStop }],
+      });
+      setupAudio(getUserMedia);
+      const clearIntervalSpy = vi.spyOn(window, "clearInterval");
+      const { rerender } = render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      expect(recorder.state).toBe("recording");
+      // Outra conta entra no meio da gravação: voltar para a lista
+      // não pode deixar o microfone capturando invisível.
+      authMock.user = { id: "conta-b" };
+      rerender(<BinoChat />);
+      expect(recorder.state).toBe("inactive");
+      expect(trackStop).toHaveBeenCalled();
+      expect(clearIntervalSpy).toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("trocar de conta com permissão pendente não começa a gravar depois", async () => {
+      const trackStop = vi.fn();
+      let resolveStream: ((stream: unknown) => void) | null = null;
+      const getUserMedia = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveStream = resolve;
+          }),
+      );
+      setupAudio(getUserMedia);
+      const { rerender } = render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      // A permissão ainda não voltou quando a conta troca.
+      authMock.user = { id: "conta-b" };
+      rerender(<BinoChat />);
+      await act(async () => {
+        resolveStream?.({ getTracks: () => [{ stop: trackStop }] });
+      });
+      // Pedido invalidado: solta o microfone e não grava fora de vista.
+      expect(FakeMediaRecorder.instances).toHaveLength(0);
+      expect(trackStop).toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
     it("falha de rede sem caber na fila mantém o Tentar de novo do áudio", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],

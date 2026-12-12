@@ -292,6 +292,11 @@ export function BinoChat() {
     setActiveId(null);
     setView("list");
     setSearch("");
+    // Gravação é da conta anterior: a tela não mostra mais os
+    // controles dela (o cancelamento do gravador, do timer e da
+    // permissão pendente acontece no cleanup do efeito por conta).
+    setRecording(false);
+    setRecordingSeconds(0);
     // Erro e "Tentar de novo" são da conta anterior: não valem aqui.
     setFailedSend(null);
     setError(null);
@@ -1085,6 +1090,21 @@ export function BinoChat() {
   const stopRecordingOnLeave = () => {
     cancelRecording();
   };
+
+  // Trocar de conta (ou sair) durante a gravação cancela o gravador,
+  // o timer e a permissão ainda pendente: sem isso, voltar para a
+  // lista escondia os controles mas o microfone continuava
+  // capturando invisível até o teto de 60 s, na conta de quem
+  // entrou depois. O cleanup roda para a conta anterior, antes de
+  // qualquer gravação da conta nova. Envio já escolhido ("Parar e
+  // enviar") não é cancelado aqui — cancelRecording preserva a
+  // autorização, e a guarda de conta na leitura descarta o áudio
+  // em vez de enviar com a sessão da outra conta.
+  useEffect(() => {
+    return () => {
+      cancelRecording();
+    };
+  }, [userId, cancelRecording]);
 
   const closeChat = () => {
     stopRecordingOnLeave();
