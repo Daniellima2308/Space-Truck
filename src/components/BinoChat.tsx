@@ -435,6 +435,38 @@ export function BinoChat() {
     [updateConversation],
   );
 
+  // Guarda o áudio na fila offline; se não couber no celular, avisa
+  // e deixa o "Tentar de novo" com o mesmo áudio.
+  const queueAudioOrFail = useCallback(
+    (
+      conversationId: string,
+      messageId: string,
+      audio: BinoAudioPayload,
+      history: Array<{ role: "user" | "bino"; text: string }>,
+      pendingWhenQueued: boolean,
+    ) => {
+      if (!userId) return;
+      const queued = queueBinoMessageForChat(
+        userId,
+        conversationId,
+        "[Áudio]",
+        audio,
+        messageId,
+      );
+      setPendingCount(countPendingBinoMessages(userId));
+      setMessagePending(
+        conversationId,
+        messageId,
+        queued ? pendingWhenQueued : false,
+      );
+      if (!queued) {
+        showError("Não consegui responder", QUEUE_FULL_NOTICE);
+        setFailedSend({ conversationId, text: "[Áudio]", history, audio, messageId });
+      }
+    },
+    [userId, setMessagePending],
+  );
+
   // A resposta está demorando: avisa que pode ser a troca de provedor.
   // O aviso é zerado junto com o envio (nos `finally` de sendMessage e
   // retrySend), nunca com setState síncrono dentro deste efeito.
@@ -747,20 +779,11 @@ export function BinoChat() {
     try {
       if (failedSend.audio) {
         const result = await callBinoAudio(failedSend.audio, failedSend.history);
-        if (result.transcript && failedSend.messageId) {
-          const messageId = failedSend.messageId;
-          updateConversation(failedSend.conversationId, (chat) => ({
-            ...chat,
-            title: chat.title === "Áudio"
-              ? titleFromMessage(result.transcript)
-              : chat.title,
-            messages: chat.messages.map((message) =>
-              message.id === messageId
-                ? { ...message, text: result.transcript, pending: false }
-                : message,
-            ),
-          }));
-        }
+        applyTranscript(
+          failedSend.conversationId,
+          failedSend.messageId,
+          result.transcript,
+        );
         appendReply(failedSend.conversationId, result.reply);
       } else {
         const reply = await callBinoChat(failedSend.text, failedSend.history);
@@ -860,102 +883,40 @@ export function BinoChat() {
     ) => {
       if (!userId) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) {
-        const queued = queueBinoMessageForChat(
-          userId,
-          conversationId,
-          "[Áudio]",
-          audio,
-          messageId,
-        );
-        setPendingCount(countPendingBinoMessages(userId));
-        if (!queued) {
-          updateConversation(conversationId, (chat) => ({
-            ...chat,
-            messages: chat.messages.map((message) =>
-              message.id === messageId
-                ? { ...message, pending: false }
-                : message,
-            ),
-          }));
-          showError("Não consegui responder", QUEUE_FULL_NOTICE);
-          setFailedSend({
-            conversationId,
-            text: "[Áudio]",
-            history,
-            audio,
-            messageId,
-          });
-        }
+        queueAudioOrFail(conversationId, messageId, audio, history, true);
         return;
       }
       beginSending();
       try {
         const result = await callBinoAudio(audio, history);
-        if (result.transcript) {
-          updateConversation(conversationId, (chat) => ({
-            ...chat,
-            title: chat.title === "Áudio"
-              ? titleFromMessage(result.transcript)
-              : chat.title,
-            messages: chat.messages.map((message) =>
-              message.id === messageId
-                ? { ...message, text: result.transcript, pending: false }
-                : message,
-            ),
-          }));
-        }
+        applyTranscript(conversationId, messageId, result.transcript);
         appendReply(conversationId, result.reply);
       } catch (error_) {
         const friendly = friendlyBinoError(error_);
         if (friendly === BINO_PENDING_NOTICE) {
-          const queued = queueBinoMessageForChat(
-            userId,
-            conversationId,
-            "[Áudio]",
-            audio,
-            messageId,
-          );
-          setPendingCount(countPendingBinoMessages(userId));
-          if (queued) {
-            updateConversation(conversationId, (chat) => ({
-              ...chat,
-              messages: chat.messages.map((message) =>
-                message.id === messageId
-                  ? { ...message, pending: true }
-                  : message,
-              ),
-            }));
-          } else {
-            showError("Não consegui responder", QUEUE_FULL_NOTICE);
-            setFailedSend({
-              conversationId,
-              text: "[Áudio]",
-              history,
-              audio,
-              messageId,
-            });
-          }
+          queueAudioOrFail(conversationId, messageId, audio, history, true);
         } else {
           showError("Não consegui responder", friendly);
           // Terminal: sem "Tentar de novo" do mesmo arquivo — e
           // nenhum retry antigo de outra pergunta sobra na tela.
-          if (isTerminalAudioError(error_)) {
-            setFailedSend(null);
-          } else {
-            setFailedSend({
-              conversationId,
-              text: "[Áudio]",
-              history,
-              audio,
-              messageId,
-            });
-          }
+          setFailedSend(
+            isTerminalAudioError(error_)
+              ? null
+              : { conversationId, text: "[Áudio]", history, audio, messageId },
+          );
         }
       } finally {
         endSending();
       }
     },
-    [userId, appendReply, updateConversation, beginSending, endSending],
+    [
+      userId,
+      appendReply,
+      applyTranscript,
+      queueAudioOrFail,
+      beginSending,
+      endSending,
+    ],
   );
 
   const finishRecording = useCallback(
