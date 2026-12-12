@@ -83,19 +83,30 @@ function newMessage(role: BinoChatMessage["role"], text: string, pending = false
 const QUEUE_FULL_NOTICE =
   "Sem espaço neste celular para guardar essa pergunta. Tenta de novo quando tiver sinal.";
 
-function friendlyBinoError(caught: unknown): string {
-  if (caught instanceof BinoChatError) return caught.message;
-  return caught instanceof Error
-    ? mapBinoChatError(undefined, caught.message)
+function friendlyBinoError(error_: unknown): string {
+  if (error_ instanceof BinoChatError) return error_.message;
+  return error_ instanceof Error
+    ? mapBinoChatError(undefined, error_.message)
     : mapBinoChatError();
 }
 
-// Erro definitivo de configuração do áudio (Gemini 401/403/404):
-// tentar de novo não resolve, então não oferece "Tentar de novo".
-function isDefinitiveAudioError(caught: unknown): boolean {
+// Erro terminal do áudio: reenviar os mesmos bytes não resolve
+// (configuração, sem fala, inválido, longo ou formato). Não oferece
+// "Tentar de novo" do mesmo arquivo e, na fila offline, o item sai
+// para não travar as perguntas seguintes a cada reconexão.
+const TERMINAL_AUDIO_CODES = new Set([
+  "audio_configuracao",
+  "audio_sem_fala",
+  "audio_invalido",
+  "audio_muito_longo",
+  "audio_formato_nao_suportado",
+  "audio_so_no_chat",
+]);
+
+function isTerminalAudioError(error_: unknown): boolean {
   return (
-    caught instanceof BinoChatError &&
-    caught.reasonCode === "audio_configuracao"
+    error_ instanceof BinoChatError &&
+    TERMINAL_AUDIO_CODES.has(error_.reasonCode ?? "")
   );
 }
 
@@ -219,7 +230,12 @@ export function BinoChat() {
   const recordingTimerRef = useRef<number | null>(null);
   const recordingSecondsRef = useRef(0);
   const recordingCancelledRef = useRef(false);
-  const recordingMimeRef = useRef("audio/webm");
+  // Pedido de microfone em andamento: sair da conversa invalida o
+  // pedido, para a gravação não começar depois, fora da tela.
+  const recordingRequestRef = useRef(0);
+  // Envios sobrepostos (texto + áudio) contam juntos: o fim de um não
+  // apaga o "enviando" do outro.
+  const sendingCountRef = useRef(0);
   // A resposta demora: depois de alguns segundos esperando, o indicador
   // muda de "Pensando…" para o aviso de demora (troca de provedor no
   // fallback). "Digitando…" é outra fase: a resposta já chegou e está
@@ -377,6 +393,48 @@ export function BinoChat() {
     [updateConversation],
   );
 
+
+  const beginSending = useCallback(() => {
+    sendingCountRef.current += 1;
+    setSending(true);
+  }, []);
+  const endSending = useCallback(() => {
+    sendingCountRef.current = Math.max(0, sendingCountRef.current - 1);
+    if (sendingCountRef.current === 0) {
+      setSending(false);
+      setThinkingLong(false);
+    }
+  }, []);
+
+  const setMessagePending = useCallback(
+    (conversationId: string, messageId: string | undefined, pending: boolean) => {
+      if (!messageId) return;
+      updateConversation(conversationId, (chat) => ({
+        ...chat,
+        messages: chat.messages.map((message) =>
+          message.id === messageId ? { ...message, pending } : message,
+        ),
+      }));
+    },
+    [updateConversation],
+  );
+
+  const applyTranscript = useCallback(
+    (conversationId: string, messageId: string | undefined, transcript: string) => {
+      if (!messageId || !transcript) return;
+      updateConversation(conversationId, (chat) => ({
+        ...chat,
+        title: chat.title === "Áudio" ? titleFromMessage(transcript) : chat.title,
+        messages: chat.messages.map((message) =>
+          message.id === messageId
+            ? { ...message, text: transcript, pending: false }
+            : message,
+        ),
+      }));
+    },
+    [updateConversation],
+  );
+
   // A resposta está demorando: avisa que pode ser a troca de provedor.
   // O aviso é zerado junto com o envio (nos `finally` de sendMessage e
   // retrySend), nunca com setState síncrono dentro deste efeito.
@@ -393,107 +451,141 @@ export function BinoChat() {
     setFlushing(true);
     setError(null);
     setErrorTitle(null);
-    // Bolhas que este envio de fato entregou: só elas perdem o
-    // "Aguardando envio" no fim — nunca todas as pendentes.
-    const sentKeys = new Set<string>();
-    try {
-      // Drena até esvaziar, relendo a fila a cada volta: pergunta ou
-      // áudio guardado DURANTE o envio não estava na foto inicial e o
-      // evento "online" dele bate na trava e é ignorado — sem reler,
-      // ele ficava preso sem enviar até um próximo envio qualquer.
-      for (;;) {
-        const pending = listPendingBinoMessages(userId);
-        if (pending.length === 0) break;
-        for (const item of pending) {
-          const chat = listBinoConversations(userId).find(
-            (entry) => entry.id === item.conversationId,
-          );
-          if (!chat) {
-            removePendingBinoMessage(userId, item);
-            continue;
-          }
-          try {
-            if (item.audio) {
-              const result = await callBinoAudio(
-                item.audio,
-                historyForBino(chat.messages),
-              );
-              if (result.transcript) {
-                // Só a bolha dona do áudio recebe a transcrição — sem o
-                // messageId (fila antiga), é a primeira bolha de áudio
-                // pendente, nunca todas.
-                const targetId =
-                  item.messageId ??
-                  chat.messages.find(
-                    (message) => message.pending && message.audioUrl,
-                  )?.id;
-                updateConversation(item.conversationId, (entry) => ({
-                  ...entry,
-                  title: entry.title === "Áudio"
-                    ? titleFromMessage(result.transcript)
-                    : entry.title,
-                  messages: entry.messages.map((message) =>
-                    message.id === targetId
-                      ? { ...message, text: result.transcript, pending: false }
-                      : message,
-                  ),
-                }));
-              }
-              appendReply(item.conversationId, result.reply);
-            } else {
-              const reply = await callBinoChat(
-                item.text,
-                historyForBino(chat.messages),
-              );
-              appendReply(item.conversationId, reply);
-            }
-            removePendingBinoMessage(userId, item);
-            sentKeys.add(`${item.conversationId}:${item.messageId ?? item.text}`);
-          } catch (caught) {
-            showError(
-              "Não consegui responder",
-              friendlyBinoError(caught),
-            );
-            if (isDefinitiveAudioError(caught)) {
-              // Definitivo: sai da fila para não travar as perguntas
-              // seguintes a cada reconexão. A bolha fica na conversa
-              // (com o player) e o erro já avisou para digitar.
-              removePendingBinoMessage(userId, item);
-              if (item.messageId) {
-                const messageId = item.messageId;
-                updateConversation(item.conversationId, (entry) => ({
-                  ...entry,
-                  messages: entry.messages.map((message) =>
-                    message.id === messageId
-                      ? { ...message, pending: false }
-                      : message,
-                  ),
-                }));
-              }
-              continue;
-            }
-            return;
-          }
-        }
-      }
-      setConversations((current) =>
-        current.map((chat) => ({
-          ...chat,
-          messages: chat.messages.map((message) =>
-            message.pending &&
-            (sentKeys.has(`${chat.id}:${message.id}`) ||
-              sentKeys.has(`${chat.id}:${message.text}`))
-              ? { ...message, pending: false }
-              : message,
-          ),
-        })),
+    // Entregas desta drenagem, por conversa: o próximo item da mesma
+    // conversa recebe o histórico já com a transcrição e a resposta
+    // anteriores, sem depender do salvamento no celular acontecer
+    // entre um item e outro.
+    const delivered = new Map<string, BinoChatMessage[]>();
+    const deliveredIds = new Set<string>();
+    const attempted = new Set<string>();
+    const historyWithDelivered = (
+      conversationId: string,
+      messages: BinoChatMessage[],
+    ) =>
+      historyForBino([
+        ...messages.filter((message) => !deliveredIds.has(message.id)),
+        ...(delivered.get(conversationId) ?? []),
+      ]);
+    const rememberDelivery = (
+      conversationId: string,
+      userText: string,
+      userMessageId: string | undefined,
+      replyText: string,
+      replyId: string,
+    ) => {
+      const now = new Date().toISOString();
+      const entries: BinoChatMessage[] = [
+        {
+          id: userMessageId ?? `fila-${conversationId}-${userText}`,
+          role: "user",
+          text: userText,
+          createdAt: now,
+        },
+        { id: replyId, role: "bino", text: replyText, createdAt: now },
+      ];
+      entries.forEach((entry) => deliveredIds.add(entry.id));
+      delivered.set(conversationId, [
+        ...(delivered.get(conversationId) ?? []),
+        ...entries,
+      ]);
+    };
+
+    // Entrega um item; devolve se a drenagem pode continuar.
+    const deliver = async (
+      item: ReturnType<typeof listPendingBinoMessages>[number],
+    ): Promise<boolean> => {
+      const chat = listBinoConversations(userId).find(
+        (entry) => entry.id === item.conversationId,
       );
+      if (!chat) return removePendingBinoMessage(userId, item);
+      try {
+        if (item.audio) {
+          const result = await callBinoAudio(
+            item.audio,
+            historyWithDelivered(item.conversationId, chat.messages),
+          );
+          const targetId =
+            item.messageId ??
+            chat.messages.find(
+              (message) => message.pending && message.audioUrl,
+            )?.id;
+          applyTranscript(item.conversationId, targetId, result.transcript);
+          setMessagePending(item.conversationId, targetId, false);
+          const replyId = appendReply(item.conversationId, result.reply);
+          rememberDelivery(
+            item.conversationId,
+            result.transcript || item.text,
+            targetId,
+            result.reply,
+            replyId,
+          );
+        } else {
+          const reply = await callBinoChat(
+            item.text,
+            historyWithDelivered(item.conversationId, chat.messages),
+          );
+          if (item.messageId) {
+            setMessagePending(item.conversationId, item.messageId, false);
+          } else {
+            // Fila antiga sem messageId: limpa a primeira bolha
+            // pendente com esse texto, nunca todas.
+            updateConversation(item.conversationId, (entry) => {
+              const index = entry.messages.findIndex(
+                (message) => message.pending && message.text === item.text,
+              );
+              return {
+                ...entry,
+                messages: entry.messages.map((message, i) =>
+                  i === index ? { ...message, pending: false } : message,
+                ),
+              };
+            });
+          }
+          const replyId = appendReply(item.conversationId, reply);
+          rememberDelivery(
+            item.conversationId,
+            item.text,
+            item.messageId,
+            reply,
+            replyId,
+          );
+        }
+      } catch (error_) {
+        showError("Não consegui responder", friendlyBinoError(error_));
+        if (!isTerminalAudioError(error_)) return false;
+        // Terminal: sai da fila para não travar as seguintes, a bolha
+        // fica na conversa e nenhum "Tentar de novo" antigo sobra.
+        setFailedSend(null);
+        setMessagePending(item.conversationId, item.messageId, false);
+      }
+      // Se a remoção não gravar no celular, para a drenagem: reler a
+      // fila reenviaria o mesmo item para sempre.
+      return removePendingBinoMessage(userId, item);
+    };
+
+    try {
+      // Drena até esvaziar, relendo a fila a cada volta: item guardado
+      // DURANTE o envio entra na mesma drenagem. Item já tentado
+      // nesta drenagem nunca é tentado de novo nela.
+      for (;;) {
+        const item = listPendingBinoMessages(userId).find(
+          (entry) =>
+            !attempted.has(
+              `${entry.conversationId}:${entry.messageId ?? entry.text}:${entry.audio?.data ?? ""}`,
+            ),
+        );
+        if (!item) break;
+        attempted.add(
+          `${item.conversationId}:${item.messageId ?? item.text}:${item.audio?.data ?? ""}`,
+        );
+        if (!(await deliver(item))) break;
+      }
     } finally {
       flushingRef.current = false;
       setFlushing(false);
       setPendingCount(countPendingBinoMessages(userId));
     }
-  }, [userId, appendReply, updateConversation]);
+  }, [userId, appendReply, applyTranscript, setMessagePending, updateConversation]);
 
   // O sinal voltou: envia as perguntas guardadas. O envio acontece
   // dentro do callback do evento (o efeito só assina o evento), que é
@@ -601,13 +693,13 @@ export function BinoChat() {
       return;
     }
 
-    setSending(true);
+    beginSending();
     try {
       // O Bino lembra da conversa: o histórico vai junto.
       const reply = await callBinoChat(text, historyForBino(priorMessages));
       appendReply(active.id, reply);
-    } catch (caught) {
-      const friendly = friendlyBinoError(caught);
+    } catch (error_) {
+      const friendly = friendlyBinoError(error_);
       if (friendly === BINO_PENDING_NOTICE) {
         const queued = queueBinoMessageForChat(
           userId,
@@ -640,8 +732,7 @@ export function BinoChat() {
         setFailedSend({ conversationId: active.id, text, history: historyForBino(priorMessages) });
       }
     } finally {
-      setSending(false);
-      setThinkingLong(false);
+      endSending();
     }
   };
 
@@ -658,7 +749,7 @@ export function BinoChat() {
     }
     setError(null);
     setErrorTitle(null);
-    setSending(true);
+    beginSending();
     try {
       if (failedSend.audio) {
         const result = await callBinoAudio(failedSend.audio, failedSend.history);
@@ -684,8 +775,8 @@ export function BinoChat() {
       setFailedSend(null);
       setActiveId(failedSend.conversationId);
       setView("chat");
-    } catch (caught) {
-      const friendly = friendlyBinoError(caught);
+    } catch (error_) {
+      const friendly = friendlyBinoError(error_);
       if (friendly === BINO_PENDING_NOTICE) {
         // Perda de sinal no retry: a pergunta vai para a fila offline
         // de verdade e a mensagem fica marcada como pendente — antes,
@@ -730,11 +821,10 @@ export function BinoChat() {
       } else {
         showError("Não consegui responder", friendly);
         // Definitivo: sem "Tentar de novo" — repetir não resolve.
-        if (isDefinitiveAudioError(caught)) setFailedSend(null);
+        if (isTerminalAudioError(error_)) setFailedSend(null);
       }
     } finally {
-      setSending(false);
-      setThinkingLong(false);
+      endSending();
     }
   };
 
@@ -755,7 +845,14 @@ export function BinoChat() {
 
   // Para de gravar quando o componente some, para o microfone não ficar
   // aberto sem ninguém ver.
-  useEffect(() => () => stopRecordingTracks(), [stopRecordingTracks]);
+  useEffect(
+    () => () => {
+      recordingRequestRef.current += 1;
+      recordingCancelledRef.current = true;
+      stopRecordingTracks();
+    },
+    [stopRecordingTracks],
+  );
 
   // Manda o áudio para o Bino ouvir: a função transcreve, a
   // transcrição entra na bolha e a resposta vem logo abaixo. Sem
@@ -797,7 +894,7 @@ export function BinoChat() {
         }
         return;
       }
-      setSending(true);
+      beginSending();
       try {
         const result = await callBinoAudio(audio, history);
         if (result.transcript) {
@@ -814,8 +911,8 @@ export function BinoChat() {
           }));
         }
         appendReply(conversationId, result.reply);
-      } catch (caught) {
-        const friendly = friendlyBinoError(caught);
+      } catch (error_) {
+        const friendly = friendlyBinoError(error_);
         if (friendly === BINO_PENDING_NOTICE) {
           const queued = queueBinoMessageForChat(
             userId,
@@ -846,9 +943,11 @@ export function BinoChat() {
           }
         } else {
           showError("Não consegui responder", friendly);
-          // Definitivo: sem "Tentar de novo" — repetir não resolve
-          // e só queimaria o limite do dia do usuário.
-          if (!isDefinitiveAudioError(caught)) {
+          // Terminal: sem "Tentar de novo" do mesmo arquivo — e
+          // nenhum retry antigo de outra pergunta sobra na tela.
+          if (isTerminalAudioError(error_)) {
+            setFailedSend(null);
+          } else {
             setFailedSend({
               conversationId,
               text: "[Áudio]",
@@ -859,20 +958,23 @@ export function BinoChat() {
           }
         }
       } finally {
-        setSending(false);
-        setThinkingLong(false);
+        endSending();
       }
     },
-    [userId, appendReply, updateConversation],
+    [userId, appendReply, updateConversation, beginSending, endSending],
   );
 
   const finishRecording = useCallback(
-    (chunks: Blob[]) => {
-      const mimeType = recordingMimeRef.current.split(";")[0] || "audio/webm";
+    (chunks: Blob[], recordedMimeType: string, conversationId: string) => {
+      // O MIME vale o do áudio gravado (lido no stop), não o de antes
+      // do start: o navegador pode produzir mp4 onde se esperava webm.
+      const mimeType =
+        recordedMimeType.split(";")[0] ||
+        chunks[0]?.type.split(";")[0] ||
+        "audio/webm";
       const blob = new Blob(chunks, { type: mimeType });
       const seconds = recordingSecondsRef.current;
-      if (blob.size === 0 || !activeId) return;
-      const conversationId = activeId;
+      if (blob.size === 0) return;
       const chat = conversationsRef.current.find(
         (entry) => entry.id === conversationId,
       );
@@ -914,35 +1016,48 @@ export function BinoChat() {
           history,
         );
       };
+      reader.onerror = () => {
+        showError(
+          "Não consegui gravar o áudio",
+          "Não consegui ler a gravação neste celular. Grava de novo ou escreve tua pergunta.",
+        );
+        setFailedSend(null);
+      };
+      reader.onabort = reader.onerror;
       reader.readAsDataURL(blob);
     },
-    [activeId, sendAudioMessage, updateConversation],
+    [sendAudioMessage, updateConversation],
   );
 
+  // "Parar e enviar": só este caminho envia a gravação.
   const stopRecording = useCallback(() => {
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-      mediaRecorderRef.current.stop();
-    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
     stopRecordingTracks();
     setRecording(false);
   }, [stopRecordingTracks]);
 
+  // Descartar: invalida pedido de permissão pendente e joga fora o
+  // que já gravou — nada é enviado nem guardado na conversa.
   const cancelRecording = useCallback(() => {
+    recordingRequestRef.current += 1;
     recordingCancelledRef.current = true;
+    const recorder = mediaRecorderRef.current;
     mediaRecorderRef.current = null;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
     stopRecordingTracks();
     setRecording(false);
   }, [stopRecordingTracks]);
 
   // Sair da tela da conversa (fechar o chat, voltar para a lista ou
-  // abrir as configurações) para a gravação: o microfone não pode ficar
-  // aberto escondido. Fica nos handlers que trocam de tela, não num
-  // efeito — setState síncrono dentro de useEffect é o que a Codacy
-  // aponta como performance. Sem isso, fechar o chat deixava o
-  // componente montado e o microfone ativo até os 60 s, sem nenhum
-  // controle visível na tela.
+  // abrir as configurações) DESCARTA a gravação: o usuário não
+  // escolheu enviar, então o áudio não vai ao Google nem fica na
+  // fila. Também invalida a permissão do microfone ainda pendente,
+  // para a gravação não começar depois, fora da tela. Fica nos
+  // handlers que trocam de tela, não num efeito — setState síncrono
+  // dentro de useEffect é o que a Codacy aponta como performance.
   const stopRecordingOnLeave = () => {
-    if (recording) stopRecording();
+    cancelRecording();
   };
 
   const closeChat = () => {
@@ -961,16 +1076,27 @@ export function BinoChat() {
       setFailedSend(null);
       return;
     }
+    const conversationId = active.id;
+    const requestId = recordingRequestRef.current + 1;
+    recordingRequestRef.current = requestId;
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (recordingRequestRef.current !== requestId) {
+        // Saiu da conversa enquanto a permissão estava pendente:
+        // solta o microfone e não começa a gravar fora de vista.
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       const chunks: Blob[] = [];
       const recorder = new MediaRecorderCtor(stream);
-      recordingMimeRef.current = recorder.mimeType || "audio/webm";
       recorder.ondataavailable = (event) => {
         if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
-        if (!recordingCancelledRef.current) finishRecording(chunks);
+        if (!recordingCancelledRef.current) {
+          finishRecording(chunks, recorder.mimeType || "", conversationId);
+        }
       };
       mediaRecorderRef.current = recorder;
       mediaStreamRef.current = stream;
@@ -985,6 +1111,8 @@ export function BinoChat() {
         if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) stopRecording();
       }, 1000);
     } catch {
+      stream?.getTracks().forEach((track) => track.stop());
+      if (recordingRequestRef.current !== requestId) return;
       showError("Não consegui gravar o áudio", "Não consegui acessar o microfone. Libera o microfone para o app e tenta de novo.");
       setFailedSend(null);
     }
@@ -1724,7 +1852,7 @@ export function BinoChat() {
                   </div>
                   )}
                   <p className="mt-2 text-[11px] text-muted-foreground">
-                    O Bino lembra desta conversa. Sem sinal, tua pergunta fica guardada e é enviada sozinha quando o sinal voltar.
+                    O Bino lembra desta conversa. Sem sinal, tua pergunta fica guardada e é enviada sozinha quando o sinal voltar. Áudio vai ao Google para transcrever: não fala CPF, placa nem conta no áudio.
                   </p>
                 </form>
               </>

@@ -290,6 +290,9 @@ export function applyRules(text: string): RuleDecision {
 const CPF_FORMATADO = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g;
 const PLACA_MERCOSUL = /\b[A-Za-z]{3}\d[A-Za-z]\d{2}\b/g;
 const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
+// Placa ditada letra por letra ("A B C 1 D 2 3") na transcrição.
+const PLACA_SOLETRADA =
+  /\b[A-Za-z](?:[ -][A-Za-z]){2}[ -]\d(?:[ -][A-Za-z0-9]){3}\b/g;
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;
 const TELEFONE_CELULAR_SEM_FORMATACAO = /\b\d{2}9\d{8}\b/g;
@@ -311,6 +314,7 @@ export function hasSensitiveData(text: string): boolean {
     CPF_FORMATADO,
     PLACA_MERCOSUL,
     PLACA_ANTIGA,
+    PLACA_SOLETRADA,
     TELEFONE_COM_DDD,
     TELEFONE_CELULAR_SEM_FORMATACAO,
     CPF_SO_DIGITOS,
@@ -353,6 +357,7 @@ export function sanitizeText(text: string): SanitizeResult {
   mask(CPF_SO_DIGITOS, "CPF", "[CPF removido]");
   mask(PLACA_MERCOSUL, "placa", "[placa removida]");
   mask(PLACA_ANTIGA, "placa", "[placa removida]");
+  mask(PLACA_SOLETRADA, "placa", "[placa removida]");
   mask(TELEFONE_COM_DDD, "telefone", "[telefone removido]");
   mask(TELEFONE_CELULAR_SEM_FORMATACAO, "telefone", "[telefone removido]");
   mask(CONTA_BANCARIA, "conta bancária", "[conta bancária removida]");
@@ -567,7 +572,13 @@ function validateBinoAudio(
     };
   }
   const clean = data.replace(/\s+/g, "");
-  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(clean) || clean.length % 4 === 1) {
+  // Padding estrito: "=" só no fim, na quantidade certa, e o total é
+  // múltiplo de 4 — base64 torto é recusado aqui, antes de cobrar a
+  // cota do dia e mandar para o Gemini recusar.
+  if (
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+      .test(clean)
+  ) {
     return {
       ok: false,
       reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
@@ -1005,12 +1016,25 @@ async function callGemini(
     };
   }
 
-  const data = await response.json() as {
+  let data: {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
     }>;
   };
-  const text = (data.candidates?.[0]?.content?.parts ?? [])
+  try {
+    data = await response.json() as typeof data;
+  } catch {
+    // Corpo truncado/malformado num 2xx: erro tratável, nunca 500 solto.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: config.model,
+      status: 503,
+    };
+  }
+  const text = (Array.isArray(data?.candidates)
+    ? data.candidates[0]?.content?.parts ?? []
+    : [])
     .map((part) => part.text ?? "")
     .join("")
     .trim();
@@ -1365,13 +1389,16 @@ export async function transcribeAudio(
     (provider) => provider.name === "gemini",
   );
   if (!gemini?.apiKey) {
-    // Sem chave, NÃO chama rede nenhuma.
+    // Sem chave, NÃO chama rede nenhuma. É definitivo para o áudio:
+    // repetir não resolve, então estorna a cota e o cliente não
+    // oferece retry nem deixa o item travando a fila offline.
     return {
       ok: false,
-      status: 503,
-      reasonCode: "ia_nao_configurada",
+      status: 502,
+      reasonCode: "audio_configuracao",
       reason:
-        "A IA do Bino ainda não foi ligada. Falta configurar a chave do Gemini.",
+        "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+      definitive: true,
     };
   }
 
@@ -1471,12 +1498,28 @@ export async function transcribeAudio(
     };
   }
 
-  const data = await response.json() as {
+  let data: {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
     }>;
   };
-  const text = (data.candidates?.[0]?.content?.parts ?? [])
+  try {
+    data = await response.json() as typeof data;
+  } catch {
+    // Corpo truncado/malformado num 2xx: erro tratável, nunca 500 solto.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+    };
+  }
+  const text = (Array.isArray(data?.candidates)
+    ? data.candidates[0]?.content?.parts ?? []
+    : [])
     .map((part) => part.text ?? "")
     .join("")
     .trim();

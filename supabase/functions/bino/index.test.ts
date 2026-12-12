@@ -1396,6 +1396,26 @@ Deno.test("áudio: fora do chat, formato errado e base64 inválido são recusado
   });
   assert(!base64.ok);
   if (!base64.ok) assertEquals(base64.reasonCode, "audio_invalido");
+
+  // Padding torto também é recusado antes de cobrar a cota.
+  for (const data of ["AA=A", "AAAA=", "A===", "AAAAA"]) {
+    const torto = validateBinoBody({
+      role: "chat",
+      audio: { data, mimeType: "audio/webm" },
+    });
+    assert(!torto.ok, data);
+    if (!torto.ok) assertEquals(torto.reasonCode, "audio_invalido");
+  }
+  const certo = validateBinoBody({
+    role: "chat",
+    audio: { data: "AAA=", mimeType: "audio/webm" },
+  });
+  assert(certo.ok);
+  const grupoCerto = validateBinoBody({
+    role: "chat",
+    audio: { data: "AAE=", mimeType: "audio/webm" },
+  });
+  assert(grupoCerto.ok);
 });
 
 Deno.test("áudio: acima do teto de tamanho é recusado antes de chamar a IA", () => {
@@ -1408,7 +1428,7 @@ Deno.test("áudio: acima do teto de tamanho é recusado antes de chamar a IA", (
   if (!result.ok) assertEquals(result.reasonCode, "audio_muito_longo");
 });
 
-Deno.test("áudio: sem chave do Gemini não chama rede nenhuma", async () => {
+Deno.test("áudio: sem chave do Gemini é definitivo e não chama rede", async () => {
   const restoreEnv = setFallbackEnv({});
   const { calls, restore } = stubFetch({
     "generativelanguage.googleapis.com": () => geminiOk("não devia chamar"),
@@ -1416,7 +1436,9 @@ Deno.test("áudio: sem chave do Gemini não chama rede nenhuma", async () => {
   try {
     const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
     assertEquals(result.ok, false);
-    assertEquals(result.reasonCode, "ia_nao_configurada");
+    assertEquals(result.reasonCode, "audio_configuracao");
+    assertEquals(result.definitive, true);
+    assertEquals(result.status, 502);
     assertEquals(calls.length, 0);
   } finally {
     restore();
@@ -1523,4 +1545,43 @@ Deno.test("limite diário: estorno devolve a cota cobrada", () => {
   // Estornar de outro dia ou sem cobrança não quebra nem negativa.
   refundRateLimit("usuario-estorno", "chat", "2026-12-13");
   refundRateLimit("usuario-sem-cobranca", "chat", "2026-12-12");
+});
+
+Deno.test("áudio: resposta 2xx malformada vira audio_indisponivel, não 500", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response("não é json", { status: 200 }),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_indisponivel");
+    assertEquals(result.status, 503);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("privacidade: placa soletrada na transcrição é mascarada", () => {
+  const result = sanitizeText("Minha placa é A B C 1 D 2 3, ok?");
+  assert(!result.text.includes("A B C 1 D 2 3"));
+  assert(result.text.includes("[placa removida]"));
+});
+
+Deno.test("limite diário: estorno sem cobrança não negativa nem libera extra", () => {
+  resetRateLimits();
+  refundRateLimit("usuario-sem-cobranca-2", "chat", "2026-12-12");
+  const primeiro = checkRateLimit("usuario-sem-cobranca-2", "chat", {
+    chatLimit: 30,
+    today: "2026-12-12",
+  });
+  assertEquals(primeiro.used, 1);
+  refundRateLimit("usuario-sem-cobranca-2", "chat", "2026-12-13");
+  const segundo = checkRateLimit("usuario-sem-cobranca-2", "chat", {
+    chatLimit: 30,
+    today: "2026-12-12",
+  });
+  assertEquals(segundo.used, 2);
 });

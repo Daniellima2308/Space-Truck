@@ -428,7 +428,12 @@ export function historyForBino(
   messages: BinoChatMessage[],
 ): Array<{ role: "user" | "bino"; text: string }> {
   return messages
-    .filter((message) => !message.pending && message.text !== "[Áudio]")
+    .filter(
+      (message) =>
+        !message.pending &&
+        // Só o placeholder do áudio sai; "[Áudio]" digitado é pergunta.
+        !(message.role === "user" && message.text === "[Áudio]" && message.audioUrl),
+    )
     .slice(-MAX_HISTORY_SENT)
     .map((message) => ({ role: message.role, text: message.text }));
 }
@@ -495,7 +500,7 @@ export function queueBinoMessageForChat(
 export function removePendingBinoMessage(
   userId: string | null | undefined,
   sent: BinoPendingMessage,
-): void {
+): boolean {
   const current = listPendingBinoMessages(userId);
   const index = current.findIndex((item) =>
     sent.messageId
@@ -505,7 +510,9 @@ export function removePendingBinoMessage(
         item.audio?.data === sent.audio?.data,
   );
   if (index >= 0) current.splice(index, 1);
-  writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), current);
+  // Devolve se a remoção foi gravada: se a escrita falhar, quem drena
+  // a fila precisa parar em vez de reler e reenviar o mesmo item.
+  return writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), current);
 }
 
 export function clearPendingBinoMessagesForChat(
@@ -634,6 +641,20 @@ async function readErrorReasonCode(error: unknown): Promise<string | undefined> 
  * motivo em português — não é erro. Erro de rede ou de servidor vira
  * BinoChatError com mensagem simples.
  */
+function isNetworkFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = (error as { name?: unknown }).name;
+  const message = error instanceof Error ? error.message : "";
+  // O SDK do Supabase embrulha a queda de conexão em
+  // FunctionsFetchError, cuja mensagem não casa com os padrões de
+  // rede do mapBinoChatError — sem isto, cair a conexão no meio do
+  // envio não enfileirava a pergunta para quando o sinal voltasse.
+  return (
+    name === "FunctionsFetchError" ||
+    /Failed to fetch|NetworkError|Network request failed/i.test(message)
+  );
+}
+
 async function invokeBino(body: Record<string, unknown>): Promise<BinoChatResponse> {
   let data: BinoChatResponse | null = null;
   let error: unknown = null;
@@ -642,11 +663,14 @@ async function invokeBino(body: Record<string, unknown>): Promise<BinoChatRespon
     const result = await supabase.functions.invoke("bino", { body });
     data = result.data as BinoChatResponse | null;
     error = result.error;
-  } catch (caught) {
-    error = caught;
+  } catch (error_) {
+    error = error_;
   }
 
   if (error) {
+    if (isNetworkFailure(error)) {
+      throw new BinoChatError(BINO_PENDING_NOTICE);
+    }
     const reasonCode = await readErrorReasonCode(error);
     throw new BinoChatError(
       mapBinoChatError(reasonCode, error instanceof Error ? error.message : undefined),

@@ -452,6 +452,17 @@ describe("chamada ao Bino (função bino)", () => {
       reasonCode: undefined,
     });
   });
+
+  it("FunctionsFetchError do SDK vira aviso de fila offline", async () => {
+    const fetchError = Object.assign(
+      new Error("Failed to send a request to the Edge Function"),
+      { name: "FunctionsFetchError" },
+    );
+    invokeMock.mockResolvedValue({ data: null, error: fetchError });
+    await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
+      message: expect.stringContaining("Sem sinal"),
+    });
+  });
 });
 
 describe("áudio do Bino (função bino)", () => {
@@ -568,6 +579,42 @@ describe("áudio do Bino (função bino)", () => {
     expect(listPendingBinoMessages("conta-a")).toEqual([
       { conversationId: "chat-1", text: "E o pedágio?", messageId: "m2" },
     ]);
+  });
+
+  it("remover da fila devolve false quando a escrita falha", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Oi", undefined, "m1");
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+      return original.call(this, key, value);
+    };
+    try {
+      expect(
+        removePendingBinoMessage("conta-a", {
+          conversationId: "chat-1",
+          text: "Oi",
+          messageId: "m1",
+        }),
+      ).toBe(false);
+    } finally {
+      Storage.prototype.setItem = original;
+    }
+    // O item continua lá: quem drena precisa parar, não reenviar.
+    expect(listPendingBinoMessages("conta-a")).toHaveLength(1);
+  });
+
+  it("histórico mantém '[Áudio]' digitado e tira só o placeholder", () => {
+    const history = historyForBino([
+      { id: "1", role: "user", text: "[Áudio]", createdAt: "2026-12-12T00:00:00.000Z" },
+      {
+        id: "2",
+        role: "user",
+        text: "[Áudio]",
+        audioUrl: "data:audio/webm;base64,AAAA",
+        createdAt: "2026-12-12T00:01:00.000Z",
+      },
+    ]);
+    expect(history).toEqual([{ role: "user", text: "[Áudio]" }]);
   });
 });
 
