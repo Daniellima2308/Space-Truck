@@ -1565,8 +1565,8 @@ Deno.test("áudio: resposta 2xx malformada vira audio_indisponivel, não 500", a
 });
 
 Deno.test("privacidade: placa soletrada na transcrição é mascarada", () => {
-  const result = sanitizeText("Minha placa é A B C 1 D 2 3, ok?");
-  assert(!result.text.includes("A B C 1 D 2 3"));
+  const result = sanitizeText("Minha placa é A, B, C, 1, D, 2, 3, ok?");
+  assert(!result.text.includes("A, B, C, 1, D, 2, 3"));
   assert(result.text.includes("[placa removida]"));
 });
 

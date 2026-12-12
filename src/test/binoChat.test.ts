@@ -613,6 +613,14 @@ describe("áudio do Bino (função bino)", () => {
         audioUrl: "data:audio/webm;base64,AAAA",
         createdAt: "2026-12-12T00:01:00.000Z",
       },
+      {
+        // Áudio maior salvo sem audioUrl: placeholder pela duração.
+        id: "3",
+        role: "user",
+        text: "[Áudio]",
+        audioDurationSeconds: 12,
+        createdAt: "2026-12-12T00:02:00.000Z",
+      },
     ]);
     expect(history).toEqual([{ role: "user", text: "[Áudio]" }]);
   });

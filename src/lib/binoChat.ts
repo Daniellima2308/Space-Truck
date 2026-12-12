@@ -432,7 +432,13 @@ export function historyForBino(
       (message) =>
         !message.pending &&
         // Só o placeholder do áudio sai; "[Áudio]" digitado é pergunta.
-        !(message.role === "user" && message.text === "[Áudio]" && message.audioUrl),
+        !(
+          message.role === "user" &&
+          message.text === "[Áudio]" &&
+          // Áudio maior perde o audioUrl ao salvar, mas mantém a
+          // duração: continua placeholder, não pergunta digitada.
+          (message.audioUrl || message.audioDurationSeconds !== undefined)
+        ),
     )
     .slice(-MAX_HISTORY_SENT)
     .map((message) => ({ role: message.role, text: message.text }));

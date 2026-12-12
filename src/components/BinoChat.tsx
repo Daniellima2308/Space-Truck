@@ -1783,7 +1783,7 @@ export function BinoChat() {
                         {formatAudioTime(recordingSeconds)}
                       </span>
                       <span className="flex-1 text-xs font-bold text-muted-foreground">
-                        Gravando… até {formatAudioTime(MAX_AUDIO_SECONDS)}
+                        Gravando… até {formatAudioTime(MAX_AUDIO_SECONDS)}, aí envia sozinho
                       </span>
                       <button
                         type="button"
