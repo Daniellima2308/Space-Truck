@@ -549,7 +549,10 @@ describe("cobertura do chat do Bino", () => {
       JSON.stringify([{ conversationId: "chat-1", text: "Tem blitz na BR-101?", messageId: "m1" }]),
     );
     // Drenagem ao abrir falha temporariamente e a fila fica.
-    callBinoChatMock.mockRejectedValueOnce(new BinoChatError(BINO_PENDING_NOTICE));
+    callBinoChatMock
+      .mockRejectedValueOnce(new BinoChatError(BINO_PENDING_NOTICE))
+      .mockResolvedValueOnce("Tem sim, no km 120.")
+      .mockResolvedValueOnce("Pedágio só depois de Porto Alegre.");
     openList();
     await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
@@ -557,17 +560,21 @@ describe("cobertura do chat do Bino", () => {
       target: { value: "E pedágio?" },
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
-    // Não fura a fila: entra atrás e nenhuma chamada nova sai.
+    // Não fura a fila: entra atrás e a drenagem sai em ordem —
+    // primeiro a guardada, depois a nova, sem travar a conversa.
+    expect(
+      await screen.findByText("Pedágio só depois de Porto Alegre."),
+    ).toBeInTheDocument();
+    expect(callBinoChatMock.mock.calls.map((call) => call[0])).toEqual([
+      "Tem blitz na BR-101?",
+      "Tem blitz na BR-101?",
+      "E pedágio?",
+    ]);
     await waitFor(() => {
-      const pending = JSON.parse(
-        localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
-      ) as Array<{ text: string }>;
-      expect(pending.map((item) => item.text)).toEqual([
-        "Tem blitz na BR-101?",
-        "E pedágio?",
-      ]);
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
     });
-    expect(callBinoChatMock).toHaveBeenCalledTimes(1);
   });
 
   it("durante a drenagem da fila, pergunta nova não fura a ordem", async () => {

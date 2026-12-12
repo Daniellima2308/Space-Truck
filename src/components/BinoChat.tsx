@@ -851,13 +851,14 @@ export function BinoChat() {
           history: historyForBino(priorMessages),
           messageId: userMessage.id,
         });
-      } else if (!online) {
-        // O sinal pode ter voltado sem o estado acompanhar: se já
-        // tem sinal, a pergunta guardada sai agora, não depois.
+      } else {
+        // Com sinal, a pergunta nova é ação explícita do motorista:
+        // drena a fila em ordem em vez de travar a conversa em
+        // "Aguardando envio" sem nenhuma ação na tela. (A drenagem
+        // automática logo após a falha continua proibida: aquela
+        // sim poderia ser resposta perdida e cota em dobro.)
         flushQueueIfOnline();
       }
-      // Entrou atrás de fila que já falhou: espera reconexão ou
-      // reabertura — drenar na hora repetiria a falha temporária.
       return;
     }
 
@@ -1020,15 +1021,14 @@ export function BinoChat() {
         flushQueueIfOnline(transitionsAtSendStart);
       } else if (!deletedConversationIdsRef.current.has(failedSend.conversationId)) {
         showError("Não consegui responder", friendly);
-        // Definitivo: sem "Tentar de novo" e sem pendente preso.
-        if (isTerminalAudioError(error_)) {
-          setFailedSend(null);
-          setMessagePending(
-            failedSend.conversationId,
-            failedSend.messageId,
-            false,
-          );
-        }
+        // Bolha nunca fica pendente presa após erro do retry.
+        setMessagePending(
+          failedSend.conversationId,
+          failedSend.messageId,
+          false,
+        );
+        // Definitivo: sem "Tentar de novo" — repetir não resolve.
+        if (isTerminalAudioError(error_)) setFailedSend(null);
       }
     } finally {
       endSending();
@@ -1106,7 +1106,25 @@ export function BinoChat() {
         // entra atrás e sai em ordem, com a transcrição e a
         // resposta anteriores já no histórico — enviar direto
         // inverteria respostas e perderia o contexto do anterior.
-        queueAudioOrFail(conversationId, messageId, audio, history, true);
+        const queuedBehind = queueAudioOrFail(
+          conversationId,
+          messageId,
+          audio,
+          history,
+          true,
+        );
+        // Fila parada por falha anterior, sem envio em andamento:
+        // gravar é ação explícita, drena em ordem. Com envio em
+        // andamento, quem drena é o fim dele (serialização).
+        if (
+          queuedBehind &&
+          !flushingRef.current &&
+          sendingCountRef.current === 0 &&
+          typeof navigator !== "undefined" &&
+          navigator.onLine
+        ) {
+          void flushPending();
+        }
         return;
       }
       const transitionsAtSendStart = onlineTransitionsRef.current;
