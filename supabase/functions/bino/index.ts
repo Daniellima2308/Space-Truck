@@ -26,8 +26,13 @@
 // Quem transcreve é o próprio Gemini (multimodal, aceita audio/webm e
 // audio/mp4 inline — conferido na doc oficial em 12/12/2026), com a mesma
 // chave que já está no Supabase: nenhum provedor novo, nenhuma chave nova.
-// A transcrição passa pelas MESMAS regras e sanitização de uma pergunta
-// digitada antes de virar prompt, e a resposta segue a cadeia de fallback
+// ATENÇÃO, privacidade do áudio: a gravação bruta vai ao Gemini ANTES de
+// qualquer sanitização — não há como mascarar fala antes de transcrever,
+// então CPF/telefone/conta falados chegam ao Google dentro do áudio. A
+// sanitização vale para a transcrição: ela passa pelas MESMAS regras e
+// sanitização de uma pergunta digitada antes de virar prompt, voltar para
+// a tela ou ficar guardada. Por isso a tela de gravação avisa para não
+// falar CPF, placa nem conta. A resposta segue a cadeia de fallback
 // normal. O áudio não é guardado no servidor: vai inline na chamada e some
 // — quem guarda (se couber) é o celular do usuário, na conversa dele.
 // A personalidade é UM texto só (BINO_PERSONA_BASE), igual para todos os
@@ -438,6 +443,23 @@ export function checkRateLimit(
     remaining: limit - fresh[bucket],
     day,
   };
+}
+
+// Devolve a cota cobrada quando a falha é definitiva e do nosso lado
+// (ex. Gemini 401/403/404 na transcrição: chave/modelo errado). Sem o
+// estorno, cada "Tentar de novo" do usuário queimava uma conversa do
+// limite diário dele por um problema que ele não causou e não resolve.
+export function refundRateLimit(
+  userId: string,
+  role: BinoRole,
+  day?: string,
+): void {
+  const bucket: RateLimitBucket = role === "chat" ? "chat" : "moderacao";
+  const today = day ?? new Date().toISOString().slice(0, 10);
+  const entry = rateLimitStore.get(userId);
+  if (!entry || entry.day !== today || entry[bucket] <= 0) return;
+  entry[bucket] -= 1;
+  rateLimitStore.set(userId, entry);
 }
 
 // ---------------------------------------------------------------------------
@@ -1327,6 +1349,10 @@ export interface TranscribeResult {
   status?: number;
   reason?: string;
   reasonCode?: string;
+  // Erro definitivo (401/403/404: chave ou modelo errado): tentar de
+  // novo não resolve, então o cliente não oferece retry e a cota
+  // diária cobrada é estornada. Mesma regra do fallback de texto.
+  definitive?: boolean;
 }
 
 const TRANSCRIBE_TIMEOUT_MS = 30_000;
@@ -1416,6 +1442,22 @@ export async function transcribeAudio(
         status: 422,
         reasonCode: "audio_invalido",
         reason: "Não consegui entender esse áudio. Tenta gravar de novo.",
+      };
+    }
+    // 401/403/404 é configuração (chave inválida, sem permissão ou
+    // modelo que não existe): definitivo, não é queda temporária.
+    // Tratar como 503 fazia o usuário tentar de novo à toa, queimando
+    // o limite diário dele a cada tentativa.
+    if ([401, 403, 404].includes(response.status)) {
+      return {
+        ok: false,
+        provider: "gemini",
+        model: gemini.model,
+        status: 502,
+        reasonCode: "audio_configuracao",
+        reason:
+          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+        definitive: true,
       };
     }
     return {
@@ -1589,6 +1631,8 @@ async function handleRequest(req: Request): Promise<Response> {
   if (audio) {
     const heard = await transcribeAudio(audio);
     if (!heard.ok || !heard.text) {
+      // Falha definitiva de configuração não consome o limite do dia.
+      if (heard.definitive) refundRateLimit(userId, role, rate.day);
       logBino({
         role,
         user_id: userId,

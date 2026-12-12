@@ -90,6 +90,15 @@ function friendlyBinoError(caught: unknown): string {
     : mapBinoChatError();
 }
 
+// Erro definitivo de configuração do áudio (Gemini 401/403/404):
+// tentar de novo não resolve, então não oferece "Tentar de novo".
+function isDefinitiveAudioError(caught: unknown): boolean {
+  return (
+    caught instanceof BinoChatError &&
+    caught.reasonCode === "audio_configuracao"
+  );
+}
+
 const OFFLINE_OPTIONS = [
   { name: "Leve", model: "Gemma 3 1B", size: "0,62 GB", hint: "Celular mais fraco" },
   { name: "Equilibrada", model: "Qwen3.5-2B", size: "1,27 GB", hint: "Recomendada para a maioria" },
@@ -379,77 +388,92 @@ export function BinoChat() {
 
   const flushPending = useCallback(async () => {
     if (flushingRef.current || !userId) return;
-    const pending = listPendingBinoMessages(userId);
-    if (pending.length === 0) return;
+    if (listPendingBinoMessages(userId).length === 0) return;
     flushingRef.current = true;
     setFlushing(true);
     setError(null);
     setErrorTitle(null);
+    // Bolhas que este envio de fato entregou: só elas perdem o
+    // "Aguardando envio" no fim — nunca todas as pendentes.
+    const sentKeys = new Set<string>();
     try {
-      for (const item of pending) {
-        const chat = listBinoConversations(userId).find(
-          (entry) => entry.id === item.conversationId,
-        );
-        if (!chat) {
-          removePendingBinoMessage(userId, item);
-          continue;
-        }
-        try {
-          if (item.audio) {
-            const result = await callBinoAudio(
-              item.audio,
-              historyForBino(chat.messages),
-            );
-            if (result.transcript) {
-              // Só a bolha dona do áudio recebe a transcrição — sem o
-              // messageId (fila antiga), é a primeira bolha de áudio
-              // pendente, nunca todas.
-              const targetId =
-                item.messageId ??
-                chat.messages.find(
-                  (message) => message.pending && message.audioUrl,
-                )?.id;
-              updateConversation(item.conversationId, (entry) => ({
-                ...entry,
-                title: entry.title === "Áudio"
-                  ? titleFromMessage(result.transcript)
-                  : entry.title,
-                messages: entry.messages.map((message) =>
-                  message.id === targetId
-                    ? { ...message, text: result.transcript, pending: false }
-                    : message,
-                ),
-              }));
-            }
-            appendReply(item.conversationId, result.reply);
-          } else {
-            const reply = await callBinoChat(
-              item.text,
-              historyForBino(chat.messages),
-            );
-            appendReply(item.conversationId, reply);
-          }
-          removePendingBinoMessage(userId, item);
-        } catch (caught) {
-          showError(
-            "Não consegui responder",
-            friendlyBinoError(caught),
+      // Drena até esvaziar, relendo a fila a cada volta: pergunta ou
+      // áudio guardado DURANTE o envio não estava na foto inicial e o
+      // evento "online" dele bate na trava e é ignorado — sem reler,
+      // ele ficava preso sem enviar até um próximo envio qualquer.
+      for (;;) {
+        const pending = listPendingBinoMessages(userId);
+        if (pending.length === 0) break;
+        for (const item of pending) {
+          const chat = listBinoConversations(userId).find(
+            (entry) => entry.id === item.conversationId,
           );
-          return;
+          if (!chat) {
+            removePendingBinoMessage(userId, item);
+            continue;
+          }
+          try {
+            if (item.audio) {
+              const result = await callBinoAudio(
+                item.audio,
+                historyForBino(chat.messages),
+              );
+              if (result.transcript) {
+                // Só a bolha dona do áudio recebe a transcrição — sem o
+                // messageId (fila antiga), é a primeira bolha de áudio
+                // pendente, nunca todas.
+                const targetId =
+                  item.messageId ??
+                  chat.messages.find(
+                    (message) => message.pending && message.audioUrl,
+                  )?.id;
+                updateConversation(item.conversationId, (entry) => ({
+                  ...entry,
+                  title: entry.title === "Áudio"
+                    ? titleFromMessage(result.transcript)
+                    : entry.title,
+                  messages: entry.messages.map((message) =>
+                    message.id === targetId
+                      ? { ...message, text: result.transcript, pending: false }
+                      : message,
+                  ),
+                }));
+              }
+              appendReply(item.conversationId, result.reply);
+            } else {
+              const reply = await callBinoChat(
+                item.text,
+                historyForBino(chat.messages),
+              );
+              appendReply(item.conversationId, reply);
+            }
+            removePendingBinoMessage(userId, item);
+            sentKeys.add(`${item.conversationId}:${item.messageId ?? item.text}`);
+          } catch (caught) {
+            showError(
+              "Não consegui responder",
+              friendlyBinoError(caught),
+            );
+            return;
+          }
         }
       }
-      setPendingCount(countPendingBinoMessages(userId));
       setConversations((current) =>
         current.map((chat) => ({
           ...chat,
           messages: chat.messages.map((message) =>
-            message.pending ? { ...message, pending: false } : message,
+            message.pending &&
+            (sentKeys.has(`${chat.id}:${message.id}`) ||
+              sentKeys.has(`${chat.id}:${message.text}`))
+              ? { ...message, pending: false }
+              : message,
           ),
         })),
       );
     } finally {
       flushingRef.current = false;
       setFlushing(false);
+      setPendingCount(countPendingBinoMessages(userId));
     }
   }, [userId, appendReply, updateConversation]);
 
@@ -687,6 +711,8 @@ export function BinoChat() {
         setErrorTitle(null);
       } else {
         showError("Não consegui responder", friendly);
+        // Definitivo: sem "Tentar de novo" — repetir não resolve.
+        if (isDefinitiveAudioError(caught)) setFailedSend(null);
       }
     } finally {
       setSending(false);
@@ -802,13 +828,17 @@ export function BinoChat() {
           }
         } else {
           showError("Não consegui responder", friendly);
-          setFailedSend({
-            conversationId,
-            text: "[Áudio]",
-            history,
-            audio,
-            messageId,
-          });
+          // Definitivo: sem "Tentar de novo" — repetir não resolve
+          // e só queimaria o limite do dia do usuário.
+          if (!isDefinitiveAudioError(caught)) {
+            setFailedSend({
+              conversationId,
+              text: "[Áudio]",
+              history,
+              audio,
+              messageId,
+            });
+          }
         }
       } finally {
         setSending(false);
@@ -1600,6 +1630,10 @@ export function BinoChat() {
                     Escreva tua pergunta para o Bino
                   </label>
                   {recording ? (
+                    <div>
+                    <p className="mb-2 text-xs font-bold text-muted-foreground">
+                      Não fala CPF, placa nem conta no áudio
+                    </p>
                     <div
                       data-testid="bino-chat-recording"
                       className="flex h-14 items-center gap-3 rounded-3xl border-2 border-red-500/50 bg-red-500/10 px-4"
@@ -1626,6 +1660,7 @@ export function BinoChat() {
                       >
                         <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
                       </button>
+                    </div>
                     </div>
                   ) : (
                   <div className="flex items-end gap-1 rounded-3xl border-2 border-primary/40 bg-card px-2 py-2 shadow-sm focus-within:border-primary">

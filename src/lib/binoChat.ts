@@ -586,6 +586,9 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   if (/audio_invalido|audio_formato_nao_suportado|audio_so_no_chat/.test(haystack)) {
     return "Não consegui entender esse áudio. Tenta gravar de novo.";
   }
+  if (/audio_configuracao/.test(haystack)) {
+    return "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.";
+  }
   if (/audio_indisponivel/.test(haystack)) {
     return "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.";
   }

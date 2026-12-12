@@ -72,6 +72,7 @@ describe("erros do chat do Bino", () => {
     expect(mapBinoChatError("audio_muito_longo")).toContain("longo demais");
     expect(mapBinoChatError("audio_invalido")).toContain("Não consegui entender");
     expect(mapBinoChatError("audio_indisponivel")).toContain("Não consegui ouvir");
+    expect(mapBinoChatError("audio_configuracao")).toContain("Tenta digitar a pergunta");
     expect(mapBinoChatError("limite_diario")).not.toContain("429");
   });
 });

@@ -24,6 +24,7 @@ import {
   isTransientProviderStatus,
   MAX_AUDIO_BYTES,
   MAX_HISTORY_MESSAGES,
+  refundRateLimit,
   removeTrailingClosingPhrase,
   resetRateLimits,
   ROLES,
@@ -1480,4 +1481,46 @@ Deno.test("áudio: sem fala, áudio recusado e Gemini fora viram erro em pt-BR",
   } finally {
     restoreEnv();
   }
+});
+
+Deno.test("áudio: Gemini 401/403/404 é definitivo, não queda temporária", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  try {
+    for (const status of [401, 403, 404]) {
+      const stub = stubFetch({
+        "generativelanguage.googleapis.com": () => httpError(status),
+      });
+      const result = await transcribeAudio({
+        data: "AAAA",
+        mimeType: "audio/webm",
+      });
+      stub.restore();
+      assertEquals(result.ok, false);
+      assertEquals(result.reasonCode, "audio_configuracao");
+      assertEquals(result.status, 502);
+      assertEquals(result.definitive, true);
+    }
+  } finally {
+    restoreEnv();
+  }
+});
+
+Deno.test("limite diário: estorno devolve a cota cobrada", () => {
+  resetRateLimits();
+  const cobrado = checkRateLimit("usuario-estorno", "chat", {
+    chatLimit: 30,
+    today: "2026-12-12",
+  });
+  assertEquals(cobrado.used, 1);
+  refundRateLimit("usuario-estorno", "chat", "2026-12-12");
+  const deNovo = checkRateLimit("usuario-estorno", "chat", {
+    chatLimit: 30,
+    today: "2026-12-12",
+  });
+  // Sem o estorno seria 2: a tentativa que falhou por configuração
+  // não pode consumir o limite do dia do usuário.
+  assertEquals(deNovo.used, 1);
+  // Estornar de outro dia ou sem cobrança não quebra nem negativa.
+  refundRateLimit("usuario-estorno", "chat", "2026-12-13");
+  refundRateLimit("usuario-sem-cobranca", "chat", "2026-12-12");
 });

@@ -1105,6 +1105,11 @@ describe("cobertura do chat do Bino", () => {
     const startFakeRecording = async () => {
       fireEvent.click(screen.getByTestId("bino-chat-mic"));
       await screen.findByTestId("bino-chat-recording");
+      // A gravação bruta vai ao Gemini antes de qualquer limpeza:
+      // a tela avisa para não falar dado sensível no áudio.
+      expect(
+        screen.getByText("Não fala CPF, placa nem conta no áudio"),
+      ).toBeInTheDocument();
       return FakeMediaRecorder.instances[0];
     };
 
@@ -1161,6 +1166,92 @@ describe("cobertura do chat do Bino", () => {
       expect(await screen.findAllByText("Tem blitz na BR-101?")).toHaveLength(2);
       expect(await screen.findByText("Agora ouvi, parceiro.")).toBeInTheDocument();
       expect(callBinoAudioMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("erro definitivo de configuração do áudio não oferece Tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError(
+          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "audio_configuracao",
+        ),
+      );
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+        /problema aqui do Bino/i,
+      );
+      // Repetir não resolve chave/modelo errado e só queimaria o
+      // limite do dia: nenhum botão de retry.
+      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("áudio guardado durante o envio da fila é enviado sem esperar outro envio", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", audioDurationSeconds: 5, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,BBBB", audioDurationSeconds: 6, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+        ]),
+      );
+      let releaseFirst: (value: { reply: string; transcript: string }) => void = () => {};
+      callBinoAudioMock
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { releaseFirst = resolve; }),
+        )
+        .mockResolvedValueOnce({ reply: "Só depois.", transcript: "E pedágio?" });
+      openChat();
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      // Segundo áudio entra na fila no meio do envio e o evento de
+      // reconexão bate na trava do flush em andamento.
+      const queue = JSON.parse(
+        localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+      ) as unknown[];
+      queue.push({
+        conversationId: "chat-1",
+        text: "[Áudio]",
+        audio: { data: "BBBB", mimeType: "audio/webm" },
+        messageId: "m2",
+      });
+      localStorage.setItem("bino-chat-pendentes-v2:conta-a", JSON.stringify(queue));
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      act(() => {
+        releaseFirst({ reply: "Tem sim.", transcript: "Tem blitz?" });
+      });
+      // Sem esperar outro envio: o segundo áudio sai na mesma drenagem.
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(2));
+      fireEvent.click((await screen.findAllByText("Tem blitz?"))[0]);
+      expect(await screen.findByText("E pedágio?")).toBeInTheDocument();
+      expect(await screen.findByText("Só depois.")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+        ).toEqual([]);
+        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      });
     });
 
     it("dois áudios guardados sem sinal: cada transcrição entra na sua bolha", async () => {
