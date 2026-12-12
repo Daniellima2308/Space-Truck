@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BinoChat } from "@/components/BinoChat";
-import { BINO_GREETING_FIRST, BinoChatError } from "@/lib/binoChat";
+import {
+  BINO_GREETING_FIRST,
+  BINO_PENDING_NOTICE,
+  BinoChatError,
+} from "@/lib/binoChat";
 
 const authMock = vi.hoisted(() => ({
   user: { id: "conta-a" } as { id: string } | null,
@@ -1685,6 +1689,117 @@ describe("cobertura do chat do Bino", () => {
       });
       expect(callBinoAudioMock).not.toHaveBeenCalled();
       expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+      // Os controles de gravação somem e o botão de gravar volta.
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-mic")).toBeInTheDocument();
+    });
+
+    it("trocar de conta durante a leitura do áudio não envia na conta nova", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      // Leitura do arquivo controlada pelo teste: o "Parar e enviar"
+      // acontece, mas o base64 só fica pronto depois da troca.
+      class DeferredFileReader {
+        static instance: DeferredFileReader | null = null;
+        result: string | ArrayBuffer | null = null;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        readAsDataURL() {
+          DeferredFileReader.instance = this;
+        }
+      }
+      Object.defineProperty(window, "FileReader", {
+        configurable: true,
+        value: DeferredFileReader,
+      });
+      const { rerender } = render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(DeferredFileReader.instance).not.toBeNull();
+      // Outra conta entra antes de a leitura terminar.
+      authMock.user = { id: "conta-b" };
+      rerender(<BinoChat />);
+      act(() => {
+        const reader = DeferredFileReader.instance;
+        if (reader) {
+          reader.result = "data:audio/webm;base64,AAAA";
+          reader.onload?.();
+        }
+      });
+      // O áudio de quem gravou não vai ao Gemini com a sessão (e a
+      // cota) de quem entrou depois, nem vira bolha na conta nova.
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("falha de rede sem caber na fila mantém o Tentar de novo do áudio", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError(BINO_PENDING_NOTICE),
+      );
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+        return original.call(this, key, value);
+      };
+      try {
+        openChat();
+        const recorder = await startFakeRecording();
+        // Já existe um item guardado: se a drenagem rodasse, ela
+        // limparia o erro e esconderia o "Tentar de novo" do áudio.
+        original.call(
+          localStorage,
+          "bino-chat-pendentes-v2:conta-a",
+          JSON.stringify([{ conversationId: "outra", text: "Tem blitz?" }]),
+        );
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        fireEvent.click(screen.getByText("Parar e enviar"));
+        expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+          /Sem espaço neste celular/i,
+        );
+        expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+        // A drenagem não rodou: o item guardado continua lá.
+        expect(callBinoChatMock).not.toHaveBeenCalled();
+      } finally {
+        Storage.prototype.setItem = original;
+      }
+    });
+
+    it("stop atrasado da gravação cancelada não para a gravação nova", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const first = await startFakeRecording();
+      // O navegador demora para emitir o stop da gravação cancelada.
+      first.stop = () => {
+        first.state = "inactive";
+      };
+      fireEvent.click(screen.getByRole("button", { name: /Cancelar gravação/i }));
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      // Começa outra gravação antes de o stop antigo chegar.
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      act(() => {
+        first.onstop?.();
+      });
+      // A gravação nova continua, sem erro da antiga por cima.
+      expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
+      expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
     });
 
     it("gravação longa para sozinha aos 60 segundos sem enviar áudio vazio", async () => {

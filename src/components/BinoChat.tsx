@@ -451,8 +451,8 @@ export function BinoChat() {
       audio: BinoAudioPayload,
       history: Array<{ role: "user" | "bino"; text: string }>,
       pendingWhenQueued: boolean,
-    ) => {
-      if (!userId) return;
+    ): boolean => {
+      if (!userId) return false;
       const queued = queueBinoMessageForChat(
         userId,
         conversationId,
@@ -470,6 +470,7 @@ export function BinoChat() {
         showError("Não consegui responder", QUEUE_FULL_NOTICE);
         setFailedSend({ conversationId, text: "[Áudio]", history, audio, messageId });
       }
+      return queued;
     },
     [userId, setMessagePending],
   );
@@ -903,6 +904,12 @@ export function BinoChat() {
       history: Array<{ role: "user" | "bino"; text: string }>,
     ) => {
       if (!userId) return;
+      // O envio vale para a conta que gravou e autorizou: se a conta
+      // trocou (ou o componente desmontou) antes de a leitura do
+      // arquivo terminar, o áudio não vai com a sessão da outra
+      // conta. Fechar só a janela do chat não troca a conta, então
+      // o envio já escolhido continua.
+      if (userIdRef.current !== userId) return;
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         queueAudioOrFail(conversationId, messageId, audio, history, true);
         return;
@@ -916,10 +923,23 @@ export function BinoChat() {
       } catch (error_) {
         const friendly = friendlyBinoError(error_);
         if (friendly === BINO_PENDING_NOTICE) {
-          queueAudioOrFail(conversationId, messageId, audio, history, true);
+          const queued = queueAudioOrFail(
+            conversationId,
+            messageId,
+            audio,
+            history,
+            true,
+          );
           // O sinal pode ter voltado antes de a falha chegar aqui:
-          // drena já, sem esperar o próximo evento de reconexão.
-          if (typeof navigator !== "undefined" && navigator.onLine) {
+          // drena já, sem esperar o próximo evento de reconexão — mas
+          // só se o áudio entrou na fila de verdade. Se não coube
+          // guardar, drenar limparia o erro e esconderia o
+          // "Tentar de novo" deste áudio.
+          if (
+            queued &&
+            typeof navigator !== "undefined" &&
+            navigator.onLine
+          ) {
             void flushPending();
           }
         } else {
@@ -949,7 +969,12 @@ export function BinoChat() {
   );
 
   const finishRecording = useCallback(
-    (chunks: Blob[], recordedMimeType: string, conversationId: string) => {
+    (
+      chunks: Blob[],
+      recordedMimeType: string,
+      conversationId: string,
+      ownerId: string,
+    ) => {
       // O MIME vale o do áudio gravado (lido no stop), não o de antes
       // do start: o navegador pode produzir mp4 onde se esperava webm.
       const mimeType =
@@ -976,6 +1001,10 @@ export function BinoChat() {
       // descarta o áudio e avisa — ver saveBinoConversations.
       const reader = new FileReader();
       reader.onload = () => {
+        // Trocou de conta (ou desmontou) durante a leitura: descarta,
+        // sem bolha na conversa da outra conta e sem enviar o áudio
+        // de quem gravou cobrando a cota de quem entrou depois.
+        if (userIdRef.current !== ownerId) return;
         if (typeof reader.result !== "string") return;
         const dataUrl = reader.result;
         const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
@@ -1001,6 +1030,7 @@ export function BinoChat() {
         );
       };
       reader.onerror = () => {
+        if (userIdRef.current !== ownerId) return;
         showError(
           "Não consegui gravar o áudio",
           "Não consegui ler a gravação neste celular. Grava de novo ou escreve tua pergunta.",
@@ -1075,6 +1105,7 @@ export function BinoChat() {
       return;
     }
     const conversationId = active.id;
+    const ownerId = userId;
     const requestId = recordingRequestRef.current + 1;
     recordingRequestRef.current = requestId;
     let stream: MediaStream | null = null;
@@ -1094,8 +1125,19 @@ export function BinoChat() {
       recorder.onstop = () => {
         const authorized = authorizedRecorderRef.current === recorder;
         if (authorized) authorizedRecorderRef.current = null;
+        // Evento atrasado de uma gravação cancelada, já com outra
+        // gravação em andamento: não é dono dos controles, então
+        // não para a gravação nova nem mostra erro nela. (No envio
+        // autorizado o ref já foi limpo pelo "Parar e enviar", por
+        // isso a exceção do authorized.)
+        if (!authorized && mediaRecorderRef.current !== recorder) return;
         if (authorized && !recordingCancelledRef.current) {
-          finishRecording(chunks, recorder.mimeType || "", conversationId);
+          finishRecording(
+            chunks,
+            recorder.mimeType || "",
+            conversationId,
+            ownerId,
+          );
           return;
         }
         // Parou sem escolha de enviar (trilhas terminaram): limpa a
