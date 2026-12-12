@@ -1194,6 +1194,51 @@ describe("cobertura do chat do Bino", () => {
       expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
     });
 
+    it("áudio com erro definitivo sai da fila e não trava a pergunta seguinte", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", audioDurationSeconds: 5, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "E pedágio?", pending: true, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+          { conversationId: "chat-1", text: "E pedágio?", messageId: "m2" },
+        ]),
+      );
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError(
+          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "audio_configuracao",
+        ),
+      );
+      callBinoChatMock.mockResolvedValue("Pedágio só depois de Porto Alegre.");
+      openChat();
+      fireEvent.click(screen.getAllByText("Áudio")[0]);
+      expect(
+        await screen.findByText("Pedágio só depois de Porto Alegre."),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /problema aqui do Bino/i,
+      );
+      await waitFor(() => {
+        expect(
+          JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+        ).toEqual([]);
+        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      });
+    });
+
     it("áudio guardado durante o envio da fila é enviado sem esperar outro envio", async () => {
       const seeded = [
         {

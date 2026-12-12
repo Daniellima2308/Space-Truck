@@ -454,6 +454,24 @@ export function BinoChat() {
               "Não consegui responder",
               friendlyBinoError(caught),
             );
+            if (isDefinitiveAudioError(caught)) {
+              // Definitivo: sai da fila para não travar as perguntas
+              // seguintes a cada reconexão. A bolha fica na conversa
+              // (com o player) e o erro já avisou para digitar.
+              removePendingBinoMessage(userId, item);
+              if (item.messageId) {
+                const messageId = item.messageId;
+                updateConversation(item.conversationId, (entry) => ({
+                  ...entry,
+                  messages: entry.messages.map((message) =>
+                    message.id === messageId
+                      ? { ...message, pending: false }
+                      : message,
+                  ),
+                }));
+              }
+              continue;
+            }
             return;
           }
         }
