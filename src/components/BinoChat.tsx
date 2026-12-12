@@ -37,7 +37,6 @@ import {
   callBinoAudio,
   callBinoChat,
   clearAllBinoConversations,
-  clearPendingBinoMessagesForChat,
   countPendingBinoMessages,
   createBinoConversation,
   deleteBinoConversation,
