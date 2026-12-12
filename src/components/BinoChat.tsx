@@ -236,6 +236,11 @@ export function BinoChat() {
   // Envios sobrepostos (texto + áudio) contam juntos: o fim de um não
   // apaga o "enviando" do outro.
   const sendingCountRef = useRef(0);
+  // Envio da gravação só com escolha explícita ("Parar e enviar" ou
+  // o teto de 60 s): evento stop por fim das trilhas não envia.
+  const recordingSendAuthorizedRef = useRef(false);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
   // A resposta demora: depois de alguns segundos esperando, o indicador
   // muda de "Pensando…" para o aviso de demora (troca de provedor no
   // fallback). "Digitando…" é outra fase: a resposta já chegou e está
@@ -479,6 +484,7 @@ export function BinoChat() {
   const flushPending = useCallback(async () => {
     if (flushingRef.current || !userId) return;
     if (listPendingBinoMessages(userId).length === 0) return;
+    const ownerId = userId;
     flushingRef.current = true;
     setFlushing(true);
     setError(null);
@@ -525,10 +531,16 @@ export function BinoChat() {
     const deliver = async (
       item: ReturnType<typeof listPendingBinoMessages>[number],
     ): Promise<boolean> => {
-      const chat = listBinoConversations(userId).find(
-        (entry) => entry.id === item.conversationId,
-      );
-      if (!chat) return removePendingBinoMessage(userId, item);
+      // A conversa pode existir só na memória se o histórico não
+      // coube no celular: a fila aceita não pode ser descartada.
+      const chat =
+        listBinoConversations(ownerId).find(
+          (entry) => entry.id === item.conversationId,
+        ) ??
+        conversationsRef.current.find(
+          (entry) => entry.id === item.conversationId,
+        );
+      if (!chat) return removePendingBinoMessage(ownerId, item);
       try {
         if (item.audio) {
           const result = await callBinoAudio(
@@ -576,7 +588,10 @@ export function BinoChat() {
           rememberDelivery(
             item.conversationId,
             item.text,
-            item.messageId,
+            item.messageId ??
+              chat.messages.find(
+                (message) => message.pending && message.text === item.text,
+              )?.id,
             reply,
             replyId,
           );
@@ -591,7 +606,7 @@ export function BinoChat() {
       }
       // Se a remoção não gravar no celular, para a drenagem: reler a
       // fila reenviaria o mesmo item para sempre.
-      return removePendingBinoMessage(userId, item);
+      return removePendingBinoMessage(ownerId, item);
     };
 
     try {
@@ -602,14 +617,17 @@ export function BinoChat() {
       // para a drenagem — nunca há volta sem progresso, mesmo com
       // perguntas repetidas iguais na fila antiga, sem messageId.
       for (;;) {
-        const [item] = listPendingBinoMessages(userId);
+        // Trocou de conta (ou desmontou): a drenagem da conta antiga
+        // para aqui, nunca envia a fila dela com a sessão da nova.
+        if (userIdRef.current !== ownerId) break;
+        const [item] = listPendingBinoMessages(ownerId);
         if (!item) break;
         if (!(await deliver(item))) break;
       }
     } finally {
       flushingRef.current = false;
       setFlushing(false);
-      setPendingCount(countPendingBinoMessages(userId));
+      setPendingCount(countPendingBinoMessages(ownerId));
     }
   }, [userId, appendReply, applyTranscript, setMessagePending, updateConversation]);
 
@@ -890,11 +908,17 @@ export function BinoChat() {
       try {
         const result = await callBinoAudio(audio, history);
         applyTranscript(conversationId, messageId, result.transcript);
+        setMessagePending(conversationId, messageId, false);
         appendReply(conversationId, result.reply);
       } catch (error_) {
         const friendly = friendlyBinoError(error_);
         if (friendly === BINO_PENDING_NOTICE) {
           queueAudioOrFail(conversationId, messageId, audio, history, true);
+          // O sinal pode ter voltado antes de a falha chegar aqui:
+          // drena já, sem esperar o próximo evento de reconexão.
+          if (typeof navigator !== "undefined" && navigator.onLine) {
+            void flushPending();
+          }
         } else {
           showError("Não consegui responder", friendly);
           // Terminal: sem "Tentar de novo" do mesmo arquivo — e
@@ -914,6 +938,8 @@ export function BinoChat() {
       appendReply,
       applyTranscript,
       queueAudioOrFail,
+      setMessagePending,
+      flushPending,
       beginSending,
       endSending,
     ],
@@ -986,6 +1012,7 @@ export function BinoChat() {
 
   // "Parar e enviar": só este caminho envia a gravação.
   const stopRecording = useCallback(() => {
+    recordingSendAuthorizedRef.current = true;
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     stopRecordingTracks();
@@ -995,6 +1022,9 @@ export function BinoChat() {
   // Descartar: invalida pedido de permissão pendente e joga fora o
   // que já gravou — nada é enviado nem guardado na conversa.
   const cancelRecording = useCallback(() => {
+    // Envio já escolhido ("Parar e enviar") não é cancelado por
+    // fechar o chat logo depois, antes do evento stop chegar.
+    if (recordingSendAuthorizedRef.current) return;
     recordingRequestRef.current += 1;
     recordingCancelledRef.current = true;
     const recorder = mediaRecorderRef.current;
@@ -1049,13 +1079,16 @@ export function BinoChat() {
         if (event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstop = () => {
-        if (!recordingCancelledRef.current) {
+        const authorized = recordingSendAuthorizedRef.current;
+        recordingSendAuthorizedRef.current = false;
+        if (authorized && !recordingCancelledRef.current) {
           finishRecording(chunks, recorder.mimeType || "", conversationId);
         }
       };
       mediaRecorderRef.current = recorder;
       mediaStreamRef.current = stream;
       recordingCancelledRef.current = false;
+      recordingSendAuthorizedRef.current = false;
       recordingSecondsRef.current = 0;
       setRecordingSeconds(0);
       recorder.start();

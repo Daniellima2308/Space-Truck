@@ -1565,7 +1565,7 @@ Deno.test("áudio: resposta 2xx malformada vira audio_indisponivel, não 500", a
 });
 
 Deno.test("privacidade: placa soletrada na transcrição é mascarada", () => {
-  for (const ditada of ["A B C 1 D 2 3", "A, B, C, 1, D, 2, 3"]) {
+  for (const ditada of ["A B C 1 D 2 3", "A, B, C, 1, D, 2, 3", "A B C 1 2 3 4"]) {
     const result = sanitizeText(`Minha placa é ${ditada}, ok?`);
     assert(!result.text.includes(ditada));
     assert(result.text.includes("[placa removida]"));
@@ -1586,4 +1586,38 @@ Deno.test("limite diário: estorno sem cobrança não negativa nem libera extra"
     today: "2026-12-12",
   });
   assertEquals(segundo.used, 2);
+});
+
+Deno.test("privacidade: lista de opções não vira placa soletrada", () => {
+  const result = sanitizeText("Escolhe A, B, C, 1, D, E, F na tela");
+  assert(result.text.includes("A, B, C, 1, D, E, F"));
+});
+
+Deno.test("áudio: gigante com padding torto é longo demais, não inválido", () => {
+  const big = "A".repeat(Math.ceil(((MAX_AUDIO_BYTES + 100) * 4) / 3)) + "=";
+  const result = validateBinoBody({
+    role: "chat",
+    audio: { data: big, mimeType: "audio/webm" },
+  });
+  assert(!result.ok);
+  if (!result.ok) assertEquals(result.reasonCode, "audio_muito_longo");
+});
+
+Deno.test("áudio: recusa do Gemini não vira sem fala", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response(
+        JSON.stringify({ promptFeedback: { blockReason: "SAFETY" } }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_invalido");
+  } finally {
+    restore();
+    restoreEnv();
+  }
 });

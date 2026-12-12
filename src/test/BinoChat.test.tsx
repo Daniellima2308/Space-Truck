@@ -1670,6 +1670,23 @@ describe("cobertura do chat do Bino", () => {
       expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
     });
 
+    it("stop sem escolher enviar não manda a gravação", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        // Trilhas terminaram sozinhas: o navegador emite stop sem o
+        // usuário apertar "Parar e enviar".
+        recorder.stop();
+      });
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
     it("gravação longa para sozinha aos 60 segundos sem enviar áudio vazio", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],

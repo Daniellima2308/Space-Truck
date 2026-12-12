@@ -292,7 +292,7 @@ const PLACA_MERCOSUL = /\b[A-Za-z]{3}\d[A-Za-z]\d{2}\b/g;
 const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
 // Placa ditada letra por letra ("A B C 1 D 2 3") na transcrição.
 const PLACA_SOLETRADA =
-  /\b[A-Za-z](?:[ ,-]+[A-Za-z]){2}[ ,-]+\d(?:[ ,-]+[A-Za-z0-9]){3}\b/g;
+  /\b[A-Za-z](?:[ ,-]+[A-Za-z]){2}[ ,-]+\d(?:[ ,-]+[A-Za-z][ ,-]+\d[ ,-]+\d|[ ,-]+\d[ ,-]+\d[ ,-]+\d)\b/g;
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;
 const TELEFONE_CELULAR_SEM_FORMATACAO = /\b\d{2}9\d{8}\b/g;
@@ -572,6 +572,14 @@ function validateBinoAudio(
     };
   }
   const clean = data.replace(/\s+/g, "");
+  // Tamanho antes do padrão: base64 gigante não passa pela regex.
+  if (clean.length > Math.ceil(((MAX_AUDIO_BYTES + 3) * 4) / 3) + 4) {
+    return {
+      ok: false,
+      reason: "Esse áudio ficou longo demais. Grava um de até 1 minuto.",
+      reasonCode: "audio_muito_longo",
+    };
+  }
   // Padding estrito: "=" só no fim, na quantidade certa, e o total é
   // múltiplo de 4 — base64 torto é recusado aqui, antes de cobrar a
   // cota do dia e mandar para o Gemini recusar.
@@ -1502,6 +1510,7 @@ export async function transcribeAudio(
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
     }>;
+    promptFeedback?: { blockReason?: string };
   };
   try {
     data = await response.json() as typeof data;
@@ -1524,6 +1533,18 @@ export async function transcribeAudio(
     .join("")
     .trim();
 
+  if (data?.promptFeedback?.blockReason) {
+    // Recusa do Gemini não é "sem fala": gravar de novo igual não
+    // resolve, então é inválido terminal, sem retry do mesmo arquivo.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_invalido",
+      reason: "Não consegui entender esse áudio. Tenta gravar de novo.",
+    };
+  }
   if (!text || text === NO_SPEECH_MARKER) {
     return {
       ok: false,
