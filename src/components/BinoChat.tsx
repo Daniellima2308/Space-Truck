@@ -1296,11 +1296,18 @@ export function BinoChat() {
           failedSend.messageId,
           true,
         );
-        setFailedSend(null);
-        setError(null);
-        setErrorTitle(null);
-      } else {
+        setFailedSend((current) =>
+          current?.messageId === failedSend.messageId ? null : current,
+        );
+        if (failedSendRef.current?.messageId === failedSend.messageId) {
+          setError(null);
+          setErrorTitle(null);
+        }
+      } else if (failedSendRef.current?.messageId === failedSend.messageId) {
         showError("Não consegui responder", QUEUE_FULL_NOTICE);
+      } else {
+        secondaryErrorForRef.current = failedSend.messageId ?? null;
+        setSecondaryError(QUEUE_FULL_NOTICE);
       }
       if (typeof navigator !== "undefined" && navigator.onLine) {
         void flushPending();
@@ -1344,7 +1351,9 @@ export function BinoChat() {
           replyId,
         };
       }
-      setFailedSend(null);
+      setFailedSend((current) =>
+        current?.messageId === failedSend.messageId ? null : current,
+      );
       setActiveId(failedSend.conversationId);
       setView("chat");
       // Áudio guardado atrás deste envio sai agora, em ordem.
@@ -1399,9 +1408,13 @@ export function BinoChat() {
             ),
           };
         });
-        setFailedSend(null);
-        setError(null);
-        setErrorTitle(null);
+        setFailedSend((current) =>
+          current?.messageId === failedSend.messageId ? null : current,
+        );
+        if (failedSendRef.current?.messageId === failedSend.messageId) {
+          setError(null);
+          setErrorTitle(null);
+        }
         if (onlineTransitionsRef.current === transitionsAtSendStart) {
           flushDeferredRef.current = {
             excludeConversationId: failedSend.conversationId,
@@ -1410,7 +1423,12 @@ export function BinoChat() {
         }
         flushQueueIfOnline(transitionsAtSendStart);
       } else if (!deletedConversationIdsRef.current.has(failedSend.conversationId)) {
-        showError("Não consegui responder", friendly);
+        if (failedSendRef.current?.messageId === failedSend.messageId) {
+          showError("Não consegui responder", friendly);
+        } else {
+          secondaryErrorForRef.current = failedSend.messageId ?? null;
+          setSecondaryError(friendly);
+        }
         // Bolha nunca fica pendente presa após erro do retry.
         setMessagePending(
           failedSend.conversationId,
@@ -1420,8 +1438,17 @@ export function BinoChat() {
         // Definitivo: sem "Tentar de novo" — repetir não resolve.
         // Áudio guardado atrás deste sai no fim do envio, com sinal.
         if (isTerminalAudioError(error_)) {
-          setFailedSend(null);
-          flushDeferredRef.current = {};
+          setFailedSend((current) =>
+            current?.messageId === failedSend.messageId ? null : current,
+          );
+          flushDeferredRef.current = failedSendRef.current
+            ? {
+                excludeConversationId: failedSend.conversationId,
+                queuedBeforeMessageIds: [
+                  ...(failedSendRef.current.queuedBeforeMessageIds ?? []),
+                ],
+              }
+            : {};
         } else {
           flushDeferredRef.current = {
             excludeConversationId: failedSend.conversationId,

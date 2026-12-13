@@ -1617,6 +1617,9 @@ Deno.test("privacidade: placa soletrada na transcrição é mascarada", () => {
     "A.B.C.1D23",
     "ABC.1D.23",
     "A. B. C. 1D23",
+    "ABC.1234",
+    "A.B.C.1234",
+    "ABC-12.34",
   ]) {
     const result = sanitizeText(`Minha placa é ${ditada}, ok?`);
     assert(!result.text.includes(ditada));

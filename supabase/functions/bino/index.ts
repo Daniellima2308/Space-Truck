@@ -299,7 +299,7 @@ const PLACA_SOLETRADA =
 // colada seguida de espaço e valor ("por 3000") nunca é placa.
 const PLACA_MISTA = new RegExp(
   [
-    /\b[A-Za-z](?:[.,-]\s*[A-Za-z]|[A-Za-z]){2}(?:[.,-]\s*)?\d(?:[.,-]\s*[A-Za-z]|[A-Za-z])?(?:[.,-]\s*\d|\d){2}\b/
+    /\b[A-Za-z](?:[.,-]\s*[A-Za-z]|[A-Za-z]){2}(?:[.,-]\s*)?\d(?:(?:[.,-]\s*[A-Za-z]|[A-Za-z])(?:[.,-]\s*\d|\d){2}|(?:[.,-]\s*\d|\d){3})\b/
       .source,
     /\b[A-Za-z](?:\s+[A-Za-z]){2}\s+\d(?:\s*[A-Za-z]\s*\d\s*\d|\s*\d\s*\d\s*\d)\b/
       .source,
