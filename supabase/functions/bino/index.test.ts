@@ -20,6 +20,7 @@ import {
   DEFAULT_OPENROUTER_MODEL,
   DEFAULT_OPENROUTER_MODEL_FALLBACK,
   endsWithClosingPhrase,
+  hasSensitiveData,
   isAdminUserId,
   isTransientProviderStatus,
   MAX_AUDIO_BYTES,
@@ -1615,6 +1616,7 @@ Deno.test("privacidade: placa soletrada na transcrição é mascarada", () => {
     "A.B.C.1.D.2.3",
     "A.B.C.1D23",
     "ABC.1D.23",
+    "A. B. C. 1D23",
   ]) {
     const result = sanitizeText(`Minha placa é ${ditada}, ok?`);
     assert(!result.text.includes(ditada));
@@ -1641,6 +1643,17 @@ Deno.test("limite diário: estorno sem cobrança não negativa nem libera extra"
 Deno.test("privacidade: lista de opções não vira placa soletrada", () => {
   const result = sanitizeText("Escolhe A, B, C, 1, D, E, F na tela");
   assert(result.text.includes("A, B, C, 1, D, E, F"));
+});
+
+Deno.test("privacidade: palavra seguida de valor não vira placa", () => {
+  for (const frase of [
+    "Vale pegar um frete por 1500 reais?",
+    "Meu caminhão é ano 2019, com 3000 de entrada",
+  ]) {
+    const result = sanitizeText(frase);
+    assertEquals(result.text, frase);
+    assert(!hasSensitiveData(frase));
+  }
 });
 
 Deno.test("áudio: gigante com padding torto é longo demais, não inválido", () => {

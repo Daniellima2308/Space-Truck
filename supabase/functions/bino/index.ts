@@ -294,10 +294,18 @@ const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
 // pontos: "A. B. C. 1. D. 2. 3") na transcrição.
 const PLACA_SOLETRADA =
   /\b[A-Za-z](?:[ ,.-]+[A-Za-z]){2}[ ,.-]+\d(?:[ ,.-]+[A-Za-z][ ,.-]+\d[ ,.-]+\d|[ ,.-]+\d[ ,.-]+\d[ ,.-]+\d)\b/g;
-// Separadores misturados ("A.B.C.1D23", "ABC.1D.23"): pelo menos um
-// separador entre caracteres, o resto colado.
-const PLACA_MISTA =
-  /\b[A-Za-z](?:[ ,.-]?[A-Za-z]){2}[ ,.-]?\d(?:[ ,.-]?[A-Za-z][ ,.-]?\d[ ,.-]?\d|[ ,.-]?\d[ ,.-]?\d[ ,.-]?\d)\b/g;
+// Separadores misturados ("A.B.C.1D23", "ABC.1D.23", "A. B. C. 1D23"):
+// pontuação entre caracteres, ou letras separadas por espaço. Palavra
+// colada seguida de espaço e valor ("por 3000") nunca é placa.
+const PLACA_MISTA = new RegExp(
+  [
+    /\b[A-Za-z](?:[.,-]\s*[A-Za-z]|[A-Za-z]){2}(?:[.,-]\s*)?\d(?:[.,-]\s*[A-Za-z]|[A-Za-z])?(?:[.,-]\s*\d|\d){2}\b/
+      .source,
+    /\b[A-Za-z](?:\s+[A-Za-z]){2}\s+\d(?:\s*[A-Za-z]\s*\d\s*\d|\s*\d\s*\d\s*\d)\b/
+      .source,
+  ].join("|"),
+  "g",
+);
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;
 const TELEFONE_CELULAR_SEM_FORMATACAO = /\b\d{2}9\d{8}\b/g;

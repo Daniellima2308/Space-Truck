@@ -1119,6 +1119,32 @@ export function BinoChat() {
       }
     } catch (error_) {
       const friendly = friendlyBinoError(error_);
+      const otherFailed =
+        failedSendRef.current &&
+        failedSendRef.current.messageId !== userMessage.id
+          ? failedSendRef.current
+          : null;
+      const preserveOtherRetry = (queued: boolean) => {
+        if (!otherFailed) return false;
+        if (queued) {
+          setFailedSend((current) =>
+            current && current.messageId !== userMessage.id
+              ? {
+                  ...current,
+                  queuedBeforeMessageIds: [
+                    ...new Set([
+                      ...(current.queuedBeforeMessageIds ?? []),
+                      userMessage.id,
+                    ]),
+                  ],
+                }
+              : current,
+          );
+        }
+        secondaryErrorForRef.current = userMessage.id;
+        setSecondaryError(queued ? friendly : QUEUE_FULL_NOTICE);
+        return true;
+      };
       if (
         friendly === BINO_PENDING_NOTICE &&
         !deletedConversationIdsRef.current.has(active.id)
@@ -1152,8 +1178,9 @@ export function BinoChat() {
               queuedBeforeMessageIds: [...queuedBefore],
             };
           }
+          preserveOtherRetry(true);
           flushQueueIfOnline(transitionsAtSendStart);
-        } else {
+        } else if (!preserveOtherRetry(false)) {
           showError("Não consegui responder", QUEUE_FULL_NOTICE);
           flushDeferredRef.current = {
               excludeConversationId: active.id,
@@ -1166,20 +1193,54 @@ export function BinoChat() {
             messageId: userMessage.id,
             queuedBeforeMessageIds: [...queuedBefore],
           });
+        } else {
+          flushDeferredRef.current = {
+            excludeConversationId: active.id,
+            queuedBeforeMessageIds: [...queuedBefore],
+          };
         }
       } else if (!deletedConversationIdsRef.current.has(active.id)) {
-        showError("Não consegui responder", friendly);
-        flushDeferredRef.current = {
+        if (otherFailed) {
+          // Retry de outra gravação aguardando: esta pergunta volta
+          // para a fila na posição dela, sem apagar aquele retry.
+          const queued = queueBinoMessageForChat(
+            userId,
+            active.id,
+            text,
+            undefined,
+            userMessage.id,
+            { queuedBeforeMessageIds: queuedBefore },
+          );
+          setPendingCount(countPendingBinoMessages(userId));
+          if (queued) {
+            updateConversation(active.id, (chat) => ({
+              ...chat,
+              messages: chat.messages.map((message) =>
+                message.id === userMessage.id
+                  ? { ...message, pending: true }
+                  : message,
+              ),
+            }));
+          }
+          preserveOtherRetry(queued);
+          flushDeferredRef.current = {
+            excludeConversationId: active.id,
+            queuedBeforeMessageIds: [...queuedBefore],
+          };
+        } else {
+          showError("Não consegui responder", friendly);
+          flushDeferredRef.current = {
               excludeConversationId: active.id,
               queuedBeforeMessageIds: [...queuedBefore],
             };
-        setFailedSend({
-          conversationId: active.id,
-          text,
-          history: historyForBino(priorMessages),
-          messageId: userMessage.id,
-          queuedBeforeMessageIds: [...queuedBefore],
-        });
+          setFailedSend({
+            conversationId: active.id,
+            text,
+            history: historyForBino(priorMessages),
+            messageId: userMessage.id,
+            queuedBeforeMessageIds: [...queuedBefore],
+          });
+        }
       }
     } finally {
       endDirectSending();
