@@ -1743,3 +1743,25 @@ Deno.test("áudio: transcrição interrompida por MAX_TOKENS é recusada", async
     restoreEnv();
   }
 });
+
+Deno.test("áudio: bloqueio de segurança no finishReason é terminal", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{ finishReason: "SAFETY" }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_invalido");
+    assertEquals(result.status, 422);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});

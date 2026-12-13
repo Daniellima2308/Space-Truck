@@ -1586,9 +1586,24 @@ export async function transcribeAudio(
     };
   }
 
-  if (data?.promptFeedback?.blockReason) {
+  const finishReason = data?.candidates?.[0]?.finishReason;
+  const safetyFinishReasons = new Set([
+    "SAFETY",
+    "RECITATION",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "IMAGE_SAFETY",
+    "IMAGE_PROHIBITED_CONTENT",
+  ]);
+  if (
+    data?.promptFeedback?.blockReason ||
+    (finishReason && safetyFinishReasons.has(finishReason))
+  ) {
     // Recusa do Gemini não é "sem fala": gravar de novo igual não
     // resolve, então é inválido terminal, sem retry do mesmo arquivo.
+    // O bloqueio pode vir no promptFeedback ou no finishReason do
+    // candidato; sem o segundo, caía como queda temporária.
     return {
       ok: false,
       provider: "gemini",
