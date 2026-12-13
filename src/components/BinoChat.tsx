@@ -278,28 +278,6 @@ export function BinoChat() {
   const audioReadChainRef = useRef<Promise<void>>(Promise.resolve());
   const audioReadPendingRef = useRef(0);
   const userIdRef = useRef(userId);
-  // Sincroniza em layout effect, não em efeito passivo: leitura de
-  // áudio pendente da conta anterior não pode passar na checagem
-  // com o id velho e enviar com a sessão da conta nova — e mutar o
-  // ref durante a renderização vazaria id ainda não confirmado.
-  useLayoutEffect(() => {
-    userIdRef.current = userId;
-    // Retry/aviso secundário são da conta anterior (mutar ref
-    // durante a renderização é o que a Codacy aponta).
-    failedSendsRef.current = manualOnlyRetries(userId);
-    secondaryErrorForRef.current = null;
-  }, [userId]);
-  // A resposta demora: depois de alguns segundos esperando, o indicador
-  // muda de "Pensando…" para o aviso de demora (troca de provedor no
-  // fallback). "Digitando…" é outra fase: a resposta já chegou e está
-  // aparecendo letra por letra na bolha.
-  const [thinkingLong, setThinkingLong] = useState(false);
-  const [typingMessageId, setTypingMessageId] = useState<string | null>(null);
-  // Última pergunta que falhou, para o botão "Tentar de novo". Guarda a
-  // conversa junto: sem o id, trocar de conversa e depois errar de novo
-  // (ex. microfone negado) fazia o "Tentar de novo" reenviar a pergunta
-  // da conversa A e colar a resposta na conversa B. Ao trocar ou criar
-  // conversa, o failedSend é limpo — e o retry usa o id guardado.
   type FailedSend = {
     conversationId: string;
     text: string;
@@ -331,18 +309,54 @@ export function BinoChat() {
   // ao montar/trocar de conta: sem isto ele ficava preso para
   // sempre após reabrir o app, sem "Tentar de novo" e furando a
   // ordem dos de trás.
-  const manualOnlyRetries = (ownerId: string | null): FailedSend[] =>
-    (ownerId ? listPendingBinoMessages(ownerId) : [])
-      .filter((item) => item.manualOnly)
-      .map((item) => ({
-        conversationId: item.conversationId,
-        text: item.text,
-        history: [],
-        audio: item.audio,
-        messageId: item.messageId ?? item.queueId,
-        error: "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
-        manualOnly: true,
-      }));
+  const manualOnlyRetries = useCallback(
+    (ownerId: string | null): FailedSend[] => {
+      const queue = ownerId ? listPendingBinoMessages(ownerId) : [];
+      return queue
+        .filter((item) => item.manualOnly)
+        .map((item) => ({
+          conversationId: item.conversationId,
+          text: item.text,
+          history: [],
+          audio: item.audio,
+          messageId: item.messageId ?? item.queueId,
+          // Posição original reconstruída da fila gravada: sem o
+          // snapshot, o retry tratava quem estava atrás como
+          // anterior e reenfileirava depois dele.
+          queuedBeforeMessageIds: queue
+            .slice(0, queue.indexOf(item))
+            .filter((entry) => entry.conversationId === item.conversationId)
+            .map((entry) => entry.messageId ?? entry.queueId)
+            .filter((id): id is string => Boolean(id)),
+          error:
+            "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+          manualOnly: true,
+        }));
+    },
+    [],
+  );
+  // Sincroniza em layout effect, não em efeito passivo: leitura de
+  // áudio pendente da conta anterior não pode passar na checagem
+  // com o id velho e enviar com a sessão da conta nova — e mutar o
+  // ref durante a renderização vazaria id ainda não confirmado.
+  useLayoutEffect(() => {
+    userIdRef.current = userId;
+    // Retry/aviso secundário são da conta anterior (mutar ref
+    // durante a renderização é o que a Codacy aponta).
+    failedSendsRef.current = manualOnlyRetries(userId);
+    secondaryErrorForRef.current = null;
+  }, [userId, manualOnlyRetries]);
+  // A resposta demora: depois de alguns segundos esperando, o indicador
+  // muda de "Pensando…" para o aviso de demora (troca de provedor no
+  // fallback). "Digitando…" é outra fase: a resposta já chegou e está
+  // aparecendo letra por letra na bolha.
+  const [thinkingLong, setThinkingLong] = useState(false);
+  const [typingMessageId, setTypingMessageId] = useState<string | null>(null);
+  // Última pergunta que falhou, para o botão "Tentar de novo". Guarda a
+  // conversa junto: sem o id, trocar de conversa e depois errar de novo
+  // (ex. microfone negado) fazia o "Tentar de novo" reenviar a pergunta
+  // da conversa A e colar a resposta na conversa B. Ao trocar ou criar
+  // conversa, o failedSend é limpo — e o retry usa o id guardado.
   const [failedSends, setFailedSendsState] = useState<FailedSend[]>(() =>
     manualOnlyRetries(userId),
   );
