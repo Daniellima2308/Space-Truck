@@ -1666,6 +1666,13 @@ Deno.test("privacidade: data abreviada não vira placa, placa explícita mascara
   );
   assert(hasSensitiveData("placa ABC 1D23"));
   assertEquals(
+    sanitizeText("a placa do ônibus abc 1234").text,
+    "a placa do ônibus [placa removida]",
+  );
+  const caixaAlta = "FRETE POR 3500, CAMINHÃO ANO 2020";
+  assertEquals(sanitizeText(caixaAlta).text, caixaAlta);
+  assert(!hasSensitiveData(caixaAlta));
+  assertEquals(
     sanitizeText("A placa ABC.1234 é do caminhão").text,
     "A placa [placa removida] é do caminhão",
   );

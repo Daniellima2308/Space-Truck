@@ -295,11 +295,17 @@ const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
 // comum seguida de valor ("por 1500") viraria placa.
 const PLACA_ESPACO = /\b[A-Za-z]{3}\s(?:\d{4}|\d[A-Za-z]\d{2})\b/g;
 function isSpacedPlate(match: string, offset: number, full: string): boolean {
-  if (/^[A-Z]{3}\s/.test(match)) return true;
   const before = full.slice(Math.max(0, offset - 48), offset);
-  return /placa(?:\s+(?:do|da|de|no|na|meu|minha|caminh[aã]o|carro|ve[ií]culo|é|e))*\s*:?\s*$/i.test(
-    before,
-  );
+  if (
+    /placa(?:\s+(?:do|da|de|no|na|meu|minha|caminh[aã]o|carro|ve[ií]culo|[oô]nibus|moto|é|e))*\s*:?\s*$/i.test(
+      before,
+    )
+  ) {
+    return true;
+  }
+  // Maiúsculas só contam em texto misto: quem digita tudo em caixa
+  // alta ("FRETE POR 3500", "ANO 2020") não está ditando placa.
+  return /^[A-Z]{3}\s/.test(match) && /[a-zà-ÿ]/.test(full);
 }
 // Placa ditada letra por letra ("A B C 1 D 2 3", também com
 // pontos: "A. B. C. 1. D. 2. 3") na transcrição.
