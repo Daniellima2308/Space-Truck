@@ -294,6 +294,10 @@ const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
 // pontos: "A. B. C. 1. D. 2. 3") na transcrição.
 const PLACA_SOLETRADA =
   /\b[A-Za-z](?:[ ,.-]+[A-Za-z]){2}[ ,.-]+\d(?:[ ,.-]+[A-Za-z][ ,.-]+\d[ ,.-]+\d|[ ,.-]+\d[ ,.-]+\d[ ,.-]+\d)\b/g;
+// Separadores misturados ("A.B.C.1D23", "ABC.1D.23"): pelo menos um
+// separador entre caracteres, o resto colado.
+const PLACA_MISTA =
+  /\b[A-Za-z](?:[ ,.-]?[A-Za-z]){2}[ ,.-]?\d(?:[ ,.-]?[A-Za-z][ ,.-]?\d[ ,.-]?\d|[ ,.-]?\d[ ,.-]?\d[ ,.-]?\d)\b/g;
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;
 const TELEFONE_CELULAR_SEM_FORMATACAO = /\b\d{2}9\d{8}\b/g;
@@ -316,6 +320,7 @@ export function hasSensitiveData(text: string): boolean {
     PLACA_MERCOSUL,
     PLACA_ANTIGA,
     PLACA_SOLETRADA,
+    PLACA_MISTA,
     TELEFONE_COM_DDD,
     TELEFONE_CELULAR_SEM_FORMATACAO,
     CPF_SO_DIGITOS,
@@ -359,6 +364,7 @@ export function sanitizeText(text: string): SanitizeResult {
   mask(PLACA_MERCOSUL, "placa", "[placa removida]");
   mask(PLACA_ANTIGA, "placa", "[placa removida]");
   mask(PLACA_SOLETRADA, "placa", "[placa removida]");
+  mask(PLACA_MISTA, "placa", "[placa removida]");
   mask(TELEFONE_COM_DDD, "telefone", "[telefone removido]");
   mask(TELEFONE_CELULAR_SEM_FORMATACAO, "telefone", "[telefone removido]");
   mask(CONTA_BANCARIA, "conta bancária", "[conta bancária removida]");

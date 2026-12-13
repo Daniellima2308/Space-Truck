@@ -16,7 +16,7 @@
 // pesquisa — lupa, pequena e cinza — e nunca se confunde com o campo
 // de pergunta, que é grande e verde.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import {
   FontAwesomeIcon,
@@ -262,10 +262,13 @@ export function BinoChat() {
   // ser limpo.
   const deletedConversationIdsRef = useRef<Set<string>>(new Set());
   const userIdRef = useRef(userId);
-  // Sincroniza na renderização, não em efeito passivo: leitura de
+  // Sincroniza em layout effect, não em efeito passivo: leitura de
   // áudio pendente da conta anterior não pode passar na checagem
-  // com o id velho e enviar com a sessão da conta nova.
-  userIdRef.current = userId;
+  // com o id velho e enviar com a sessão da conta nova — e mutar o
+  // ref durante a renderização vazaria id ainda não confirmado.
+  useLayoutEffect(() => {
+    userIdRef.current = userId;
+  }, [userId]);
   // A resposta demora: depois de alguns segundos esperando, o indicador
   // muda de "Pensando…" para o aviso de demora (troca de provedor no
   // fallback). "Digitando…" é outra fase: a resposta já chegou e está
@@ -314,6 +317,7 @@ export function BinoChat() {
   // Falha de outro item da fila enquanto um retry aguarda: aparece
   // separada, sem trocar o aviso que o "Tentar de novo" reenvia.
   const [secondaryError, setSecondaryError] = useState<string | null>(null);
+  const secondaryErrorForRef = useRef<string | null>(null);
   // Áudio descartado ao salvar por falta de espaço: avisa uma vez por
   // áudio, sem reaparecer a cada salvamento (o id fica marcado).
   const [audioDroppedNotice, setAudioDroppedNotice] = useState(false);
@@ -350,6 +354,7 @@ export function BinoChat() {
     setError(null);
     setErrorTitle(null);
     setSecondaryError(null);
+    secondaryErrorForRef.current = null;
   }
   // Mostra um erro com o título certo para o tipo dele; limpar o erro
   // limpa também o "Tentar de novo" (só vale para erro de envio).
@@ -359,11 +364,13 @@ export function BinoChat() {
     // Aviso novo substitui o ciclo anterior inteiro: falha secundária
     // antiga não reaparece embaixo de erro sem relação com ela.
     setSecondaryError(null);
+    secondaryErrorForRef.current = null;
   };
   const clearError = () => {
     setError(null);
     setErrorTitle(null);
     setSecondaryError(null);
+    secondaryErrorForRef.current = null;
     setFailedSend(null);
   };
   useEffect(() => {
@@ -831,6 +838,11 @@ export function BinoChat() {
           );
         }
         clearOwnFailedSend();
+        const identity = item.messageId ?? item.queueId;
+        if (identity && secondaryErrorForRef.current === identity) {
+          setSecondaryError(null);
+          secondaryErrorForRef.current = null;
+        }
       } catch (error_) {
         const failed = failedSendRef.current;
         const sameAsFailed = failed
@@ -843,6 +855,7 @@ export function BinoChat() {
         if (failed && !sameAsFailed) {
           // O aviso principal continua sendo o do retry aguardando;
           // esta falha entra separada, sem botão associado a ela.
+          secondaryErrorForRef.current = item.messageId ?? item.queueId ?? null;
           setSecondaryError(friendlyBinoError(error_));
         } else {
           showError("Não consegui responder", friendlyBinoError(error_));
@@ -1032,6 +1045,7 @@ export function BinoChat() {
     setError(null);
     setErrorTitle(null);
     setSecondaryError(null);
+    secondaryErrorForRef.current = null;
     setFailedSend(null);
     setInput("");
     const priorMessages = active.messages;
@@ -1186,6 +1200,7 @@ export function BinoChat() {
     setError(null);
     setErrorTitle(null);
     setSecondaryError(null);
+    secondaryErrorForRef.current = null;
     const transitionsAtSendStart = onlineTransitionsRef.current;
     const queuedBefore = failedSend.queuedBeforeMessageIds
       ? new Set(failedSend.queuedBeforeMessageIds)
@@ -1480,14 +1495,54 @@ export function BinoChat() {
         }
         const friendly = friendlyBinoError(error_);
         if (friendly === BINO_PENDING_NOTICE) {
-          const queued = queueAudioOrFail(
-            conversationId,
-            messageId,
-            audio,
-            history,
-            true,
-            queuedBefore,
-          );
+          const otherFailed =
+            failedSendRef.current &&
+            failedSendRef.current.messageId !== messageId
+              ? failedSendRef.current
+              : null;
+          const queued = otherFailed
+            ? (() => {
+                // Outra gravação aguarda retry: enfileira esta sem
+                // apagar o retry dela e entra no snapshot dela.
+                const ok = userId
+                  ? queueBinoMessageForChat(
+                      userId,
+                      conversationId,
+                      "[Áudio]",
+                      audio,
+                      messageId,
+                      { queuedBeforeMessageIds: queuedBefore },
+                    )
+                  : false;
+                setPendingCount(countPendingBinoMessages(userId));
+                setMessagePending(conversationId, messageId, ok);
+                if (ok) {
+                  setFailedSend((current) =>
+                    current && current.messageId !== messageId
+                      ? {
+                          ...current,
+                          queuedBeforeMessageIds: [
+                            ...new Set([
+                              ...(current.queuedBeforeMessageIds ?? []),
+                              messageId,
+                            ]),
+                          ],
+                        }
+                      : current,
+                  );
+                }
+                secondaryErrorForRef.current = messageId;
+                setSecondaryError(ok ? friendly : QUEUE_FULL_NOTICE);
+                return ok;
+              })()
+            : queueAudioOrFail(
+                conversationId,
+                messageId,
+                audio,
+                history,
+                true,
+                queuedBefore,
+              );
           // O sinal pode ter voltado antes de a falha chegar aqui:
           // drena já, sem esperar o próximo evento de reconexão — mas
           // só se o áudio entrou na fila de verdade. Se não coube
@@ -1545,6 +1600,7 @@ export function BinoChat() {
               );
             }
           }
+          secondaryErrorForRef.current = messageId;
           setSecondaryError(friendly);
         } else {
           showError("Não consegui responder", friendly);
