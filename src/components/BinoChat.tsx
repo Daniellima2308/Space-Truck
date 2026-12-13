@@ -286,7 +286,7 @@ export function BinoChat() {
     userIdRef.current = userId;
     // Retry/aviso secundário são da conta anterior (mutar ref
     // durante a renderização é o que a Codacy aponta).
-    failedSendsRef.current = [];
+    failedSendsRef.current = manualOnlyRetries(userId);
     secondaryErrorForRef.current = null;
   }, [userId]);
   // A resposta demora: depois de alguns segundos esperando, o indicador
@@ -317,6 +317,9 @@ export function BinoChat() {
     error?: string;
     /** Limite diário: nunca reenvia sozinho, só pelo botão. */
     manualOnly?: boolean;
+    /** Bolha legada resolvida: retry guarda só o id da fila, e a
+     * associação com a bolha precisa sobreviver entre tentativas. */
+    bubbleId?: string;
   };
   // Retry guardado POR MENSAGEM, nunca um slot único: duas
   // gravações que não cabem na fila ficam as duas com o seu
@@ -324,7 +327,25 @@ export function BinoChat() {
   // retry da outra. Só sai quando a própria mensagem é entregue,
   // enfileirada, falha de forma terminal ou é descartada pelo
   // usuário (fechar o aviso, apagar a conversa).
-  const [failedSends, setFailedSendsState] = useState<FailedSend[]>([]);
+  // Item só-manual gravado na fila (limite diário) recria o botão
+  // ao montar/trocar de conta: sem isto ele ficava preso para
+  // sempre após reabrir o app, sem "Tentar de novo" e furando a
+  // ordem dos de trás.
+  const manualOnlyRetries = (ownerId: string | null): FailedSend[] =>
+    (ownerId ? listPendingBinoMessages(ownerId) : [])
+      .filter((item) => item.manualOnly)
+      .map((item) => ({
+        conversationId: item.conversationId,
+        text: item.text,
+        history: [],
+        audio: item.audio,
+        messageId: item.messageId ?? item.queueId,
+        error: "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+        manualOnly: true,
+      }));
+  const [failedSends, setFailedSendsState] = useState<FailedSend[]>(() =>
+    manualOnlyRetries(userId),
+  );
   const failedSendsRef = useRef<FailedSend[]>([]);
   const setFailedSends = useCallback(
     (next: FailedSend[] | ((current: FailedSend[]) => FailedSend[])) => {
@@ -367,7 +388,9 @@ export function BinoChat() {
           const insertAt = current.findIndex(
             (item) =>
               item.conversationId === entry.conversationId &&
-              (orderOf(item) > entryOrder ||
+              ((Number.isFinite(orderOf(item)) &&
+                Number.isFinite(entryOrder) &&
+                orderOf(item) > entryOrder) ||
                 (entry.messageId !== undefined &&
                   (item.queuedBeforeMessageIds?.includes(entry.messageId) ??
                     false))),
@@ -433,7 +456,7 @@ export function BinoChat() {
     setRecording(false);
     setRecordingSeconds(0);
     // Erro e "Tentar de novo" são da conta anterior: não valem aqui.
-    setFailedSendsState([]);
+    setFailedSendsState(manualOnlyRetries(userId));
     setError(null);
     setErrorTitle(null);
     setSecondaryError(null);
@@ -1379,7 +1402,8 @@ export function BinoChat() {
     // bolha — resolve a primeira pendente correspondente para não
     // deixar "Aguardando envio" preso depois da resposta.
     const bubbleId =
-      failedSend.messageId &&
+      failedSend.bubbleId ??
+      (failedSend.messageId &&
       retryChat?.messages.some((message) => message.id === failedSend.messageId)
         ? failedSend.messageId
         : retryChat?.messages.find(
@@ -1388,7 +1412,7 @@ export function BinoChat() {
               (failedSend.audio
                 ? Boolean(message.audioUrl)
                 : message.text === failedSend.text),
-          )?.id;
+          )?.id);
     if (ownQueued) {
       // Sem confirmar a remoção gravada, NÃO envia: a entrada
       // continuaria na fila e a drenagem enviaria de novo no
@@ -1449,7 +1473,7 @@ export function BinoChat() {
           );
         }
       } else {
-        upsertFailedSend({ ...failedSend, error: QUEUE_FULL_NOTICE });
+        upsertFailedSend({ ...failedSend, bubbleId, error: QUEUE_FULL_NOTICE });
       }
       if (typeof navigator !== "undefined" && navigator.onLine) {
         void flushPending();
@@ -1467,6 +1491,7 @@ export function BinoChat() {
       (retryChat?.messages ?? []).filter(
         (message) =>
           message.id !== failedSend.messageId &&
+          message.id !== bubbleId &&
           !otherFailedIds.has(message.id) &&
           !message.pending,
       ),
@@ -1520,7 +1545,7 @@ export function BinoChat() {
         );
         setPendingCount(countPendingBinoMessages(userId));
         if (!queued) {
-          upsertFailedSend({ ...failedSend, error: QUEUE_FULL_NOTICE });
+          upsertFailedSend({ ...failedSend, bubbleId, error: QUEUE_FULL_NOTICE });
           flushDeferredRef.current = {
             excludeConversationId: failedSend.conversationId,
             queuedBeforeMessageIds: [...queuedBefore],
@@ -1565,7 +1590,7 @@ export function BinoChat() {
         // Recuperável (incl. limite diário): o retry DESTA
         // mensagem continua, com o aviso novo, sem apagar nem ser
         // apagado pelo retry de outra gravação.
-        upsertFailedSend({ ...failedSend, error: friendly });
+        upsertFailedSend({ ...failedSend, bubbleId, error: friendly });
         setMessagePending(failedSend.conversationId, failedSend.messageId, false);
         flushDeferredRef.current = {
           excludeConversationId: failedSend.conversationId,
