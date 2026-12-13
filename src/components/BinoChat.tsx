@@ -1624,7 +1624,9 @@ export function BinoChat() {
         // Recuperável (incl. limite diário): o retry DESTA
         // mensagem continua, com o aviso novo, sem apagar nem ser
         // apagado pelo retry de outra gravação.
-        restorePersistedEntry(isDailyLimitError(error_));
+        restorePersistedEntry(
+          isDailyLimitError(error_) || Boolean(failedSend.manualOnly),
+        );
         upsertFailedSend({
           ...failedSend,
           bubbleId,
