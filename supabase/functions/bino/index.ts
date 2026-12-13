@@ -290,9 +290,10 @@ export function applyRules(text: string): RuleDecision {
 const CPF_FORMATADO = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g;
 const PLACA_MERCOSUL = /\b[A-Za-z]{3}\d[A-Za-z]\d{2}\b/g;
 const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
-// Placa ditada letra por letra ("A B C 1 D 2 3") na transcrição.
+// Placa ditada letra por letra ("A B C 1 D 2 3", também com
+// pontos: "A. B. C. 1. D. 2. 3") na transcrição.
 const PLACA_SOLETRADA =
-  /\b[A-Za-z](?:[ ,-]+[A-Za-z]){2}[ ,-]+\d(?:[ ,-]+[A-Za-z][ ,-]+\d[ ,-]+\d|[ ,-]+\d[ ,-]+\d[ ,-]+\d)\b/g;
+  /\b[A-Za-z](?:[ ,.-]+[A-Za-z]){2}[ ,.-]+\d(?:[ ,.-]+[A-Za-z][ ,.-]+\d[ ,.-]+\d|[ ,.-]+\d[ ,.-]+\d[ ,.-]+\d)\b/g;
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;
 const TELEFONE_CELULAR_SEM_FORMATACAO = /\b\d{2}9\d{8}\b/g;

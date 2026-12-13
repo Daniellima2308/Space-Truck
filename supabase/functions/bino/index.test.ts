@@ -1607,7 +1607,13 @@ Deno.test("gemini: parts fora de array ou com null não vira 500", async () => {
 });
 
 Deno.test("privacidade: placa soletrada na transcrição é mascarada", () => {
-  for (const ditada of ["A B C 1 D 2 3", "A, B, C, 1, D, 2, 3", "A B C 1 2 3 4"]) {
+  for (const ditada of [
+    "A B C 1 D 2 3",
+    "A, B, C, 1, D, 2, 3",
+    "A B C 1 2 3 4",
+    "A. B. C. 1. D. 2. 3",
+    "A.B.C.1.D.2.3",
+  ]) {
     const result = sanitizeText(`Minha placa é ${ditada}, ok?`);
     assert(!result.text.includes(ditada));
     assert(result.text.includes("[placa removida]"));

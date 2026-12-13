@@ -2319,6 +2319,18 @@ describe("cobertura do chat do Bino", () => {
       });
       setupAudio(getUserMedia);
       seedChatForAudio();
+      // A bolha da pergunta antiga existe na conversa, pendente.
+      const seeded = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<Record<string, unknown>> }>;
+      seeded[0].messages.push({
+        id: "m-antiga",
+        role: "user",
+        text: "Pergunta antiga",
+        pending: true,
+        createdAt: "2026-12-11T00:02:00.000Z",
+      });
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
       localStorage.setItem(
         "bino-chat-pendentes-v2:conta-a",
         JSON.stringify([
@@ -2515,6 +2527,61 @@ describe("cobertura do chat do Bino", () => {
           "Tem blitz na BR-101?",
           expect.any(Array),
         ),
+      );
+      expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("fila legada sem messageId drena e falha dela não troca o aviso do retry", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      seedChatForAudio();
+      // Entrada de versão antiga: sem messageId, só texto.
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([{ conversationId: "chat-1", text: "Pergunta legada" }]),
+      );
+      callBinoChatMock.mockRejectedValueOnce(
+        new BinoChatError("Você atingiu o limite de hoje do Bino.", "limite_diario"),
+      );
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const realSetItem = Storage.prototype.setItem;
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith("bino-chat-pendentes")) {
+            throw new Error("QuotaExceededError");
+          }
+          return realSetItem.call(this, key, value);
+        });
+      try {
+        await recordAndStop(0);
+        expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      } finally {
+        setItemSpy.mockRestore();
+      }
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      // A legada sai primeiro (não fica presa atrás do retry novo) e
+      // a falha dela aparece separada: o aviso principal continua o
+      // de falta de espaço, que é o do botão "Tentar de novo".
+      await waitFor(() =>
+        expect(callBinoChatMock).toHaveBeenCalledWith(
+          "Pergunta legada",
+          expect.any(Array),
+        ),
+      );
+      expect(
+        await screen.findByTestId("bino-chat-secondary-error"),
+      ).toHaveTextContent(/limite de hoje/i);
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /Sem espaço neste celular/i,
       );
       expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();

@@ -477,6 +477,12 @@ export interface BinoPendingMessage {
   audio?: BinoAudioPayload;
   /** Bolha dona desta pergunta: a transcrição entra só nela. */
   messageId?: string;
+  /**
+   * Identidade estável da entrada na fila. Itens legados sem
+   * messageId ganham uma ao serem lidos (gravada de volta), para a
+   * posição deles na ordem não se perder atrás de um retry novo.
+   */
+  queueId?: string;
 }
 
 export function readPendingBinoMessagesForChat(
@@ -523,12 +529,14 @@ export function queueBinoMessageForChat(
   };
   const beforeIds = options?.queuedBeforeMessageIds;
   const insertAt = beforeIds
-    ? pending.findIndex(
-        (item) =>
+    ? pending.findIndex((item) => {
+        const identity = item.messageId ?? item.queueId;
+        return (
           item.conversationId === conversationId &&
-          item.messageId !== undefined &&
-          !beforeIds.has(item.messageId),
-      )
+          identity !== undefined &&
+          !beforeIds.has(identity)
+        );
+      })
     : -1;
   if (insertAt >= 0) {
     pending.splice(insertAt, 0, entry);
@@ -554,9 +562,11 @@ export function removePendingBinoMessage(
   const index = current.findIndex((item) =>
     sent.messageId
       ? item.messageId === sent.messageId
-      : item.conversationId === sent.conversationId &&
-        item.text === sent.text &&
-        item.audio?.data === sent.audio?.data,
+      : sent.queueId
+        ? item.queueId === sent.queueId
+        : item.conversationId === sent.conversationId &&
+          item.text === sent.text &&
+          item.audio?.data === sent.audio?.data,
   );
   if (index >= 0) current.splice(index, 1);
   // Devolve se a remoção foi gravada: se a escrita falhar, quem drena
@@ -588,13 +598,31 @@ export function countPendingBinoMessages(
 export function listPendingBinoMessages(
   userId: string | null | undefined,
 ): BinoPendingMessage[] {
-  return readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
+  const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
     (item): item is BinoPendingMessage =>
       typeof item === "object" &&
       item !== null &&
       typeof (item as BinoPendingMessage).conversationId === "string" &&
       typeof (item as BinoPendingMessage).text === "string",
   );
+  // Fila legada sem messageId: cada entrada ganha identidade estável
+  // gravada de volta, senão a posição dela some do snapshot de ordem
+  // e um retry novo fura a pergunta antiga. Texto não serve de id:
+  // a fila aceita perguntas iguais em posições diferentes.
+  let changed = false;
+  for (const item of pending) {
+    if (!item.messageId && !item.queueId) {
+      item.queueId =
+        typeof crypto !== "undefined" && "randomUUID" in crypto
+          ? crypto.randomUUID()
+          : `legado-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      changed = true;
+    }
+  }
+  if (changed) {
+    writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), pending);
+  }
+  return pending;
 }
 
 export function clearAllBinoConversations(

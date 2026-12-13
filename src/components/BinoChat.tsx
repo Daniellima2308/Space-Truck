@@ -247,9 +247,11 @@ export function BinoChat() {
     excludeConversationId?: string;
     queuedBeforeMessageIds?: string[];
   } | null>(null);
-  // Endereços blob: dos players grandes desta sessão, para revogar
-  // ao apagar a conversa/tudo, trocar de conta ou desmontar.
-  const objectUrlsRef = useRef<Set<string>>(new Set());
+  // Endereços blob: dos players grandes desta sessão, por conversa,
+  // para revogar ao apagar a conversa/tudo, trocar de conta ou
+  // desmontar — mesmo depois de renomear (renomear recarrega a
+  // conversa do armazenamento, que não guarda endereços blob:).
+  const objectUrlsRef = useRef<Map<string, Set<string>>>(new Map());
   // Envio da gravação só com escolha explícita ("Parar e enviar" ou
   // o teto de 60 s): evento stop por fim das trilhas não envia.
   const authorizedRecorderRef = useRef<MediaRecorder | null>(null);
@@ -308,6 +310,9 @@ export function BinoChat() {
   // Título do erro: "Não consegui responder" não serve para erro de
   // microfone — cada tipo de erro tem o seu título.
   const [errorTitle, setErrorTitle] = useState<string | null>(null);
+  // Falha de outro item da fila enquanto um retry aguarda: aparece
+  // separada, sem trocar o aviso que o "Tentar de novo" reenvia.
+  const [secondaryError, setSecondaryError] = useState<string | null>(null);
   // Áudio descartado ao salvar por falta de espaço: avisa uma vez por
   // áudio, sem reaparecer a cada salvamento (o id fica marcado).
   const [audioDroppedNotice, setAudioDroppedNotice] = useState(false);
@@ -343,6 +348,7 @@ export function BinoChat() {
     setFailedSendState(null);
     setError(null);
     setErrorTitle(null);
+    setSecondaryError(null);
   }
   // Mostra um erro com o título certo para o tipo dele; limpar o erro
   // limpa também o "Tentar de novo" (só vale para erro de envio).
@@ -353,6 +359,7 @@ export function BinoChat() {
   const clearError = () => {
     setError(null);
     setErrorTitle(null);
+    setSecondaryError(null);
     setFailedSend(null);
   };
   useEffect(() => {
@@ -517,7 +524,7 @@ export function BinoChat() {
         new Set(
           listPendingBinoMessages(userId)
             .filter((item) => item.conversationId === conversationId)
-            .map((item) => item.messageId)
+            .map((item) => item.messageId ?? item.queueId)
             .filter((id): id is string => Boolean(id)),
         );
       const queued = queueBinoMessageForChat(
@@ -577,7 +584,7 @@ export function BinoChat() {
       new Set(
         (userId ? listPendingBinoMessages(userId) : [])
           .filter((item) => item.conversationId === conversationId)
-          .map((item) => item.messageId)
+          .map((item) => item.messageId ?? item.queueId)
           .filter((id): id is string => Boolean(id)),
       ),
     [userId],
@@ -618,20 +625,16 @@ export function BinoChat() {
       if (blockedConversationIds.has(entry.conversationId)) return true;
       if (seed?.conversationId === entry.conversationId) return false;
       const failed = failedSendRef.current;
+      const identity = entry.messageId ?? entry.queueId;
       if (
         failed?.conversationId === entry.conversationId &&
-        !(
-          entry.messageId &&
-          failed.queuedBeforeMessageIds?.includes(entry.messageId)
-        )
+        !(identity && failed.queuedBeforeMessageIds?.includes(identity))
       ) {
         return true;
       }
       if (
         excludeConversationId === entry.conversationId &&
-        !(
-          entry.messageId && queuedBeforeMessageIds?.has(entry.messageId)
-        )
+        !(identity && queuedBeforeMessageIds?.has(identity))
       ) {
         return true;
       }
@@ -729,10 +732,30 @@ export function BinoChat() {
       // A própria pergunta do item nunca entra no histórico: na
       // drenagem imediata a bolha pode ainda não estar marcada como
       // pendente no armazenamento, e ela iria duas vezes (histórico
-      // + pergunta atual). Filtra pelo id, nunca pelo texto.
-      const ownMessages = item.messageId
-        ? chat.messages.filter((message) => message.id !== item.messageId)
-        : chat.messages;
+      // + pergunta atual). Filtra pelo id, nunca pelo texto. O corte
+      // na própria bolha também deixa fora pergunta mais nova ainda
+      // aguardando retry (pending: false): ela não é contexto de
+      // quem foi perguntado antes dela.
+      const ownIndex = item.messageId
+        ? chat.messages.findIndex((message) => message.id === item.messageId)
+        : -1;
+      const failedId = failedSendRef.current?.messageId;
+      const ownMessages = (
+        ownIndex >= 0
+          ? [
+              ...chat.messages.slice(0, ownIndex),
+              // Resposta do Bino colada depois desta bolha é resposta
+              // a pergunta mais antiga que drenou antes (a resposta
+              // entra no fim da lista): ela é contexto válido.
+              // Pergunta de usuário depois desta bolha, não.
+              ...chat.messages
+                .slice(ownIndex + 1)
+                .filter((message) => message.role === "bino"),
+            ]
+          : chat.messages
+      ).filter(
+        (message) => message.id !== item.messageId && message.id !== failedId,
+      );
       // Retry só é limpo se for DESTE item: entrega antiga não pode
       // apagar o "Tentar de novo" de gravação nova da mesma conversa
       // que não coube na fila.
@@ -805,7 +828,21 @@ export function BinoChat() {
         }
         clearOwnFailedSend();
       } catch (error_) {
-        showError("Não consegui responder", friendlyBinoError(error_));
+        const failed = failedSendRef.current;
+        const sameAsFailed = failed
+          ? item.messageId
+            ? failed.messageId === item.messageId
+            : !failed.messageId &&
+              failed.text === item.text &&
+              failed.audio?.data === item.audio?.data
+          : false;
+        if (failed && !sameAsFailed) {
+          // O aviso principal continua sendo o do retry aguardando;
+          // esta falha entra separada, sem botão associado a ela.
+          setSecondaryError(friendlyBinoError(error_));
+        } else {
+          showError("Não consegui responder", friendlyBinoError(error_));
+        }
         if (!isTerminalAudioError(error_)) return false;
         // Terminal: sai da fila para não travar as seguintes e a
         // bolha fica na conversa, sem pendente preso.
@@ -1150,13 +1187,15 @@ export function BinoChat() {
     const retryChat = conversations.find(
       (chat) => chat.id === failedSend.conversationId,
     );
-    const olderQueued = listPendingBinoMessages(userId).filter(
-      (item) =>
+    const olderQueued = listPendingBinoMessages(userId).filter((item) => {
+      const identity = item.messageId ?? item.queueId;
+      return (
         item.conversationId === failedSend.conversationId &&
-        item.messageId !== failedSend.messageId &&
+        identity !== failedSend.messageId &&
         (!failedSend.queuedBeforeMessageIds ||
-          (item.messageId && queuedBefore.has(item.messageId))),
-    );
+          (identity !== undefined && queuedBefore.has(identity)))
+      );
+    });
     if (olderQueued.length > 0) {
       // Retry não fura pergunta mais antiga ainda na fila: entra
       // atrás dela (se couber agora) e a drenagem sai em ordem.
@@ -1570,7 +1609,9 @@ export function BinoChat() {
             ? dataUrl
             : URL.createObjectURL(blob);
         if (localUrl.startsWith("blob:")) {
-          objectUrlsRef.current.add(localUrl);
+          const urls = objectUrlsRef.current.get(conversationId) ?? new Set();
+          urls.add(localUrl);
+          objectUrlsRef.current.set(conversationId, urls);
         }
         // Histórico lido agora, não no stop: troca digitada que
         // terminou durante a leitura entra no contexto do áudio.
@@ -1759,25 +1800,33 @@ export function BinoChat() {
     for (const url of urls) {
       if (!url.startsWith("blob:")) continue;
       URL.revokeObjectURL(url);
-      objectUrlsRef.current.delete(url);
+      for (const registered of objectUrlsRef.current.values()) {
+        registered.delete(url);
+      }
     }
   }, []);
+  const allObjectUrls = useCallback(
+    () => [...objectUrlsRef.current.values()].flatMap((urls) => [...urls]),
+    [],
+  );
 
   // Trocar de conta/desmontar: players blob: da sessão anterior não
   // sobrevivem no armazenamento, então revoga todos os criados aqui.
   useEffect(
     () => () => {
-      revokeObjectUrls([...objectUrlsRef.current]);
+      revokeObjectUrls(allObjectUrls());
     },
-    [userId, revokeObjectUrls],
+    [userId, revokeObjectUrls, allObjectUrls],
   );
 
   const handleDelete = (conversationId: string) => {
-    revokeObjectUrls(
-      conversations
+    revokeObjectUrls([
+      ...(objectUrlsRef.current.get(conversationId) ?? []),
+      ...(conversations
         .find((chat) => chat.id === conversationId)
-        ?.messages.map((message) => message.audioUrl ?? "") ?? [],
-    );
+        ?.messages.map((message) => message.audioUrl ?? "") ?? []),
+    ]);
+    objectUrlsRef.current.delete(conversationId);
     // Antes de apagar: leitura de áudio ainda pendente desta
     // conversa fica invalidada e não envia/enfileira depois.
     deletedConversationIdsRef.current.add(conversationId);
@@ -1793,7 +1842,7 @@ export function BinoChat() {
   };
 
   const handleClearAll = () => {
-    revokeObjectUrls([...objectUrlsRef.current]);
+    revokeObjectUrls(allObjectUrls());
     // Idem para todas: nenhuma leitura pendente envia depois de
     // apagar tudo.
     conversations.forEach((chat) =>
@@ -2321,6 +2370,14 @@ export function BinoChat() {
                       {errorTitle ?? "Não consegui responder"}
                     </p>
                     <p className="mt-0.5 text-sm font-semibold text-foreground">{error}</p>
+                    {secondaryError && (
+                      <p
+                        data-testid="bino-chat-secondary-error"
+                        className="mt-1 text-sm font-semibold text-foreground"
+                      >
+                        {secondaryError}
+                      </p>
+                    )}
                     <span className="mt-2 flex gap-2">
                       {failedSend && (
                         <button
