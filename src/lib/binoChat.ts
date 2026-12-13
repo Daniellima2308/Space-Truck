@@ -521,6 +521,10 @@ export function queueBinoMessageForChat(
      * sem furar os itens mais antigos que já esperavam.
      */
     queuedBeforeMessageIds?: ReadonlySet<string>;
+    /** Volta para a fila já marcada só-manual (limite diário). */
+    manualOnly?: boolean;
+    /** Identidade legada preservada ao repor a entrada. */
+    queueId?: string;
   },
 ): boolean {
   const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
@@ -533,6 +537,8 @@ export function queueBinoMessageForChat(
     text,
     ...(audio ? { audio } : {}),
     ...(messageId ? { messageId } : {}),
+    ...(options?.queueId ? { queueId: options.queueId } : {}),
+    ...(options?.manualOnly ? { manualOnly: true } : {}),
   };
   const beforeIds = options?.queuedBeforeMessageIds;
   const insertAt = beforeIds

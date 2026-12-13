@@ -1443,6 +1443,26 @@ export function BinoChat() {
       setPendingCount(countPendingBinoMessages(userId));
       setMessagePending(failedSend.conversationId, bubbleId, false);
     }
+    // Entrada persistida assumida pelo retry: se falhar de novo,
+    // ela volta para a fila na posição original (com o bloqueio
+    // só-manual quando for limite diário) — senão reabrir o app
+    // perde a pergunta/áudio e quem estava atrás drena sem ela.
+    const restorePersistedEntry = (manualOnly: boolean) => {
+      if (!ownQueued) return;
+      queueBinoMessageForChat(
+        userId,
+        failedSend.conversationId,
+        failedSend.text,
+        failedSend.audio,
+        ownQueued.messageId,
+        {
+          queuedBeforeMessageIds: queuedBefore,
+          manualOnly,
+          queueId: ownQueued.queueId,
+        },
+      );
+      setPendingCount(countPendingBinoMessages(userId));
+    };
     const olderQueued = listPendingBinoMessages(userId).filter((item) => {
       const identity = item.messageId ?? item.queueId;
       return (
@@ -1604,7 +1624,13 @@ export function BinoChat() {
         // Recuperável (incl. limite diário): o retry DESTA
         // mensagem continua, com o aviso novo, sem apagar nem ser
         // apagado pelo retry de outra gravação.
-        upsertFailedSend({ ...failedSend, bubbleId, error: friendly });
+        restorePersistedEntry(isDailyLimitError(error_));
+        upsertFailedSend({
+          ...failedSend,
+          bubbleId,
+          error: friendly,
+          manualOnly: isDailyLimitError(error_) || failedSend.manualOnly,
+        });
         setMessagePending(failedSend.conversationId, failedSend.messageId, false);
         flushDeferredRef.current = {
           excludeConversationId: failedSend.conversationId,
