@@ -1838,7 +1838,7 @@ describe("cobertura do chat do Bino", () => {
       }
     });
 
-    it("erro terminal do áudio limpa o Tentar de novo antigo de texto", async () => {
+    it("áudio novo entra atrás do Tentar de novo antigo de texto, sem apagá-lo", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
       });
@@ -1858,10 +1858,10 @@ describe("cobertura do chat do Bino", () => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
       fireEvent.click(screen.getByText("Parar e enviar"));
-      expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-        /Não ouvi fala/i,
-      );
-      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+      // Retry por mensagem: o áudio espera atrás do texto e o
+      // botão antigo continua — nada é apagado pelo envio novo.
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
     });
 
     it("stop sem escolher enviar não manda a gravação", async () => {
@@ -2151,7 +2151,7 @@ describe("cobertura do chat do Bino", () => {
       ).toEqual([]);
     });
 
-    it("áudio que dá certo limpa o erro e o Tentar de novo da pergunta anterior", async () => {
+    it("áudio novo espera atrás do Tentar de novo da pergunta anterior", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
       });
@@ -2169,12 +2169,11 @@ describe("cobertura do chat do Bino", () => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
       fireEvent.click(screen.getByText("Parar e enviar"));
-      expect(
-        await screen.findByText("Ouvi sim, parceiro. Pode deixar."),
-      ).toBeInTheDocument();
-      // Nenhum retry velho sobra para reenviar a pergunta antiga.
-      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
-      expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+      // O áudio entra atrás do retry aguardando, em ordem: não
+      // fura, não apaga o botão e não responde antes da anterior.
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
     });
 
     it("gravação longa para sozinha aos 60 segundos sem enviar áudio vazio", async () => {
@@ -2532,7 +2531,7 @@ describe("cobertura do chat do Bino", () => {
       expect(callBinoAudioMock).not.toHaveBeenCalled();
     });
 
-    it("fila legada sem messageId drena e falha dela não troca o aviso do retry", async () => {
+    it("fila legada sem messageId drena e falha dela ganha o próprio Tentar de novo", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
       });
@@ -2577,13 +2576,17 @@ describe("cobertura do chat do Bino", () => {
           expect.any(Array),
         ),
       );
-      expect(
-        await screen.findByTestId("bino-chat-secondary-error"),
-      ).toHaveTextContent(/limite de hoje/i);
+      // Retry por mensagem: os dois avisos e os dois botões
+      // coexistem, o da legada (mais antiga) primeiro.
+      await waitFor(() =>
+        expect(screen.getAllByTestId("bino-chat-retry")).toHaveLength(2),
+      );
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /limite de hoje/i,
+      );
       expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
         /Sem espaço neste celular/i,
       );
-      expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
     });
 
@@ -2818,6 +2821,64 @@ describe("cobertura do chat do Bino", () => {
       expect(screen.getByText(/Áudio vai ao Google para transcrever/i)).toHaveClass(
         "text-foreground/85",
       );
+    });
+
+    it("duas gravações sem espaço na fila ficam as duas com Tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      openChat();
+      const realSetItem = Storage.prototype.setItem;
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith("bino-chat-pendentes")) {
+            throw new Error("QuotaExceededError");
+          }
+          return realSetItem.call(this, key, value);
+        });
+      try {
+        await recordAndStop(0);
+        expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+        await recordAndStop(1);
+        await waitFor(() =>
+          expect(screen.getAllByTestId("bino-chat-retry")).toHaveLength(2),
+        );
+        // A segunda espera a primeira: ordem preservada.
+        expect(screen.getAllByTestId("bino-chat-retry")[1]).toBeDisabled();
+      } finally {
+        setItemSpy.mockRestore();
+      }
+    });
+
+    it("limite diário não enfileira para reenvio automático", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoChatMock.mockRejectedValue(
+        new BinoChatError(
+          "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+          "limite_diario",
+        ),
+      );
+      openChat();
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Tem blitz?" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+        /limite de hoje/i,
+      );
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(callBinoChatMock).toHaveBeenCalledTimes(1);
     });
 
   });

@@ -306,6 +306,20 @@ const PLACA_MISTA = new RegExp(
   ].join("|"),
   "g",
 );
+// Data abreviada ("dez.2026") casa com o padrão de placa mista,
+// mas é mês/ano, não placa — salvo contexto explícito de placa
+// ("placa dez.2026"), aí mascara mesmo.
+const DATA_ABREVIADA =
+  /^(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\.(19|20)\d{2}$/i;
+function isAbbreviatedDateNotPlate(
+  match: string,
+  offset: number,
+  full: string,
+): boolean {
+  if (!DATA_ABREVIADA.test(match)) return false;
+  const before = full.slice(Math.max(0, offset - 24), offset);
+  return !/placa\s*(é|e|:)?\s*$/i.test(before);
+}
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;
 const TELEFONE_CELULAR_SEM_FORMATACAO = /\b\d{2}9\d{8}\b/g;
@@ -337,6 +351,15 @@ export function hasSensitiveData(text: string): boolean {
   ];
   return patterns.some((pattern) => {
     pattern.lastIndex = 0;
+    if (pattern === PLACA_MISTA) {
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(text)) !== null) {
+        if (!isAbbreviatedDateNotPlate(match[0], match.index, text)) {
+          return true;
+        }
+      }
+      return false;
+    }
     return pattern.test(text);
   });
 }
@@ -372,7 +395,14 @@ export function sanitizeText(text: string): SanitizeResult {
   mask(PLACA_MERCOSUL, "placa", "[placa removida]");
   mask(PLACA_ANTIGA, "placa", "[placa removida]");
   mask(PLACA_SOLETRADA, "placa", "[placa removida]");
-  mask(PLACA_MISTA, "placa", "[placa removida]");
+  PLACA_MISTA.lastIndex = 0;
+  clean = clean.replace(PLACA_MISTA, (match, ...args) => {
+    const offset = args[args.length - 2] as number;
+    const full = args[args.length - 1] as string;
+    if (isAbbreviatedDateNotPlate(match, offset, full)) return match;
+    if (!removed.includes("placa")) removed.push("placa");
+    return "[placa removida]";
+  });
   mask(TELEFONE_COM_DDD, "telefone", "[telefone removido]");
   mask(TELEFONE_CELULAR_SEM_FORMATACAO, "telefone", "[telefone removido]");
   mask(CONTA_BANCARIA, "conta bancária", "[conta bancária removida]");
@@ -1505,17 +1535,31 @@ export async function transcribeAudio(
     // estorno — gravar de novo não resolve chave errada.
     if (response.status === 400) {
       let errorReason = "";
+      let errorMessage = "";
       try {
         const errorBody = await response.json() as {
-          error?: { details?: Array<{ reason?: string }> };
+          error?: {
+            message?: string;
+            status?: string;
+            details?: Array<{ reason?: string }>;
+          };
         };
         errorReason =
           errorBody?.error?.details?.find((detail) => detail?.reason)
             ?.reason ?? "";
+        errorMessage =
+          `${errorBody?.error?.message ?? ""} ${errorBody?.error?.status ?? ""}`;
       } catch {
         // Corpo ilegível: segue como áudio inválido abaixo.
       }
-      if (errorReason === "API_KEY_INVALID") {
+      // Modelo só de texto em BINO_GEMINI_MODEL: o 400 diz que a
+      // modalidade de áudio não é suportada — é configuração, não
+      // gravação ruim. Definitivo com estorno, sem descartar o
+      // áudio como inválido nem cobrar a cota.
+      const modelWithoutAudio =
+        /modality|inline_?data|audio[^.]{0,60}(not|não|unsupported|suport)|unsupported[^.]{0,60}(audio|input|modality)/i
+          .test(errorMessage);
+      if (errorReason === "API_KEY_INVALID" || modelWithoutAudio) {
         return {
           ok: false,
           provider: "gemini",

@@ -1643,6 +1643,20 @@ Deno.test("limite diário: estorno sem cobrança não negativa nem libera extra"
   assertEquals(segundo.used, 2);
 });
 
+Deno.test("privacidade: data abreviada não vira placa, placa explícita mascara", () => {
+  const frase = "O IPVA vence em dez.2026. Como planejo esse custo?";
+  assertEquals(sanitizeText(frase).text, frase);
+  assert(!hasSensitiveData(frase));
+  assertEquals(
+    sanitizeText("Minha placa é dez.2026, ok?").text,
+    "Minha placa é [placa removida], ok?",
+  );
+  assertEquals(
+    sanitizeText("A placa ABC.1234 é do caminhão").text,
+    "A placa [placa removida] é do caminhão",
+  );
+});
+
 Deno.test("privacidade: lista de opções não vira placa soletrada", () => {
   const result = sanitizeText("Escolhe A, B, C, 1, D, E, F na tela");
   assert(result.text.includes("A, B, C, 1, D, E, F"));
@@ -1713,6 +1727,33 @@ Deno.test("áudio: API_KEY_INVALID no 400 é configuração definitiva", async (
             code: 400,
             message: "API key not valid",
             details: [{ reason: "API_KEY_INVALID" }],
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_configuracao");
+    assertEquals(result.definitive, true);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("áudio: modelo só de texto no 400 é configuração definitiva", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 400,
+            message:
+              "Audio input modality is not enabled for this model.",
+            status: "INVALID_ARGUMENT",
           },
         }),
         { status: 400, headers: { "Content-Type": "application/json" } },
