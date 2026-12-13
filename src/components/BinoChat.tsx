@@ -535,7 +535,7 @@ export function BinoChat() {
     [userId],
   );
 
-  const flushPending = useCallback(async (seed?: DeliveredSeed) => {
+  const flushPending = useCallback(async (seed?: DeliveredSeed, preserveError = false) => {
     if (flushingRef.current || !userId) return;
     if (listPendingBinoMessages(userId).length === 0) return;
     // Envio direto em andamento sem entrega para semear o histórico:
@@ -557,8 +557,13 @@ export function BinoChat() {
     // envios sobrepostos mantém o "enviando" até a drenagem acabar,
     // mesmo se um envio direto terminar no meio.
     beginSending();
-    setError(null);
-    setErrorTitle(null);
+    // Drenagem adiada depois de erro terminal preserva o aviso e o
+    // "Tentar de novo" da pergunta anterior: entregar a seguinte
+    // não pode esconder a recuperação dela.
+    if (!preserveError) {
+      setError(null);
+      setErrorTitle(null);
+    }
     // Entregas desta drenagem, por conversa: o próximo item da mesma
     // conversa recebe o histórico já com a transcrição e a resposta
     // anteriores, sem depender do salvamento no celular acontecer
@@ -749,6 +754,10 @@ export function BinoChat() {
     endSending,
   ]);
 
+  const flushPendingRef = useRef(flushPending);
+  useEffect(() => {
+    flushPendingRef.current = flushPending;
+  }, [flushPending]);
   const beginDirectSending = useCallback(() => {
     directSendingCountRef.current += 1;
     beginSending();
@@ -768,9 +777,12 @@ export function BinoChat() {
       navigator.onLine
     ) {
       flushDeferredRef.current = false;
-      void flushPending();
+      // Callback mais recente: se a conta trocou durante o envio, a
+      // drenagem é da conta atual, nunca da fila da anterior com a
+      // sessão nova.
+      void flushPendingRef.current(undefined, true);
     }
-  }, [endSending, flushPending]);
+  }, [endSending]);
 
   // Pergunta que acabou de entrar na fila com sinal já de volta:
   // drena na hora. Sem isto, se o evento "online" chegou durante o
@@ -976,6 +988,7 @@ export function BinoChat() {
         }
       } else if (!deletedConversationIdsRef.current.has(active.id)) {
         showError("Não consegui responder", friendly);
+        flushDeferredRef.current = false;
         setFailedSend({ conversationId: active.id, text, history: historyForBino(priorMessages) });
       }
     } finally {
@@ -1098,6 +1111,8 @@ export function BinoChat() {
         if (isTerminalAudioError(error_)) {
           setFailedSend(null);
           flushDeferredRef.current = true;
+        } else {
+          flushDeferredRef.current = false;
         }
       }
     } finally {
@@ -1242,7 +1257,7 @@ export function BinoChat() {
           // "Tentar de novo" deste áudio.
           // Só drena já com reconexão observada durante a chamada:
           // sem ela, pode ser resposta perdida (cota em dobro).
-          if (onlineTransitionsRef.current === transitionsAtSendStart) {
+          if (!queued || onlineTransitionsRef.current === transitionsAtSendStart) {
             flushDeferredRef.current = false;
           }
           if (
@@ -1266,9 +1281,9 @@ export function BinoChat() {
           );
           // Terminal com áudio válido guardado atrás: ele drena no
           // fim deste envio, sem esperar reabrir o chat/reconectar.
-          if (isTerminalAudioError(error_)) {
-            flushDeferredRef.current = true;
-          }
+          // Erro recuperável não drena: o de trás não pode furar a
+          // pergunta que ainda tem "Tentar de novo".
+          flushDeferredRef.current = isTerminalAudioError(error_);
         }
       } finally {
         endDirectSending();

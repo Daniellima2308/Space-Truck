@@ -2427,6 +2427,42 @@ describe("cobertura do chat do Bino", () => {
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(2));
       expect(await screen.findByText("Resposta B.")).toBeInTheDocument();
       expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      // O aviso do erro terminal de A não some com a drenagem de B.
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /Não ouvi fala nesse áudio/i,
+      );
+    });
+
+    it("erro recuperável do áudio da frente não drena o de trás nem esconde o retry", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let failA: (error: Error) => void = () => {};
+      callBinoAudioMock.mockImplementationOnce(
+        () => new Promise((_, reject) => { failA = reject; }),
+      );
+      openChat();
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      await recordAndStop(1);
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await act(async () => {
+        failA(
+          new BinoChatError(
+            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "audio_indisponivel",
+          ),
+        );
+      });
+      // B espera atrás de A: drenar agora furaria a pergunta com
+      // retry e esconderia o botão dela.
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Aguardando envio")).toBeInTheDocument();
     });
 
     it("áudio da frente que falha por rede volta para a fila antes do de trás", async () => {

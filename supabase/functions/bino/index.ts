@@ -1047,6 +1047,7 @@ async function callGemini(
   let data: {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
+      finishReason?: string;
     }>;
   };
   try {
@@ -1061,6 +1062,7 @@ async function callGemini(
     };
   }
   const text = geminiResponseText(data);
+
 
   if (!text) return { ok: false, provider: "gemini", model: config.model };
   return { ok: true, text, provider: "gemini", model: config.model };
@@ -1550,6 +1552,7 @@ export async function transcribeAudio(
   let data: {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
+      finishReason?: string;
     }>;
     promptFeedback?: { blockReason?: string };
   };
@@ -1568,6 +1571,20 @@ export async function transcribeAudio(
     };
   }
   const text = geminiResponseText(data);
+
+  // Transcrição interrompida pelo teto de tokens vem incompleta
+  // mesmo com menos de 4000 caracteres: aceitar responderia sem
+  // parte da pergunta. Terminal, como a longa demais.
+  if (data?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_muito_longo",
+      reason: "Esse áudio ficou longo demais. Grava um mais curto, de até 1 minuto.",
+    };
+  }
 
   if (data?.promptFeedback?.blockReason) {
     // Recusa do Gemini não é "sem fala": gravar de novo igual não
