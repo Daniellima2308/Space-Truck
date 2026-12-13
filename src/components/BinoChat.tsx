@@ -355,6 +355,9 @@ export function BinoChat() {
   const showError = (title: string, message: string) => {
     setErrorTitle(title);
     setError(message);
+    // Aviso novo substitui o ciclo anterior inteiro: falha secundária
+    // antiga não reaparece embaixo de erro sem relação com ela.
+    setSecondaryError(null);
   };
   const clearError = () => {
     setError(null);
@@ -1027,6 +1030,7 @@ export function BinoChat() {
 
     setError(null);
     setErrorTitle(null);
+    setSecondaryError(null);
     setFailedSend(null);
     setInput("");
     const priorMessages = active.messages;
@@ -1180,6 +1184,7 @@ export function BinoChat() {
     }
     setError(null);
     setErrorTitle(null);
+    setSecondaryError(null);
     const transitionsAtSendStart = onlineTransitionsRef.current;
     const queuedBefore = failedSend.queuedBeforeMessageIds
       ? new Set(failedSend.queuedBeforeMessageIds)
@@ -1503,12 +1508,48 @@ export function BinoChat() {
           ) {
             void flushPending();
           }
+        } else if (
+          failedSendRef.current &&
+          failedSendRef.current.messageId !== messageId
+        ) {
+          // Outra gravação já aguarda "Tentar de novo" (não coube na
+          // fila): o fim desta não apaga nem substitui o retry dela.
+          // Esta, se recuperável, volta para a fila na posição dela e
+          // entra no snapshot da outra, para sair antes no retry.
+          setMessagePending(conversationId, messageId, false);
+          if (!isTerminalAudioError(error_) && userId) {
+            const queued = queueBinoMessageForChat(
+              userId,
+              conversationId,
+              "[Áudio]",
+              audio,
+              messageId,
+              { queuedBeforeMessageIds: queuedBefore },
+            );
+            setPendingCount(countPendingBinoMessages(userId));
+            if (queued) {
+              setMessagePending(conversationId, messageId, true);
+              setFailedSend((current) =>
+                current && current.messageId !== messageId
+                  ? {
+                      ...current,
+                      queuedBeforeMessageIds: [
+                        ...new Set([
+                          ...(current.queuedBeforeMessageIds ?? []),
+                          messageId,
+                        ]),
+                      ],
+                    }
+                  : current,
+              );
+            }
+          }
+          setSecondaryError(friendly);
         } else {
           showError("Não consegui responder", friendly);
           // Erro direto libera a bolha: nada de pendente preso.
           setMessagePending(conversationId, messageId, false);
-          // Terminal: sem "Tentar de novo" do mesmo arquivo — e
-          // nenhum retry antigo de outra pergunta sobra na tela.
+          // Terminal: sem "Tentar de novo" do mesmo arquivo.
           setFailedSend(
             isTerminalAudioError(error_)
               ? null

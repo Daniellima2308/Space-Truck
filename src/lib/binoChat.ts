@@ -559,15 +559,24 @@ export function removePendingBinoMessage(
   sent: BinoPendingMessage,
 ): boolean {
   const current = listPendingBinoMessages(userId);
-  const index = current.findIndex((item) =>
+  let index = current.findIndex((item) =>
     sent.messageId
       ? item.messageId === sent.messageId
       : sent.queueId
         ? item.queueId === sent.queueId
-        : item.conversationId === sent.conversationId &&
-          item.text === sent.text &&
-          item.audio?.data === sent.audio?.data,
+        : false,
   );
+  if (index < 0 && !sent.messageId) {
+    // Identidade não casou (fila mudou entre leituras): volta ao
+    // casamento por conteúdo, senão o item já respondido fica na
+    // fila e é reenviado na próxima reconexão.
+    index = current.findIndex(
+      (item) =>
+        item.conversationId === sent.conversationId &&
+        item.text === sent.text &&
+        item.audio?.data === sent.audio?.data,
+    );
+  }
   if (index >= 0) current.splice(index, 1);
   // Devolve se a remoção foi gravada: se a escrita falhar, quem drena
   // a fila precisa parar em vez de reler e reenviar o mesmo item.
@@ -610,15 +619,21 @@ export function listPendingBinoMessages(
   // e um retry novo fura a pergunta antiga. Texto não serve de id:
   // a fila aceita perguntas iguais em posições diferentes.
   let changed = false;
-  for (const item of pending) {
+  pending.forEach((item, index) => {
     if (!item.messageId && !item.queueId) {
-      item.queueId =
-        typeof crypto !== "undefined" && "randomUUID" in crypto
-          ? crypto.randomUUID()
-          : `legado-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      // Determinístico (posição + conteúdo): se gravar de volta
+      // falhar por falta de espaço, a próxima leitura gera o mesmo
+      // id e o snapshot de ordem continua casando. Posição separa
+      // perguntas iguais em lugares diferentes da fila.
+      const seed = `${item.conversationId}|${item.text}|${item.audio?.data ?? ""}`;
+      let hash = 0;
+      for (let i = 0; i < seed.length; i += 1) {
+        hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+      }
+      item.queueId = `legado-${index}-${hash.toString(36)}`;
       changed = true;
     }
-  }
+  });
   if (changed) {
     writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), pending);
   }

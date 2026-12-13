@@ -395,10 +395,23 @@ describe("várias conversas do Bino", () => {
     raw.push("texto solto");
     localStorage.setItem("bino-chat-pendentes-v2:conta-a", JSON.stringify(raw));
 
-    expect(listPendingBinoMessages("conta-a")).toEqual([
-      { conversationId: "chat-1", text: "Tem blitz na BR-101?" },
-      { conversationId: "chat-2", text: "Quanto sobra?" },
+    const listed = listPendingBinoMessages("conta-a");
+    expect(listed).toEqual([
+      {
+        conversationId: "chat-1",
+        text: "Tem blitz na BR-101?",
+        queueId: expect.any(String),
+      },
+      {
+        conversationId: "chat-2",
+        text: "Quanto sobra?",
+        queueId: expect.any(String),
+      },
     ]);
+    // Identidade legada é estável entre leituras.
+    expect(listPendingBinoMessages("conta-a").map((item) => item.queueId)).toEqual(
+      listed.map((item) => item.queueId),
+    );
     clearPendingBinoMessagesForChat("conta-a", "chat-1");
     expect(readPendingBinoMessagesForChat("conta-a", "chat-1")).toEqual([]);
     expect(readPendingBinoMessagesForChat("conta-a", "chat-2")).toEqual([
@@ -598,6 +611,7 @@ describe("áudio do Bino (função bino)", () => {
         conversationId: "chat-1",
         text: "[Áudio]",
         audio: { data: "AAAA", mimeType: "audio/webm" },
+        queueId: expect.any(String),
       },
     ]);
     // Apagar a conversa apaga a fila dela — e o áudio junto.
