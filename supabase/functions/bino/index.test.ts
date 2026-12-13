@@ -1770,6 +1770,32 @@ Deno.test("áudio: modelo só de texto no 400 é configuração definitiva", asy
   }
 });
 
+Deno.test("áudio: base64 corrompido no 400 continua áudio inválido", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 400,
+            message:
+              "Invalid value at 'contents[0].parts[1].inline_data.data' (TYPE_BYTES), Base64 decoding failed",
+            status: "INVALID_ARGUMENT",
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  try {
+    const result = await transcribeAudio({ data: "AAAA", mimeType: "audio/webm" });
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "audio_invalido");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
 Deno.test("áudio: transcrição longa demais não é cortada em silêncio", async () => {
   const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
   const { restore } = stubFetch({

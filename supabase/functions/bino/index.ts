@@ -1556,8 +1556,11 @@ export async function transcribeAudio(
       // modalidade de áudio não é suportada — é configuração, não
       // gravação ruim. Definitivo com estorno, sem descartar o
       // áudio como inválido nem cobrar a cota.
+      // Só frase de modalidade: base64 corrompido/MIME não
+      // suportado citam inline_data/unsupported e continuam sendo
+      // áudio inválido, não configuração.
       const modelWithoutAudio =
-        /modality|inline_?data|audio[^.]{0,60}(not|não|unsupported|suport)|unsupported[^.]{0,60}(audio|input|modality)/i
+        /\bmodality\b[^.]{0,80}(not|unsupported|enabled)|audio[^.]{0,40}modality/i
           .test(errorMessage);
       if (errorReason === "API_KEY_INVALID" || modelWithoutAudio) {
         return {
