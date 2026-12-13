@@ -243,9 +243,10 @@ export function BinoChat() {
   const directSendingCountRef = useRef(0);
   // Drenagem adiada pode excluir uma conversa: falha recuperável
   // segura só os itens atrás do retry dela, nunca a fila inteira.
-  const flushDeferredRef = useRef<{ excludeConversationId?: string } | null>(
-    null,
-  );
+  const flushDeferredRef = useRef<{
+    excludeConversationId?: string;
+    queuedBeforeMessageIds?: string[];
+  } | null>(null);
   // Endereços blob: dos players grandes desta sessão, para revogar
   // ao apagar a conversa/tudo, trocar de conta ou desmontar.
   const objectUrlsRef = useRef<Set<string>>(new Set());
@@ -586,6 +587,7 @@ export function BinoChat() {
     seed?: DeliveredSeed,
     preserveError = false,
     excludeConversationId?: string,
+    queuedBeforeMessageIds?: ReadonlySet<string>,
   ) => {
     if (flushingRef.current || !userId) return;
     if (listPendingBinoMessages(userId).length === 0) return;
@@ -597,7 +599,12 @@ export function BinoChat() {
     // assim, para não ficarem presos com sinal.
     if (directSendingCountRef.current > 0 && !seed) {
       flushDeferredRef.current = excludeConversationId
-        ? { excludeConversationId }
+        ? {
+            excludeConversationId,
+            queuedBeforeMessageIds: queuedBeforeMessageIds
+              ? [...queuedBeforeMessageIds]
+              : undefined,
+          }
         : {};
       return;
     }
@@ -605,18 +612,32 @@ export function BinoChat() {
     // dele esperam o retry (ou o descarte explícito), para não
     // furar a ordem — mas as outras conversas drenam normalmente.
     const blockedConversationIds = new Set<string>();
-    if (failedSendRef.current) {
-      blockedConversationIds.add(failedSendRef.current.conversationId);
-    }
-    if (excludeConversationId) {
-      blockedConversationIds.add(excludeConversationId);
-    }
-    if (seed) blockedConversationIds.delete(seed.conversationId);
-    if (
-      !listPendingBinoMessages(userId).some(
-        (entry) => !blockedConversationIds.has(entry.conversationId),
-      )
-    ) {
+    const isBlocked = (
+      entry: ReturnType<typeof listPendingBinoMessages>[number],
+    ) => {
+      if (blockedConversationIds.has(entry.conversationId)) return true;
+      if (seed?.conversationId === entry.conversationId) return false;
+      const failed = failedSendRef.current;
+      if (
+        failed?.conversationId === entry.conversationId &&
+        !(
+          entry.messageId &&
+          failed.queuedBeforeMessageIds?.includes(entry.messageId)
+        )
+      ) {
+        return true;
+      }
+      if (
+        excludeConversationId === entry.conversationId &&
+        !(
+          entry.messageId && queuedBeforeMessageIds?.has(entry.messageId)
+        )
+      ) {
+        return true;
+      }
+      return false;
+    };
+    if (!listPendingBinoMessages(userId).some((entry) => !isBlocked(entry))) {
       return;
     }
     flushDeferredRef.current = null;
@@ -808,7 +829,7 @@ export function BinoChat() {
         // para aqui, nunca envia a fila dela com a sessão da nova.
         if (userIdRef.current !== ownerId) break;
         const item = listPendingBinoMessages(ownerId).find(
-          (entry) => !blockedConversationIds.has(entry.conversationId),
+          (entry) => !isBlocked(entry),
         );
         if (!item) break;
         // Falha recuperável/remover que não grava segura só esta
@@ -865,6 +886,9 @@ export function BinoChat() {
         undefined,
         true,
         deferred.excludeConversationId,
+        deferred.queuedBeforeMessageIds
+          ? new Set(deferred.queuedBeforeMessageIds)
+          : undefined,
       );
     }
   }, [endSending]);
@@ -1067,12 +1091,18 @@ export function BinoChat() {
           if (onlineTransitionsRef.current === transitionsAtSendStart) {
             // Sem reconexão: não reenvia esta conversa já, mas as
             // outras não ficam presas atrás dela.
-            flushDeferredRef.current = { excludeConversationId: active.id };
+            flushDeferredRef.current = {
+              excludeConversationId: active.id,
+              queuedBeforeMessageIds: [...queuedBefore],
+            };
           }
           flushQueueIfOnline(transitionsAtSendStart);
         } else {
           showError("Não consegui responder", QUEUE_FULL_NOTICE);
-          flushDeferredRef.current = { excludeConversationId: active.id };
+          flushDeferredRef.current = {
+              excludeConversationId: active.id,
+              queuedBeforeMessageIds: [...queuedBefore],
+            };
           setFailedSend({
             conversationId: active.id,
             text,
@@ -1083,7 +1113,10 @@ export function BinoChat() {
         }
       } else if (!deletedConversationIdsRef.current.has(active.id)) {
         showError("Não consegui responder", friendly);
-        flushDeferredRef.current = { excludeConversationId: active.id };
+        flushDeferredRef.current = {
+              excludeConversationId: active.id,
+              queuedBeforeMessageIds: [...queuedBefore],
+            };
         setFailedSend({
           conversationId: active.id,
           text,
@@ -1114,11 +1147,58 @@ export function BinoChat() {
     const queuedBefore = failedSend.queuedBeforeMessageIds
       ? new Set(failedSend.queuedBeforeMessageIds)
       : queuedMessageIds(failedSend.conversationId);
+    const retryChat = conversations.find(
+      (chat) => chat.id === failedSend.conversationId,
+    );
+    const olderQueued = listPendingBinoMessages(userId).filter(
+      (item) =>
+        item.conversationId === failedSend.conversationId &&
+        item.messageId !== failedSend.messageId &&
+        (!failedSend.queuedBeforeMessageIds ||
+          (item.messageId && queuedBefore.has(item.messageId))),
+    );
+    if (olderQueued.length > 0) {
+      // Retry não fura pergunta mais antiga ainda na fila: entra
+      // atrás dela (se couber agora) e a drenagem sai em ordem.
+      const queued = queueBinoMessageForChat(
+        userId,
+        failedSend.conversationId,
+        failedSend.text,
+        failedSend.audio,
+        failedSend.messageId,
+        { queuedBeforeMessageIds: queuedBefore },
+      );
+      setPendingCount(countPendingBinoMessages(userId));
+      if (queued) {
+        setMessagePending(
+          failedSend.conversationId,
+          failedSend.messageId,
+          true,
+        );
+        setFailedSend(null);
+        setError(null);
+        setErrorTitle(null);
+      } else {
+        showError("Não consegui responder", QUEUE_FULL_NOTICE);
+      }
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        void flushPending();
+      }
+      return;
+    }
+    // Histórico recalculado na hora do retry: entrega que terminou
+    // depois da falha (transcrição/resposta anteriores) entra no
+    // contexto; a própria bolha e itens pendentes ficam fora.
+    const retryHistory = historyForBino(
+      (retryChat?.messages ?? []).filter(
+        (message) => message.id !== failedSend.messageId && !message.pending,
+      ),
+    );
     beginDirectSending();
     try {
       let seed: DeliveredSeed;
       if (failedSend.audio) {
-        const result = await callBinoAudio(failedSend.audio, failedSend.history);
+        const result = await callBinoAudio(failedSend.audio, retryHistory);
         applyTranscript(
           failedSend.conversationId,
           failedSend.messageId,
@@ -1133,7 +1213,7 @@ export function BinoChat() {
           replyId,
         };
       } else {
-        const reply = await callBinoChat(failedSend.text, failedSend.history);
+        const reply = await callBinoChat(failedSend.text, retryHistory);
         const replyId = appendReply(failedSend.conversationId, reply);
         seed = {
           conversationId: failedSend.conversationId,
@@ -1173,7 +1253,10 @@ export function BinoChat() {
         if (!queued) {
           // Não coube guardar: mantém o "Tentar de novo" e avisa.
           showError("Não consegui responder", QUEUE_FULL_NOTICE);
-          flushDeferredRef.current = { excludeConversationId: conversationId };
+          flushDeferredRef.current = {
+            excludeConversationId: conversationId,
+            queuedBeforeMessageIds: [...queuedBefore],
+          };
           return;
         }
         updateConversation(conversationId, (chat) => {
@@ -1201,6 +1284,7 @@ export function BinoChat() {
         if (onlineTransitionsRef.current === transitionsAtSendStart) {
           flushDeferredRef.current = {
             excludeConversationId: failedSend.conversationId,
+            queuedBeforeMessageIds: [...queuedBefore],
           };
         }
         flushQueueIfOnline(transitionsAtSendStart);
@@ -1220,6 +1304,7 @@ export function BinoChat() {
         } else {
           flushDeferredRef.current = {
             excludeConversationId: failedSend.conversationId,
+            queuedBeforeMessageIds: [...queuedBefore],
           };
         }
       }
@@ -1366,7 +1451,10 @@ export function BinoChat() {
           // Só drena já com reconexão observada durante a chamada:
           // sem ela, pode ser resposta perdida (cota em dobro).
           if (!queued || onlineTransitionsRef.current === transitionsAtSendStart) {
-            flushDeferredRef.current = { excludeConversationId: conversationId };
+            flushDeferredRef.current = {
+            excludeConversationId: conversationId,
+            queuedBeforeMessageIds: [...queuedBefore],
+          };
           }
           if (
             queued &&
@@ -1400,7 +1488,10 @@ export function BinoChat() {
           // fura o retry, mas as outras conversas drenam.
           flushDeferredRef.current = isTerminalAudioError(error_)
             ? {}
-            : { excludeConversationId: conversationId };
+            : {
+                excludeConversationId: conversationId,
+                queuedBeforeMessageIds: [...queuedBefore],
+              };
         }
       } finally {
         endDirectSending();
@@ -2170,14 +2261,16 @@ export function BinoChat() {
                             <span className="mt-1 block text-[11px] font-bold text-black/60">
                               Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)}
                             </span>
-                            {message.text !== "[Áudio]" && (
-                              <span
-                                aria-live="polite"
-                                className="mt-0.5 block whitespace-pre-wrap break-words"
-                              >
-                                {message.text}
-                              </span>
-                            )}
+                            <span
+                              aria-live="polite"
+                              className={
+                                message.text !== "[Áudio]"
+                                  ? "mt-0.5 block whitespace-pre-wrap break-words"
+                                  : "sr-only"
+                              }
+                            >
+                              {message.text !== "[Áudio]" ? message.text : ""}
+                            </span>
                             <span className="mt-0.5 block text-[11px] font-bold text-black/60">
                               Fica guardado neste celular — cuidado se outra pessoa usar o
                               aparelho.
