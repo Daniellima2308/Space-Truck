@@ -572,6 +572,10 @@ export function removePendingBinoMessage(
     // fila e é reenviado na próxima reconexão.
     index = current.findIndex(
       (item) =>
+        // Só entrada legada (sem messageId) casa por conteúdo:
+        // pergunta nova repetida tem identidade própria e nunca é
+        // apagada no lugar da antiga.
+        !item.messageId &&
         item.conversationId === sent.conversationId &&
         item.text === sent.text &&
         item.audio?.data === sent.audio?.data,

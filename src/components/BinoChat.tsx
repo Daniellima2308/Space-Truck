@@ -262,9 +262,10 @@ export function BinoChat() {
   // ser limpo.
   const deletedConversationIdsRef = useRef<Set<string>>(new Set());
   const userIdRef = useRef(userId);
-  useEffect(() => {
-    userIdRef.current = userId;
-  }, [userId]);
+  // Sincroniza na renderização, não em efeito passivo: leitura de
+  // áudio pendente da conta anterior não pode passar na checagem
+  // com o id velho e enviar com a sessão da conta nova.
+  userIdRef.current = userId;
   // A resposta demora: depois de alguns segundos esperando, o indicador
   // muda de "Pensando…" para o aviso de demora (troca de provedor no
   // fallback). "Digitando…" é outra fase: a resposta já chegou e está
@@ -2398,6 +2399,18 @@ export function BinoChat() {
                           : "typing"
                       }
                     />
+                  </div>
+                )}
+
+                {!error && secondaryError && (
+                  <div
+                    role="alert"
+                    data-testid="bino-chat-secondary-error"
+                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
+                  >
+                    <p className="text-sm font-semibold text-foreground">
+                      {secondaryError}
+                    </p>
                   </div>
                 )}
 
