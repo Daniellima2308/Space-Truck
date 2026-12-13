@@ -288,8 +288,19 @@ export function applyRules(text: string): RuleDecision {
 // coloque dado de outro usuário no prompt (Fase 1 não busca dado nenhum).
 
 const CPF_FORMATADO = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g;
-const PLACA_MERCOSUL = /\b[A-Za-z]{3}\d[A-Za-z]\d{2}\b/g;
+const PLACA_MERCOSUL = /\b[A-Za-z]{3}-?\d[A-Za-z]\d{2}\b/g;
 const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
+// Placa falada com espaço ("ABC 1234", "ABC 1D23"): só mascara com
+// letras maiúsculas ou contexto explícito de placa, senão palavra
+// comum seguida de valor ("por 1500") viraria placa.
+const PLACA_ESPACO = /\b[A-Za-z]{3}\s(?:\d{4}|\d[A-Za-z]\d{2})\b/g;
+function isSpacedPlate(match: string, offset: number, full: string): boolean {
+  if (/^[A-Z]{3}\s/.test(match)) return true;
+  const before = full.slice(Math.max(0, offset - 48), offset);
+  return /placa(?:\s+(?:do|da|de|no|na|meu|minha|caminh[aã]o|carro|ve[ií]culo|é|e))*\s*:?\s*$/i.test(
+    before,
+  );
+}
 // Placa ditada letra por letra ("A B C 1 D 2 3", também com
 // pontos: "A. B. C. 1. D. 2. 3") na transcrição.
 const PLACA_SOLETRADA =
@@ -349,6 +360,7 @@ export function hasSensitiveData(text: string): boolean {
     PLACA_ANTIGA,
     PLACA_SOLETRADA,
     PLACA_MISTA,
+    PLACA_ESPACO,
     TELEFONE_COM_DDD,
     TELEFONE_CELULAR_SEM_FORMATACAO,
     CPF_SO_DIGITOS,
@@ -357,6 +369,13 @@ export function hasSensitiveData(text: string): boolean {
   ];
   return patterns.some((pattern) => {
     pattern.lastIndex = 0;
+    if (pattern === PLACA_ESPACO) {
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(text)) !== null) {
+        if (isSpacedPlate(match[0], match.index, text)) return true;
+      }
+      return false;
+    }
     if (pattern === PLACA_MISTA) {
       let match: RegExpExecArray | null;
       while ((match = pattern.exec(text)) !== null) {
@@ -406,6 +425,14 @@ export function sanitizeText(text: string): SanitizeResult {
     const offset = args[args.length - 2] as number;
     const full = args[args.length - 1] as string;
     if (isAbbreviatedDateNotPlate(match, offset, full)) return match;
+    if (!removed.includes("placa")) removed.push("placa");
+    return "[placa removida]";
+  });
+  PLACA_ESPACO.lastIndex = 0;
+  clean = clean.replace(PLACA_ESPACO, (match, ...args) => {
+    const offset = args[args.length - 2] as number;
+    const full = args[args.length - 1] as string;
+    if (!isSpacedPlate(match, offset, full)) return match;
     if (!removed.includes("placa")) removed.push("placa");
     return "[placa removida]";
   });
