@@ -52,6 +52,7 @@ import {
   listPendingBinoMessages,
   mapBinoChatError,
   markBinoAsUsed,
+  markPendingBinoMessageManualOnly,
   queueBinoMessageForChat,
   removePendingBinoMessage,
   renameBinoConversation,
@@ -215,6 +216,10 @@ export function BinoChat() {
     listBinoConversations(userId),
   );
   const [activeId, setActiveId] = useState<string | null>(null);
+  const conversationsRef = useRef(conversations);
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
   const [search, setSearch] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
@@ -343,14 +348,29 @@ export function BinoChat() {
           (item) => failedIdentity(item) === failedIdentity(entry),
         );
         if (index < 0) {
-          // Entra antes de retry mais novo que já a tinha como
-          // anterior na ordem (ex.: falha da fila legada).
+          // Ordem pela pergunta ORIGINAL na conversa, não pela
+          // ordem das falhas: A em trânsito quando B falhou, e A
+          // falhando depois, continua antes de B. Sem posição
+          // conhecida (legado), vale o snapshot de anteriores.
+          const orderOf = (candidate: FailedSend) => {
+            const chat = conversationsRef.current.find(
+              (item) => item.id === candidate.conversationId,
+            );
+            const at = candidate.messageId
+              ? (chat?.messages.findIndex(
+                  (message) => message.id === candidate.messageId,
+                ) ?? -1)
+              : -1;
+            return at < 0 ? Number.POSITIVE_INFINITY : at;
+          };
+          const entryOrder = orderOf(entry);
           const insertAt = current.findIndex(
             (item) =>
               item.conversationId === entry.conversationId &&
-              entry.messageId !== undefined &&
-              (item.queuedBeforeMessageIds?.includes(entry.messageId) ??
-                false),
+              (orderOf(item) > entryOrder ||
+                (entry.messageId !== undefined &&
+                  (item.queuedBeforeMessageIds?.includes(entry.messageId) ??
+                    false))),
           );
           if (insertAt < 0) return [...current, entry];
           const next = [...current];
@@ -434,10 +454,6 @@ export function BinoChat() {
     setSecondaryError(null);
     secondaryErrorForRef.current = null;
   };
-  const conversationsRef = useRef(conversations);
-  useEffect(() => {
-    conversationsRef.current = conversations;
-  }, [conversations]);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const flushingRef = useRef(false);
@@ -692,7 +708,12 @@ export function BinoChat() {
       entry: ReturnType<typeof listPendingBinoMessages>[number],
     ) => {
       if (blockedConversationIds.has(entry.conversationId)) return true;
-      if (seed?.conversationId === entry.conversationId) return false;
+      // Limite diário gravado na fila: nunca drena sozinho, nem
+      // com seed, nem ao reabrir — só o botão assume o item.
+      if (entry.manualOnly) return true;
+      // Seed compõe histórico, não libera a barreira: item atrás
+      // de retry aguardando continua esperando, mesmo quando a
+      // entrega anterior semeia esta drenagem.
       const identity = entry.messageId ?? entry.queueId;
       // Qualquer retry aguardando nesta conversa segura os itens
       // atrás dele (os que já estavam na fila antes dele drenam).
@@ -844,11 +865,12 @@ export function BinoChat() {
         setFailedSends((current) =>
           current.filter((entry) => {
             if (entry.conversationId !== item.conversationId) return true;
-            const sameItem = item.messageId
-              ? entry.messageId === item.messageId
-              : !entry.messageId &&
+            const sameItem =
+              entry.messageId === (item.messageId ?? item.queueId) ||
+              (!item.messageId &&
+                !entry.messageId &&
                 entry.text === item.text &&
-                entry.audio?.data === item.audio?.data;
+                entry.audio?.data === item.audio?.data);
             return !sameItem;
           }),
         );
@@ -859,7 +881,10 @@ export function BinoChat() {
             historyWithDelivered(item.conversationId, ownMessages),
           );
           const targetId =
-            item.messageId ??
+            (item.messageId &&
+            chat.messages.some((message) => message.id === item.messageId)
+              ? item.messageId
+              : undefined) ??
             chat.messages.find(
               (message) => message.pending && message.audioUrl,
             )?.id;
@@ -878,7 +903,10 @@ export function BinoChat() {
             item.text,
             historyWithDelivered(item.conversationId, ownMessages),
           );
-          if (item.messageId) {
+          if (
+            item.messageId &&
+            chat.messages.some((message) => message.id === item.messageId)
+          ) {
             setMessagePending(item.conversationId, item.messageId, false);
           } else {
             // Fila antiga sem messageId: limpa a primeira bolha
@@ -942,6 +970,17 @@ export function BinoChat() {
             .filter((entry) => entry.conversationId === item.conversationId)
             .map((entry) => entry.messageId ?? entry.queueId)
             .filter((id): id is string => Boolean(id));
+          // Conversa apagada (ou conta trocada) durante a chamada:
+          // não recria retry nem guarda os bytes de novo.
+          if (
+            deletedConversationIdsRef.current.has(item.conversationId) ||
+            userIdRef.current !== ownerId
+          ) {
+            return false;
+          }
+          if (isDailyLimitError(error_)) {
+            markPendingBinoMessageManualOnly(ownerId, item);
+          }
           upsertFailedSend({
             conversationId: item.conversationId,
             text: item.text,
@@ -1336,10 +1375,35 @@ export function BinoChat() {
         item.conversationId === failedSend.conversationId &&
         (item.messageId ?? item.queueId) === failedSend.messageId,
     );
+    // Bolha dona: retry legado guarda o id da fila, que não é a
+    // bolha — resolve a primeira pendente correspondente para não
+    // deixar "Aguardando envio" preso depois da resposta.
+    const bubbleId =
+      failedSend.messageId &&
+      retryChat?.messages.some((message) => message.id === failedSend.messageId)
+        ? failedSend.messageId
+        : retryChat?.messages.find(
+            (message) =>
+              message.pending &&
+              (failedSend.audio
+                ? Boolean(message.audioUrl)
+                : message.text === failedSend.text),
+          )?.id;
     if (ownQueued) {
-      removePendingBinoMessage(userId, ownQueued);
+      // Sem confirmar a remoção gravada, NÃO envia: a entrada
+      // continuaria na fila e a drenagem enviaria de novo no
+      // mesmo clique (resposta e cota em dobro).
+      if (!removePendingBinoMessage(userId, ownQueued)) {
+        setPendingCount(countPendingBinoMessages(userId));
+        upsertFailedSend({
+          ...failedSend,
+          error:
+            "Não consegui tirar essa pergunta da fila neste celular. Libera espaço e tenta de novo.",
+        });
+        return;
+      }
       setPendingCount(countPendingBinoMessages(userId));
-      setMessagePending(failedSend.conversationId, failedSend.messageId, false);
+      setMessagePending(failedSend.conversationId, bubbleId, false);
     }
     const olderQueued = listPendingBinoMessages(userId).filter((item) => {
       const identity = item.messageId ?? item.queueId;
@@ -1363,7 +1427,7 @@ export function BinoChat() {
       );
       setPendingCount(countPendingBinoMessages(userId));
       if (queued) {
-        setMessagePending(failedSend.conversationId, failedSend.messageId, true);
+        setMessagePending(failedSend.conversationId, bubbleId, true);
         removeFailedSend(failedSend.messageId);
         // Posição dela entra no snapshot dos retries mais novos.
         if (failedSend.messageId) {
@@ -1412,26 +1476,24 @@ export function BinoChat() {
       let seed: DeliveredSeed;
       if (failedSend.audio) {
         const result = await callBinoAudio(failedSend.audio, retryHistory);
-        applyTranscript(
-          failedSend.conversationId,
-          failedSend.messageId,
-          result.transcript,
-        );
+        applyTranscript(failedSend.conversationId, bubbleId, result.transcript);
+        setMessagePending(failedSend.conversationId, bubbleId, false);
         const replyId = appendReply(failedSend.conversationId, result.reply);
         seed = {
           conversationId: failedSend.conversationId,
           userText: result.transcript || failedSend.text,
-          userMessageId: failedSend.messageId,
+          userMessageId: bubbleId ?? failedSend.messageId,
           replyText: result.reply,
           replyId,
         };
       } else {
         const reply = await callBinoChat(failedSend.text, retryHistory);
+        setMessagePending(failedSend.conversationId, bubbleId, false);
         const replyId = appendReply(failedSend.conversationId, reply);
         seed = {
           conversationId: failedSend.conversationId,
           userText: failedSend.text,
-          userMessageId: failedSend.messageId,
+          userMessageId: bubbleId ?? failedSend.messageId,
           replyText: reply,
           replyId,
         };
@@ -2052,6 +2114,9 @@ export function BinoChat() {
     setActiveId(null);
     setPendingCount(0);
     setConfirmClearAll(false);
+    // Apagar tudo leva os retries em memória junto (inclusive os
+    // áudios guardados neles).
+    setFailedSends([]);
     clearError();
     setView("list");
   };
@@ -2621,9 +2686,58 @@ export function BinoChat() {
                       aria-label="Fechar erro"
                       onClick={() => {
                         // Fechar é o descarte explícito dos retries
-                        // desta conversa: libera a fila atrás deles.
-                        const had = failedSendsRef.current.some(
+                        // desta conversa: a pergunta descartada sai
+                        // da fila ANTES de liberar a drenagem, senão
+                        // ela sai sozinha sem tocar em "Tentar de
+                        // novo" (limite diário incluso). Se a
+                        // remoção não gravar, o bloqueio fica.
+                        const discarded = failedSendsRef.current.filter(
                           (entry) => entry.conversationId === active.id,
+                        );
+                        let removalFailed = false;
+                        if (userId) {
+                          for (const entry of discarded) {
+                            const queued = listPendingBinoMessages(
+                              userId,
+                            ).find(
+                              (item) =>
+                                item.conversationId === active.id &&
+                                (item.messageId ?? item.queueId) ===
+                                  entry.messageId,
+                            );
+                            if (
+                              queued &&
+                              !removePendingBinoMessage(userId, queued)
+                            ) {
+                              removalFailed = true;
+                            }
+                          }
+                          setPendingCount(countPendingBinoMessages(userId));
+                        }
+                        if (removalFailed) {
+                          showError(
+                            "Não consegui descartar",
+                            "Não consegui tirar essa pergunta da fila neste celular. Libera espaço e tenta de novo.",
+                          );
+                          return;
+                        }
+                        discarded.forEach((entry) =>
+                          setMessagePending(
+                            active.id,
+                            entry.messageId &&
+                              active.messages.some(
+                                (message) => message.id === entry.messageId,
+                              )
+                              ? entry.messageId
+                              : active.messages.find(
+                                  (message) =>
+                                    message.pending &&
+                                    (entry.audio
+                                      ? Boolean(message.audioUrl)
+                                      : message.text === entry.text),
+                                )?.id,
+                            false,
+                          ),
                         );
                         setFailedSends((current) =>
                           current.filter(
@@ -2631,7 +2745,9 @@ export function BinoChat() {
                           ),
                         );
                         clearError();
-                        if (had && online) void flushPending();
+                        if (discarded.length > 0 && online) {
+                          void flushPending();
+                        }
                       }}
                       className="mt-2 flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-background text-foreground"
                     >

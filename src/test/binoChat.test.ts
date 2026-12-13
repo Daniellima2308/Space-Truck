@@ -22,6 +22,7 @@ import {
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
+  markPendingBinoMessageManualOnly,
   markBinoAsUsed,
   queueBinoMessage,
   queueBinoMessageForChat,
@@ -383,6 +384,13 @@ describe("várias conversas do Bino", () => {
     expect(readPendingBinoMessagesForChat("conta-a", "chat-2")).toEqual([
       "Quanto sobra?",
     ]);
+  });
+
+  it("limite diário fica gravado como só-manual na fila", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Pergunta", undefined, "m-1");
+    const [item] = listPendingBinoMessages("conta-a");
+    expect(markPendingBinoMessageManualOnly("conta-a", item)).toBe(true);
+    expect(listPendingBinoMessages("conta-a")[0].manualOnly).toBe(true);
   });
 
   it("limpa só a fila da conversa apagada e lista as pendentes", () => {

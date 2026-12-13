@@ -317,8 +317,14 @@ function isAbbreviatedDateNotPlate(
   full: string,
 ): boolean {
   if (!DATA_ABREVIADA.test(match)) return false;
-  const before = full.slice(Math.max(0, offset - 24), offset);
-  return !/placa\s*(é|e|:)?\s*$/i.test(before);
+  const before = full.slice(Math.max(0, offset - 48), offset);
+  // Contexto explícito de placa, mesmo com palavras no meio
+  // ("A placa é: DEZ.2026", "Minha placa do caminhão é DEZ.2026"):
+  // aí é placa, não data — mascara. Data comum sem "placa" antes
+  // continua preservada.
+  return !/placa(?:\s+(?:do|da|de|no|na|meu|minha|caminh[aã]o|carro|ve[ií]culo|é|e))*\s*:?\s*$/i.test(
+    before,
+  );
 }
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;

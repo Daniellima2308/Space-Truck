@@ -1652,6 +1652,15 @@ Deno.test("privacidade: data abreviada não vira placa, placa explícita mascara
     "Minha placa é [placa removida], ok?",
   );
   assertEquals(
+    sanitizeText("A placa é: DEZ.2026").text,
+    "A placa é: [placa removida]",
+  );
+  assert(hasSensitiveData("Minha placa do caminhão é DEZ.2026"));
+  assertEquals(
+    sanitizeText("Minha placa do caminhão é DEZ.2026").text,
+    "Minha placa do caminhão é [placa removida]",
+  );
+  assertEquals(
     sanitizeText("A placa ABC.1234 é do caminhão").text,
     "A placa [placa removida] é do caminhão",
   );

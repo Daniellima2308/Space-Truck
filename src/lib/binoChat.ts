@@ -483,6 +483,13 @@ export interface BinoPendingMessage {
    * posição deles na ordem não se perder atrás de um retry novo.
    */
   queueId?: string;
+  /**
+   * Limite diário já atingido neste item: nunca drena sozinho na
+   * reconexão/reabertura, só pelo botão "Tentar de novo" (que tira
+   * o item da fila antes de enviar). Persistido porque o bloqueio
+   * só em memória sumia ao fechar o app e a pergunta saía sozinha.
+   */
+  manualOnly?: boolean;
 }
 
 export function readPendingBinoMessagesForChat(
@@ -584,6 +591,24 @@ export function removePendingBinoMessage(
   if (index >= 0) current.splice(index, 1);
   // Devolve se a remoção foi gravada: se a escrita falhar, quem drena
   // a fila precisa parar em vez de reler e reenviar o mesmo item.
+  return writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), current);
+}
+
+/** Marca o item como só-manual (limite diário), gravado na fila. */
+export function markPendingBinoMessageManualOnly(
+  userId: string | null | undefined,
+  target: BinoPendingMessage,
+): boolean {
+  const current = listPendingBinoMessages(userId);
+  const index = current.findIndex((item) =>
+    target.messageId
+      ? item.messageId === target.messageId
+      : target.queueId
+        ? item.queueId === target.queueId
+        : false,
+  );
+  if (index < 0) return false;
+  current[index] = { ...current[index], manualOnly: true };
   return writeJsonArray(scopedKey(PENDING_V2_PREFIX, userId), current);
 }
 
