@@ -670,6 +670,55 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("envio atrasado da conta anterior não aparece para a conta atual", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    dbState.requests.push({
+      id: "pedido-b",
+      requester_id: "user-2",
+      name: "Pedido da conta B",
+      description: "",
+      reason: "",
+      status: "pendente",
+      created_at: "2026-12-13T10:00:00.000Z",
+    });
+    let releaseInsert!: () => void;
+    testControl.insertGate = new Promise<void>((resolve) => {
+      releaseInsert = resolve;
+    });
+    const { rerender } = render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    fireEvent.change(screen.getByLabelText("Nome da comunidade"), {
+      target: { value: "Pedido enviado pela conta A" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+
+    // Conta troca antes de a resposta do INSERT chegar.
+    testControl.currentUser = { id: "user-2" };
+    rerender(<SpacePXCommunitiesPage />);
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(
+      await within(myRequests).findByText("Pedido da conta B"),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      releaseInsert();
+    });
+    // O pedido foi gravado para A, mas não fica exposto para B.
+    expect(dbState.requests).toHaveLength(2);
+    const liveRegion = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(liveRegion).getByText("Pedido da conta B")).toBeInTheDocument();
+    expect(
+      within(liveRegion).queryByText("Pedido enviado pela conta A"),
+    ).not.toBeInTheDocument();
+  });
+
   it("convite guardado abre direto no detalhe da comunidade", async () => {
     seedCommunity({ id: "c-avisos", name: "Avisos" });
     sessionStorage.setItem("px_invite_channel", "c-avisos");

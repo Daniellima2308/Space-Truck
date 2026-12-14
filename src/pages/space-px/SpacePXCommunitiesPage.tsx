@@ -230,6 +230,9 @@ const SpacePXCommunitiesPage = () => {
     setIsSubmittingRequest(true);
     try {
       const created = await requestCommunity(userId, input);
+      // Conta trocou durante o envio: o pedido foi gravado para a conta
+      // anterior, mas não aparece na tela da conta atual.
+      if (activeUserRef.current !== userId) return;
       setMyRequests((prev) => [created, ...prev]);
       setRequestsError(false);
       setRequestName("");
@@ -241,6 +244,7 @@ const SpacePXCommunitiesPage = () => {
         description: "A comunidade não é criada na hora: ela entra depois da aprovação.",
       });
     } catch {
+      if (activeUserRef.current !== userId) return;
       // Mantém o que a pessoa digitou para ela tentar de novo.
       toast({
         title: "Não deu para enviar o pedido",
