@@ -152,6 +152,8 @@ describe("TripDetailPage KM basis", () => {
       </MemoryRouter>,
     );
 
+    expect(screen.getByText("Quanto sobrou até agora")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /resumo técnico/i }));
     expect(screen.getByText("KM considerado até agora")).toBeInTheDocument();
     expect(screen.getByText("1.138 km")).toBeInTheDocument();
     expect(
