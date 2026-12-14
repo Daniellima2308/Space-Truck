@@ -49,8 +49,9 @@ function fakeDb(result: { data?: unknown; error?: { message: string; code?: stri
           call.filters.push([column, value]);
           return builder;
         }),
+        gt: vi.fn(() => builder),
         order: vi.fn(() => builder),
-        range: vi.fn(() => builder),
+        limit: vi.fn(() => builder),
         single: vi.fn(async () => ({
           data: result.data ?? null,
           error: result.error ?? null,
@@ -155,33 +156,41 @@ describe("acesso às tabelas space_px_*", () => {
       data: null,
       error: { message: 'relation "space_px_communities" does not exist' },
     });
-    await expect(fetchCommunities(db)).rejects.toThrow(
+    // Igualdade exata: um toThrow por substring passaria mesmo se o
+    // SQL fosse anexado ao fim da mensagem.
+    const error = await fetchCommunities(db).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(
       "Falha ao carregar comunidades do Space PX",
     );
   });
 
-  it("follows são paginados para não truncar em 1000 linhas", async () => {
+  it("follows são paginados por cursor no id para não truncar em 1000 linhas", async () => {
+    // Ids com zero à esquerda para a ordem de texto ser a ordem numérica.
     const page = (start: number, size: number) =>
       Array.from({ length: size }, (_, index) => ({
+        id: `follow-${String(start + index).padStart(4, "0")}`,
         user_id: `user-${start + index}`,
         target_id: "c1",
       }));
-    const ranges: Array<[number, number]> = [];
+    const cursors: Array<string | null> = [];
     const db = {
       from: () => {
+        let cursor: string | null = null;
         const builder = {
           select: () => builder,
           eq: () => builder,
-          order: () => builder,
-          range: (from: number, to: number) => {
-            ranges.push([from, to]);
+          gt: (_column: string, value: string) => {
+            cursor = value;
             return builder;
           },
+          order: () => builder,
+          limit: () => builder,
           then: (
             resolve: (value: { data: unknown; error: null }) => unknown,
           ) => {
-            const [from] = ranges[ranges.length - 1];
-            const data = from === 0 ? page(0, 1000) : page(1000, 3);
+            cursors.push(cursor);
+            const data = cursor === null ? page(0, 1000) : page(1000, 3);
             return Promise.resolve({ data, error: null }).then(resolve);
           },
         };
@@ -190,10 +199,10 @@ describe("acesso às tabelas space_px_*", () => {
     } as unknown as SpacePxDb;
     const follows = await fetchCommunityFollows(db);
     expect(follows).toHaveLength(1003);
-    expect(ranges).toEqual([
-      [0, 999],
-      [1000, 1999],
-    ]);
+    // A segunda página continua depois do último id da primeira, sem
+    // deslocamento: apagar uma linha no meio da carga não pula outra.
+    expect(cursors).toEqual([null, "follow-0999"]);
+    expect(follows[0]).toEqual({ user_id: "user-0", target_id: "c1" });
   });
 
   it("seguir grava target_type comunidade e target_id da comunidade", async () => {

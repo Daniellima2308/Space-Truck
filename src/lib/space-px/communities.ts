@@ -37,8 +37,9 @@ interface DbError {
 
 interface SelectBuilder<T> extends PromiseLike<{ data: T[] | null; error: DbError | null }> {
   eq(column: string, value: string): SelectBuilder<T>;
+  gt(column: string, value: string): SelectBuilder<T>;
   order(column: string, options: { ascending: boolean }): SelectBuilder<T>;
-  range(from: number, to: number): SelectBuilder<T>;
+  limit(count: number): SelectBuilder<T>;
 }
 
 interface InsertBuilder<T> extends PromiseLike<{ data: T | null; error: DbError | null }> {
@@ -80,7 +81,10 @@ export async function fetchCommunities(
     .from<SpacePxCommunity>("space_px_communities")
     .select("id, slug, name, description, created_by, status, created_at")
     .eq("status", "ativa")
-    .order("created_at", { ascending: true });
+    .order("created_at", { ascending: true })
+    // Desempate único: as comunidades de lançamento nascem na mesma
+    // transação (mesmo created_at) e sem ele a ordem varia entre cargas.
+    .order("id", { ascending: true });
   if (error || !data) fail("Falha ao carregar comunidades do Space PX", error);
   return data;
 }
@@ -90,24 +94,36 @@ export async function fetchCommunities(
  * paginados: sem paginação, o PostgREST corta a resposta em 1000 linhas
  * e a contagem de seguidores (e o estado "seguindo") ficaria errada em
  * silêncio quando a base crescer.
+ *
+ * A paginação é por cursor no `id` (único), não por deslocamento
+ * (range/offset): ordenar só por `created_at` deixa empates sem posição
+ * garantida entre páginas, e apagar um follow durante a carga desloca
+ * as linhas seguintes, pulando uma. Com o cursor, cada página continua
+ * exatamente depois da última linha lida.
  */
 export async function fetchCommunityFollows(
   db: SpacePxDb = defaultDb,
 ): Promise<CommunityFollow[]> {
   const pageSize = 1000;
   const follows: CommunityFollow[] = [];
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await db
-      .from<CommunityFollow>("space_px_follows")
-      .select("user_id, target_id")
+  let cursor: string | null = null;
+  for (;;) {
+    let query = db
+      .from<CommunityFollow & { id: string }>("space_px_follows")
+      .select("id, user_id, target_id")
       .eq("target_type", "comunidade")
-      .order("created_at", { ascending: true })
-      .range(from, from + pageSize - 1);
+      .order("id", { ascending: true })
+      .limit(pageSize);
+    if (cursor !== null) query = query.gt("id", cursor);
+    const { data, error } = await query;
     if (error || !data) {
       fail("Falha ao carregar comunidades seguidas do Space PX", error);
     }
-    follows.push(...data);
+    follows.push(
+      ...data.map((row) => ({ user_id: row.user_id, target_id: row.target_id })),
+    );
     if (data.length < pageSize) return follows;
+    cursor = data[data.length - 1].id;
   }
 }
 
@@ -155,7 +171,8 @@ export async function fetchMyCommunityRequests(
     .from<SpacePxCommunityRequest>("space_px_community_requests")
     .select("id, requester_id, name, description, reason, status, created_at")
     .eq("requester_id", userId)
-    .order("created_at", { ascending: false });
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false });
   if (error || !data) fail("Falha ao carregar pedidos de comunidade do Space PX", error);
   return data;
 }

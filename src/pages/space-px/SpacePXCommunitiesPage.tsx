@@ -98,8 +98,11 @@ const SpacePXCommunitiesPage = () => {
       ]);
       setCommunities(loadedCommunities);
       setFollows(loadedFollows);
-      // Convite antigo (PXInvitePage): o id guardado agora é o da
-      // comunidade; se ela existe e está ativa, abre direto no detalhe.
+      // Convite (PXInvitePage): se o id guardado é o de uma comunidade
+      // ativa, abre direto no detalhe. Links antigos de canal
+      // (px_channels, canais de rota) não têm comunidade correspondente
+      // — as comunidades novas são temáticas — então o convite é
+      // consumido e a pessoa cai na lista, sem erro.
       const inviteId = sessionStorage.getItem("px_invite_channel");
       if (inviteId) {
         sessionStorage.removeItem("px_invite_channel");
@@ -114,7 +117,18 @@ const SpacePXCommunitiesPage = () => {
     }
     if (userId) {
       try {
-        setMyRequests(await fetchMyCommunityRequests(userId));
+        const loadedRequests = await fetchMyCommunityRequests(userId);
+        // O formulário já está disponível enquanto esta busca roda
+        // (loading desligou acima): um pedido enviado nesse intervalo
+        // não pode sumir quando a resposta — anterior ao envio — chega.
+        // Mescla mantendo os pedidos locais que a busca ainda não viu.
+        setMyRequests((current) => {
+          const loadedIds = new Set(loadedRequests.map((request) => request.id));
+          return [
+            ...current.filter((request) => !loadedIds.has(request.id)),
+            ...loadedRequests,
+          ];
+        });
       } catch {
         setRequestsError(true);
       }
@@ -566,7 +580,7 @@ const SpacePXCommunitiesPage = () => {
                       <span className="font-semibold text-sm truncate">
                         {request.name}
                       </span>
-                      <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-muted text-muted-foreground flex-shrink-0">
+                      <span className="text-[11px] font-medium px-2 py-1 rounded-full bg-muted text-foreground flex-shrink-0">
                         {communityRequestStatusLabel(request.status)}
                       </span>
                     </div>

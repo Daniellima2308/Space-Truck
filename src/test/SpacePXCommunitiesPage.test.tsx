@@ -21,6 +21,7 @@ const testControl = vi.hoisted(() => ({
   insertError: null as null | { message: string; code?: string },
   deleteError: null as null | { message: string },
   insertGate: null as null | Promise<void>,
+  requestsSelectGate: null as null | Promise<void>,
 }));
 
 type Row = Record<string, unknown>;
@@ -55,16 +56,19 @@ function makeBuilder(table: string) {
     mode: "select" as "select" | "insert" | "delete",
     insertValues: null as Row | null,
     filters: [] as Array<{ column: string; value: unknown }>,
-    orderColumn: null as string | null,
-    orderAscending: true,
-    rangeFrom: null as number | null,
-    rangeTo: null as number | null,
+    gtFilters: [] as Array<{ column: string; value: string }>,
+    orderColumns: [] as Array<{ column: string; ascending: boolean }>,
+    limitCount: null as number | null,
     performed: false,
   };
 
   const filtered = () =>
-    rowsFor(table).filter((row) =>
-      state.filters.every((filter) => row[filter.column] === filter.value),
+    rowsFor(table).filter(
+      (row) =>
+        state.filters.every((filter) => row[filter.column] === filter.value) &&
+        state.gtFilters.every(
+          (filter) => String(row[filter.column] ?? "") > filter.value,
+        ),
     );
 
   const performInsert = async (): Promise<{ data: Row | null; error: unknown }> => {
@@ -120,14 +124,16 @@ function makeBuilder(table: string) {
       state.filters.push({ column, value });
       return builder;
     }),
-    order: vi.fn((column: string, options: { ascending: boolean }) => {
-      state.orderColumn = column;
-      state.orderAscending = options.ascending;
+    gt: vi.fn((column: string, value: string) => {
+      state.gtFilters.push({ column, value });
       return builder;
     }),
-    range: vi.fn((from: number, to: number) => {
-      state.rangeFrom = from;
-      state.rangeTo = to;
+    order: vi.fn((column: string, options: { ascending: boolean }) => {
+      state.orderColumns.push({ column, ascending: options.ascending });
+      return builder;
+    }),
+    limit: vi.fn((count: number) => {
+      state.limitCount = count;
       return builder;
     }),
     single: vi.fn(async () => performInsert()),
@@ -157,19 +163,25 @@ function makeBuilder(table: string) {
             },
           };
         }
+        // Foto tirada antes do gate: simula a resposta da busca inicial
+        // de pedidos, anterior a um envio feito durante o carregamento.
         let rows = filtered();
-        if (state.orderColumn) {
-          const column = state.orderColumn;
-          rows = [...rows].sort((a, b) => {
-            const left = String(a[column] ?? "");
-            const right = String(b[column] ?? "");
-            return state.orderAscending
+        if (table === "space_px_community_requests" && testControl.requestsSelectGate) {
+          await testControl.requestsSelectGate;
+        }
+        rows = [...rows].sort((a, b) => {
+          for (const order of state.orderColumns) {
+            const left = String(a[order.column] ?? "");
+            const right = String(b[order.column] ?? "");
+            const compared = order.ascending
               ? left.localeCompare(right)
               : right.localeCompare(left);
-          });
-        }
-        if (state.rangeFrom !== null && state.rangeTo !== null) {
-          rows = rows.slice(state.rangeFrom, state.rangeTo + 1);
+            if (compared !== 0) return compared;
+          }
+          return 0;
+        });
+        if (state.limitCount !== null) {
+          rows = rows.slice(0, state.limitCount);
         }
         return { data: rows, error: null };
       };
@@ -221,6 +233,7 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     testControl.insertError = null;
     testControl.deleteError = null;
     testControl.insertGate = null;
+    testControl.requestsSelectGate = null;
     sessionStorage.clear();
   });
 
@@ -561,6 +574,37 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     expect(within(myRequests).getByText("BR-101 Sul")).toBeInTheDocument();
     expect(within(myRequests).getByText("Aprovada")).toBeInTheDocument();
     expect(within(myRequests).queryByText("Pedido alheio")).not.toBeInTheDocument();
+  });
+
+  it("pedido enviado durante a busca inicial não some quando ela responde", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    let releaseRequests!: () => void;
+    testControl.requestsSelectGate = new Promise<void>((resolve) => {
+      releaseRequests = resolve;
+    });
+    render(<SpacePXCommunitiesPage />);
+    // A lista carrega e o formulário libera antes de "Meus pedidos"
+    // responder: o envio nesse intervalo não pode ser sobrescrito.
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    fireEvent.change(screen.getByLabelText("Nome da comunidade"), {
+      target: { value: "Comida e descanso" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(myRequests).getByText("Comida e descanso")).toBeInTheDocument();
+
+    releaseRequests();
+    await waitFor(() => {
+      expect(
+        within(myRequests).getAllByText("Comida e descanso"),
+      ).toHaveLength(1);
+    });
+    expect(dbState.requests).toHaveLength(1);
   });
 
   it("convite guardado abre direto no detalhe da comunidade", async () => {
