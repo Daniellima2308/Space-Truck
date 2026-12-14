@@ -55,8 +55,11 @@ interface InsertBuilder<T> extends PromiseLike<{ data: T | null; error: DbError 
   };
 }
 
-interface DeleteBuilder extends PromiseLike<{ error: DbError | null }> {
+interface DeleteBuilder
+  extends PromiseLike<{ data: Array<{ id: string }> | null; error: DbError | null }> {
   eq(column: string, value: string): DeleteBuilder;
+  /** Devolve as linhas realmente apagadas (confirma a exclusão). */
+  select(columns: string): DeleteBuilder;
 }
 
 interface TableBuilder<T> {
@@ -140,22 +143,39 @@ export async function fetchMyFollowedCommunityIds(
  * só o número, sem baixar follow nenhum (nem expor quem segue). Sem
  * migration nova — é o `count: "exact"` do PostgREST sobre o índice
  * `(target_type, target_id)` que a Fase 1 já criou.
+ *
+ * Degrada por comunidade: se a contagem de uma falha (erro do banco ou
+ * rede), só ela volta `null` (indisponível) e as demais seguem — uma
+ * contagem quebrada não pode derrubar a lista inteira nem bloquear
+ * seguir/deixar de seguir. O erro cru fica só no console.
  */
 export async function fetchCommunityFollowerCounts(
   communityIds: string[],
   db: SpacePxDb = defaultDb,
-): Promise<Map<string, number>> {
+): Promise<Map<string, number | null>> {
   const entries = await Promise.all(
     communityIds.map(async (communityId) => {
-      const { count, error } = await db
-        .from("space_px_follows")
-        .select("id", { count: "exact", head: true })
-        .eq("target_type", "comunidade")
-        .eq("target_id", communityId);
-      if (error || count === null) {
-        fail("Falha ao contar seguidores das comunidades do Space PX", error);
+      try {
+        const { count, error } = await db
+          .from("space_px_follows")
+          .select("id", { count: "exact", head: true })
+          .eq("target_type", "comunidade")
+          .eq("target_id", communityId);
+        if (error || count === null) {
+          console.error(
+            "Falha ao contar seguidores de comunidade do Space PX",
+            error,
+          );
+          return [communityId, null] as const;
+        }
+        return [communityId, count] as const;
+      } catch (error) {
+        console.error(
+          "Falha ao contar seguidores de comunidade do Space PX",
+          error,
+        );
+        return [communityId, null] as const;
       }
-      return [communityId, count] as const;
     }),
   );
   return new Map(entries);
@@ -183,19 +203,28 @@ export async function followCommunity(
   fail("Falha ao seguir comunidade do Space PX", error);
 }
 
-/** Deixar de seguir uma comunidade (apaga só o follow do próprio usuário). */
+/**
+ * Deixar de seguir uma comunidade (apaga só o follow do próprio
+ * usuário). Devolve `true` se uma linha foi realmente apagada e
+ * `false` se não havia follow para apagar (outra aba já deixou de
+ * seguir): nesse caso o estado desejado já vale, mas a contagem de
+ * seguidores não pode descontar de novo um follow que já saiu dela.
+ * O `.select("id")` é o que confirma quantas linhas saíram.
+ */
 export async function unfollowCommunity(
   userId: string,
   communityId: string,
   db: SpacePxDb = defaultDb,
-): Promise<void> {
-  const { error } = await db
+): Promise<boolean> {
+  const { data, error } = await db
     .from("space_px_follows")
     .delete()
     .eq("user_id", userId)
     .eq("target_type", "comunidade")
-    .eq("target_id", communityId);
+    .eq("target_id", communityId)
+    .select("id");
   if (error) fail("Falha ao deixar de seguir comunidade do Space PX", error);
+  return (data?.length ?? 0) > 0;
 }
 
 /**
