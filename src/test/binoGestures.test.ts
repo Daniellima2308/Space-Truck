@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   binoScreenContext,
   classifyGesture,
-  shouldStartDrag,
+  HOLD_TO_DRAG_MS,
+  shouldEnterDragMode,
   swipeDirection,
 } from "@/lib/binoGestures";
 
-const idle = { longPressed: false, dragging: false };
+const idle = { dragging: false };
 
 describe("gestos do botão do Bino", () => {
   it("clique parado abre o chat (tap)", () => {
@@ -27,27 +28,31 @@ describe("gestos do botão do Bino", () => {
     expect(swipeDirection(4, 80)).toBe("down");
   });
 
-  it("movimento lento não vira deslize: é arrasto de reposicionar", () => {
+  it("movimento lento sem segurar não vira deslize nem arrasto", () => {
     const slow = { dx: 0, dy: -80, elapsedMs: 900 };
-    expect(shouldStartDrag(slow)).toBe(true);
-    expect(classifyGesture(slow, { longPressed: false, dragging: true })).toBe("drag");
+    expect(classifyGesture(slow, idle)).toBe("none");
   });
 
-  it("movimento torto vira arrasto, não deslize", () => {
+  it("movimento torto sem segurar não vira deslize nem arrasto", () => {
     const diagonal = { dx: 55, dy: -55, elapsedMs: 200 };
     expect(swipeDirection(diagonal.dx, diagonal.dy)).toBeNull();
-    expect(shouldStartDrag(diagonal)).toBe(true);
+    expect(classifyGesture(diagonal, idle)).toBe("none");
   });
 
-  it("segurar parado continua sendo voz (long-press vence o soltar)", () => {
+  it("segurar parado entra em modo arrastar e o soltar é drag, não clique", () => {
+    expect(HOLD_TO_DRAG_MS).toBe(350);
+    expect(shouldEnterDragMode({ dx: 2, dy: 2, elapsedMs: 350 })).toBe(true);
+    expect(shouldEnterDragMode({ dx: 2, dy: 2, elapsedMs: 200 })).toBe(false);
+    // Andou antes de segurar: era deslize, não entra em arrasto.
+    expect(shouldEnterDragMode({ dx: 60, dy: 0, elapsedMs: 400 })).toBe(false);
     expect(
-      classifyGesture({ dx: 1, dy: 1, elapsedMs: 700 }, { longPressed: true, dragging: false }),
-    ).toBe("long-press");
+      classifyGesture({ dx: 120, dy: -40, elapsedMs: 900 }, { dragging: true }),
+    ).toBe("drag");
   });
 
   it("deslize curto demais vira clique, não some", () => {
     expect(classifyGesture({ dx: 0, dy: -30, elapsedMs: 150 }, idle)).toBe("tap");
-    expect(shouldStartDrag({ dx: 0, dy: -30, elapsedMs: 150 })).toBe(false);
+    expect(shouldEnterDragMode({ dx: 0, dy: -30, elapsedMs: 150 })).toBe(false);
   });
 });
 

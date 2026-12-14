@@ -72,9 +72,8 @@ import { stripBinoMarkdown } from "@/lib/binoMarkdown";
 import {
   binoScreenContext,
   classifyGesture,
-  shouldStartDrag,
   swipeDirection,
-  LONG_PRESS_MS,
+  HOLD_TO_DRAG_MS,
 } from "@/lib/binoGestures";
 import { BinoMessage } from "@/components/BinoMessage";
 import {
@@ -241,8 +240,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [open, setOpen] = useState(false);
   // Medalhao do Bino, gestos do Daniel (2026-12-14): clique abre o
   // chat completo; deslizar pra cima abre opcoes rapidas da tela;
-  // deslizar pro lado abre a caixa de digitar/gravar; segurar parado
-  // fala (PX); arrastar devagar reposiciona.
+  // deslizar pro lado abre a caixa de digitar/gravar; clicar e
+  // segurar entra em modo arrastar pra reposicionar.
   // Superfície junto ao medalhão: máquina de estados pura
   // (docs/bino-interacao-arquitetura.md). Um estado por vez —
   // opções rápidas, caixinha e conversa compacta nunca se empilham.
@@ -301,8 +300,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     if (hintBarRef.current) hintBarRef.current.style.width = "0%";
   };
   const [formFocused, setFormFocused] = useState(false);
-  const longPressRef = useRef<number | null>(null);
-  const longPressedRef = useRef(false);
+  const holdTimerRef = useRef<number | null>(null);
+  // Modo arrastar (segurar ~350 ms): medalhão cresce, dica aparece,
+  // arrasta pra onde quiser e solta pra deixar ali.
+  const [dragMode, setDragMode] = useState(false);
   // Medalhao arrastavel: posicao salva no aparelho, presa dentro da tela
   // e acima da navegacao. Arrastar nao dispara toque curto nem longo.
   const [medallionPos, setMedallionPos] = useState<{ x: number; y: number } | null>(() => {
@@ -314,8 +315,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - 72), y: Math.min(Math.max(8, parsed.y), window.innerHeight - 148) };
     } catch { return null; }
   });
-  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; startedAt: number; lockedSwipe: "up" | "side" | "down" | null } | null>(null);
-  const draggedRef = useRef(false);
+  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; holdDrag: boolean; prevPos: { x: number; y: number } | null; startedAt: number; lockedSwipe: "up" | "side" | "down" | null } | null>(null);
   const gestureHandledRef = useRef(false);
   const pendingVoiceRef = useRef(false);
   // Fila, nunca slot único: enviar de novo enquanto o Bino responde
@@ -679,11 +679,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     }
   }, [messageCount, sending, open, view]);
 
-  useEffect(() => {
-    if (!open || view !== "chat") return;
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(timer);
-  }, [open, view]);
+  // Sem auto-focus: abrir o chat NÃO abre o teclado sozinho (ordem
+  // do Daniel). O usuário toca no campo quando quiser digitar.
 
   const updateConversation = useCallback(
     (conversationId: string, updater: (chat: BinoConversation) => BinoConversation) => {
@@ -1341,6 +1338,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setSecondaryError(null);
     secondaryErrorForRef.current = null;
     setInput("");
+    // Ao enviar, o teclado fecha.
+    inputRef.current?.blur();
     const priorMessages = active.messages;
     const transitionsAtSendStart = onlineTransitionsRef.current;
     // Fila ou retry aguardando nesta conversa: entra atrás, em
@@ -2529,6 +2528,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 const text = composerText.trim();
                 if (!text) return;
                 setComposerText("");
+                // Ao enviar, o teclado fecha (caixinha e miniatura).
+                (document.getElementById("bino-composer") as HTMLInputElement | null)?.blur();
                 // Continuar na mesma conversa compacta; primeira
                 // mensagem abre uma nova — sem tela cheia. O item da
                 // fila nasce preso a essa conversa e a esta conta.
@@ -2556,7 +2557,6 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               <label htmlFor="bino-composer" className="sr-only">Fala ou digita pra mim</label>
               <input
                 id="bino-composer"
-                autoFocus
                 value={composerText}
                 onChange={(event) => setComposerText(event.target.value)}
                 placeholder="Fala ou digita pra mim…"
@@ -2581,11 +2581,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               </span>
             </p>
           )}
+          {dragMode && (
+            <p aria-live="polite" data-testid="bino-drag-hint" className="bino-hint-pill-in rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg">
+              Arrasta pra onde quiser — solta pra deixar aqui
+            </p>
+          )}
           <button
             ref={medallionRef}
             type="button"
             data-testid="bino-chat-button"
-            aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, deslize para baixo para fechar, segure para falar, arraste devagar para reposicionar"
+            aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, deslize para baixo para fechar, segure para arrastar e reposicionar"
             aria-expanded={medallionExpanded || composerOpen || miniOpen}
             onClick={() => {
               if (gestureHandledRef.current) { gestureHandledRef.current = false; return; }
@@ -2593,69 +2598,72 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               setComposerText("");
               openChat();
             }}
+            onContextMenu={(event) => event.preventDefault()}
             onPointerDown={(event) => {
               try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* sem captura */ }
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false, startedAt: performance.now(), lockedSwipe: null };
-              longPressedRef.current = false;
+              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false, holdDrag: false, prevPos: medallionPos, startedAt: performance.now(), lockedSwipe: null };
               gestureHandledRef.current = false;
-              longPressRef.current = window.setTimeout(() => {
-                longPressedRef.current = true;
+              // Segurar parado entra em modo arrastar (Daniel,
+              // 2026-12-14). Andar antes disso cancela: era deslize.
+              holdTimerRef.current = window.setTimeout(() => {
+                const drag = dragRef.current;
+                if (!drag || drag.lockedSwipe || drag.moved) return;
+                drag.holdDrag = true;
+                drag.moved = true;
                 gestureHandledRef.current = true;
-                surfaceEvent("open-full");
-                setComposerText("");
-                pendingVoiceRef.current = true;
-                openChat();
-                if (conversations.length > 0) startNewChat();
-              }, LONG_PRESS_MS);
+                setDragMode(true);
+                setGestureHint(null);
+                resetSwipeFollow();
+                try { navigator.vibrate?.(15); } catch { /* sem vibração */ }
+              }, HOLD_TO_DRAG_MS);
             }}
             onPointerMove={(event) => {
               const drag = dragRef.current;
-              if (!drag || longPressedRef.current) return;
+              if (!drag) return;
               const dx = event.clientX - drag.startX;
               const dy = event.clientY - drag.startY;
-              const sample = { dx, dy, elapsedMs: performance.now() - drag.startedAt };
-              if (!drag.moved) {
-                if (Math.hypot(dx, dy) >= 10 && longPressRef.current) {
-                  window.clearTimeout(longPressRef.current);
-                  longPressRef.current = null;
-                }
-                const dir = swipeDirection(dx, dy);
-                if (dir && sample.elapsedMs <= 400) drag.lockedSwipe = dir;
-                setGestureHint(drag.lockedSwipe ?? dir);
-                // Acompanha o dedo amortecido e acende conforme
-                // chega no limiar — direto no DOM, sem re-render.
-                if (drag.lockedSwipe ?? dir) applySwipeFollow(dx, dy);
-                if (drag.lockedSwipe) return;
-                if (!shouldStartDrag(sample)) return;
-                drag.moved = true;
-                draggedRef.current = true;
-                setGestureHint(null);
-                resetSwipeFollow();
-                if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              if (drag.holdDrag) {
+                // Modo arrastar: medalhão segue o dedo, preso na tela
+                // e acima da navegação.
+                const x = Math.min(Math.max(8, drag.baseX + dx), window.innerWidth - 72);
+                const y = Math.min(Math.max(8, drag.baseY + dy), window.innerHeight - 148);
+                setMedallionPos({ x, y });
+                return;
               }
-              const x = Math.min(Math.max(8, drag.baseX + dx), window.innerWidth - 72);
-              const y = Math.min(Math.max(8, drag.baseY + dy), window.innerHeight - 148);
-              setMedallionPos({ x, y });
+              const sample = { dx, dy, elapsedMs: performance.now() - drag.startedAt };
+              if (Math.hypot(dx, dy) >= 10 && holdTimerRef.current) {
+                window.clearTimeout(holdTimerRef.current);
+                holdTimerRef.current = null;
+              }
+              const dir = swipeDirection(dx, dy);
+              if (dir && sample.elapsedMs <= 400) drag.lockedSwipe = dir;
+              setGestureHint(drag.lockedSwipe ?? dir);
+              // Acompanha o dedo amortecido e acende conforme
+              // chega no limiar — direto no DOM, sem re-render.
+              if (drag.lockedSwipe ?? dir) applySwipeFollow(dx, dy);
             }}
             onPointerUp={(event) => {
-              if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              if (holdTimerRef.current) { window.clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
               setGestureHint(null);
               resetSwipeFollow();
               const drag = dragRef.current;
               dragRef.current = null;
               if (!drag) return;
-              const gesture = drag.lockedSwipe
+              const gesture = drag.holdDrag
+                ? "drag"
+                : drag.lockedSwipe
                 ? (drag.lockedSwipe === "up" ? "swipe-up" : drag.lockedSwipe === "down" ? "swipe-down" : "swipe-side")
                 : classifyGesture(
                 { dx: event.clientX - drag.startX, dy: event.clientY - drag.startY, elapsedMs: performance.now() - drag.startedAt },
-                { longPressed: longPressedRef.current, dragging: drag.moved },
+                { dragging: drag.moved },
                 );
               if (gesture === "drag") {
                 gestureHandledRef.current = true;
                 setMedallionPos((pos) => {
-                  if (pos) { try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(pos)); } catch { /* sem salvar */ } }
-                  return pos;
+                  const finalPos = pos ?? { x: drag.baseX, y: drag.baseY };
+                  try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(finalPos)); } catch { /* sem salvar */ }
+                  return finalPos;
                 });
               } else if (gesture === "swipe-up") {
                 // Repetir o gesto fecha o painel (cancelar óbvio).
@@ -2672,16 +2680,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               } else if (gesture === "none") {
                 gestureHandledRef.current = true;
               }
-              longPressedRef.current = false;
-              draggedRef.current = false;
+              setDragMode(false);
             }}
             onPointerCancel={() => {
-              if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              if (holdTimerRef.current) { window.clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
+              // Cancelou no meio do arrasto: volta pra onde estava.
+              if (dragRef.current?.holdDrag) setMedallionPos(dragRef.current.prevPos);
               dragRef.current = null;
+              setDragMode(false);
               setGestureHint(null);
               resetSwipeFollow();
             }}
-            className="relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 transition active:scale-[0.97]"
+            data-dragging={dragMode || undefined}
+            className={`relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card transition ${dragMode ? `cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-lime-400 ${reducedMotion ? "" : "scale-110"}` : "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 active:scale-[0.97]"}`}
           >
             <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-14 w-14 rounded-full object-cover" />
             <span aria-hidden="true" className={`absolute bottom-1 right-1 h-3.5 w-3.5 rounded-full border-2 border-card ${online ? "bg-green-500 animate-pulse" : "bg-amber-500"}`} />
@@ -2689,14 +2700,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 ^ subindo em loop (opções rápidas) e uma discretinha pro
                 lado (digitar/gravar). Nunca somem; o aria-label do botão
                 já explica os gestos pra leitor de tela. */}
-            {(medallionExpanded || composerOpen || miniOpen) && (
+            {!dragMode && (medallionExpanded || composerOpen || miniOpen) && (
               <span aria-hidden="true" className="pointer-events-none absolute -bottom-2.5 left-1/2 -translate-x-1/2">
                 <span data-testid="bino-hint-down" className="bino-hint-down flex h-5 w-5 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-black/25">
                   <FontAwesomeIcon icon={iconChevronDown} className="h-3 w-3" />
                 </span>
               </span>
             )}
-            {!medallionExpanded && !composerOpen && !miniOpen && (
+            {!dragMode && !medallionExpanded && !composerOpen && !miniOpen && (
               <>
                 <span aria-hidden="true" className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2">
                   <span data-testid="bino-hint-up" className="bino-hint-up flex h-5 w-5 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-black/25">

@@ -4,8 +4,10 @@ Desenho da interação (Daniel, 2026-12-14): clique abre o chat cheio;
 deslizar pra cima abre opções rápidas da tela; deslizar pro lado abre a
 caixinha de digitar/gravar; **enviar pela caixinha não abre a tela
 cheia** — a conversa acontece em miniatura junto ao medalhão, e tocar
-na resposta expande. Segurar parado fala (PX); arrastar devagar
-reposiciona.
+na resposta expande. Clicar e segurar (~350 ms) entra em modo
+arrastar pra reposicionar o medalhão (falar por áudio fica no
+microfone da caixa/chat). Abrir não abre o teclado sozinho — sem
+auto-focus em nenhuma superfície; ao enviar, o teclado fecha.
 
 ## Três camadas separadas
 

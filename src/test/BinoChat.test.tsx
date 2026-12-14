@@ -3115,6 +3115,77 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.queryByPlaceholderText(/Fala ou digita pra mim/i)).toBeNull();
   });
 
+  it("segurar entra em modo arrastar: arrasta, solta, salva e não abre nada", () => {
+    vi.useFakeTimers();
+    try {
+      render(<BinoChat />);
+      const btn = screen.getByTestId("bino-chat-button");
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      act(() => { vi.advanceTimersByTime(350); });
+      // Feedback claro do modo arrastar, sem abrir chat nem voz.
+      expect(screen.getByTestId("bino-drag-hint")).toBeTruthy();
+      expect(btn.getAttribute("data-dragging")).toBe("true");
+      expect(screen.queryByTestId("bino-hint-up")).toBeNull();
+      expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
+      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 500, clientY: 400 }));
+      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 500, clientY: 400 }));
+      fireEvent.click(btn);
+      // Soltou: dica some, posição salva, clique suprimido.
+      expect(screen.queryByTestId("bino-drag-hint")).toBeNull();
+      expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
+      const saved = JSON.parse(localStorage.getItem("bino-medallion-pos") ?? "null") as { x: number; y: number } | null;
+      expect(saved).not.toBeNull();
+      expect(saved?.x).toBeGreaterThan(8);
+      // Dicas de deslize voltam na bolinha.
+      expect(screen.getByTestId("bino-hint-up")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("segurar e soltar sem arrastar não abre o chat nem grava voz", () => {
+    vi.useFakeTimers();
+    try {
+      render(<BinoChat />);
+      const btn = screen.getByTestId("bino-chat-button");
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      act(() => { vi.advanceTimersByTime(600); });
+      expect(screen.getByTestId("bino-drag-hint")).toBeTruthy();
+      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent.click(btn);
+      expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("abrir clicando NÃO abre o teclado sozinho; enviar fecha o teclado", async () => {
+    render(<BinoChat />);
+    fireEvent.click(screen.getByTestId("bino-chat-button"));
+    const input = await screen.findByTestId("bino-chat-input");
+    expect(document.activeElement).not.toBe(input);
+    // Usuário toca pra digitar, envia: teclado fecha (blur).
+    input.focus();
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "Opa" } });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalled());
+    expect(document.activeElement).not.toBe(input);
+  });
+
+  it("caixinha do deslize não abre teclado sozinha; enviar fecha", async () => {
+    render(<BinoChat />);
+    swipeSideToComposer();
+    const composer = screen.getByPlaceholderText(/Fala ou digita pra mim/i);
+    expect(document.activeElement).not.toBe(composer);
+    composer.focus();
+    fireEvent.change(composer, { target: { value: "Opa" } });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    await screen.findByTestId("bino-mini");
+    expect(document.activeElement).not.toBe(composer);
+  });
+
   it("opção rápida abre o chat com o pedido pronto", () => {
     render(<BinoChat />);
     const btn = screen.getByTestId("bino-chat-button");
