@@ -314,7 +314,7 @@ const SpacePXCommunitiesPage = () => {
         className="flex-1 min-w-0 min-h-[56px] flex items-center gap-3 text-left rounded-lg"
       >
         <span className="w-11 h-11 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
-          <FontAwesomeIcon icon={iconUsers} className="w-5 h-5 text-primary" />
+          <FontAwesomeIcon icon={iconUsers} className="w-5 h-5 text-primary-text" />
         </span>
         <span className="flex-1 min-w-0">
           <span className="block font-semibold text-sm truncate">
@@ -361,7 +361,7 @@ const SpacePXCommunitiesPage = () => {
 
         <div className="px-4 space-y-4">
           <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto">
-            <FontAwesomeIcon icon={iconUsers} className="w-8 h-8 text-primary" />
+            <FontAwesomeIcon icon={iconUsers} className="w-8 h-8 text-primary-text" />
           </div>
 
           {selected.description && (
