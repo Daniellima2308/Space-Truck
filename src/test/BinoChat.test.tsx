@@ -115,7 +115,7 @@ describe("chat do Bino", () => {
     expect(await screen.findAllByText("Tem blitz na BR-101?")).toHaveLength(2);
     expect(callBinoChatMock).not.toHaveBeenCalled();
     expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/Sem sinal/);
-    expect(screen.getByText("Aguardando envio")).toBeInTheDocument();
+    expect(screen.getByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
     await waitFor(() => {
       const pending = JSON.parse(
         localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
@@ -137,7 +137,7 @@ describe("chat do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
     expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-      /Não consegui falar com o Bino agora/i,
+      /Não consegui te responder agora/i,
     );
     expect(screen.queryByText(/non-2xx/i)).not.toBeInTheDocument();
   });
@@ -147,7 +147,7 @@ describe("chat do Bino", () => {
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
-    expect(screen.getByText("Faça login para usar o Bino.")).toBeInTheDocument();
+    expect(screen.getByText("Entra na tua conta pra falar comigo.")).toBeInTheDocument();
     expect(callBinoChatMock).not.toHaveBeenCalled();
   });
 
@@ -464,7 +464,7 @@ describe("cobertura do chat do Bino", () => {
       target: { value: "Tem blitz na BR-101?" },
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
-    expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+    expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
     expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/Sem sinal/);
     await waitFor(() => {
       const pending = JSON.parse(
@@ -508,7 +508,7 @@ describe("cobertura do chat do Bino", () => {
       expect(
         JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
       ).toEqual([]);
-      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
     });
   });
 
@@ -520,7 +520,7 @@ describe("cobertura do chat do Bino", () => {
       target: { value: "Tem blitz na BR-101?" },
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
-    expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+    expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
     // Navegador disse online o tempo todo: pode ser resposta
     // perdida — fica na fila, sem segunda chamada imediata.
     await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
@@ -658,7 +658,7 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
     expect(await screen.findByText("Tem sim, no km 120.")).toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
       expect(screen.queryByTestId("bino-chat-pending-notice")).not.toBeInTheDocument();
     });
     expect(
@@ -689,7 +689,7 @@ describe("cobertura do chat do Bino", () => {
     openList();
     fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
     expect(callBinoChatMock).not.toHaveBeenCalled();
-    expect(screen.getByText("Aguardando envio")).toBeInTheDocument();
+    expect(screen.getByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
     act(() => {
       window.dispatchEvent(new Event("online"));
     });
@@ -771,7 +771,7 @@ describe("cobertura do chat do Bino", () => {
     // O erro só aparece na tela da conversa, não na lista.
     fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
     expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-      /Não consegui falar com o Bino agora/i,
+      /Não consegui te responder agora/i,
     );
     expect(
       JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
@@ -1006,7 +1006,7 @@ describe("cobertura do chat do Bino", () => {
     expect(await screen.findByTestId("bino-chat-pending-notice")).toHaveTextContent(
       /Sem sinal/,
     );
-    expect(screen.getByText("Aguardando envio")).toBeInTheDocument();
+    expect(screen.getByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
     expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
     await waitFor(() => {
       const pending = JSON.parse(
@@ -1281,7 +1281,7 @@ describe("cobertura do chat do Bino", () => {
       // A gravação bruta vai ao Gemini antes de qualquer limpeza:
       // a tela avisa para não falar dado sensível no áudio.
       expect(
-        screen.getByText("Não fala CPF, placa nem conta no áudio"),
+        screen.getByText("Evita falar CPF, placa ou banco. Mando o áudio pro Google transcrever."),
       ).toBeInTheDocument();
       return FakeMediaRecorder.instances[0];
     };
@@ -1342,7 +1342,7 @@ describe("cobertura do chat do Bino", () => {
       setupAudio(getUserMedia);
       callBinoAudioMock.mockRejectedValue(
         new BinoChatError(
-          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.",
           "audio_configuracao",
         ),
       );
@@ -1353,7 +1353,7 @@ describe("cobertura do chat do Bino", () => {
       });
       fireEvent.click(screen.getByText("Parar e enviar"));
       expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-        /problema aqui do Bino/i,
+        /problema meu aqui/i,
       );
       // Repetir não resolve chave/modelo errado e só queimaria o
       // limite do dia: nenhum botão de retry.
@@ -1385,7 +1385,7 @@ describe("cobertura do chat do Bino", () => {
       );
       callBinoAudioMock.mockRejectedValue(
         new BinoChatError(
-          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.",
           "audio_configuracao",
         ),
       );
@@ -1396,13 +1396,13 @@ describe("cobertura do chat do Bino", () => {
         await screen.findByText("Pedágio só depois de Porto Alegre."),
       ).toBeInTheDocument();
       expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
-        /problema aqui do Bino/i,
+        /problema meu aqui/i,
       );
       await waitFor(() => {
         expect(
           JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
         ).toEqual([]);
-        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+        expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
       });
     });
 
@@ -1462,7 +1462,7 @@ describe("cobertura do chat do Bino", () => {
         expect(
           JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
         ).toEqual([]);
-        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+        expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
       });
     });
 
@@ -1498,7 +1498,7 @@ describe("cobertura do chat do Bino", () => {
       expect(await screen.findByText("Tem sim.")).toBeInTheDocument();
       expect(await screen.findByText("Só depois.")).toBeInTheDocument();
       await waitFor(() => {
-        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+        expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
       });
       expect(
         JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
@@ -2171,7 +2171,7 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(screen.getByText("Parar e enviar"));
       // O áudio entra atrás do retry aguardando, em ordem: não
       // fura, não apaga o botão e não responde antes da anterior.
-      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
       expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
     });
@@ -2309,7 +2309,7 @@ describe("cobertura do chat do Bino", () => {
       });
       fireEvent.click(screen.getByText("Parar e enviar"));
       expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
-      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
     });
 
     it("drenagem antiga não apaga o Tentar de novo da gravação nova", async () => {
@@ -2406,7 +2406,7 @@ describe("cobertura do chat do Bino", () => {
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       // B grava atrás de A e entra na fila.
       await recordAndStop(1);
-      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
       // O sinal volta no meio da transcrição de A: B não fura.
       act(() => {
         window.dispatchEvent(new Event("online"));
@@ -2441,14 +2441,14 @@ describe("cobertura do chat do Bino", () => {
       await recordAndStop(0);
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       await recordAndStop(1);
-      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
       await act(async () => {
         failA(new BinoChatError("Não ouvi fala nesse áudio.", "audio_sem_fala"));
       });
       // B não fica preso com sinal: drena sem reabrir nem reconectar.
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(2));
       expect(await screen.findByText("Resposta B.")).toBeInTheDocument();
-      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
       // O aviso do erro terminal de A não some com a drenagem de B.
       expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
         /Não ouvi fala nesse áudio/i,
@@ -2468,7 +2468,7 @@ describe("cobertura do chat do Bino", () => {
       await recordAndStop(0);
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       await recordAndStop(1);
-      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
       act(() => {
         window.dispatchEvent(new Event("online"));
       });
@@ -2484,7 +2484,7 @@ describe("cobertura do chat do Bino", () => {
       // retry e esconderia o botão dela.
       expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
       expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Aguardando envio")).toBeInTheDocument();
+      expect(screen.getByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
     });
 
     it("pergunta antiga na fila drena mesmo com retry de gravação nova aguardando", async () => {
@@ -2543,7 +2543,7 @@ describe("cobertura do chat do Bino", () => {
         JSON.stringify([{ conversationId: "chat-1", text: "Pergunta legada" }]),
       );
       callBinoChatMock.mockRejectedValueOnce(
-        new BinoChatError("Você atingiu o limite de hoje do Bino.", "limite_diario"),
+        new BinoChatError("Tu já falou bastante comigo hoje. Amanhã a gente continua.", "limite_diario"),
       );
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
       openChat();
@@ -2582,7 +2582,7 @@ describe("cobertura do chat do Bino", () => {
         expect(screen.getAllByTestId("bino-chat-retry")).toHaveLength(2),
       );
       expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
-        /limite de hoje/i,
+        /já falou bastante comigo hoje/i,
       );
       expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
         /Sem espaço neste celular/i,
@@ -2606,7 +2606,7 @@ describe("cobertura do chat do Bino", () => {
       await recordAndStop(0);
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       await recordAndStop(1);
-      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
       await act(async () => {
         failA(
           new BinoChatError(
@@ -2707,7 +2707,7 @@ describe("cobertura do chat do Bino", () => {
       await recordAndStop(0);
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       await recordAndStop(1);
-      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
       await act(async () => {
         failA(
           new BinoChatError(
@@ -2776,7 +2776,7 @@ describe("cobertura do chat do Bino", () => {
       await recordAndStop(0);
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       await recordAndStop(1);
-      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
       await act(async () => {
         failA(new BinoChatError(BINO_PENDING_NOTICE));
       });
@@ -2863,7 +2863,7 @@ describe("cobertura do chat do Bino", () => {
       setupAudio(getUserMedia);
       callBinoChatMock.mockRejectedValue(
         new BinoChatError(
-          "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+          "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
           "limite_diario",
         ),
       );
@@ -2873,7 +2873,7 @@ describe("cobertura do chat do Bino", () => {
       });
       fireEvent.click(screen.getByTestId("bino-chat-send"));
       expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-        /limite de hoje/i,
+        /já falou bastante comigo hoje/i,
       );
       expect(
         JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
