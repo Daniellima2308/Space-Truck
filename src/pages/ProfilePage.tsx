@@ -145,12 +145,12 @@ const ProfilePage = () => {
           >
             {uploadingAvatar ? (
               <div className="w-full h-full rounded-full bg-primary/20 flex items-center justify-center">
-                <FontAwesomeIcon icon={iconLoader2} className="w-8 h-8 text-primary animate-spin" />
+                <FontAwesomeIcon icon={iconLoader2} className="w-8 h-8 text-primary-text animate-spin" />
               </div>
             ) : profile.avatar_url ? (
               <img src={profile.avatar_url} alt="Avatar" className="w-full h-full rounded-full object-cover" />
             ) : (
-              <div className="w-full h-full rounded-full bg-primary/20 flex items-center justify-center text-primary text-2xl font-black">
+              <div className="w-full h-full rounded-full bg-primary/20 flex items-center justify-center text-primary-text text-2xl font-black">
                 {initials}
               </div>
             )}
@@ -179,7 +179,7 @@ const ProfilePage = () => {
             <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest mb-3">Veículo Principal</h2>
             <div className="gradient-card rounded-xl p-4 flex items-center gap-4">
               <div className="w-12 h-12 rounded-lg bg-primary/10 flex items-center justify-center shrink-0">
-                <FontAwesomeIcon icon={iconTruck} className="w-6 h-6 text-primary" />
+                <FontAwesomeIcon icon={iconTruck} className="w-6 h-6 text-primary-text" />
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-bold truncate">{mainVehicle.brand} {mainVehicle.model}</p>
@@ -274,7 +274,7 @@ function ProfileButton({ icon, label, onClick }: { icon: IconDefinition; label: 
 function StatCard({ icon, label, value }: { icon: IconDefinition; label: string; value: string }) {
   return (
     <div className="gradient-card rounded-xl p-3 text-center">
-      <FontAwesomeIcon icon={icon} className="w-4 h-4 text-primary mx-auto mb-1" />
+      <FontAwesomeIcon icon={icon} className="w-4 h-4 text-primary-text mx-auto mb-1" />
       <p className="text-lg font-bold leading-tight">{value}</p>
       <p className="text-[10px] text-muted-foreground">{label}</p>
     </div>

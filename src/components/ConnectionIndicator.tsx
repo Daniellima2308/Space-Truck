@@ -35,7 +35,7 @@ export function ConnectionIndicator() {
         </div>
       )}
       {online && pendingCount > 0 && (
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/15 text-primary text-[10px] font-semibold">
+        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary/15 text-primary-text text-[10px] font-semibold">
           <FontAwesomeIcon icon={iconRefreshCw} className="w-3.5 h-3.5" />
           <span>Sincronização pendente ({pendingCount})</span>
         </div>

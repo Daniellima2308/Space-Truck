@@ -47,7 +47,7 @@ export default function HelpTopicDetailPage() {
         <BackToHelpButton onClick={navigateToHelp} />
 
         <section className="rounded-3xl border border-border bg-card p-5 shadow-sm">
-          <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary mb-3">
+          <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary-text mb-3">
             <FontAwesomeIcon icon={iconSparkles} className="w-3.5 h-3.5" />
             Ajuda rápida
           </div>
@@ -64,7 +64,7 @@ export default function HelpTopicDetailPage() {
           <div className="rounded-2xl border border-border bg-card divide-y divide-border overflow-hidden">
             {topic.steps.map((step, index) => (
               <div key={`${topic.id}-step-${index}`} className="p-4 flex gap-3" data-testid="help-topic-step">
-                <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 text-xs font-black">
+                <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary-text flex items-center justify-center shrink-0 text-xs font-black">
                   {index + 1}
                 </div>
                 <p className="text-sm leading-relaxed text-foreground/90">{step}</p>
@@ -76,7 +76,7 @@ export default function HelpTopicDetailPage() {
         <section className="rounded-2xl border border-border bg-card p-4 space-y-3">
           <div className="flex gap-3">
             <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center shrink-0">
-              <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4 text-primary" />
+              <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4 text-primary-text" />
             </div>
             <div>
               <h2 className="font-bold text-sm">Isso resolveu?</h2>

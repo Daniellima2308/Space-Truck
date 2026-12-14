@@ -40,10 +40,10 @@ const ForgotPasswordPage = () => {
         {sent ? (
           <div className="text-center space-y-5">
             <div className="w-14 h-14 rounded-full bg-primary/10 flex items-center justify-center mx-auto">
-              <svg className="w-7 h-7 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
+              <svg className="w-7 h-7 text-primary-text" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" /></svg>
             </div>
             <p className="text-muted-foreground text-sm">Um link de recuperação foi enviado para <strong className="text-foreground">{email}</strong>.</p>
-            <Link to="/login" className="text-primary hover:underline font-semibold text-sm">Voltar ao login</Link>
+            <Link to="/login" className="text-primary-text hover:underline font-semibold text-sm">Voltar ao login</Link>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-3">

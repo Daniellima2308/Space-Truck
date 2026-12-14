@@ -286,7 +286,7 @@ const SpacePXCommunitiesPage = () => {
   };
 
   const getCategoryColor = (category: string) => {
-    if (category === "global") return "bg-primary/15 text-primary";
+    if (category === "global") return "bg-primary/15 text-primary-text";
     return "bg-muted text-muted-foreground";
   };
 
@@ -326,7 +326,7 @@ const SpacePXCommunitiesPage = () => {
               </h2>
               <button
                 onClick={() => setShowCreateForm((v) => !v)}
-                className="flex items-center gap-1.5 text-xs font-semibold text-primary"
+                className="flex items-center gap-1.5 text-xs font-semibold text-primary-text"
               >
                 <FontAwesomeIcon icon={iconPlus} className="w-3.5 h-3.5" />
                 Criar comunidade
@@ -371,7 +371,7 @@ const SpacePXCommunitiesPage = () => {
                     className="w-full bg-card rounded-xl p-4 flex items-center gap-3 text-left hover:bg-card/80 transition-colors border border-border/50"
                   >
                     <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
-                      <FontAwesomeIcon icon={iconUsers} className="w-5 h-5 text-primary" />
+                      <FontAwesomeIcon icon={iconUsers} className="w-5 h-5 text-primary-text" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-0.5">
@@ -560,7 +560,7 @@ const SpacePXCommunitiesPage = () => {
       {activeTab === "sobre" && (
         <div className="flex-1 overflow-y-auto px-4 py-6 space-y-4 no-scrollbar">
           <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto">
-            <FontAwesomeIcon icon={iconUsers} className="w-8 h-8 text-primary" />
+            <FontAwesomeIcon icon={iconUsers} className="w-8 h-8 text-primary-text" />
           </div>
           <div className="text-center">
             <h2 className="text-lg font-bold mb-1">{selectedChannel.name}</h2>

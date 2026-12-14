@@ -133,7 +133,7 @@ export function OperationQuickActions({ vehicles, activeTrips, onNewTrip, single
               icon={action.icon}
               className={`w-4 h-4 ${
                 action.variant === "primary"
-                  ? "text-primary"
+                  ? "text-primary-text"
                   : action.variant === "success"
                     ? "text-profit"
                     : "text-muted-foreground"
@@ -143,7 +143,7 @@ export function OperationQuickActions({ vehicles, activeTrips, onNewTrip, single
               <p
                 className={`text-xs font-bold ${
                   action.variant === "primary"
-                    ? "text-primary"
+                    ? "text-primary-text"
                     : action.variant === "success"
                       ? "text-profit"
                       : "text-foreground"

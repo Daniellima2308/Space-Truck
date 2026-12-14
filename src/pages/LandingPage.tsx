@@ -128,7 +128,7 @@ const demoMetrics = [
 const cockpitMetrics: CockpitMetric[] = [
   { icon: iconFuel, label: "Diesel", value: DEMO_COCKPIT_DATA.diesel, tone: "text-warning" },
   { icon: iconRoute, label: "Próxima parada", value: DEMO_COCKPIT_DATA.proximaParada, tone: "text-info" },
-  { icon: iconGauge, label: "Custo/KM", value: DEMO_COCKPIT_DATA.custoPorKm, tone: "text-primary" },
+  { icon: iconGauge, label: "Custo/KM", value: DEMO_COCKPIT_DATA.custoPorKm, tone: "text-primary-text" },
   { icon: iconCheckCircle, label: "Fretes", value: DEMO_COCKPIT_DATA.fretesConcluidos, tone: "text-profit" },
 ];
 
@@ -167,7 +167,7 @@ function BinoImage({ src, alt, className, fallbackLabel, loading = "lazy" }: Bin
   if (assetFailed) {
     return (
       <div className="flex min-h-48 w-full flex-col items-center justify-center rounded-[2rem] border border-dashed border-primary/40 bg-primary/10 p-6 text-center">
-        <span className="text-4xl font-black text-primary">B</span>
+        <span className="text-4xl font-black text-primary-text">B</span>
         <span className="mt-2 max-w-36 text-xs font-semibold text-muted-foreground">{fallbackLabel}</span>
       </div>
     );
@@ -179,7 +179,7 @@ function BinoImage({ src, alt, className, fallbackLabel, loading = "lazy" }: Bin
 function SectionTitle({ eyebrow, title, text }: { eyebrow: string; title: string; text: string }) {
   return (
     <div className="mx-auto max-w-3xl text-center">
-      <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary">{eyebrow}</p>
+      <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary-text">{eyebrow}</p>
       <h2 className="mt-3 text-3xl font-black tracking-tight text-foreground sm:text-4xl">{title}</h2>
       <p className="mt-4 text-base leading-relaxed text-muted-foreground">{text}</p>
     </div>
@@ -189,7 +189,7 @@ function SectionTitle({ eyebrow, title, text }: { eyebrow: string; title: string
 function FeatureCard({ card }: { card: LandingCard }) {
   return (
     <div className="group rounded-3xl border border-border/70 bg-secondary/35 p-5 transition-all duration-300 hover:-translate-y-1 hover:border-primary/40 hover:bg-secondary/55 hover:shadow-xl hover:shadow-primary/5">
-      <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary transition-transform duration-300 group-hover:scale-110">
+      <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary-text transition-transform duration-300 group-hover:scale-110">
         <FontAwesomeIcon icon={card.icon} aria-hidden="true" className="h-5 w-5" />
       </div>
       <h3 className="text-base font-bold text-foreground">{card.title}</h3>
@@ -233,7 +233,7 @@ function HeroVisual() {
     <div className="relative mx-auto w-full max-w-lg animate-in fade-in slide-in-from-bottom-4 duration-700">
       <div className="absolute -inset-8 rounded-full bg-primary/20 blur-3xl" />
       <div className="relative overflow-hidden rounded-[2.4rem] border border-primary/20 bg-gradient-to-b from-secondary/95 to-background p-4 shadow-2xl shadow-primary/10">
-        <div className="absolute right-4 top-4 z-10 rounded-full border border-primary/20 bg-background/80 px-3 py-1 text-[10px] font-black uppercase tracking-[0.18em] text-primary backdrop-blur">
+        <div className="absolute right-4 top-4 z-10 rounded-full border border-primary/20 bg-background/80 px-3 py-1 text-[10px] font-black uppercase tracking-[0.18em] text-primary-text backdrop-blur">
           Copiloto IA
         </div>
         <div className="grid gap-4 md:grid-cols-[1fr_0.85fr] md:items-center">
@@ -275,7 +275,7 @@ function BinoAssistantCard() {
 
         <div className="space-y-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.24em] text-primary">Copiloto inteligente</p>
+            <p className="text-xs font-bold uppercase tracking-[0.24em] text-primary-text">Copiloto inteligente</p>
             <h3 className="mt-2 text-2xl font-black tracking-tight text-foreground">
               Bino traduz os números da estrada em decisão.
             </h3>
@@ -338,7 +338,7 @@ const LandingPage = () => {
         <div className="absolute left-1/2 top-8 -z-10 h-[480px] w-[480px] -translate-x-1/2 rounded-full bg-primary/10 blur-3xl" />
         <div className="mx-auto grid max-w-7xl items-center gap-12 lg:grid-cols-[1.02fr_0.98fr]">
           <div className="max-w-3xl animate-in fade-in slide-in-from-bottom-4 duration-700">
-            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.2em] text-primary">
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.2em] text-primary-text">
               <span className="h-2 w-2 rounded-full bg-profit animate-pulse" />
               Acesso antecipado em preparação
             </div>
@@ -409,7 +409,7 @@ const LandingPage = () => {
         <div className="mx-auto max-w-7xl">
           <div className="grid items-center gap-10 lg:grid-cols-[0.8fr_1.2fr]">
             <div>
-              <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary">Leitura operacional</p>
+              <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary-text">Leitura operacional</p>
               <h2 className="mt-3 text-3xl font-black tracking-tight text-foreground sm:text-4xl">
                 Não é só anotar. É entender a viagem.
               </h2>
@@ -463,7 +463,7 @@ const LandingPage = () => {
       <section id="bino" className="scroll-mt-20 px-4 py-20 sm:px-6">
         <div className="mx-auto grid max-w-7xl items-center gap-10 lg:grid-cols-[0.9fr_1.1fr]">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary">Assistente virtual</p>
+            <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary-text">Assistente virtual</p>
             <h2 className="mt-3 text-3xl font-black tracking-tight text-foreground sm:text-4xl">
               Bino não entra como enfeite. Ele entra como copiloto.
             </h2>
@@ -472,7 +472,7 @@ const LandingPage = () => {
             </p>
             <div className="mt-6 grid gap-3 sm:grid-cols-2">
               <div className="rounded-2xl border border-border/70 bg-secondary/35 p-4">
-                <FontAwesomeIcon icon={iconSparkles} aria-hidden="true" className="mb-3 h-5 w-5 text-primary" />
+                <FontAwesomeIcon icon={iconSparkles} aria-hidden="true" className="mb-3 h-5 w-5 text-primary-text" />
                 <p className="font-bold">Explica sem complicar</p>
                 <p className="mt-1 text-sm text-muted-foreground">Nada de relatório confuso. A ideia é falar a língua da estrada.</p>
               </div>
@@ -492,7 +492,7 @@ const LandingPage = () => {
           <div className="overflow-hidden rounded-[2rem] border border-primary/20 bg-primary/10 p-6 lg:sticky lg:top-24">
             <div className="grid gap-6 sm:grid-cols-[1fr_0.65fr] sm:items-end lg:grid-cols-1">
               <div>
-                <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary">Acesso antecipado</p>
+                <p className="text-xs font-bold uppercase tracking-[0.28em] text-primary-text">Acesso antecipado</p>
                 <h2 className="mt-3 text-3xl font-black tracking-tight text-foreground">
                   Entre na lista e acompanhe a chegada do Space Truck.
                 </h2>

@@ -97,7 +97,7 @@ const RegisterPage = () => {
 
         <div className="text-center pb-4">
           <Link to="/login" className="text-sm text-muted-foreground hover:text-foreground">
-            Já tem conta? <span className="text-primary font-semibold">Entrar</span>
+            Já tem conta? <span className="text-primary-text font-semibold">Entrar</span>
           </Link>
         </div>
       </div>

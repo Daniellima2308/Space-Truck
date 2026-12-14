@@ -46,28 +46,28 @@ describe("SpacePXLayout — navegação interna com 5 abas", () => {
   it("marca a aba da rota atual como ativa", () => {
     renderPX("/app/px/avisos");
 
-    expect(screen.getByRole("link", { name: "Avisos" })).toHaveClass("text-primary");
-    expect(screen.getByRole("link", { name: "Início" })).not.toHaveClass("text-primary");
-    expect(screen.getByRole("link", { name: "Comunidades" })).not.toHaveClass("text-primary");
+    expect(screen.getByRole("link", { name: "Avisos" })).toHaveClass("text-primary-text");
+    expect(screen.getByRole("link", { name: "Início" })).not.toHaveClass("text-primary-text");
+    expect(screen.getByRole("link", { name: "Comunidades" })).not.toHaveClass("text-primary-text");
   });
 
   it("navega entre as abas ao tocar e atualiza a aba ativa", () => {
     renderPX("/app/px");
 
     expect(screen.getByText("Home page")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Início" })).toHaveClass("text-primary");
+    expect(screen.getByRole("link", { name: "Início" })).toHaveClass("text-primary-text");
 
     fireEvent.click(screen.getByRole("link", { name: "Mercado" }));
 
     expect(screen.getByText("Market page")).toBeInTheDocument();
     expect(screen.queryByText("Home page")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Mercado" })).toHaveClass("text-primary");
-    expect(screen.getByRole("link", { name: "Início" })).not.toHaveClass("text-primary");
+    expect(screen.getByRole("link", { name: "Mercado" })).toHaveClass("text-primary-text");
+    expect(screen.getByRole("link", { name: "Início" })).not.toHaveClass("text-primary-text");
 
     fireEvent.click(screen.getByRole("link", { name: "Comunidades" }));
 
     expect(screen.getByText("Communities page")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Comunidades" })).toHaveClass("text-primary");
+    expect(screen.getByRole("link", { name: "Comunidades" })).toHaveClass("text-primary-text");
   });
 
   it("oculta a barra interna quando a página filha pede (conversa da comunidade)", () => {

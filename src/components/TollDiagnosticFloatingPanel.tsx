@@ -370,7 +370,7 @@ export function TollDiagnosticFloatingPanel() {
             <div className="sticky top-0 z-10 border-b border-border bg-background/95 p-4 backdrop-blur">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-black uppercase tracking-[0.2em] text-primary">Space Truck</p>
+                  <p className="text-[11px] font-black uppercase tracking-[0.2em] text-primary-text">Space Truck</p>
                   <h2 id="toll-diagnostic-title" className="text-2xl font-black leading-tight text-foreground">{title}</h2>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {getTollDiagnosticSourceLabel(diagnostic.source)} • Corredor {diagnostic.routeCorridorKm} km
@@ -397,7 +397,7 @@ export function TollDiagnosticFloatingPanel() {
                 </div>
                 <div className="rounded-2xl border border-border bg-card p-3">
                   <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-muted-foreground">Precisão</p>
-                  <p className="mt-1 text-sm font-black text-primary">{Math.round(diagnostic.routeCorridorKm * 1000)} m</p>
+                  <p className="mt-1 text-sm font-black text-primary-text">{Math.round(diagnostic.routeCorridorKm * 1000)} m</p>
                 </div>
               </div>
             </div>
@@ -436,7 +436,7 @@ export function TollDiagnosticFloatingPanel() {
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="text-[11px] font-black uppercase tracking-[0.14em] text-primary">#{item.order} • {item.uf}</p>
+                            <p className="text-[11px] font-black uppercase tracking-[0.14em] text-primary-text">#{item.order} • {item.uf}</p>
                             <h3 className="mt-1 text-lg font-black leading-tight text-foreground">{item.name}</h3>
                             <p className="mt-2 text-xs font-semibold text-muted-foreground">
                               {item.road || "Rodovia não informada"}{item.km ? ` • KM ${item.km}` : ""}
@@ -447,7 +447,7 @@ export function TollDiagnosticFloatingPanel() {
                           </div>
                           <div className="shrink-0 text-right">
                             <p className="text-lg font-black text-profit">{formatTollCurrency(item.value)}</p>
-                            <p className="mt-1 rounded-full bg-primary/10 px-2 py-1 text-[11px] font-bold text-primary">{Math.round(item.distanceFromRouteKm * 1000)} m da rota</p>
+                            <p className="mt-1 rounded-full bg-primary/10 px-2 py-1 text-[11px] font-bold text-primary-text">{Math.round(item.distanceFromRouteKm * 1000)} m da rota</p>
                           </div>
                         </div>
                         <div className="mt-4 grid grid-cols-2 gap-2 text-[11px] text-muted-foreground">
@@ -463,7 +463,7 @@ export function TollDiagnosticFloatingPanel() {
               <section className="mt-6 rounded-[1.75rem] border border-primary/25 bg-primary/5 p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-[10px] font-black uppercase tracking-[0.18em] text-primary">Ajude a melhorar</p>
+                    <p className="text-[10px] font-black uppercase tracking-[0.18em] text-primary-text">Ajude a melhorar</p>
                     <h3 className="mt-1 text-lg font-black text-foreground">Encontrou algum erro no pedágio?</h3>
                     <p className="mt-1 text-xs text-muted-foreground">
                       Avise se faltou uma praça, se o valor parece errado ou se apareceu cobrança duplicada.

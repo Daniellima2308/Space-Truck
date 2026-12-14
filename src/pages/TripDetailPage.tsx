@@ -556,7 +556,7 @@ const TripDetailPage = () => {
             {(isOpen ? netToDate : netTotal) >= 0 ? "+" : "−"} {formatCurrency(Math.abs(isOpen ? netToDate : netTotal))}
           </p>
           <div className="mt-4 space-y-2" aria-label="Receita contra despesa">
-            <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`Receita ${formatCurrency(revenueForBar)}, despesa ${formatCurrency(costForBar)}`}>
+            <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`Bruto de frete ${formatCurrency(revenueForBar)}, custo ${formatCurrency(costForBar)}`}>
               <div className="bg-profit" style={{ width: `${revenueShare}%` }} />
               <div className="bg-expense" style={{ width: `${100 - revenueShare}%` }} />
             </div>
@@ -565,7 +565,7 @@ const TripDetailPage = () => {
               <span className="text-expense">− {formatCurrency(costForBar)}</span>
             </div>
             <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Entrou de frete</span><span>Saiu de custo</span>
+              <span>Bruto de frete</span><span>Saiu de custo</span>
             </div>
           </div>
           {isOpen && (
@@ -589,6 +589,17 @@ const TripDetailPage = () => {
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             {smartBanner.message}
           </p>
+        </section>
+
+        <section className="space-y-2">
+          <div>
+            <h2 className="text-sm font-bold text-foreground">Frete atual</h2>
+            <p className="text-xs text-muted-foreground">
+              Acompanhe o trecho que está rodando agora e o que falta para
+              chegar.
+            </p>
+          </div>
+          <TripHeroCard trip={trip} vehicle={vehicle} />
         </section>
 
         <div id="lancamentos" className="space-y-2">
@@ -669,17 +680,6 @@ const TripDetailPage = () => {
             <span aria-hidden="true">{showTechnical ? "−" : "+"}</span>
           </button>
           {showTechnical && (<>
-
-        <section className="space-y-2">
-          <div>
-            <h2 className="text-sm font-bold text-foreground">Frete atual</h2>
-            <p className="text-xs text-muted-foreground">
-              Acompanhe o trecho que está rodando agora e o que falta para
-              chegar.
-            </p>
-          </div>
-          <TripHeroCard trip={trip} vehicle={vehicle} />
-        </section>
 
         {isOpen && (
           <section className="rounded-xl bg-card p-3.5 space-y-3 border border-border">

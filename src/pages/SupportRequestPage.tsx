@@ -162,7 +162,7 @@ export default function SupportRequestPage() {
         </button>
 
         <section className="rounded-3xl border border-border bg-card p-5 shadow-sm">
-          <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary mb-3">
+          <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary-text mb-3">
             <FontAwesomeIcon icon={iconSparkles} className="w-3.5 h-3.5" />
             {flow.badge}
           </div>
@@ -192,7 +192,7 @@ export default function SupportRequestPage() {
           <section className="rounded-2xl border border-primary/30 bg-primary/10 p-4">
             <div className="flex gap-3">
               <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center shrink-0">
-                <FontAwesomeIcon icon={iconHelpCircle} className="w-4 h-4 text-primary" />
+                <FontAwesomeIcon icon={iconHelpCircle} className="w-4 h-4 text-primary-text" />
               </div>
               <div>
                 <h2 className="font-bold text-sm">Entre na sua conta para enviar</h2>
@@ -217,7 +217,7 @@ export default function SupportRequestPage() {
                 className={cn(
                   "rounded-2xl border p-3 text-left text-xs font-bold transition-colors",
                   category === option.id
-                    ? "border-primary bg-primary/10 text-primary"
+                    ? "border-primary bg-primary/10 text-primary-text"
                     : "border-border bg-card text-muted-foreground hover:bg-accent/40",
                 )}
               >
@@ -269,7 +269,7 @@ export default function SupportRequestPage() {
           <section className="rounded-2xl border border-border bg-card p-4 space-y-3">
             <div className="flex gap-3">
               <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center shrink-0">
-                <FontAwesomeIcon icon={iconPhone} className="w-4 h-4 text-primary" />
+                <FontAwesomeIcon icon={iconPhone} className="w-4 h-4 text-primary-text" />
               </div>
               <div>
                 <h2 className="font-bold text-sm">Contato por WhatsApp</h2>
@@ -320,7 +320,7 @@ export default function SupportRequestPage() {
         <section className="rounded-2xl border border-dashed border-border bg-muted/30 p-4">
           <div className="flex gap-3">
             <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center shrink-0">
-              <FontAwesomeIcon icon={iconHelpCircle} className="w-4 h-4 text-primary" />
+              <FontAwesomeIcon icon={iconHelpCircle} className="w-4 h-4 text-primary-text" />
             </div>
             <div>
               <h3 className="font-bold text-sm">Como vamos usar isso</h3>

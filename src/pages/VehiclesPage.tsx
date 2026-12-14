@@ -334,7 +334,7 @@ const VehiclesPage = () => {
                     className="p-2 rounded-lg hover:bg-accent transition-colors"
                     title="Editar percentual padrão"
                   >
-                    <FontAwesomeIcon icon={iconPencil} className="w-4 h-4 text-primary" />
+                    <FontAwesomeIcon icon={iconPencil} className="w-4 h-4 text-primary-text" />
                   </button>
                 )}
                 <button onClick={() => navigate(`/maintenance?vehicleId=${v.id}`)}

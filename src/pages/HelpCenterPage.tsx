@@ -126,7 +126,7 @@ export default function HelpCenterPage() {
         <section className="rounded-3xl border border-border bg-card p-5 shadow-sm overflow-hidden relative">
           <div className="absolute -right-8 -top-8 h-28 w-28 rounded-full bg-primary/10" />
           <div className="relative space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+            <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary-text">
               <FontAwesomeIcon icon={iconSparkles} className="w-3.5 h-3.5" />
               Ajuda com Bino
             </div>
@@ -169,7 +169,7 @@ export default function HelpCenterPage() {
         <section className="rounded-2xl border border-dashed border-border bg-muted/30 p-4">
           <div className="flex gap-3">
             <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center shrink-0">
-              <FontAwesomeIcon icon={iconSearch} className="w-4 h-4 text-primary" />
+              <FontAwesomeIcon icon={iconSearch} className="w-4 h-4 text-primary-text" />
             </div>
             <div>
               <h3 className="font-bold text-sm">Próximas etapas</h3>
@@ -194,7 +194,7 @@ function HelpActionCard({ action }: { action: HelpAction }) {
       <div
         className={cn(
           "w-11 h-11 rounded-2xl flex items-center justify-center shrink-0",
-          action.tone === "primary" && "bg-primary/10 text-primary",
+          action.tone === "primary" && "bg-primary/10 text-primary-text",
           action.tone === "warning" && "bg-warning/15 text-warning-foreground",
           action.tone === "default" && "bg-muted text-muted-foreground",
         )}
@@ -205,7 +205,7 @@ function HelpActionCard({ action }: { action: HelpAction }) {
         <div className="flex items-center gap-2 flex-wrap">
           <h3 className="text-sm font-bold">{action.title}</h3>
           {action.statusLabel && (
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary-text">
               {action.statusLabel}
             </span>
           )}
@@ -226,7 +226,7 @@ function HelpTopicCard({ topic, onOpen }: { topic: HelpTopic; onOpen: () => void
     >
       <div className="flex items-start gap-3">
         <div className="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-          <FontAwesomeIcon icon={iconHelpCircle} className="w-4 h-4 text-primary" />
+          <FontAwesomeIcon icon={iconHelpCircle} className="w-4 h-4 text-primary-text" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">

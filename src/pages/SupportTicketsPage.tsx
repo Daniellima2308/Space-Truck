@@ -91,7 +91,7 @@ export default function SupportTicketsPage() {
         <section className="rounded-3xl border border-border bg-card p-5 shadow-sm overflow-hidden relative">
           <div className="absolute -right-8 -top-8 h-28 w-28 rounded-full bg-primary/10" />
           <div className="relative space-y-3">
-            <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary">
+            <div className="inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary-text">
               <FontAwesomeIcon icon={iconSparkles} className="w-3.5 h-3.5" />
               Histórico de atendimento
             </div>
@@ -128,7 +128,7 @@ export default function SupportTicketsPage() {
         ) : tickets.length === 0 ? (
           <section className="rounded-2xl border border-dashed border-border bg-muted/30 p-5 text-center">
             <div className="mx-auto w-12 h-12 rounded-2xl bg-primary/10 flex items-center justify-center mb-3">
-              <FontAwesomeIcon icon={iconHelpCircle} className="w-5 h-5 text-primary" />
+              <FontAwesomeIcon icon={iconHelpCircle} className="w-5 h-5 text-primary-text" />
             </div>
             <h2 className="font-bold text-sm">Nenhum ticket ainda</h2>
             <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
@@ -155,11 +155,11 @@ function TicketCard({ ticket }: { ticket: SupportTicketListItem }) {
     <article className="rounded-2xl border border-border bg-card p-4 shadow-sm">
       <div className="flex items-start gap-3">
         <div className="w-10 h-10 rounded-2xl bg-primary/10 flex items-center justify-center shrink-0">
-          <FontAwesomeIcon icon={iconMessageCircle} className="w-4 h-4 text-primary" />
+          <FontAwesomeIcon icon={iconMessageCircle} className="w-4 h-4 text-primary-text" />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-black text-primary">{ticket.ticket_number}</span>
+            <span className="text-xs font-black text-primary-text">{ticket.ticket_number}</span>
             <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-bold", statusTone)}>
               {statusLabel}
             </span>

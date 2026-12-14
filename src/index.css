@@ -14,6 +14,7 @@
     --popover: 0 0% 100%;
     --popover-foreground: 210 11% 8%;
     --primary: 108 83% 68%;
+    --primary-text: 108 70% 24%;
     --primary-foreground: 210 11% 8%;
     --secondary: 100 7% 91%;
     --secondary-foreground: 210 11% 14%;
@@ -69,6 +70,7 @@
     --popover: 220 13% 12%;
     --popover-foreground: 150 8% 94%;
     --primary: 108 62% 64%;
+    --primary-text: 108 62% 64%;
     --primary-foreground: 210 11% 8%;
     --secondary: 220 12% 17%;
     --secondary-foreground: 150 8% 88%;
@@ -185,7 +187,7 @@
   }
 
   .chip-active {
-    @apply bg-primary/10 border-primary/30 text-primary;
+    @apply bg-primary/10 border-primary/30 text-primary-text;
   }
 
   .input-field {

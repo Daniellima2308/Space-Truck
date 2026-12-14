@@ -17,7 +17,7 @@ const SpacePXEmptyState = ({ icon, title, description, next }: SpacePXEmptyState
   return (
     <div className="text-center py-12 px-4">
       <div className="w-16 h-16 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-4">
-        <FontAwesomeIcon icon={icon} className="w-8 h-8 text-primary" />
+        <FontAwesomeIcon icon={icon} className="w-8 h-8 text-primary-text" />
       </div>
       <h2 className="text-lg font-bold mb-2">{title}</h2>
       <p className="text-sm text-muted-foreground">{description}</p>
