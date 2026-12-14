@@ -2229,14 +2229,14 @@ export function BinoChat() {
                   </p>
                   <h2 className="text-2xl font-black leading-tight text-foreground">Bino</h2>
                   <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    Teu copiloto — frete, rota, tuas contas e o caminhão
+                    Frete, rota e contas
                   </p>
                   <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
                     <span
                       aria-hidden="true"
                       className={`h-2 w-2 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`}
                     />
-                    {online ? "Online" : "Sem sinal — guardando tuas perguntas"}
+                    {online ? "Online" : "Sem sinal"}
                   </p>
                 </div>
                 <button
@@ -2566,7 +2566,7 @@ export function BinoChat() {
                         aria-hidden="true"
                         className={`h-1.5 w-1.5 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`}
                       />
-                      {online ? "Online — lembra desta conversa" : "Sem sinal — guardando perguntas"}
+                      {online ? "Online" : "Sem sinal"}
                     </p>
                   </div>
                   <button
@@ -2592,10 +2592,8 @@ export function BinoChat() {
                       role="status"
                       className="rounded-3xl border border-amber-500/40 bg-amber-500/10 p-4"
                     >
-                      <p className="text-sm font-black text-foreground">Sem sinal</p>
-                      <p className="mt-0.5 text-xs font-semibold text-muted-foreground">
-                        Tuas perguntas ficam guardadas neste celular e vão sozinhas quando o
-                        sinal voltar. Nada do que tu digitar se perde.
+                      <p className="text-sm font-semibold text-foreground">
+                        Sem sinal. Tua mensagem vai assim que a internet voltar.
                       </p>
                     </div>
                   )}
@@ -2650,10 +2648,6 @@ export function BinoChat() {
                               }
                             >
                               {message.text !== "[Áudio]" ? message.text : ""}
-                            </span>
-                            <span className="mt-0.5 block text-[11px] font-bold text-black/60">
-                              Fica guardado neste celular — cuidado se outra pessoa usar o
-                              aparelho.
                             </span>
                           </span>
                         ) : (
@@ -3006,9 +3000,6 @@ export function BinoChat() {
                     </button>
                   </div>
                   )}
-                  <p className="mt-2 text-[11px] font-semibold text-foreground/85">
-                    O Bino lembra desta conversa. Sem sinal, tua pergunta fica guardada e é enviada sozinha quando o sinal voltar. Áudio vai ao Google para transcrever: não fala CPF, placa nem conta no áudio.
-                  </p>
                 </form>
               </>
             )}

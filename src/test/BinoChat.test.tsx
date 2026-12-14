@@ -74,8 +74,8 @@ describe("chat do Bino", () => {
     expect(
       screen.getByText(/Opa, e aí\? Sou o Bino, teu copiloto aqui no Space-Truck/i),
     ).toBeInTheDocument();
-    // Saudação e subtítulo do cabeçalho usam "tuas contas", nunca "dinheiro".
-    expect(screen.getAllByText(/tuas contas/i)).toHaveLength(2);
+    // A saudação usa "tuas contas", nunca "dinheiro" solto.
+    expect(screen.getAllByText(/tuas contas/i)).toHaveLength(1);
   });
 
   it("envia a pergunta e mostra a resposta do Bino", async () => {
@@ -2818,9 +2818,12 @@ describe("cobertura do chat do Bino", () => {
         selector: "span",
       });
       expect(transcript).toHaveAttribute("aria-live", "polite");
-      expect(screen.getByText(/Áudio vai ao Google para transcrever/i)).toHaveClass(
-        "text-foreground/85",
-      );
+      expect(
+        screen.queryByText(/Áudio vai ao Google para transcrever/i),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/Fica guardado neste celular/i),
+      ).not.toBeInTheDocument();
     });
 
     it("duas gravações sem espaço na fila ficam as duas com Tentar de novo", async () => {
