@@ -167,7 +167,7 @@ function BinoImage({ src, alt, className, fallbackLabel, loading = "lazy" }: Bin
   if (assetFailed) {
     return (
       <div className="flex min-h-48 w-full flex-col items-center justify-center rounded-[2rem] border border-dashed border-primary/40 bg-primary/10 p-6 text-center">
-        <span className="text-4xl font-black text-primary">B</span>
+        <span className="text-4xl font-black text-primary-text">B</span>
         <span className="mt-2 max-w-36 text-xs font-semibold text-muted-foreground">{fallbackLabel}</span>
       </div>
     );
