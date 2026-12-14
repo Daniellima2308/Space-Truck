@@ -210,11 +210,13 @@ describe("acesso às tabelas space_px_*", () => {
   });
 
   it("meus pedidos são paginados por cursor para não truncar em 1000 linhas", async () => {
-    const page = (start: number, size: number) =>
+    // Ordem decrescente de id, como a consulta pede: a primeira página
+    // vai de pedido-1001 a pedido-0002 e a segunda traz os dois menores.
+    const page = (highest: number, size: number) =>
       Array.from({ length: size }, (_, index) => ({
-        id: `pedido-${String(start + index).padStart(4, "0")}`,
+        id: `pedido-${String(highest - index).padStart(4, "0")}`,
         requester_id: "user-1",
-        name: `Comunidade ${start + index}`,
+        name: `Comunidade ${highest - index}`,
         description: "",
         reason: "",
         status: "pendente",
@@ -237,7 +239,7 @@ describe("acesso às tabelas space_px_*", () => {
             resolve: (value: { data: unknown; error: null }) => unknown,
           ) => {
             cursors.push(cursor);
-            const data = cursor === null ? page(0, 1000) : page(1000, 2);
+            const data = cursor === null ? page(1001, 1000) : page(1, 2);
             return Promise.resolve({ data, error: null }).then(resolve);
           },
         };
@@ -248,7 +250,7 @@ describe("acesso às tabelas space_px_*", () => {
     expect(requests).toHaveLength(1002);
     expect(cursors).toEqual([
       null,
-      "created_at.lt.2026-12-14T10:00:00.000Z,and(created_at.eq.2026-12-14T10:00:00.000Z,id.lt.pedido-0999)",
+      "created_at.lt.2026-12-14T10:00:00.000Z,and(created_at.eq.2026-12-14T10:00:00.000Z,id.lt.pedido-0002)",
     ]);
   });
 
