@@ -30,6 +30,7 @@ vi.mock("@/lib/icons", () => ({
   iconArrowLeft: {},
   iconChevronLeft: {},
   iconChevronRight: {},
+  iconChevronDown: {},
   iconChevronUp: {},
   iconHistory: {},
   iconMessageCircle: {},
@@ -3034,6 +3035,9 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
     expect(screen.queryByTestId("bino-hint-up")).toBeNull();
     expect(screen.queryByTestId("bino-hint-side")).toBeNull();
+    // Aberto, a flechinha vira pra baixo: deslizar pra baixo fecha.
+    const down = screen.getByTestId("bino-hint-down");
+    expect(down.className).toContain("bino-hint-down");
   });
 
   it("cancelar o deslize: tocar fora fecha o painel de opções", () => {

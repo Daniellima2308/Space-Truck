@@ -22,6 +22,7 @@ import { useInRouterContext, useLocation } from "react-router-dom";
 import {
   FontAwesomeIcon,
   iconArrowLeft,
+  iconChevronDown,
   iconChevronLeft,
   iconChevronRight,
   iconChevronUp,
@@ -2688,6 +2689,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 ^ subindo em loop (opções rápidas) e uma discretinha pro
                 lado (digitar/gravar). Nunca somem; o aria-label do botão
                 já explica os gestos pra leitor de tela. */}
+            {(medallionExpanded || composerOpen || miniOpen) && (
+              <span aria-hidden="true" className="pointer-events-none absolute -bottom-2.5 left-1/2 -translate-x-1/2">
+                <span data-testid="bino-hint-down" className="bino-hint-down flex h-5 w-5 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-black/25">
+                  <FontAwesomeIcon icon={iconChevronDown} className="h-3 w-3" />
+                </span>
+              </span>
+            )}
             {!medallionExpanded && !composerOpen && !miniOpen && (
               <>
                 <span aria-hidden="true" className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2">

@@ -218,6 +218,10 @@
     animation: bino-hint-up 1.8s ease-in-out infinite;
   }
 
+  .bino-hint-down {
+    animation: bino-hint-down 1.8s ease-in-out infinite;
+  }
+
   .bino-hint-side-left {
     animation: bino-hint-side-left 2.2s ease-in-out infinite;
   }
@@ -312,6 +316,19 @@
   }
 }
 
+@keyframes bino-hint-down {
+  0%,
+  100% {
+    transform: translateY(-2px);
+    opacity: 0.8;
+  }
+
+  50% {
+    transform: translateY(3px);
+    opacity: 1;
+  }
+}
+
 @keyframes bino-hint-side-left {
   0%,
   100% {
@@ -340,6 +357,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bino-hint-up,
+  .bino-hint-down,
   .bino-hint-side-left,
   .bino-hint-side-right,
   .bino-pop-in,
