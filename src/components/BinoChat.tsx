@@ -2657,7 +2657,7 @@ export function BinoChat() {
                             message.role === "user" ? "text-black/60" : "text-muted-foreground"
                           }`}
                         >
-                          {message.pending ? (online ? "Enviando" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
+                          {message.pending ? (online ? "Aguardando envio" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
                         </p>
                       </div>
                     </div>
