@@ -3,7 +3,7 @@
  *
  * Sem lógica em componentes: estas funções são testáveis isoladamente e
  * são a única fonte dessas regras no front-end. Os números vivem em
- * `constants.ts` e são PROVISÓRIOS — A DEFINIR POR DANIEL (cap. 25).
+ * `constants.ts` (decisões de Daniel de 2026-12-11, cap. 25).
  */
 import {
   SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT,
@@ -65,20 +65,18 @@ export function isAlertExpired(
 
 /**
  * Verdadeiro quando o aviso deve ser encerrado pela galera (cap. 17,
- * fluxo B): marcações de "Já saiu" suficientes em relação às
- * confirmações recentes de "Ainda tá lá".
+ * fluxo B).
  *
- * Regra PROVISÓRIA — A DEFINIR POR DANIEL (cap. 25): precisa de pelo
- * menos `SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT` marcações de "Já saiu" E
- * que elas superem as de "Ainda tá lá". Assim, 3 "Já saiu" não encerram
- * um aviso que 10 pessoas acabaram de confirmar que continua lá.
+ * Decisão de Daniel (2026-12-11, cap. 25): 2 marcações de "Já saiu"
+ * encerram o aviso. A regra provisória anterior também exigia que os
+ * "Já saiu" superassem os "Ainda tá lá"; ela saiu porque a decisão é
+ * direta — bateu 2 "Já saiu", encerra. O parâmetro
+ * `confirmacoesAindaLa` fica na assinatura para quem chama não precisar
+ * mudar se a regra voltar a ponderar as confirmações.
  */
 export function shouldCloseAlert(
-  confirmacoesAindaLa: number,
+  _confirmacoesAindaLa: number,
   confirmacoesJaSaiu: number,
 ): boolean {
-  return (
-    confirmacoesJaSaiu >= SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT &&
-    confirmacoesJaSaiu > confirmacoesAindaLa
-  );
+  return confirmacoesJaSaiu >= SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT;
 }
