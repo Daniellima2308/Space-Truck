@@ -2,15 +2,17 @@
 // - clique: abre o chat completo;
 // - clicar e deslizar pra cima: opções rápidas da tela;
 // - clicar e deslizar pro lado: caixa pra digitar ou gravar áudio;
-// - deslizar pra baixo (ou repetir o gesto) fecha o que abriu.
-// Sem quebrar o que já existia: segurar parado fala (PX) e arrastar
-// devagar reposiciona o medalhão. O que separa deslize de arrasto é
-// velocidade + direção firme: deslize cruza o limiar rápido e reto;
-// arrasto cruza devagar ou torto e aí o medalhão segue o dedo.
+// - deslizar pra baixo (ou repetir o gesto) fecha o que abriu;
+// - clicar e segurar (~350 ms) entra em modo arrastar: reposiciona
+//   o medalhão pra onde quiser e solta pra deixar ali (ordem do
+//   Daniel, 2026-12-14 — com os gestos, segurar pra arrastar facilita;
+//   falar por áudio fica no microfone da caixa/chat).
+// O que separa deslize de arrasto é o segurar: deslize é rápido e
+// reto sem segurar; arrasto só começa depois de segurar parado.
 
 export const SWIPE_MIN_PX = 48;
 export const SWIPE_MAX_MS = 400;
-export const LONG_PRESS_MS = 500;
+export const HOLD_TO_DRAG_MS = 350;
 export const TAP_MAX_PX = 10;
 // Direção firme: o eixo dominante precisa ser pelo menos 1,6x o outro.
 export const AXIS_DOMINANCE = 1.6;
@@ -20,7 +22,6 @@ export type BinoGesture =
   | "swipe-up"
   | "swipe-side"
   | "swipe-down"
-  | "long-press"
   | "drag"
   | "none";
 
@@ -41,15 +42,14 @@ export function swipeDirection(dx: number, dy: number): "up" | "side" | "down" |
 }
 
 /**
- * Classifica o gesto no soltar do dedo. `longPressed` e `dragging`
- * vêm da máquina de estados durante o toque: se o segurar já disparou
- * a voz ou o arrasto já assumiu, o soltar não vira outro gesto.
+ * Classifica o gesto no soltar do dedo. `dragging` vem da máquina
+ * de estados durante o toque: se o segurar já entrou em modo
+ * arrastar, o soltar não vira outro gesto (nem clique).
  */
 export function classifyGesture(
   sample: GestureSample,
-  state: { longPressed: boolean; dragging: boolean },
+  state: { dragging: boolean },
 ): BinoGesture {
-  if (state.longPressed) return "long-press";
   if (state.dragging) return "drag";
   const { dx, dy, elapsedMs } = sample;
   if (Math.hypot(dx, dy) < SWIPE_MIN_PX) return "tap";
@@ -63,16 +63,15 @@ export function classifyGesture(
 }
 
 /**
- * Durante o movimento: o arrasto de reposicionar assume quando o dedo
- * anda sem ser deslize — devagar demais ou torto demais. Antes disso o
- * medalhão fica parado e só mostra a dica da direção.
+ * O modo arrastar só entra segurando parado: passou do tempo de
+ * segurar sem o dedo andar (senão era deslize/clique). Movimento
+ * devagar ou torto sem segurar não arrasta mais — é gesto nenhum.
  */
-export function shouldStartDrag(sample: GestureSample): boolean {
-  const { dx, dy, elapsedMs } = sample;
-  if (Math.hypot(dx, dy) < TAP_MAX_PX) return false;
-  if (elapsedMs > SWIPE_MAX_MS) return true;
-  // Torto: andou bastante sem direção firme.
-  return Math.hypot(dx, dy) >= SWIPE_MIN_PX && swipeDirection(dx, dy) === null;
+export function shouldEnterDragMode(sample: GestureSample): boolean {
+  return (
+    sample.elapsedMs >= HOLD_TO_DRAG_MS &&
+    Math.hypot(sample.dx, sample.dy) < TAP_MAX_PX
+  );
 }
 
 export interface BinoQuickAction {
