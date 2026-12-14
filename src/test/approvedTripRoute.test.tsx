@@ -14,6 +14,14 @@ vi.mock("@/features/access/useAccessProfile", () => ({
   useAccessProfile: () => ({ data: { role: "user", accessStatus: "approved" } }),
 }));
 vi.mock("@/components/OnboardingTour", () => ({ OnboardingTour: () => null }));
+// Peças flutuantes do app inteiro não são o alvo deste teste e pesam
+// na renderização sob o CI lento.
+vi.mock("@/components/BinoChat", () => ({ BinoChat: () => null }));
+vi.mock("@/components/BottomNav", () => ({ BottomNav: () => null }));
+vi.mock("@/components/TollDiagnosticFloatingPanel", () => ({
+  TollDiagnosticFloatingPanel: () => null,
+}));
+vi.mock("@/components/DevPreviewBadge", () => ({ DevPreviewBadge: () => null }));
 vi.mock("@/context/AppContext", () => ({
   AppProvider: ({ children }: PropsWithChildren) => children,
 }));
