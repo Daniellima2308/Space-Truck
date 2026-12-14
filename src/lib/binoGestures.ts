@@ -1,7 +1,8 @@
 // Gestos do botão do Bino (ordem do Daniel, 2026-12-14):
 // - clique: abre o chat completo;
 // - clicar e deslizar pra cima: opções rápidas da tela;
-// - clicar e deslizar pro lado: caixa pra digitar ou gravar áudio.
+// - clicar e deslizar pro lado: caixa pra digitar ou gravar áudio;
+// - deslizar pra baixo (ou repetir o gesto) fecha o que abriu.
 // Sem quebrar o que já existia: segurar parado fala (PX) e arrastar
 // devagar reposiciona o medalhão. O que separa deslize de arrasto é
 // velocidade + direção firme: deslize cruza o limiar rápido e reto;
@@ -18,6 +19,7 @@ export type BinoGesture =
   | "tap"
   | "swipe-up"
   | "swipe-side"
+  | "swipe-down"
   | "long-press"
   | "drag"
   | "none";
@@ -29,10 +31,11 @@ export interface GestureSample {
 }
 
 /** Direção do deslize se o movimento já cruzou o limiar reto, senão null. */
-export function swipeDirection(dx: number, dy: number): "up" | "side" | null {
+export function swipeDirection(dx: number, dy: number): "up" | "side" | "down" | null {
   const ax = Math.abs(dx);
   const ay = Math.abs(dy);
   if (dy < 0 && ay >= SWIPE_MIN_PX && ay >= ax * AXIS_DOMINANCE) return "up";
+  if (dy > 0 && ay >= SWIPE_MIN_PX && ay >= ax * AXIS_DOMINANCE) return "down";
   if (ax >= SWIPE_MIN_PX && ax >= ay * AXIS_DOMINANCE) return "side";
   return null;
 }
@@ -54,6 +57,7 @@ export function classifyGesture(
     const dir = swipeDirection(dx, dy);
     if (dir === "up") return "swipe-up";
     if (dir === "side") return "swipe-side";
+    if (dir === "down") return "swipe-down";
   }
   return "none";
 }

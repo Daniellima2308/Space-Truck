@@ -22,6 +22,9 @@ import { useInRouterContext, useLocation } from "react-router-dom";
 import {
   FontAwesomeIcon,
   iconArrowLeft,
+  iconChevronLeft,
+  iconChevronRight,
+  iconChevronUp,
   iconMic,
   iconPencil,
   iconPlus,
@@ -236,7 +239,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [medallionExpanded, setMedallionExpanded] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const [composerText, setComposerText] = useState("");
-  const [gestureHint, setGestureHint] = useState<"up" | "side" | null>(null);
+  const [gestureHint, setGestureHint] = useState<"up" | "side" | "down" | null>(null);
   const [formFocused, setFormFocused] = useState(false);
   const longPressRef = useRef<number | null>(null);
   const longPressedRef = useRef(false);
@@ -251,7 +254,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - 72), y: Math.min(Math.max(8, parsed.y), window.innerHeight - 148) };
     } catch { return null; }
   });
-  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; startedAt: number; lockedSwipe: "up" | "side" | null } | null>(null);
+  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; startedAt: number; lockedSwipe: "up" | "side" | "down" | null } | null>(null);
   const draggedRef = useRef(false);
   const gestureHandledRef = useRef(false);
   const pendingVoiceRef = useRef(false);
@@ -2269,8 +2272,21 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, view, active, sending, flushing]);
 
+  // Dica permanente de deslize: a setinha do lado aponta pro centro da
+  // tela, conforme o lado onde o medalhão está parado.
+  const medallionOnLeft = Boolean(medallionPos && medallionPos.x < window.innerWidth / 2);
+
   return (
     <>
+      {!open && !formFocused && (medallionExpanded || composerOpen) && (
+        <button
+          type="button"
+          aria-label="Fechar as opções do Bino"
+          data-testid="bino-dismiss"
+          onClick={() => { setMedallionExpanded(false); setComposerOpen(false); }}
+          className="fixed inset-0 z-30 cursor-default bg-transparent"
+        />
+      )}
       {!open && !formFocused && (
         <div
           className={`fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
@@ -2280,8 +2296,17 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             const ctx = binoScreenContext(pathname);
             return (
               <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] animate-in fade-in slide-in-from-bottom-2 duration-200 rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
-                <p className="text-sm font-black text-foreground">{ctx.title}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{ctx.insight}</p>
+                <div className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-black text-foreground">{ctx.title}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{ctx.insight}</p>
+                  </div>
+                  <button type="button" aria-label="Fechar opções rápidas"
+                    onClick={() => setMedallionExpanded(false)}
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground active:scale-95">
+                    <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                  </button>
+                </div>
                 <div className="mt-2 flex flex-col gap-1.5">
                   {ctx.actions.map((action) => (
                     <button key={action.label} type="button"
@@ -2307,6 +2332,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 if (conversations.length > 0) startNewChat();
               }}
             >
+              <button type="button" aria-label="Fechar a caixa de digitar"
+                onClick={() => { setComposerOpen(false); setComposerText(""); }}
+                className="flex h-12 w-10 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-muted-foreground active:scale-95">
+                <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+              </button>
               <label htmlFor="bino-composer" className="sr-only">Fala ou digita pra mim</label>
               <input
                 id="bino-composer"
@@ -2329,7 +2359,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           )}
           {gestureHint && (
             <p aria-live="polite" className="rounded-full bg-card px-3 py-1.5 text-xs font-bold text-foreground shadow-lg">
-              {gestureHint === "up" ? "↑ Solta pra ver as opções rápidas" : "↔ Solta pra digitar ou gravar"}
+              {gestureHint === "up" ? "↑ Solta pra ver as opções rápidas" : gestureHint === "down" ? "↓ Solta pra fechar" : "↔ Solta pra digitar ou gravar"}
             </p>
           )}
           <button
@@ -2391,7 +2421,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               dragRef.current = null;
               if (!drag) return;
               const gesture = drag.lockedSwipe
-                ? (drag.lockedSwipe === "up" ? "swipe-up" : "swipe-side")
+                ? (drag.lockedSwipe === "up" ? "swipe-up" : drag.lockedSwipe === "down" ? "swipe-down" : "swipe-side")
                 : classifyGesture(
                 { dx: event.clientX - drag.startX, dy: event.clientY - drag.startY, elapsedMs: performance.now() - drag.startedAt },
                 { longPressed: longPressedRef.current, dragging: drag.moved },
@@ -2403,13 +2433,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   return pos;
                 });
               } else if (gesture === "swipe-up") {
+                // Repetir o gesto fecha o painel (cancelar óbvio).
                 gestureHandledRef.current = true;
                 setComposerOpen(false);
-                setMedallionExpanded(true);
+                setMedallionExpanded((expanded) => !expanded);
               } else if (gesture === "swipe-side") {
                 gestureHandledRef.current = true;
                 setMedallionExpanded(false);
-                setComposerOpen(true);
+                setComposerOpen((composer) => !composer);
+              } else if (gesture === "swipe-down") {
+                // Gesto reverso: deslizar pra baixo fecha o que abriu.
+                gestureHandledRef.current = true;
+                setMedallionExpanded(false);
+                setComposerOpen(false);
               } else if (gesture === "none") {
                 gestureHandledRef.current = true;
               }
@@ -2425,6 +2461,24 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           >
             <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-14 w-14 rounded-full object-cover" />
             <span aria-hidden="true" className={`absolute bottom-1 right-1 h-3.5 w-3.5 rounded-full border-2 border-card ${online ? "bg-green-500 animate-pulse" : "bg-amber-500"}`} />
+            {/* Dica permanente de deslize, só no estado bolinha: setinha
+                ^ subindo em loop (opções rápidas) e uma discretinha pro
+                lado (digitar/gravar). Nunca somem; o aria-label do botão
+                já explica os gestos pra leitor de tela. */}
+            {!medallionExpanded && !composerOpen && (
+              <>
+                <span aria-hidden="true" className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2">
+                  <span data-testid="bino-hint-up" className="bino-hint-up flex h-5 w-5 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-black/25">
+                    <FontAwesomeIcon icon={iconChevronUp} className="h-3 w-3" />
+                  </span>
+                </span>
+                <span aria-hidden="true" className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${medallionOnLeft ? "-right-2" : "-left-2"}`}>
+                  <span data-testid="bino-hint-side" className={`${medallionOnLeft ? "bino-hint-side-right" : "bino-hint-side-left"} flex h-[18px] w-[18px] items-center justify-center rounded-full bg-card text-primary-text shadow-[0_4px_12px_rgba(0,0,0,0.3)] ring-1 ring-lime-400/70`}>
+                    <FontAwesomeIcon icon={medallionOnLeft ? iconChevronRight : iconChevronLeft} className="h-2.5 w-2.5" />
+                  </span>
+                </span>
+              </>
+            )}
           </button>
         </div>
       )}

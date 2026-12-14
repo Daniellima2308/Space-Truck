@@ -28,6 +28,9 @@ vi.mock("@/lib/icons", () => ({
     <span aria-hidden="true" className={className} data-testid="bino-icon" />
   ),
   iconArrowLeft: {},
+  iconChevronLeft: {},
+  iconChevronRight: {},
+  iconChevronUp: {},
   iconHistory: {},
   iconMessageCircle: {},
   iconMic: {},
@@ -2915,6 +2918,70 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Quanto sobrou?" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     await waitFor(() => expect(callBinoChatMock).toHaveBeenCalled());
+  });
+
+  it("bolinha mostra dica permanente de deslize: setinha pra cima e pro lado", () => {
+    render(<BinoChat />);
+    const up = screen.getByTestId("bino-hint-up");
+    const side = screen.getByTestId("bino-hint-side");
+    expect(up.className).toContain("bino-hint-up");
+    expect(side.className).toContain("bino-hint-side-left");
+    // Dica é só visual: quem usa leitor de tela ouve os gestos no botão.
+    expect(screen.getByTestId("bino-chat-button")).toHaveAccessibleName(
+      /deslize para cima para opções rápidas, deslize para o lado/i,
+    );
+  });
+
+  it("dica de deslize sai quando o painel abre e volta na bolinha", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
+    expect(screen.queryByTestId("bino-hint-up")).toBeNull();
+    expect(screen.queryByTestId("bino-hint-side")).toBeNull();
+  });
+
+  it("cancelar o deslize: tocar fora fecha o painel de opções", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
+    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    fireEvent.click(screen.getByTestId("bino-dismiss"));
+    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.getByTestId("bino-hint-up")).toBeTruthy();
+  });
+
+  it("cancelar o deslize: deslizar pra baixo fecha a caixa de digitar", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+    expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 670 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 690 }));
+    expect(screen.queryByPlaceholderText(/Fala ou digita pra mim/i)).toBeNull();
+  });
+
+  it("cancelar o deslize: botão fechar e repetir o gesto fecham o painel", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    const swipeUp = () => {
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
+      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
+    };
+    swipeUp();
+    fireEvent.click(screen.getByRole("button", { name: /Fechar opções rápidas/i }));
+    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    swipeUp();
+    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    swipeUp();
+    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
   });
 
   it("opção rápida abre o chat com o pedido pronto", () => {

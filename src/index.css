@@ -210,4 +210,66 @@
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
+
+  /* Dica permanente de deslize no medalhão do Bino: a setinha de cima
+     sobe em loop e a do lado desliza de leve, sempre visíveis enquanto
+     é só a bolinha. Movimento curto e lento pra não poluir a tela. */
+  .bino-hint-up {
+    animation: bino-hint-up 1.8s ease-in-out infinite;
+  }
+
+  .bino-hint-side-left {
+    animation: bino-hint-side-left 2.2s ease-in-out infinite;
+  }
+
+  .bino-hint-side-right {
+    animation: bino-hint-side-right 2.2s ease-in-out infinite;
+  }
+}
+
+@keyframes bino-hint-up {
+  0%,
+  100% {
+    transform: translateY(2px);
+    opacity: 0.6;
+  }
+
+  50% {
+    transform: translateY(-3px);
+    opacity: 1;
+  }
+}
+
+@keyframes bino-hint-side-left {
+  0%,
+  100% {
+    transform: translateX(2px);
+    opacity: 0.55;
+  }
+
+  50% {
+    transform: translateX(-2px);
+    opacity: 0.95;
+  }
+}
+
+@keyframes bino-hint-side-right {
+  0%,
+  100% {
+    transform: translateX(-2px);
+    opacity: 0.55;
+  }
+
+  50% {
+    transform: translateX(2px);
+    opacity: 0.95;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bino-hint-up,
+  .bino-hint-side-left,
+  .bino-hint-side-right {
+    animation: none;
+  }
 }
