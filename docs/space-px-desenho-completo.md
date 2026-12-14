@@ -453,7 +453,7 @@ Parado no posto ou no acostamento seguro, o caminhoneiro abre o Space PX, toca e
 
 ## Fluxo B — Confirmar e encerrar um aviso
 
-A confirmação não é uma reação social: é informação de trânsito. Por isso o botão do aviso é diferente do botão dos outros posts, mostra o contador de confirmações e aceita as duas respostas. Proposta de regra de encerramento: o aviso encerra quando receber marcações de “Já saiu” suficientes em relação às confirmações recentes, ou quando expirar por falta de confirmação. Os números exatos são um ponto a definir (capítulo 25), mas o comportamento visível é este: encerrado, o aviso sai do feed e do mapa, e quem o salvou vê o selo de encerrado.
+A confirmação não é uma reação social: é informação de trânsito. Por isso o botão do aviso é diferente do botão dos outros posts, mostra o contador de confirmações e aceita as duas respostas. Regra de encerramento decidida por Daniel em 2026-12-11 (capítulo 25): o aviso encerra ao receber 2 marcações de “Já saiu”, ou quando expirar por falta de confirmação (polícia 2h, fila 1h, buraco 12h, assalto 6h). O comportamento visível é este: encerrado, o aviso sai do feed e do mapa, e quem o salvou vê o selo de encerrado.
 
 ## Fluxo C — Postar numa comunidade
 
@@ -600,11 +600,23 @@ Esta tabela é o registro fiel das respostas de Daniel, uma por pergunta, na ord
 
 # 25. Pontos a definir e checklist de construção
 
-As decisões de produto estão fechadas nos capítulos anteriores. O que falta são números e detalhes que Daniel ainda não definiu — eles não podem ser inventados na hora de programar, porque mudam a experiência e, alguns, o dinheiro:
+As decisões de produto estão fechadas nos capítulos anteriores.
 
-- quantos anúncios grátis por mês, e se loja/empresa tem limite diferente de quem vende o próprio caminhão ou uma peça sua.
+## Decidido por Daniel em 2026-12-11
+
+- **Anúncios grátis:** 2 anúncios grátis por mês no plano Base (Space Base), por usuário.
+- **Expiração dos avisos sem confirmação:** polícia 2h, fila 1h, buraco 12h e assalto 6h. O tipo “outro” (2h no código) segue provisório, fora desta decisão.
+- **Encerramento por “Já saiu”:** 2 marcações de “Já saiu” encerram o aviso.
+
+Estes valores vivem em `src/lib/space-px/constants.ts` e não são mais pontos a definir.
+
+## Ainda a definir
+
+O que falta são números e detalhes que Daniel ainda não definiu — eles não podem ser inventados na hora de programar, porque mudam a experiência e, alguns, o dinheiro:
+
+- se loja/empresa tem limite de anúncios diferente de quem vende o próprio caminhão ou uma peça sua.
 - nomes, preços e limites exatos dos planos do Space-Truck, e quais ferramentas contam como “TOP” em cada área do app.
-- tempo de expiração de cada tipo de aviso (polícia, fila, buraco, assalto e os criados pela galera podem ter tempos diferentes) e quantas marcações de “Já saiu” encerram um aviso.
+- tempo de expiração dos tipos de aviso criados pela galera (incluindo o “outro”, hoje provisório em 2h).
 - quais são os “mais” do seguir (pergunta 16): por exemplo, seguir uma cidade, uma rodovia específica ou um tipo de aviso.
 - como novos tipos de aviso criados pela galera são aprovados — se entram direto, se passam pelo Bino ou se passam por Daniel.
 - limites de tamanho e duração de foto, vídeo e áudio, pensados para quem tem internet fraca na estrada.
