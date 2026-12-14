@@ -24,6 +24,8 @@ const sharedMocks = vi.hoisted(() => ({
 const testControl = vi.hoisted(() => ({
   currentUser: { id: "user-1" } as { id: string } | null,
   selectErrorTables: new Set<string>(),
+  // Contagem head falha só para estas comunidades (target_id).
+  countErrorTargetIds: new Set<string>(),
   insertError: null as null | { message: string; code?: string },
   // Grava o pedido mas responde erro: simula a resposta perdida na rede.
   insertErrorAfterWrite: false,
@@ -206,7 +208,13 @@ function makeBuilder(table: string) {
       const run = async () => {
         if (state.mode === "insert") return performInsert();
         if (state.countHead) {
-          if (testControl.selectErrorTables.has(table)) {
+          const targetId = state.filters.find(
+            (filter) => filter.column === "target_id",
+          )?.value;
+          if (
+            testControl.selectErrorTables.has(table) ||
+            testControl.countErrorTargetIds.has(String(targetId))
+          ) {
             return {
               data: null,
               error: {
@@ -222,12 +230,11 @@ function makeBuilder(table: string) {
           if (testControl.deleteError) {
             return { data: null, error: testControl.deleteError };
           }
-          const kept = rowsFor(table).filter(
-            (row) =>
-              !state.filters.every((filter) => row[filter.column] === filter.value),
-          );
+          const removed = filtered();
+          const kept = rowsFor(table).filter((row) => !removed.includes(row));
           if (table === "space_px_follows") dbState.follows = kept;
-          return { data: null, error: null };
+          // `.select("id")` após o DELETE devolve as linhas apagadas.
+          return { data: removed, error: null };
         }
         if (testControl.selectErrorTables.has(table)) {
           return {
@@ -309,6 +316,7 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     sharedMocks.fromMock.mockClear();
     testControl.currentUser = { id: "user-1" };
     testControl.selectErrorTables = new Set();
+    testControl.countErrorTargetIds = new Set();
     testControl.insertError = null;
     testControl.insertErrorAfterWrite = false;
     sharedMocks.queryLog.length = 0;
@@ -462,6 +470,8 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     expect(
       await screen.findByRole("button", { name: "Seguir Avisos" }),
     ).toBeInTheDocument();
+    // Apagou de verdade: a contagem desconta (2 → 1).
+    expect(screen.getByText("1 pessoa segue")).toBeInTheDocument();
     // O follow da outra pessoa continua.
     expect(dbState.follows).toHaveLength(1);
   });
@@ -894,6 +904,100 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
         (query.options as { head?: boolean } | undefined)?.head === true,
     );
     expect(countQueries).toHaveLength(2);
+  });
+
+  it("contagem que falha em uma comunidade não derruba a lista nem bloqueia seguir", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedCommunity({
+      id: "c-humor",
+      name: "Humor",
+      description: "Piada, resenha e vida na comunidade",
+      created_at: "2026-12-10T10:01:00.000Z",
+    });
+    seedFollow("user-2", "c-avisos");
+    seedFollow("user-3", "c-humor");
+    testControl.countErrorTargetIds.add("c-humor");
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    render(<SpacePXCommunitiesPage />);
+
+    // A lista abre: contagem boa aparece, a quebrada degrada sozinha.
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+    expect(screen.getByText("Humor")).toBeInTheDocument();
+    expect(screen.getByText("1 pessoa segue")).toBeInTheDocument();
+    expect(screen.getByText("Seguidores indisponíveis agora")).toBeInTheDocument();
+    expect(
+      screen.queryByText("Não deu para carregar as comunidades"),
+    ).not.toBeInTheDocument();
+
+    // Seguir continua funcionando e não inventa número para a
+    // contagem indisponível.
+    fireEvent.click(screen.getByRole("button", { name: "Seguir Humor" }));
+    expect(
+      await screen.findByRole("button", { name: "Deixar de seguir Humor" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Seguidores indisponíveis agora")).toBeInTheDocument();
+    consoleError.mockRestore();
+  });
+
+  it("deixar de seguir sem apagar linha não desconta a contagem", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedFollow("user-1", "c-avisos");
+    seedFollow("user-2", "c-avisos");
+    render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("2 pessoas seguem")).toBeInTheDocument();
+
+    // Outra aba já deixou de seguir: o follow some do banco, mas a
+    // tela ainda mostra "seguindo" e a contagem carregada (2).
+    dbState.follows = dbState.follows.filter(
+      (follow) => follow.user_id !== "user-1",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Deixar de seguir Avisos" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Seguir Avisos" }),
+    ).toBeInTheDocument();
+    // Nada foi apagado neste DELETE: sem desconto duplicado.
+    expect(screen.getByText("2 pessoas seguem")).toBeInTheDocument();
+  });
+
+  it("botões principais usam limão sólido com texto escuro (contraste nos dois temas)", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    render(<SpacePXCommunitiesPage />);
+    const follow = await screen.findByRole("button", {
+      name: "Seguir Avisos",
+    });
+    // Par antigo (gradient-profit + texto branco no claro) ficava
+    // abaixo de 4,5:1; limão-400 + preto é ~13,9:1 em qualquer tema.
+    for (const button of [follow]) {
+      expect(button.className).toContain("bg-lime-400");
+      expect(button.className).toContain("text-black");
+      expect(button.className).not.toContain("gradient-profit");
+      expect(button.className).not.toContain("text-primary-foreground");
+    }
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    const submit = screen.getByRole("button", { name: "Enviar pedido" });
+    expect(submit.className).toContain("bg-lime-400");
+    expect(submit.className).toContain("text-black");
+    expect(submit.className).not.toContain("gradient-profit");
+  });
+
+  it("botão tentar de novo usa o mesmo par limão com texto escuro", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    testControl.selectErrorTables.add("space_px_communities");
+    render(<SpacePXCommunitiesPage />);
+    const retry = await screen.findByRole("button", {
+      name: "Tentar de novo",
+    });
+    expect(retry.className).toContain("bg-lime-400");
+    expect(retry.className).toContain("text-black");
+    expect(retry.className).not.toContain("gradient-profit");
+    expect(retry.className).not.toContain("text-primary-foreground");
   });
 
   it("troca de conta não expõe pedidos nem seguindo da conta anterior", async () => {
