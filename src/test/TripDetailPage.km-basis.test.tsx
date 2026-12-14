@@ -211,7 +211,10 @@ describe("TripDetailPage KM basis", () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Finalizar viagem" }));
+    const menuButton = screen.getByRole("button", { name: "Mais ações da viagem" });
+    menuButton.focus();
+    fireEvent.keyDown(menuButton, { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Finalizar viagem/ }));
     fireEvent.click(screen.getByRole("button", { name: "Confirmar encerramento mock" }));
 
     expect(finishTrip).toHaveBeenCalledTimes(1);
