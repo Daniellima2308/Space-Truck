@@ -64,11 +64,11 @@ describe("saudação do Bino", () => {
 
 describe("erros do chat do Bino", () => {
   it("traduz os códigos da função para frases simples, sem texto técnico", () => {
-    expect(mapBinoChatError("nao_autenticado")).toBe("Faça login para usar o Bino.");
-    expect(mapBinoChatError("limite_diario")).toContain("limite de hoje");
+    expect(mapBinoChatError("nao_autenticado")).toBe("Entra na tua conta pra falar comigo.");
+    expect(mapBinoChatError("limite_diario")).toContain("já falou bastante comigo hoje");
     expect(mapBinoChatError("ia_indisponivel")).toContain("indisponível no momento");
     expect(mapBinoChatError(undefined, "Failed to fetch")).toContain("Sem sinal");
-    expect(mapBinoChatError("erro_qualquer")).toContain("Não consegui falar com o Bino");
+    expect(mapBinoChatError("erro_qualquer")).toContain("Não consegui te responder");
     expect(mapBinoChatError("audio_sem_fala")).toContain("Não ouvi fala");
     expect(mapBinoChatError("audio_muito_longo")).toContain("longo demais");
     expect(mapBinoChatError("audio_invalido")).toContain("Não consegui entender");
@@ -490,7 +490,7 @@ describe("chamada ao Bino (função bino)", () => {
     });
     await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
       name: "BinoChatError",
-      message: "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+      message: "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
       reasonCode: "limite_diario",
     });
     expect(new BinoChatError("teste", "codigo")).toMatchObject({
@@ -503,7 +503,7 @@ describe("chamada ao Bino (função bino)", () => {
     invokeMock.mockResolvedValue({ data: { ok: true, reply: "   " }, error: null });
     await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
       name: "BinoChatError",
-      message: "Não consegui falar com o Bino agora. Tente de novo em alguns minutos.",
+      message: "Não consegui te responder agora. Tenta de novo em alguns minutos.",
     });
   });
 
@@ -514,7 +514,7 @@ describe("chamada ao Bino (função bino)", () => {
     );
     invokeMock.mockResolvedValue({ data: null, error: authError });
     await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
-      message: "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+      message: "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
       reasonCode: "limite_diario",
     });
   });

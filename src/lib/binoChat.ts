@@ -706,10 +706,10 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   const haystack = `${reasonCode ?? ""} ${message ?? ""}`;
 
   if (/nao_autenticado|token_invalido|\b401\b/.test(haystack)) {
-    return "Faça login para usar o Bino.";
+    return "Entra na tua conta pra falar comigo.";
   }
   if (/limite_diario|\b429\b/.test(haystack)) {
-    return "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.";
+    return "Tu já falou bastante comigo hoje. Amanhã a gente continua.";
   }
   if (/audio_sem_fala/.test(haystack)) {
     return "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.";
@@ -721,18 +721,18 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
     return "Não consegui entender esse áudio. Tenta gravar de novo.";
   }
   if (/audio_configuracao/.test(haystack)) {
-    return "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.";
+    return "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.";
   }
   if (/audio_indisponivel/.test(haystack)) {
     return "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.";
   }
   if (/ia_nao_configurada|ia_indisponivel|\b503\b/.test(haystack)) {
-    return "A IA do Bino está indisponível no momento. Tente de novo em alguns minutos.";
+    return "Tô indisponível no momento. Tenta de novo em alguns minutos.";
   }
   if (/Failed to fetch|NetworkError|Network request failed|sem sinal|offline/i.test(haystack)) {
     return BINO_PENDING_NOTICE;
   }
-  return "Não consegui falar com o Bino agora. Tente de novo em alguns minutos.";
+  return "Não consegui te responder agora. Tenta de novo em alguns minutos.";
 }
 
 interface BinoChatResponse {

@@ -1402,7 +1402,7 @@ export async function callBrain(
       status: 503,
       reasonCode: "ia_nao_configurada",
       reason:
-        "A IA do Bino ainda não foi ligada. Falta configurar a chave do Gemini.",
+        "Ainda não fui ligado. Falta configurar minha chave.",
       attempts: [],
     };
   }
@@ -1459,7 +1459,7 @@ export async function callBrain(
     status: 503,
     reasonCode: "ia_indisponivel",
     reason:
-      "A IA do Bino está indisponível no momento. Tente de novo em alguns minutos.",
+      "Tô indisponível no momento. Tenta de novo em alguns minutos.",
     attempts: attempted,
   };
 }
@@ -1803,7 +1803,7 @@ async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse(
       {
         ok: false,
-        reason: "Faça login para usar o Bino.",
+        reason: "Entra na tua conta pra falar comigo.",
         reasonCode: "nao_autenticado",
       },
       401,
@@ -1879,7 +1879,7 @@ async function handleRequest(req: Request): Promise<Response> {
       {
         ok: false,
         reason:
-          "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+          "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
         reasonCode: "limite_diario",
         limit: rate.limit,
         bucket: rate.bucket,
@@ -1996,7 +1996,7 @@ async function handleRequest(req: Request): Promise<Response> {
       {
         ok: false,
         reason: brain.reason ??
-          "A IA do Bino está indisponível no momento.",
+          "Tô indisponível no momento.",
         reasonCode: brain.reasonCode ?? "ia_indisponivel",
       },
       brain.status ?? 503,

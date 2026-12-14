@@ -137,7 +137,7 @@ describe("chat do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
     expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-      /Não consegui falar com o Bino agora/i,
+      /Não consegui te responder agora/i,
     );
     expect(screen.queryByText(/non-2xx/i)).not.toBeInTheDocument();
   });
@@ -771,7 +771,7 @@ describe("cobertura do chat do Bino", () => {
     // O erro só aparece na tela da conversa, não na lista.
     fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
     expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-      /Não consegui falar com o Bino agora/i,
+      /Não consegui te responder agora/i,
     );
     expect(
       JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
@@ -1342,7 +1342,7 @@ describe("cobertura do chat do Bino", () => {
       setupAudio(getUserMedia);
       callBinoAudioMock.mockRejectedValue(
         new BinoChatError(
-          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.",
           "audio_configuracao",
         ),
       );
@@ -1353,7 +1353,7 @@ describe("cobertura do chat do Bino", () => {
       });
       fireEvent.click(screen.getByText("Parar e enviar"));
       expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
-        /problema aqui do Bino/i,
+        /problema meu aqui/i,
       );
       // Repetir não resolve chave/modelo errado e só queimaria o
       // limite do dia: nenhum botão de retry.
@@ -1385,7 +1385,7 @@ describe("cobertura do chat do Bino", () => {
       );
       callBinoAudioMock.mockRejectedValue(
         new BinoChatError(
-          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.",
           "audio_configuracao",
         ),
       );
@@ -1396,7 +1396,7 @@ describe("cobertura do chat do Bino", () => {
         await screen.findByText("Pedágio só depois de Porto Alegre."),
       ).toBeInTheDocument();
       expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
-        /problema aqui do Bino/i,
+        /problema meu aqui/i,
       );
       await waitFor(() => {
         expect(
@@ -2543,7 +2543,7 @@ describe("cobertura do chat do Bino", () => {
         JSON.stringify([{ conversationId: "chat-1", text: "Pergunta legada" }]),
       );
       callBinoChatMock.mockRejectedValueOnce(
-        new BinoChatError("Você atingiu o limite de hoje do Bino.", "limite_diario"),
+        new BinoChatError("Tu já falou bastante comigo hoje. Amanhã a gente continua.", "limite_diario"),
       );
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
       openChat();
