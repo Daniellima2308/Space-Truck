@@ -2292,6 +2292,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setFailedSends((current) =>
       current.filter((entry) => entry.conversationId !== conversationId),
     );
+    // E os envios compactos ainda na fila dela, com os placeholders.
+    const keptIndexes = pendingSendsRef.current
+      .map((item, index) => (item.conversationId === conversationId ? -1 : index))
+      .filter((index) => index >= 0);
+    pendingSendsRef.current = pendingSendsRef.current.filter(
+      (item) => item.conversationId !== conversationId,
+    );
+    setMiniOutgoing((current) =>
+      current.filter((_, index) => keptIndexes.includes(index)),
+    );
     if (activeId === conversationId) {
       setActiveId(null);
       setView("list");
@@ -2313,6 +2323,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     // Apagar tudo leva os retries em memória junto (inclusive os
     // áudios guardados neles).
     setFailedSends([]);
+    pendingSendsRef.current = [];
+    setMiniOutgoing([]);
     clearError();
     setView("list");
   };
