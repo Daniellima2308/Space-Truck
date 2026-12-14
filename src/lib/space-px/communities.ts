@@ -295,18 +295,6 @@ export function validateCommunityRequest(input: CommunityRequestInput): string |
 }
 
 /**
- * Enviar o pedido de nova comunidade. Nasce `pendente` (a RLS exige) e
- * não cria nada na hora: a aprovação é do Bino ou de Daniel (cap. 5).
- *
- * Idempotente pelo `requestId` gerado no cliente por tentativa de
- * formulário: se a resposta se perde (rede cai depois de o banco
- * gravar) e a pessoa tenta de novo com o mesmo id, o banco recusa o
- * segundo INSERT pela chave primária (23505) e devolvemos o pedido já
- * criado, em vez de duplicar. A busca do conflito filtra também pelo
- * `requester_id`: um id que por acaso seja de outra pessoa não é
- * devolvido (a RLS já barra, o filtro deixa isso explícito).
- */
-/**
  * Id da tentativa de pedido, gerado no cliente para a idempotência.
  * `crypto.randomUUID` só existe em contexto seguro; sem ele, monta um
  * UUID v4 com `getRandomValues` (mesmo fallback de finishTripOperation),
@@ -329,6 +317,18 @@ export function createCommunityRequestId(): string {
   ].join("-");
 }
 
+/**
+ * Enviar o pedido de nova comunidade. Nasce `pendente` (a RLS exige) e
+ * não cria nada na hora: a aprovação é do Bino ou de Daniel (cap. 5).
+ *
+ * Idempotente pelo `requestId` gerado no cliente por tentativa de
+ * formulário: se a resposta se perde (rede cai depois de o banco
+ * gravar) e a pessoa tenta de novo com o mesmo id, o banco recusa o
+ * segundo INSERT pela chave primária (23505) e devolvemos o pedido já
+ * criado, em vez de duplicar. A busca do conflito filtra também pelo
+ * `requester_id`: um id que por acaso seja de outra pessoa não é
+ * devolvido (a RLS já barra, o filtro deixa isso explícito).
+ */
 export async function requestCommunity(
   userId: string,
   input: CommunityRequestInput,

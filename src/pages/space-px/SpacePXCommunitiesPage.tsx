@@ -174,9 +174,10 @@ const SpacePXCommunitiesPage = () => {
         }
       }
     } catch {
-      setLoadError(true);
+      // Falha atrasada da conta anterior não marca erro na conta atual.
+      if (activeUserRef.current === userId) setLoadError(true);
     } finally {
-      setLoading(false);
+      if (activeUserRef.current === userId) setLoading(false);
     }
     if (userId) {
       try {
