@@ -2984,6 +2984,39 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
   });
 
+  it("dica durante o gesto diz fechar quando soltar vai fechar", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    const swipeUp = (release: boolean) => {
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
+      if (release) fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
+    };
+    swipeUp(true);
+    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    swipeUp(false);
+    expect(screen.getByText(/Solta pra fechar as opções/i)).toBeTruthy();
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
+    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+  });
+
+  it("cancelar o deslize: X e repetir pro lado fecham a caixa de digitar", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    const swipeSide = () => {
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+    };
+    swipeSide();
+    fireEvent.click(screen.getByRole("button", { name: /Fechar a caixa de digitar/i }));
+    expect(screen.queryByPlaceholderText(/Fala ou digita pra mim/i)).toBeNull();
+    swipeSide();
+    expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
+    swipeSide();
+    expect(screen.queryByPlaceholderText(/Fala ou digita pra mim/i)).toBeNull();
+  });
+
   it("opção rápida abre o chat com o pedido pronto", () => {
     render(<BinoChat />);
     const btn = screen.getByTestId("bino-chat-button");

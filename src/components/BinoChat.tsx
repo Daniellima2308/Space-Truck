@@ -2359,7 +2359,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           )}
           {gestureHint && (
             <p aria-live="polite" className="rounded-full bg-card px-3 py-1.5 text-xs font-bold text-foreground shadow-lg">
-              {gestureHint === "up" ? "↑ Solta pra ver as opções rápidas" : gestureHint === "down" ? "↓ Solta pra fechar" : "↔ Solta pra digitar ou gravar"}
+              {gestureHint === "up" ? (medallionExpanded ? "↑ Solta pra fechar as opções" : "↑ Solta pra ver as opções rápidas") : gestureHint === "down" ? (medallionExpanded || composerOpen ? "↓ Solta pra fechar" : "↓ Nada aberto pra fechar") : (composerOpen ? "↔ Solta pra fechar a caixa" : "↔ Solta pra digitar ou gravar")}
             </p>
           )}
           <button
