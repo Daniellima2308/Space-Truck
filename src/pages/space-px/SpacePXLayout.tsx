@@ -61,7 +61,7 @@ const SpacePXLayout = () => {
                     cn(
                       "flex flex-col items-center justify-center gap-0.5 flex-1 px-1 py-2 transition-colors relative",
                       isActive
-                        ? "text-primary"
+                        ? "text-primary-text"
                         : "text-muted-foreground hover:text-foreground",
                     )
                   }
@@ -81,7 +81,7 @@ const SpacePXLayout = () => {
                       <span
                         className={cn(
                           "text-[11px] font-semibold leading-tight",
-                          isActive ? "text-primary" : "",
+                          isActive ? "text-primary-text" : "",
                         )}
                       >
                         {tab.label}

@@ -63,9 +63,9 @@ export function TripHeroCard({ trip, vehicle }: TripHeroCardProps) {
       {currentFreight ? (
         <div className="space-y-2.5">
           <div className="space-y-1">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">Frete atual</p>
+            <p className="text-[10px] font-semibold uppercase tracking-wide text-primary-text">Frete atual</p>
             <p className="text-xs text-muted-foreground flex items-center gap-1.5 leading-tight">
-              <FontAwesomeIcon icon={iconMapPin} className="w-3.5 h-3.5 text-primary" /> {currentFreight.origin} → {currentFreight.destination}
+              <FontAwesomeIcon icon={iconMapPin} className="w-3.5 h-3.5 text-primary-text" /> {currentFreight.origin} → {currentFreight.destination}
             </p>
           </div>
 
@@ -73,7 +73,7 @@ export function TripHeroCard({ trip, vehicle }: TripHeroCardProps) {
             <>
               <Progress value={progressPercent} className="h-2.5 bg-secondary" />
               <div className="space-y-1.5 rounded-lg bg-secondary/40 px-2.5 py-2 border border-border/60">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">Previsão de chegada</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-primary-text">Previsão de chegada</p>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-foreground">
                   <span className="inline-flex items-center gap-1 font-semibold font-mono">
                     <FontAwesomeIcon icon={iconRoute} className="w-3 h-3 text-muted-foreground" />

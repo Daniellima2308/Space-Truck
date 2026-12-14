@@ -38,7 +38,7 @@ export function BottomNav() {
               onClick={() => navigate(item.path)}
               className={cn(
                 "flex flex-col items-center justify-center gap-0.5 flex-1 px-1 py-2 transition-colors relative",
-                isActive ? "text-primary" : "text-muted-foreground hover:text-foreground"
+                isActive ? "text-primary-text" : "text-muted-foreground hover:text-foreground"
               )}
             >
               {isActive && (
@@ -54,7 +54,7 @@ export function BottomNav() {
               <span
                 className={cn(
                   "text-[10px] font-semibold leading-tight",
-                  isActive ? "text-primary" : ""
+                  isActive ? "text-primary-text" : ""
                 )}
               >
                 {item.label}

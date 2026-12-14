@@ -2224,7 +2224,7 @@ export function BinoChat() {
               <div className="flex items-center gap-3">
                 <BinoAvatar size="lg" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-black uppercase tracking-[0.2em] text-primary">
+                  <p className="text-[11px] font-black uppercase tracking-[0.2em] text-primary-text">
                     Space Truck
                   </p>
                   <h2 className="text-2xl font-black leading-tight text-foreground">Bino</h2>
@@ -2294,7 +2294,7 @@ export function BinoChat() {
                     <button
                       type="button"
                       onClick={() => setSearch("")}
-                      className="font-bold text-primary"
+                      className="font-bold text-primary-text"
                     >
                       Limpar busca
                     </button>
@@ -2362,7 +2362,7 @@ export function BinoChat() {
                       >
                         <span
                           aria-hidden="true"
-                          className="flex h-11 min-w-11 items-center justify-center rounded-full bg-gradient-to-br from-lime-300/30 to-green-500/20 text-base font-black text-primary"
+                          className="flex h-11 min-w-11 items-center justify-center rounded-full bg-gradient-to-br from-lime-300/30 to-green-500/20 text-base font-black text-primary-text"
                         >
                           {displayTitle.charAt(0).toUpperCase()}
                         </span>

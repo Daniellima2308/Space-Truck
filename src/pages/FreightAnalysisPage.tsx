@@ -381,7 +381,7 @@ const FreightAnalysisPage = () => {
           </button>
           <div>
             <h1 className="text-xl font-black tracking-tight flex items-center gap-2">
-              <FontAwesomeIcon icon={iconCalculator} className="w-5 h-5 text-primary" />
+              <FontAwesomeIcon icon={iconCalculator} className="w-5 h-5 text-primary-text" />
               Análise de Frete
             </h1>
             <p className="text-xs text-muted-foreground">Calculadora ANTT</p>
@@ -402,7 +402,7 @@ const FreightAnalysisPage = () => {
             </div>
             <div>
               <label className="text-xs text-muted-foreground">
-                Distância (KM) {loadingRoute && <span className="text-primary animate-pulse ml-1">calculando rota...</span>}
+                Distância (KM) {loadingRoute && <span className="text-primary-text animate-pulse ml-1">calculando rota...</span>}
               </label>
               <div className="flex items-center gap-2">
                 <input
@@ -413,7 +413,7 @@ const FreightAnalysisPage = () => {
                   placeholder="Automático ou manual"
                   className="input-field"
                 />
-                <FontAwesomeIcon icon={iconRoute} className={`w-4 h-4 shrink-0 ${loadingRoute ? "text-primary animate-spin" : "text-muted-foreground"}`} />
+                <FontAwesomeIcon icon={iconRoute} className={`w-4 h-4 shrink-0 ${loadingRoute ? "text-primary-text animate-spin" : "text-muted-foreground"}`} />
               </div>
 
               {shouldShowEtaHint && (
@@ -484,9 +484,9 @@ const FreightAnalysisPage = () => {
               <div>
                 <label className="text-xs text-muted-foreground flex items-center gap-1.5">
                   Pedágio (R$)
-                  {loadingToll && <span className="text-[10px] text-primary font-medium animate-pulse">consultando...</span>}
+                  {loadingToll && <span className="text-[10px] text-primary-text font-medium animate-pulse">consultando...</span>}
                   {!loadingToll && !tollManuallyEdited && distanceKm > 0 && (
-                    <span className="text-[10px] text-primary font-medium">
+                    <span className="text-[10px] text-primary-text font-medium">
                       ({tollSource === "api" ? "TollGuru" : "estimado"})
                     </span>
                   )}
@@ -514,7 +514,7 @@ const FreightAnalysisPage = () => {
                       setTollSource("estimate");
                       // Will re-trigger the useEffect to fetch from API
                     }}
-                    className="text-[10px] text-primary underline mt-0.5"
+                    className="text-[10px] text-primary-text underline mt-0.5"
                   >
                     Recalcular automático
                   </button>

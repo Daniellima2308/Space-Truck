@@ -34,7 +34,9 @@ vi.mock("@/components/TripHeroCard", () => ({
 }));
 
 vi.mock("@/components/trip/FreightTab", () => ({
-  FreightTab: () => <div>Freight tab mock</div>,
+  FreightTab: ({ showForm }: { showForm: boolean }) => (
+    <div>Freight tab mock {showForm ? "form aberto" : "form fechado"}</div>
+  ),
 }));
 
 vi.mock("@/components/trip/FuelTab", () => ({
@@ -42,7 +44,9 @@ vi.mock("@/components/trip/FuelTab", () => ({
 }));
 
 vi.mock("@/components/trip/ExpenseTab", () => ({
-  ExpenseTab: () => <div>Expense tab mock</div>,
+  ExpenseTab: ({ showForm }: { showForm: boolean }) => (
+    <div>Expense tab mock {showForm ? "form aberto" : "form fechado"}</div>
+  ),
 }));
 
 const vehicle: Vehicle = {
@@ -72,7 +76,16 @@ const trip: Trip = {
       date: "2026-03-18",
     },
   ],
-  personalExpenses: [],
+  personalExpenses: [
+    {
+      id: "personal-1",
+      tripId: "trip-1",
+      category: "almoco_janta",
+      description: "Almoço",
+      value: 100,
+      date: "2026-03-18",
+    },
+  ],
   freights: [
     {
       id: "freight-1",
@@ -105,9 +118,9 @@ const trip: Trip = {
   ],
 };
 
-function buildContext(): AppContextType {
+function buildContext(tripOverride: Trip = trip): AppContextType {
   return {
-    data: { vehicles: [vehicle], trips: [trip], maintenanceServices: [] },
+    data: { vehicles: [vehicle], trips: [tripOverride], maintenanceServices: [] },
     loading: false,
     personalExpensesEnabled: true,
     setPersonalExpensesEnabled: vi.fn(),
@@ -118,7 +131,7 @@ function buildContext(): AppContextType {
     addTrip: vi.fn(),
     finishTrip: vi.fn(),
     deleteTrip: vi.fn(),
-    getActiveTrips: vi.fn(() => [trip]),
+    getActiveTrips: vi.fn(() => [tripOverride]),
     addFreight: vi.fn(),
     updateFreight: vi.fn(),
     deleteFreight: vi.fn(),
@@ -152,6 +165,18 @@ describe("TripDetailPage KM basis", () => {
       </MemoryRouter>,
     );
 
+    expect(screen.getByText("Quanto sobrou até agora")).toBeInTheDocument();
+    // Barra fecha com o saldo: receita 2.000 − custo 500 (200 pedágio + 200 comissão + 100 pessoal)
+    expect(screen.getByRole("img", { name: /Bruto de frete R\$\s*2\.000,00, custo R\$\s*500,00/ })).toBeInTheDocument();
+    expect(screen.getByText("Bruto de frete")).toBeInTheDocument();
+    // Frete atual visível sem abrir o resumo técnico
+    expect(screen.getByText("Hero mock")).toBeInTheDocument();
+    expect(screen.getByText(/Freight tab mock form fechado/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Lançar frete" }));
+    expect(screen.getByText(/Freight tab mock form aberto/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Lançar gasto" }));
+    expect(screen.getByText(/Expense tab mock form aberto/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /resumo técnico/i }));
     expect(screen.getByText("KM considerado até agora")).toBeInTheDocument();
     expect(screen.getByText("1.138 km")).toBeInTheDocument();
     expect(
@@ -198,5 +223,32 @@ describe("TripDetailPage KM basis", () => {
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "Confirmar encerramento mock" })).not.toBeInTheDocument();
     });
+  });
+
+  it("viagem fechada com saldo negativo mostra total e sem botões de lançar", () => {
+    const closedTrip: Trip = {
+      ...trip,
+      status: "finished",
+      freights: trip.freights.map((f) => ({ ...f, status: "completed" as const })),
+      expenses: [{ ...trip.expenses[0], value: 7000 }],
+    };
+    appContextMock.useApp.mockReturnValue(buildContext(closedTrip));
+    render(
+      <MemoryRouter initialEntries={["/trip/trip-1"]}>
+        <Routes>
+          <Route path="/trip/:id" element={<TripDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Quanto sobrou da viagem")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ Lançar gasto" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "+ Lançar frete" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Hero mock")).not.toBeInTheDocument();
+    expect(screen.getByText(/− R\$\s*800,00/)).toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: /resumo técnico/i });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
 });

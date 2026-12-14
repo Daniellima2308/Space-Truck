@@ -80,7 +80,7 @@ const WaitingAccessPage = () => {
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">O acesso será aberto aos poucos para testar com segurança.</p>
               </div>
               <div className="rounded-2xl border border-border/70 bg-background/70 p-4">
-                <FontAwesomeIcon icon={iconShield} aria-hidden="true" className="mb-3 h-5 w-5 text-primary" />
+                <FontAwesomeIcon icon={iconShield} aria-hidden="true" className="mb-3 h-5 w-5 text-primary-text" />
                 <p className="text-sm font-bold">App protegido</p>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">A área interna fica fechada até sua conta ser aprovada.</p>
               </div>
@@ -88,7 +88,7 @@ const WaitingAccessPage = () => {
 
             <div className="mt-8 rounded-3xl border border-primary/20 bg-primary/10 p-5">
               <div className="flex items-start gap-3">
-                <FontAwesomeIcon icon={iconSparkles} aria-hidden="true" className="mt-1 h-4 w-4 text-primary" />
+                <FontAwesomeIcon icon={iconSparkles} aria-hidden="true" className="mt-1 h-4 w-4 text-primary-text" />
                 <div>
                   <p className="text-sm font-bold text-foreground">Enquanto isso, o Bino está preparando a boleia.</p>
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">

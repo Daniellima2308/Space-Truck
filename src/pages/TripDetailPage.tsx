@@ -190,6 +190,7 @@ const TripDetailPage = () => {
   const [isFinishingTrip, setIsFinishingTrip] = useState(false);
   const [isDeletingTrip, setIsDeletingTrip] = useState(false);
   const [showDeleteTripDialog, setShowDeleteTripDialog] = useState(false);
+  const [showTechnical, setShowTechnical] = useState(false);
 
   const commissionsByFreight = useMemo(
     () =>
@@ -286,6 +287,12 @@ const TripDetailPage = () => {
         ? "Custo/KM previsto"
         : "Custo/KM";
 
+  const revenueForBar = isOpen ? grossToDate : grossTotal;
+  const costForBar =
+    totalOperationalCosts +
+    personalExpenses +
+    (isOpen ? commissionsToDate : commissionsTotal);
+  const revenueShare = revenueForBar + costForBar > 0 ? Math.round((revenueForBar / (revenueForBar + costForBar)) * 100) : 50;
   const activeFreight = getCurrentFreight(trip);
   const smartBanner = computeSmartBanner(
     trip,
@@ -438,7 +445,7 @@ const TripDetailPage = () => {
   return (
     <div className="min-h-screen bg-background pb-24">
       <header className="px-4 pt-6 pb-2">
-        <div className="gradient-card rounded-2xl border border-border/70 p-3.5">
+        <div className="rounded-2xl border border-border bg-card p-3.5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <button
@@ -487,7 +494,7 @@ const TripDetailPage = () => {
                   <button
                     onClick={() => setShowFinishModal(true)}
                     disabled={isFinishingTrip || isDeletingTrip}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-profit px-3.5 py-2 text-xs font-semibold text-primary-foreground transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 min-h-[48px] rounded-xl border border-border bg-secondary px-3.5 py-2 text-sm font-bold text-foreground transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {isFinishingTrip ? (
                       <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" />
@@ -541,6 +548,52 @@ const TripDetailPage = () => {
       </header>
 
       <div className="px-4 space-y-4">
+        <section aria-label="Saldo da viagem" className="rounded-2xl border border-border bg-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {isOpen ? "Quanto sobrou até agora" : "Quanto sobrou da viagem"}
+          </p>
+          <p className={`tabular-nums mt-1 text-4xl font-extrabold tracking-tight ${(isOpen ? netToDate : netTotal) >= 0 ? "text-profit" : "text-expense"}`}>
+            {(isOpen ? netToDate : netTotal) >= 0 ? "+" : "−"} {formatCurrency(Math.abs(isOpen ? netToDate : netTotal))}
+          </p>
+          <div className="mt-4 space-y-2" aria-label="Receita contra despesa">
+            <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`Bruto de frete ${formatCurrency(revenueForBar)}, custo ${formatCurrency(costForBar)}`}>
+              <div className="bg-profit" style={{ width: `${revenueShare}%` }} />
+              <div className="bg-expense" style={{ width: `${100 - revenueShare}%` }} />
+            </div>
+            <div className="tabular-nums flex items-center justify-between text-sm font-semibold">
+              <span className="text-profit">+ {formatCurrency(revenueForBar)}</span>
+              <span className="text-expense">− {formatCurrency(costForBar)}</span>
+            </div>
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>Bruto de frete</span><span>Saiu de custo</span>
+            </div>
+          </div>
+          {isOpen && (
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => { setTab("expenses"); setShowForm(true); document.getElementById("lancamentos")?.scrollIntoView?.({ behavior: "smooth" }); }}
+                className="flex min-h-[56px] flex-1 items-center justify-center rounded-xl bg-primary px-4 text-base font-bold text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                + Lançar gasto
+              </button>
+              <button
+                type="button"
+                onClick={() => { setTab("freights"); setShowForm(true); document.getElementById("lancamentos")?.scrollIntoView?.({ behavior: "smooth" }); }}
+                className="flex min-h-[56px] flex-1 items-center justify-center rounded-xl border border-border bg-secondary px-4 text-base font-bold text-secondary-foreground transition-opacity hover:opacity-90"
+              >
+                + Lançar frete
+              </button>
+            </div>
+          )}
+          {isOpen && (
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              {smartBanner.message}
+            </p>
+          )}
+        </section>
+
+        {isOpen && (
         <section className="space-y-2">
           <div>
             <h2 className="text-sm font-bold text-foreground">Frete atual</h2>
@@ -551,9 +604,89 @@ const TripDetailPage = () => {
           </div>
           <TripHeroCard trip={trip} vehicle={vehicle} />
         </section>
+        )}
+
+        <div id="lancamentos" className="space-y-2">
+          <div>
+            <h2 className="text-base font-bold text-foreground">Lançamentos da viagem</h2>
+            <p className="text-xs text-muted-foreground">
+              Alterne entre fretes, abastecimentos e despesas para revisar o que já entrou e o que ainda falta lançar.
+            </p>
+          </div>
+          <div className="flex gap-1 rounded-lg bg-secondary p-1">
+          {(
+            [
+              ["freights", "Fretes", iconMapPin],
+              ["fuel", "Abastecimentos", iconFuel],
+              ["expenses", "Despesas", iconReceipt],
+            ] as [Tab, string, IconDefinition][]
+          ).map(([key, label, icon]) => (
+            <button
+              key={key}
+              onClick={() => {
+                setTab(key);
+                setShowForm(false);
+              }}
+              className={`flex-1 flex min-h-[48px] items-center justify-center gap-1.5 py-2 rounded-md text-sm font-semibold transition-colors ${
+                tab === key
+                  ? "bg-accent text-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <FontAwesomeIcon icon={icon} className="w-3.5 h-3.5" /> {label}
+            </button>
+          ))}
+          </div>
+        </div>
+
+        {tab === "freights" && (
+          <FreightTab
+            trip={trip}
+            vehicle={vehicle}
+            isOpen={isOpen}
+            showForm={showForm}
+            setShowForm={setShowForm}
+            addFreight={addFreight}
+            updateFreight={updateFreight}
+            deleteFreight={deleteFreight}
+            startFreight={startFreight}
+            completeFreight={completeFreight}
+            onRequestOpenFreightForm={() => setShowForm(true)}
+            pendingCreations={pendingFreightCreations}
+          />
+        )}
+        {tab === "fuel" && (
+          <FuelTab
+            trip={trip}
+            isOpen={isOpen}
+            addFueling={addFueling}
+            updateFueling={updateFueling}
+            deleteFueling={deleteFueling}
+            pendingCreations={pendingFuelingCreations}
+          />
+        )}
+        {tab === "expenses" && (
+          <ExpenseTab
+            trip={trip}
+            isOpen={isOpen}
+            showForm={showForm}
+            setShowForm={setShowForm}
+            addExpense={addExpense}
+            updateExpense={updateExpense}
+            deleteExpense={deleteExpense}
+            pendingChanges={pendingExpenseChanges}
+          />
+        )}
+      </div>
+        <section aria-label="Resumo técnico" className="space-y-3 px-4 pt-4">
+          <button type="button" onClick={() => setShowTechnical((v) => !v)} aria-expanded={showTechnical} className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-border bg-card px-4 text-left text-sm font-bold">
+            Resumo técnico
+            <span aria-hidden="true">{showTechnical ? "−" : "+"}</span>
+          </button>
+          {showTechnical && (<>
 
         {isOpen && (
-          <section className="gradient-card rounded-xl p-3.5 space-y-3 border border-border/70">
+          <section className="rounded-xl bg-card p-3.5 space-y-3 border border-border">
             <div className="space-y-1">
               <h3 className="text-sm font-bold">{smartBanner.title}</h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
@@ -956,7 +1089,7 @@ const TripDetailPage = () => {
               Resumo rápido para entender o momento da viagem sem garimpar os cards.
             </p>
           </div>
-          <div className="gradient-card rounded-xl border border-border/70 p-3.5">
+          <div className="rounded-xl border border-border bg-card p-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
@@ -995,78 +1128,8 @@ const TripDetailPage = () => {
           </div>
         </section>
 
-        <div className="space-y-2">
-          <div>
-            <h2 className="text-sm font-bold text-foreground">Lançamentos da viagem</h2>
-            <p className="text-xs text-muted-foreground">
-              Alterne entre fretes, abastecimentos e despesas para revisar o que já entrou e o que ainda falta lançar.
-            </p>
-          </div>
-          <div className="flex gap-1 rounded-lg bg-secondary p-1">
-          {(
-            [
-              ["freights", "Fretes", iconMapPin],
-              ["fuel", "Abastecimentos", iconFuel],
-              ["expenses", "Despesas", iconReceipt],
-            ] as [Tab, string, IconDefinition][]
-          ).map(([key, label, icon]) => (
-            <button
-              key={key}
-              onClick={() => {
-                setTab(key);
-                setShowForm(false);
-              }}
-              className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-semibold transition-colors ${
-                tab === key
-                  ? "bg-accent text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <FontAwesomeIcon icon={icon} className="w-3.5 h-3.5" /> {label}
-            </button>
-          ))}
-          </div>
-        </div>
-
-        {tab === "freights" && (
-          <FreightTab
-            trip={trip}
-            vehicle={vehicle}
-            isOpen={isOpen}
-            showForm={showForm}
-            setShowForm={setShowForm}
-            addFreight={addFreight}
-            updateFreight={updateFreight}
-            deleteFreight={deleteFreight}
-            startFreight={startFreight}
-            completeFreight={completeFreight}
-            onRequestOpenFreightForm={() => setShowForm(true)}
-            pendingCreations={pendingFreightCreations}
-          />
-        )}
-        {tab === "fuel" && (
-          <FuelTab
-            trip={trip}
-            isOpen={isOpen}
-            addFueling={addFueling}
-            updateFueling={updateFueling}
-            deleteFueling={deleteFueling}
-            pendingCreations={pendingFuelingCreations}
-          />
-        )}
-        {tab === "expenses" && (
-          <ExpenseTab
-            trip={trip}
-            isOpen={isOpen}
-            showForm={showForm}
-            setShowForm={setShowForm}
-            addExpense={addExpense}
-            updateExpense={updateExpense}
-            deleteExpense={deleteExpense}
-            pendingChanges={pendingExpenseChanges}
-          />
-        )}
-      </div>
+          </>)}
+        </section>
 
       <MetricDetailDialog
         detail={activeDetail}
@@ -1172,7 +1235,7 @@ function MetricCard({
   return (
     <button
       onClick={onClick}
-      className="gradient-card min-h-[128px] rounded-xl border border-transparent p-3 text-left transition-colors hover:border-border/70"
+      className="min-h-[128px] rounded-xl border border-border bg-card p-3 text-left transition-colors hover:bg-secondary/60"
     >
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-1 text-muted-foreground">
@@ -1183,7 +1246,7 @@ function MetricCard({
         </div>
         <MetricStateDot state={state} />
       </div>
-      <p className={`text-base font-bold font-mono ${valueClass}`}>{value}</p>
+      <p className={`tabular-nums text-lg font-bold ${valueClass}`}>{value}</p>
       <p className="text-[11px] text-muted-foreground mt-1 leading-snug">
         {helperText}
       </p>

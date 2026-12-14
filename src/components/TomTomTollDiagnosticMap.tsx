@@ -438,10 +438,10 @@ export function TomTomTollDiagnosticMap({
     <div className="mb-4 overflow-hidden rounded-[1.75rem] border border-primary/20 bg-gradient-to-b from-card to-muted/20 shadow-lg">
       <div className="flex items-center justify-between px-4 py-3">
         <div>
-          <p className="text-[11px] font-black uppercase tracking-[0.18em] text-primary">Mapa TomTom</p>
+          <p className="text-[11px] font-black uppercase tracking-[0.18em] text-primary-text">Mapa TomTom</p>
           <p className="text-xs text-muted-foreground">Rota real, início/fim e pins das cobranças</p>
         </div>
-        <div className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-[11px] font-bold text-primary">
+        <div className="rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-[11px] font-bold text-primary-text">
           {diagnostic.items.length} pontos
         </div>
       </div>

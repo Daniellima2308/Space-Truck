@@ -9,7 +9,7 @@ export const supportTicketStatusLabels = {
 } satisfies Record<SupportTicketStatus, string>;
 
 export const supportTicketStatusTone = {
-  open: "bg-primary/10 text-primary border-primary/20",
+  open: "bg-primary/10 text-primary-text border-primary/20",
   in_review: "bg-info/10 text-info border-info/20",
   waiting_contact: "bg-warning/15 text-warning-foreground border-warning/20",
   answered: "bg-profit/10 text-profit border-profit/20",

@@ -109,7 +109,7 @@ export default function MorePage() {
           onClick={() => navigate("/perfil")}
           className="w-full bg-card border border-border rounded-2xl p-5 flex items-center gap-4 hover:bg-accent/40 transition-colors text-left"
         >
-          <div className="w-14 h-14 rounded-full bg-primary/15 flex items-center justify-center text-primary text-xl font-black shrink-0 overflow-hidden">
+          <div className="w-14 h-14 rounded-full bg-primary/15 flex items-center justify-center text-primary-text text-xl font-black shrink-0 overflow-hidden">
             {profile.avatar_url ? (
               <img src={profile.avatar_url} alt="Avatar" className="w-full h-full object-cover" />
             ) : (
@@ -119,7 +119,7 @@ export default function MorePage() {
           <div className="flex-1 min-w-0">
             <p className="font-bold truncate">{profile.display_name || "Motorista"}</p>
             <p className="text-sm text-muted-foreground truncate">{user?.email}</p>
-            <p className="text-xs text-primary mt-0.5 font-medium">Ver perfil completo</p>
+            <p className="text-xs text-primary-text mt-0.5 font-medium">Ver perfil completo</p>
           </div>
           <FontAwesomeIcon icon={iconChevronRight} className="w-5 h-5 text-muted-foreground shrink-0" />
         </button>
@@ -152,7 +152,7 @@ export default function MorePage() {
                   className={cn(
                     "flex-1 flex flex-col items-center gap-1.5 py-3 px-2 rounded-xl border text-xs font-semibold transition-colors",
                     theme === value
-                      ? "bg-primary/10 border-primary/30 text-primary"
+                      ? "bg-primary/10 border-primary/30 text-primary-text"
                       : "border-border text-muted-foreground hover:bg-accent/40"
                   )}
                 >

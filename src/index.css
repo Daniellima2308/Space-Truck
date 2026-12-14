@@ -6,30 +6,31 @@
 
 @layer base {
   :root {
-    /* LIGHT THEME - base: #F2F2F7 */
-    --background: 240 11% 96%;
-    --foreground: 220 20% 10%;
+    /* Fintech de Estrada — claro sol forte: #F5F6F4, limao #81F16C so acao/Bino */
+    --background: 100 8% 96%;
+    --foreground: 210 11% 8%;
     --card: 0 0% 100%;
-    --card-foreground: 220 20% 10%;
+    --card-foreground: 210 11% 8%;
     --popover: 0 0% 100%;
-    --popover-foreground: 220 20% 10%;
-    --primary: 142 71% 38%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 220 14% 90%;
-    --secondary-foreground: 220 20% 20%;
-    --muted: 220 11% 93%;
-    --muted-foreground: 220 10% 48%;
-    --accent: 220 14% 88%;
-    --accent-foreground: 220 20% 15%;
-    --destructive: 0 72% 51%;
+    --popover-foreground: 210 11% 8%;
+    --primary: 108 83% 68%;
+    --primary-text: 108 70% 24%;
+    --primary-foreground: 210 11% 8%;
+    --secondary: 100 7% 91%;
+    --secondary-foreground: 210 11% 14%;
+    --muted: 100 7% 92%;
+    --muted-foreground: 210 9% 32%;
+    --accent: 100 8% 89%;
+    --accent-foreground: 210 11% 10%;
+    --destructive: 0 74% 42%;
     --destructive-foreground: 0 0% 100%;
-    --border: 220 14% 88%;
-    --input: 220 14% 88%;
-    --ring: 142 71% 38%;
+    --border: 100 6% 84%;
+    --input: 100 6% 84%;
+    --ring: 108 60% 38%;
     --radius: 0.875rem;
-    --profit: 142 71% 35%;
+    --profit: 142 72% 29%;
     --profit-foreground: 142 80% 97%;
-    --expense: 0 72% 51%;
+    --expense: 0 74% 42%;
     --expense-foreground: 0 0% 100%;
     --warning: 38 92% 45%;
     --warning-foreground: 0 0% 100%;
@@ -37,17 +38,17 @@
     --info-foreground: 0 0% 100%;
     --sidebar-background: 0 0% 100%;
     --sidebar-foreground: 220 20% 15%;
-    --sidebar-primary: 142 71% 38%;
-    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-primary: 108 83% 68%;
+    --sidebar-primary-foreground: 210 11% 8%;
     --sidebar-accent: 220 11% 93%;
     --sidebar-accent-foreground: 220 20% 15%;
     --sidebar-border: 220 14% 88%;
-    --sidebar-ring: 142 71% 38%;
+    --sidebar-ring: 108 60% 38%;
     --px-orange: 24 100% 50%;
     --px-orange-foreground: 0 0% 100%;
-    --surface-1: 240 11% 96%;
+    --surface-1: 100 8% 96%;
     --surface-2: 0 0% 100%;
-    --surface-3: 220 14% 92%;
+    --surface-3: 100 7% 90%;
     --radio-panel: 220 14% 92%;
     --radio-panel-light: 220 11% 96%;
     --radio-display: 30 100% 45%;
@@ -60,49 +61,50 @@
   }
 
   .dark {
-    /* DARK THEME - base: #111315 */
+    /* Fintech de Estrada — noite grafite #121417/#1B1E23, sem preto puro */
     color-scheme: dark;
-    --background: 220 13% 8%;
-    --foreground: 210 18% 90%;
-    --card: 220 13% 11%;
-    --card-foreground: 210 18% 90%;
-    --popover: 220 13% 11%;
-    --popover-foreground: 210 18% 90%;
-    --primary: 142 65% 42%;
-    --primary-foreground: 220 20% 5%;
-    --secondary: 220 13% 16%;
-    --secondary-foreground: 210 18% 82%;
-    --muted: 220 12% 14%;
-    --muted-foreground: 215 12% 52%;
-    --accent: 220 13% 18%;
-    --accent-foreground: 210 18% 90%;
-    --destructive: 0 68% 48%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 220 12% 18%;
-    --input: 220 12% 16%;
-    --ring: 142 65% 42%;
+    --background: 220 12% 8%;
+    --foreground: 150 8% 94%;
+    --card: 220 13% 12%;
+    --card-foreground: 150 8% 94%;
+    --popover: 220 13% 12%;
+    --popover-foreground: 150 8% 94%;
+    --primary: 108 62% 64%;
+    --primary-text: 108 62% 64%;
+    --primary-foreground: 210 11% 8%;
+    --secondary: 220 12% 17%;
+    --secondary-foreground: 150 8% 88%;
+    --muted: 220 12% 15%;
+    --muted-foreground: 210 10% 72%;
+    --accent: 220 12% 19%;
+    --accent-foreground: 150 8% 94%;
+    --destructive: 0 91% 71%;
+    --destructive-foreground: 210 11% 8%;
+    --border: 220 11% 22%;
+    --input: 220 11% 20%;
+    --ring: 108 62% 64%;
     --radius: 0.875rem;
-    --profit: 142 65% 42%;
+    --profit: 160 84% 39%;
     --profit-foreground: 142 80% 10%;
-    --expense: 0 68% 48%;
-    --expense-foreground: 0 80% 96%;
+    --expense: 0 91% 71%;
+    --expense-foreground: 210 11% 8%;
     --warning: 38 92% 50%;
     --warning-foreground: 38 92% 10%;
     --info: 217 91% 60%;
     --info-foreground: 217 91% 10%;
     --sidebar-background: 220 14% 6%;
     --sidebar-foreground: 210 18% 82%;
-    --sidebar-primary: 142 65% 42%;
-    --sidebar-primary-foreground: 220 20% 5%;
+    --sidebar-primary: 108 62% 64%;
+    --sidebar-primary-foreground: 210 11% 8%;
     --sidebar-accent: 220 13% 14%;
     --sidebar-accent-foreground: 210 18% 90%;
     --sidebar-border: 220 12% 16%;
-    --sidebar-ring: 142 65% 42%;
+    --sidebar-ring: 108 62% 64%;
     --px-orange: 24 100% 50%;
     --px-orange-foreground: 0 0% 100%;
-    --surface-1: 220 13% 8%;
-    --surface-2: 220 13% 11%;
-    --surface-3: 220 13% 14%;
+    --surface-1: 220 12% 8%;
+    --surface-2: 220 13% 12%;
+    --surface-3: 220 12% 16%;
     --radio-panel: 220 15% 8%;
     --radio-panel-light: 220 12% 12%;
     --radio-display: 30 100% 50%;
@@ -148,6 +150,10 @@
     border: 1px solid hsl(var(--primary) / 0.3);
   }
 
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
   .text-mono {
     font-family: 'JetBrains Mono', monospace;
   }
@@ -181,7 +187,7 @@
   }
 
   .chip-active {
-    @apply bg-primary/10 border-primary/30 text-primary;
+    @apply bg-primary/10 border-primary/30 text-primary-text;
   }
 
   .input-field {

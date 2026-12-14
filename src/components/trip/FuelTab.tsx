@@ -320,7 +320,7 @@ export function FuelTab({ trip, isOpen, addFueling, updateFueling, deleteFueling
                   {isOpen && (
                     <>
                       <button onClick={() => setExpandedId(isExpanded ? null : f.id)} disabled={isPending} aria-label="Editar abastecimento" className="p-1 disabled:opacity-50">
-                        <FontAwesomeIcon icon={iconPencil} className={`w-3.5 h-3.5 transition-colors ${isExpanded ? "text-primary" : "text-muted-foreground hover:text-foreground"}`} />
+                        <FontAwesomeIcon icon={iconPencil} className={`w-3.5 h-3.5 transition-colors ${isExpanded ? "text-primary-text" : "text-muted-foreground hover:text-foreground"}`} />
                       </button>
                       <button onClick={() => setFuelingToDelete(f)} disabled={isPending} className="p-1 disabled:opacity-50" aria-label="Excluir abastecimento"><FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" /></button>
                     </>

@@ -128,7 +128,7 @@ const ToolsPage = () => {
                       icon={item.icon}
                       className={cn(
                         "w-5 h-5",
-                        item.available ? "text-primary" : "text-muted-foreground"
+                        item.available ? "text-primary-text" : "text-muted-foreground"
                       )}
                     />
                   </div>

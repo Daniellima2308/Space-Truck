@@ -53,7 +53,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
         </div>
         <button
           onClick={() => navigate("/vehicles")}
-          className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-primary/10 text-primary text-sm font-semibold hover:bg-primary/20 transition-colors"
+          className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-primary/10 text-primary-text text-sm font-semibold hover:bg-primary/20 transition-colors"
         >
           <FontAwesomeIcon icon={iconPlus} className="w-4 h-4" />
           Cadastrar primeiro veículo
@@ -68,7 +68,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
       <div className="rounded-2xl p-5 border border-border/60 bg-gradient-to-br from-card to-muted/20 space-y-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-            <FontAwesomeIcon icon={iconTruck} className="w-5 h-5 text-primary" />
+            <FontAwesomeIcon icon={iconTruck} className="w-5 h-5 text-primary-text" />
           </div>
           <div>
             <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground mb-0.5">
@@ -226,7 +226,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
             ) : (
               <button
                 onClick={(e) => { e.stopPropagation(); navigate(`/trip/${trip.id}`); }}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 transition-colors"
+                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary/10 text-primary-text text-xs font-semibold hover:bg-primary/20 transition-colors"
               >
                 Continuar <FontAwesomeIcon icon={iconChevronRight} className="w-3.5 h-3.5" />
               </button>
