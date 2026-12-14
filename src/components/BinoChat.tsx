@@ -18,6 +18,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
+import { useInRouterContext, useLocation } from "react-router-dom";
 import {
   FontAwesomeIcon,
   iconArrowLeft,
@@ -215,6 +216,16 @@ function BinoStatusIndicator({
 }
 
 export function BinoChat() {
+  const inRouter = useInRouterContext();
+  return inRouter ? <BinoChatRouted /> : <BinoChatInner pathname={window.location.pathname} />;
+}
+
+function BinoChatRouted() {
+  const { pathname } = useLocation();
+  return <BinoChatInner pathname={pathname} />;
+}
+
+function BinoChatInner({ pathname }: { pathname: string }) {
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const [open, setOpen] = useState(false);
@@ -2263,7 +2274,7 @@ export function BinoChat() {
           style={medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }}
         >
           {medallionExpanded && (() => {
-            const ctx = binoScreenContext(window.location.pathname);
+            const ctx = binoScreenContext(pathname);
             return (
               <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] animate-in fade-in slide-in-from-bottom-2 duration-200 rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
                 <p className="text-sm font-black text-foreground">{ctx.title}</p>
