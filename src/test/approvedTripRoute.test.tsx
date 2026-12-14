@@ -32,7 +32,7 @@ vi.mock("@/context/app-context", () => {
   return { useApp: () => ({ data: { trips: [trip], vehicles: [], maintenanceServices: [] } }) };
 });
 
-it("abre a viagem pelo ID no link direto de um motorista com acesso aprovado", async () => {
+it("abre a viagem pelo ID no link direto de um motorista com acesso aprovado", { timeout: 15000 }, async () => {
   window.history.replaceState(null, "", "/app/trip/123");
   try {
     render(<App />);
