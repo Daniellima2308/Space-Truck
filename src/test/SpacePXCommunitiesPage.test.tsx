@@ -13,12 +13,20 @@ import SpacePXCommunitiesPage from "@/pages/space-px/SpacePXCommunitiesPage";
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
+  queryLog: [] as Array<{
+    table: string;
+    columns: string;
+    options: unknown;
+    filters: Array<{ column: string; value: unknown }>;
+  }>,
 }));
 
 const testControl = vi.hoisted(() => ({
   currentUser: { id: "user-1" } as { id: string } | null,
   selectErrorTables: new Set<string>(),
   insertError: null as null | { message: string; code?: string },
+  // Grava o pedido mas responde erro: simula a resposta perdida na rede.
+  insertErrorAfterWrite: false,
   deleteError: null as null | { message: string },
   insertGate: null as null | Promise<void>,
   requestsSelectGate: null as null | Promise<void>,
@@ -61,6 +69,7 @@ function makeBuilder(table: string) {
     orFilter: null as string | null,
     orderColumns: [] as Array<{ column: string; ascending: boolean }>,
     limitCount: null as number | null,
+    countHead: false,
     performed: false,
   };
 
@@ -115,19 +124,42 @@ function makeBuilder(table: string) {
       return { data: created, error: null };
     }
     if (table === "space_px_community_requests") {
+      // Chave primária: retry com o mesmo id do cliente conflita.
+      const duplicate = dbState.requests.some(
+        (row) => row.id === state.insertValues?.id,
+      );
+      if (duplicate) {
+        return {
+          data: null,
+          error: { message: "duplicate key value violates unique constraint", code: "23505" },
+        };
+      }
       const created = {
         id: `pedido-${dbState.requests.length + 1}`,
         created_at: new Date().toISOString(),
         ...state.insertValues,
       };
       dbState.requests.push(created);
+      if (testControl.insertErrorAfterWrite) {
+        testControl.insertErrorAfterWrite = false;
+        return { data: null, error: { message: "network request failed" } };
+      }
       return { data: created, error: null };
     }
     return { data: null, error: null };
   };
 
   const builder = {
-    select: vi.fn(() => builder),
+    select: vi.fn((columns: string, options?: { count?: string; head?: boolean }) => {
+      if (options?.head) state.countHead = true;
+      sharedMocks.queryLog.push({
+        table,
+        columns,
+        options,
+        filters: state.filters,
+      });
+      return builder;
+    }),
     insert: vi.fn((values: Row) => {
       state.mode = "insert";
       state.insertValues = values;
@@ -157,13 +189,35 @@ function makeBuilder(table: string) {
       state.limitCount = count;
       return builder;
     }),
-    single: vi.fn(async () => performInsert()),
+    single: vi.fn(async () => {
+      if (state.mode === "insert") return performInsert();
+      const row = filtered()[0];
+      return row
+        ? { data: row, error: null }
+        : {
+            data: null,
+            error: { message: "JSON object requested, 0 rows", code: "PGRST116" },
+          };
+    }),
     then: (
       resolve: (value: { data: Row[] | Row | null; error: unknown }) => unknown,
       reject?: (reason: unknown) => unknown,
     ) => {
       const run = async () => {
         if (state.mode === "insert") return performInsert();
+        if (state.countHead) {
+          if (testControl.selectErrorTables.has(table)) {
+            return {
+              data: null,
+              error: {
+                message: `relation "public.${table}" does not exist`,
+                code: "42P01",
+              },
+              count: null,
+            };
+          }
+          return { data: null, error: null, count: filtered().length };
+        }
         if (state.mode === "delete") {
           if (testControl.deleteError) {
             return { data: null, error: testControl.deleteError };
@@ -256,6 +310,8 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     testControl.currentUser = { id: "user-1" };
     testControl.selectErrorTables = new Set();
     testControl.insertError = null;
+    testControl.insertErrorAfterWrite = false;
+    sharedMocks.queryLog.length = 0;
     testControl.deleteError = null;
     testControl.insertGate = null;
     testControl.requestsSelectGate = null;
@@ -761,5 +817,119 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
       await screen.findByRole("button", { name: "Abrir comunidade Avisos" }),
     ).toBeInTheDocument();
     expect(sessionStorage.getItem("px_invite_channel")).toBeNull();
+  });
+
+  it("retry após resposta perdida reutiliza o id e não duplica o pedido", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    // Primeira tentativa grava no banco, mas a resposta se perde.
+    testControl.insertErrorAfterWrite = true;
+    render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    fireEvent.change(screen.getByLabelText("Nome da comunidade"), {
+      target: { value: "Comida e descanso" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    await waitFor(() => {
+      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Não deu para enviar o pedido" }),
+      );
+    });
+    // O pedido já existe no banco, mesmo com o erro na tela.
+    expect(dbState.requests).toHaveLength(1);
+    const firstId = dbState.requests[0].id;
+
+    // Tentar de novo com o mesmo texto: mesmo id, conflito tratado
+    // buscando o registro já criado — continua um pedido só.
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    await waitFor(() => {
+      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: "Pedido enviado. O Bino vai analisar.",
+        }),
+      );
+    });
+    expect(dbState.requests).toHaveLength(1);
+    expect(dbState.requests[0].id).toBe(firstId);
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(myRequests).getAllByText("Comida e descanso")).toHaveLength(1);
+  });
+
+  it("follows: estado só do próprio usuário e contagem head, sem baixar follows alheios", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedCommunity({
+      id: "c-humor",
+      name: "Humor",
+      description: "Piada, resenha e vida na comunidade",
+      created_at: "2026-12-10T10:01:00.000Z",
+    });
+    seedFollow("user-1", "c-humor");
+    seedFollow("user-2", "c-avisos");
+    seedFollow("user-3", "c-avisos");
+    render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("2 pessoas seguem")).toBeInTheDocument();
+    expect(screen.getByText("1 pessoa segue")).toBeInTheDocument();
+
+    const followQueries = sharedMocks.queryLog.filter(
+      (query) => query.table === "space_px_follows",
+    );
+    expect(followQueries.length).toBeGreaterThan(0);
+    for (const query of followQueries) {
+      const isCountHead =
+        (query.options as { head?: boolean } | undefined)?.head === true;
+      const isOwnFollows = query.filters.some(
+        (filter) => filter.column === "user_id" && filter.value === "user-1",
+      );
+      // Nenhuma consulta baixa follows de todo mundo.
+      expect(isCountHead || isOwnFollows).toBe(true);
+    }
+    // Uma contagem head por comunidade.
+    const countQueries = followQueries.filter(
+      (query) =>
+        (query.options as { head?: boolean } | undefined)?.head === true,
+    );
+    expect(countQueries).toHaveLength(2);
+  });
+
+  it("troca de conta não expõe pedidos nem seguindo da conta anterior", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedFollow("user-1", "c-avisos");
+    dbState.requests.push({
+      id: "pedido-a",
+      requester_id: "user-1",
+      name: "Pedido da conta A",
+      description: "",
+      reason: "",
+      status: "pendente",
+      created_at: "2026-12-13T10:00:00.000Z",
+    });
+    const { rerender } = render(<SpacePXCommunitiesPage />);
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(myRequests).getByText("Pedido da conta A")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Deixar de seguir Avisos" }),
+    ).toBeInTheDocument();
+
+    // Conta troca com a página montada: o filtro é durante o render,
+    // então nem o primeiro render da conta B mostra dados da A.
+    testControl.currentUser = { id: "user-2" };
+    rerender(<SpacePXCommunitiesPage />);
+    expect(screen.queryByText("Pedido da conta A")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Deixar de seguir Avisos" }),
+    ).not.toBeInTheDocument();
+
+    // E continua assim depois que a carga da conta B termina.
+    expect(
+      await screen.findByRole("button", { name: "Seguir Avisos" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Pedido da conta A")).not.toBeInTheDocument();
   });
 });
