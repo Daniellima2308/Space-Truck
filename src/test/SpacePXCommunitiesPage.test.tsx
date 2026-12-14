@@ -58,9 +58,24 @@ function makeBuilder(table: string) {
     insertValues: null as Row | null,
     filters: [] as Array<{ column: string; value: unknown }>,
     gtFilters: [] as Array<{ column: string; value: string }>,
+    orFilter: null as string | null,
     orderColumns: [] as Array<{ column: string; ascending: boolean }>,
     limitCount: null as number | null,
     performed: false,
+  };
+
+  const matchesOr = (row: Row) => {
+    if (!state.orFilter) return true;
+    // Cursor de "Meus pedidos": created_at.lt.X,and(created_at.eq.X,id.lt.Y)
+    const match = state.orFilter.match(
+      /^created_at\.lt\.(.+),and\(created_at\.eq\.(.+),id\.lt\.(.+)\)$/,
+    );
+    if (!match) return false;
+    const createdAt = String(row.created_at ?? "");
+    return (
+      createdAt < match[1] ||
+      (createdAt === match[2] && String(row.id ?? "") < match[3])
+    );
   };
 
   const filtered = () =>
@@ -69,7 +84,8 @@ function makeBuilder(table: string) {
         state.filters.every((filter) => row[filter.column] === filter.value) &&
         state.gtFilters.every(
           (filter) => String(row[filter.column] ?? "") > filter.value,
-        ),
+        ) &&
+        matchesOr(row),
     );
 
   const performInsert = async (): Promise<{ data: Row | null; error: unknown }> => {
@@ -127,6 +143,10 @@ function makeBuilder(table: string) {
     }),
     gt: vi.fn((column: string, value: string) => {
       state.gtFilters.push({ column, value });
+      return builder;
+    }),
+    or: vi.fn((filters: string) => {
+      state.orFilter = filters;
       return builder;
     }),
     order: vi.fn((column: string, options: { ascending: boolean }) => {

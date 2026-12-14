@@ -240,7 +240,12 @@ const SpacePXCommunitiesPage = () => {
       // Conta trocou durante o envio: o pedido foi gravado para a conta
       // anterior, mas não aparece na tela da conta atual.
       if (activeUserRef.current !== userId) return;
-      setMyRequests((prev) => [created, ...prev]);
+      // Sem duplicar: a busca inicial pode já ter trazido este pedido
+      // antes de a resposta do envio chegar.
+      setMyRequests((prev) => [
+        created,
+        ...prev.filter((request) => request.id !== created.id),
+      ]);
       setRequestsError(false);
       setRequestName("");
       setRequestDescription("");

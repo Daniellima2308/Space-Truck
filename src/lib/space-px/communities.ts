@@ -38,6 +38,7 @@ interface DbError {
 interface SelectBuilder<T> extends PromiseLike<{ data: T[] | null; error: DbError | null }> {
   eq(column: string, value: string): SelectBuilder<T>;
   gt(column: string, value: string): SelectBuilder<T>;
+  or(filters: string): SelectBuilder<T>;
   order(column: string, options: { ascending: boolean }): SelectBuilder<T>;
   limit(count: number): SelectBuilder<T>;
 }
@@ -162,19 +163,41 @@ export async function unfollowCommunity(
   if (error) fail("Falha ao deixar de seguir comunidade do Space PX", error);
 }
 
-/** Pedidos de nova comunidade do próprio usuário, do mais novo ao mais velho. */
+/**
+ * Pedidos de nova comunidade do próprio usuário, do mais novo ao mais
+ * velho. Paginado por cursor (created_at, id) pelo mesmo motivo dos
+ * follows: sem paginação, o PostgREST corta em 1000 linhas e os
+ * pedidos mais antigos somem de "Meus pedidos" em silêncio.
+ */
 export async function fetchMyCommunityRequests(
   userId: string,
   db: SpacePxDb = defaultDb,
 ): Promise<SpacePxCommunityRequest[]> {
-  const { data, error } = await db
-    .from<SpacePxCommunityRequest>("space_px_community_requests")
-    .select("id, requester_id, name, description, reason, status, created_at")
-    .eq("requester_id", userId)
-    .order("created_at", { ascending: false })
-    .order("id", { ascending: false });
-  if (error || !data) fail("Falha ao carregar pedidos de comunidade do Space PX", error);
-  return data;
+  const pageSize = 1000;
+  const requests: SpacePxCommunityRequest[] = [];
+  let cursor: { createdAt: string; id: string } | null = null;
+  for (;;) {
+    let query = db
+      .from<SpacePxCommunityRequest>("space_px_community_requests")
+      .select("id, requester_id, name, description, reason, status, created_at")
+      .eq("requester_id", userId)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
+      .limit(pageSize);
+    if (cursor !== null) {
+      query = query.or(
+        `created_at.lt.${cursor.createdAt},and(created_at.eq.${cursor.createdAt},id.lt.${cursor.id})`,
+      );
+    }
+    const { data, error } = await query;
+    if (error || !data) {
+      fail("Falha ao carregar pedidos de comunidade do Space PX", error);
+    }
+    requests.push(...data);
+    if (data.length < pageSize) return requests;
+    const last = data[data.length - 1];
+    cursor = { createdAt: last.created_at, id: last.id };
+  }
 }
 
 export interface CommunityRequestInput {

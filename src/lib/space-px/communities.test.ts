@@ -3,6 +3,7 @@ import {
   communityRequestStatusLabel,
   fetchCommunities,
   fetchCommunityFollows,
+  fetchMyCommunityRequests,
   filterCommunities,
   followedCommunityIds,
   followerCounts,
@@ -50,6 +51,7 @@ function fakeDb(result: { data?: unknown; error?: { message: string; code?: stri
           return builder;
         }),
         gt: vi.fn(() => builder),
+        or: vi.fn(() => builder),
         order: vi.fn(() => builder),
         limit: vi.fn(() => builder),
         single: vi.fn(async () => ({
@@ -205,6 +207,49 @@ describe("acesso às tabelas space_px_*", () => {
     // deslocamento: apagar uma linha no meio da carga não pula outra.
     expect(cursors).toEqual([null, "follow-0999"]);
     expect(follows[0]).toEqual({ user_id: "user-0", target_id: "c1" });
+  });
+
+  it("meus pedidos são paginados por cursor para não truncar em 1000 linhas", async () => {
+    const page = (start: number, size: number) =>
+      Array.from({ length: size }, (_, index) => ({
+        id: `pedido-${String(start + index).padStart(4, "0")}`,
+        requester_id: "user-1",
+        name: `Comunidade ${start + index}`,
+        description: "",
+        reason: "",
+        status: "pendente",
+        created_at: "2026-12-14T10:00:00.000Z",
+      }));
+    const cursors: Array<string | null> = [];
+    const db = {
+      from: () => {
+        let cursor: string | null = null;
+        const builder = {
+          select: () => builder,
+          eq: () => builder,
+          or: (filters: string) => {
+            cursor = filters;
+            return builder;
+          },
+          order: () => builder,
+          limit: () => builder,
+          then: (
+            resolve: (value: { data: unknown; error: null }) => unknown,
+          ) => {
+            cursors.push(cursor);
+            const data = cursor === null ? page(0, 1000) : page(1000, 2);
+            return Promise.resolve({ data, error: null }).then(resolve);
+          },
+        };
+        return builder;
+      },
+    } as unknown as SpacePxDb;
+    const requests = await fetchMyCommunityRequests("user-1", db);
+    expect(requests).toHaveLength(1002);
+    expect(cursors).toEqual([
+      null,
+      "created_at.lt.2026-12-14T10:00:00.000Z,and(created_at.eq.2026-12-14T10:00:00.000Z,id.lt.pedido-0999)",
+    ]);
   });
 
   it("seguir grava target_type comunidade e target_id da comunidade", async () => {
