@@ -291,19 +291,61 @@ describe("acesso às tabelas space_px_*", () => {
     ]);
   });
 
-  it("erro na contagem de seguidores vira exceção simples", async () => {
-    const { db } = fakeDb({
-      data: null,
-      error: { message: 'relation "space_px_follows" does not exist' },
-      count: null,
-    });
-    const error = await fetchCommunityFollowerCounts(["c1"], db).catch(
-      (caught: unknown) => caught,
-    );
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toBe(
-      "Falha ao contar seguidores das comunidades do Space PX",
-    );
+  it("contagem que falha degrada só aquela comunidade, sem derrubar as outras", async () => {
+    const consoleError = vi
+      .spyOn(console, "error")
+      .mockImplementation(() => undefined);
+    const db = {
+      from: () => {
+        const filters: Array<[string, string]> = [];
+        const builder = {
+          select: () => builder,
+          eq: (column: string, value: string) => {
+            filters.push([column, value]);
+            return builder;
+          },
+          then: (
+            resolve: (value: {
+              data: null;
+              error: { message: string } | null;
+              count: number | null;
+            }) => unknown,
+            reject?: (reason: unknown) => unknown,
+          ) => {
+            const targetId = filters.find(
+              ([column]) => column === "target_id",
+            )?.[1];
+            // c2: erro do banco; c3: rede rejeita a promessa. Nenhuma
+            // das duas pode derrubar a contagem de c1.
+            if (targetId === "c3") {
+              return Promise.reject(new Error("network request failed")).then(
+                resolve,
+                reject,
+              );
+            }
+            return Promise.resolve(
+              targetId === "c2"
+                ? {
+                    data: null,
+                    error: {
+                      message: 'relation "space_px_follows" does not exist',
+                    },
+                    count: null,
+                  }
+                : { data: null, error: null, count: 4 },
+            ).then(resolve, reject);
+          },
+        };
+        return builder;
+      },
+    } as unknown as SpacePxDb;
+    const counts = await fetchCommunityFollowerCounts(["c1", "c2", "c3"], db);
+    expect([...counts.entries()].sort()).toEqual([
+      ["c1", 4],
+      ["c2", null],
+      ["c3", null],
+    ]);
+    consoleError.mockRestore();
   });
 
   it("meus pedidos são paginados por cursor para não truncar em 1000 linhas", async () => {
@@ -372,14 +414,22 @@ describe("acesso às tabelas space_px_*", () => {
   });
 
   it("deixar de seguir apaga só o follow do usuário naquela comunidade", async () => {
-    const { db, calls } = fakeDb({ data: null, error: null });
-    await unfollowCommunity("user-1", "c1", db);
+    // data com a linha apagada: o retorno confirma a exclusão.
+    const { db, calls } = fakeDb({ data: [{ id: "follow-1" }], error: null });
+    await expect(unfollowCommunity("user-1", "c1", db)).resolves.toBe(true);
     expect(calls[0].op).toBe("delete");
     expect(calls[0].filters).toEqual([
       ["user_id", "user-1"],
       ["target_type", "comunidade"],
       ["target_id", "c1"],
     ]);
+  });
+
+  it("deixar de seguir sem linha apagada devolve false (não desconta seguidor)", async () => {
+    // Outra aba já deixou de seguir: o DELETE não remove nada e a
+    // tela não pode descontar a contagem de novo.
+    const { db } = fakeDb({ data: [], error: null });
+    await expect(unfollowCommunity("user-1", "c1", db)).resolves.toBe(false);
   });
 
   it("pedido nasce pendente, com textos aparados", async () => {
