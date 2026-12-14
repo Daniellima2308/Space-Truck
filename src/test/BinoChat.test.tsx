@@ -3196,9 +3196,13 @@ describe("cobertura do chat do Bino", () => {
     render(<BinoChat />);
     const btn = screen.getByTestId("bino-chat-button");
     btn.focus();
-    fireEvent.keyDown(btn, { key: "ArrowLeft" });
+    fireEvent.keyDown(btn, { key: "ArrowRight" });
     const saved = JSON.parse(localStorage.getItem("bino-medallion-pos") ?? "null") as { x: number; y: number } | null;
-    expect(saved).not.toBeNull();
+    // jsdom: medalhão nasce em 0,0; uma seta anda 16 px e salva.
+    expect(saved?.x).toBe(16);
+    fireEvent.keyDown(btn, { key: "ArrowRight" });
+    const saved2 = JSON.parse(localStorage.getItem("bino-medallion-pos") ?? "null") as { x: number; y: number } | null;
+    expect(saved2?.x).toBe(32);
     expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
   });
 

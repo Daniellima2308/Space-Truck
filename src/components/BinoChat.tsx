@@ -2658,12 +2658,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               if (drag.lockedSwipe ?? dir) applySwipeFollow(dx, dy);
             }}
             onPointerUp={(event) => {
+              const drag = dragRef.current;
+              // Segundo dedo soltando não mexe no gesto do primeiro.
+              if (!drag || event.pointerId !== drag.pointerId) return;
+              dragRef.current = null;
               if (holdTimerRef.current) { window.clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
               setGestureHint(null);
               resetSwipeFollow();
-              const drag = dragRef.current;
-              if (!drag || event.pointerId !== drag.pointerId) return;
-              dragRef.current = null;
               const gesture = drag.holdDrag
                 ? "drag"
                 : drag.lockedSwipe
