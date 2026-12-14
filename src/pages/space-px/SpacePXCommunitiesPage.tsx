@@ -6,6 +6,7 @@ import {
   COMMUNITY_REQUEST_NAME_MAX,
   COMMUNITY_REQUEST_TEXT_MAX,
   communityRequestStatusLabel,
+  createCommunityRequestId,
   fetchCommunities,
   fetchCommunityFollowerCounts,
   fetchMyCommunityRequests,
@@ -315,7 +316,7 @@ const SpacePXCommunitiesPage = () => {
       pendingRequestRef.current?.fingerprint !== fingerprint
     ) {
       pendingRequestRef.current = {
-        id: crypto.randomUUID(),
+        id: createCommunityRequestId(),
         userId,
         fingerprint,
       };

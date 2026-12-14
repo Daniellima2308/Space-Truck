@@ -295,57 +295,60 @@ describe("acesso às tabelas space_px_*", () => {
     const consoleError = vi
       .spyOn(console, "error")
       .mockImplementation(() => undefined);
-    const db = {
-      from: () => {
-        const filters: Array<[string, string]> = [];
-        const builder = {
-          select: () => builder,
-          eq: (column: string, value: string) => {
-            filters.push([column, value]);
-            return builder;
-          },
-          then: (
-            resolve: (value: {
-              data: null;
-              error: { message: string } | null;
-              count: number | null;
-            }) => unknown,
-            reject?: (reason: unknown) => unknown,
-          ) => {
-            const targetId = filters.find(
-              ([column]) => column === "target_id",
-            )?.[1];
-            // c2: erro do banco; c3: rede rejeita a promessa. Nenhuma
-            // das duas pode derrubar a contagem de c1.
-            if (targetId === "c3") {
-              return Promise.reject(new Error("network request failed")).then(
-                resolve,
-                reject,
-              );
-            }
-            return Promise.resolve(
-              targetId === "c2"
-                ? {
-                    data: null,
-                    error: {
-                      message: 'relation "space_px_follows" does not exist',
-                    },
-                    count: null,
-                  }
-                : { data: null, error: null, count: 4 },
-            ).then(resolve, reject);
-          },
-        };
-        return builder;
-      },
-    } as unknown as SpacePxDb;
-    const counts = await fetchCommunityFollowerCounts(["c1", "c2", "c3"], db);
-    expect([...counts.entries()].sort()).toEqual([
-      ["c1", 4],
-      ["c2", null],
-      ["c3", null],
-    ]);
-    consoleError.mockRestore();
+    try {
+      const db = {
+        from: () => {
+          const filters: Array<[string, string]> = [];
+          const builder = {
+            select: () => builder,
+            eq: (column: string, value: string) => {
+              filters.push([column, value]);
+              return builder;
+            },
+            then: (
+              resolve: (value: {
+                data: null;
+                error: { message: string } | null;
+                count: number | null;
+              }) => unknown,
+              reject?: (reason: unknown) => unknown,
+            ) => {
+              const targetId = filters.find(
+                ([column]) => column === "target_id",
+              )?.[1];
+              // c2: erro do banco; c3: rede rejeita a promessa. Nenhuma
+              // das duas pode derrubar a contagem de c1.
+              if (targetId === "c3") {
+                return Promise.reject(new Error("network request failed")).then(
+                  resolve,
+                  reject,
+                );
+              }
+              return Promise.resolve(
+                targetId === "c2"
+                  ? {
+                      data: null,
+                      error: {
+                        message: 'relation "space_px_follows" does not exist',
+                      },
+                      count: null,
+                    }
+                  : { data: null, error: null, count: 4 },
+              ).then(resolve, reject);
+            },
+          };
+          return builder;
+        },
+      } as unknown as SpacePxDb;
+      const counts = await fetchCommunityFollowerCounts(["c1", "c2", "c3"], db);
+      expect([...counts.entries()].sort()).toEqual([
+        ["c1", 4],
+        ["c2", null],
+        ["c3", null],
+      ]);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("meus pedidos são paginados por cursor para não truncar em 1000 linhas", async () => {
