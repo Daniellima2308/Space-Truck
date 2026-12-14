@@ -319,7 +319,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const pendingVoiceRef = useRef(false);
   // Fila, nunca slot único: enviar de novo enquanto o Bino responde
   // não pode sobrescrever a pergunta anterior (Codex/Gitar, PR #304).
-  const pendingSendsRef = useRef<string[]>([]);
+  const pendingSendsRef = useRef<Array<{ text: string; conversationId: string; userId: string | null }>>([]);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
@@ -2330,11 +2330,21 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // conversa compacta, SEM abrir a tela cheia — assim que a conversa
   // nova estiver ativa. Expandir depois também não perde o envio.
   useEffect(() => {
-    if (pendingSendsRef.current.length === 0 || view !== "chat" || !active) return;
+    const head = pendingSendsRef.current[0];
+    if (!head || view !== "chat" || !active) return;
+    // Item preso à conversa e à conta de origem: trocar de conversa
+    // espera voltar pra ela; trocar de conta descarta (isolamento).
+    if (head.userId !== userId) {
+      pendingSendsRef.current.shift();
+      setMiniOutgoing((current) => current.slice(1));
+      setMiniSendTick((tick) => tick + 1);
+      return;
+    }
+    if (head.conversationId !== active.id) return;
     // Ocupado (enviando/esvaziando fila): segura o texto e tenta de novo
     // quando liberar, senão a mensagem some sem enviar.
     if (sending || flushing || flushingRef.current) return;
-    const text = pendingSendsRef.current.shift() as string;
+    const text = (pendingSendsRef.current.shift() as { text: string }).text;
     setMiniOutgoing((current) => current.slice(1));
     void sendMessage(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2507,16 +2517,23 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 const text = composerText.trim();
                 if (!text) return;
                 setComposerText("");
-                pendingSendsRef.current.push(text);
+                // Continuar na mesma conversa compacta; primeira
+                // mensagem abre uma nova — sem tela cheia. O item da
+                // fila nasce preso a essa conversa e a esta conta.
+                let targetId = miniId;
+                if (!miniOpen || !miniId || activeId !== miniId) {
+                  const chat = startNewChat();
+                  targetId = chat.id;
+                  setMiniId(chat.id);
+                }
+                pendingSendsRef.current.push({
+                  text,
+                  conversationId: targetId as string,
+                  userId,
+                });
                 setMiniOutgoing((current) => [...current, text]);
                 setMiniSendTick((tick) => tick + 1);
                 surfaceEvent("send");
-                // Continuar na mesma conversa compacta; primeira
-                // mensagem abre uma nova — sem tela cheia.
-                if (!miniOpen || !miniId || activeId !== miniId) {
-                  const chat = startNewChat();
-                  setMiniId(chat.id);
-                }
               }}
             >
               <button type="button" aria-label="Fechar a caixa de digitar"
