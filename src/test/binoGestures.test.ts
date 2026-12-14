@@ -22,8 +22,9 @@ describe("gestos do botão do Bino", () => {
     expect(classifyGesture({ dx: 90, dy: -8, elapsedMs: 200 }, idle)).toBe("swipe-side");
   });
 
-  it("deslizar pra baixo não é gesto", () => {
-    expect(classifyGesture({ dx: 0, dy: 90, elapsedMs: 200 }, idle)).toBe("none");
+  it("deslizar pra baixo rápido é o gesto reverso de fechar", () => {
+    expect(classifyGesture({ dx: 0, dy: 90, elapsedMs: 200 }, idle)).toBe("swipe-down");
+    expect(swipeDirection(4, 80)).toBe("down");
   });
 
   it("movimento lento não vira deslize: é arrasto de reposicionar", () => {
