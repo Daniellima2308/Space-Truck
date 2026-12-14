@@ -74,8 +74,8 @@ describe("chat do Bino", () => {
     expect(
       screen.getByText(/Opa, e aí\? Sou o Bino, teu copiloto aqui no Space-Truck/i),
     ).toBeInTheDocument();
-    // Saudação e subtítulo do cabeçalho usam "tuas contas", nunca "dinheiro".
-    expect(screen.getAllByText(/tuas contas/i)).toHaveLength(2);
+    // A saudação usa "tuas contas", nunca "dinheiro" solto.
+    expect(screen.getAllByText(/tuas contas/i)).toHaveLength(1);
   });
 
   it("envia a pergunta e mostra a resposta do Bino", async () => {
