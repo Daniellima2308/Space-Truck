@@ -558,7 +558,7 @@ const TripDetailPage = () => {
           <div className="mt-4 space-y-2" aria-label="Receita contra despesa">
             <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`Bruto de frete ${formatCurrency(revenueForBar)}, custo ${formatCurrency(costForBar)}`}>
               <div className="bg-profit" style={{ width: `${revenueShare}%` }} />
-              <div className="bg-expense" style={{ width: `${100 - revenueShare}%` }} />
+              <div className="bg-expense" style={{ width: `${revenueForBar + costForBar > 0 ? 100 - revenueShare : 0}%` }} />
             </div>
             <div className="tabular-nums flex items-center justify-between text-sm font-semibold">
               <span className="text-profit">+ {formatCurrency(revenueForBar)}</span>
