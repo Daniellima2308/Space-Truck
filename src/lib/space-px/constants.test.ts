@@ -6,13 +6,13 @@ import {
 } from "./constants";
 
 /**
- * Trava de sanidade das constantes PROVISÓRIAS (A DEFINIR POR DANIEL,
- * cap. 25): se Daniel mudar um número, estes testes quebram de propósito
- * para lembrar de revisar as regras que dependem dele.
+ * Trava das decisões de Daniel de 2026-12-11 (cap. 25): se um número
+ * mudar, estes testes quebram de propósito para lembrar de revisar as
+ * regras que dependem dele.
  */
-describe("constantes provisórias do Space PX", () => {
-  it("limite grátis de anúncios por mês é 5", () => {
-    expect(SPACE_PX_FREE_ADS_PER_MONTH).toBe(5);
+describe("constantes decididas do Space PX", () => {
+  it("anúncios grátis do plano Base são 2 por mês", () => {
+    expect(SPACE_PX_FREE_ADS_PER_MONTH).toBe(2);
   });
 
   it("expiração existe para todos os 5 tipos de aviso e é positiva", () => {
@@ -23,17 +23,18 @@ describe("constantes provisórias do Space PX", () => {
     expect(Object.keys(SPACE_PX_ALERT_EXPIRY_HOURS).sort()).toEqual([...types].sort());
   });
 
-  it("expiração por tipo segue os valores provisórios", () => {
+  it("expiração por tipo segue as decisões de Daniel", () => {
     expect(SPACE_PX_ALERT_EXPIRY_HOURS).toEqual({
       policia: 2,
       fila: 1,
-      buraco: 24,
-      assalto: 4,
+      buraco: 12,
+      assalto: 6,
+      // "outro" não entrou na decisão: segue provisório em 2h.
       outro: 2,
     });
   });
 
-  it("encerramento por 'Já saiu' exige 3 marcações", () => {
-    expect(SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT).toBe(3);
+  it("encerramento por 'Já saiu' exige 2 marcações", () => {
+    expect(SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT).toBe(2);
   });
 });

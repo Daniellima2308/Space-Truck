@@ -32,12 +32,12 @@ describe("alertExpiresAt", () => {
     expect(alertExpiresAt("fila", CREATED).toISOString()).toBe("2026-12-10T11:00:00.000Z");
   });
 
-  it("buraco expira em 24h", () => {
-    expect(alertExpiresAt("buraco", CREATED).toISOString()).toBe("2026-12-11T10:00:00.000Z");
+  it("buraco expira em 12h", () => {
+    expect(alertExpiresAt("buraco", CREATED).toISOString()).toBe("2026-12-10T22:00:00.000Z");
   });
 
-  it("assalto expira em 4h", () => {
-    expect(alertExpiresAt("assalto", CREATED).toISOString()).toBe("2026-12-10T14:00:00.000Z");
+  it("assalto expira em 6h", () => {
+    expect(alertExpiresAt("assalto", CREATED).toISOString()).toBe("2026-12-10T16:00:00.000Z");
   });
 
   it("outro expira em 2h", () => {
@@ -104,23 +104,19 @@ describe("isAlertExpired", () => {
 });
 
 describe("shouldCloseAlert", () => {
-  it("encerra com 3 'Já saiu' e nenhum 'Ainda tá lá'", () => {
+  it("encerra com 2 'Já saiu' e nenhum 'Ainda tá lá'", () => {
     expect(shouldCloseAlert(0, SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT)).toBe(true);
+    expect(shouldCloseAlert(0, 2)).toBe(true);
   });
 
-  it("não encerra com menos de 3 'Já saiu'", () => {
+  it("não encerra com menos de 2 'Já saiu'", () => {
     expect(shouldCloseAlert(0, SPACE_PX_ALERT_CLOSE_JA_SAIU_COUNT - 1)).toBe(false);
+    expect(shouldCloseAlert(0, 1)).toBe(false);
+    expect(shouldCloseAlert(0, 0)).toBe(false);
   });
 
-  it("não encerra quando 'Ainda tá lá' supera 'Já saiu'", () => {
-    expect(shouldCloseAlert(5, 3)).toBe(false);
-  });
-
-  it("encerra quando 'Já saiu' supera 'Ainda tá lá' e bate o mínimo", () => {
-    expect(shouldCloseAlert(2, 4)).toBe(true);
-  });
-
-  it("não encerra empatado, mesmo batendo o mínimo", () => {
-    expect(shouldCloseAlert(3, 3)).toBe(false);
+  it("2 'Já saiu' encerram mesmo com 'Ainda tá lá' (decisão de Daniel)", () => {
+    expect(shouldCloseAlert(5, 2)).toBe(true);
+    expect(shouldCloseAlert(2, 2)).toBe(true);
   });
 });

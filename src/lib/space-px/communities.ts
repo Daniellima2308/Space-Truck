@@ -1,0 +1,275 @@
+/**
+ * Dados e regras das comunidades do Space PX — Fase 3 (issue #273).
+ *
+ * Tabelas da migration `20261210170000_space_px_foundation.sql`:
+ * - `space_px_communities`: lista e detalhe (leitura para autenticados;
+ *   criar/editar/excluir é do painel de Daniel / Bino, sem escrita aqui).
+ * - `space_px_follows`: seguir/deixar de seguir com
+ *   `target_type = 'comunidade'` e `target_id` = id da comunidade.
+ * - `space_px_community_requests`: pedido de nova comunidade nasce
+ *   `pendente` e aguarda aprovação; quem pede vê os próprios pedidos.
+ *
+ * A UI consome estas funções e nunca monta query nem expõe erro técnico:
+ * falha de rede/banco vira exceção aqui (com o erro original só no
+ * console) e mensagem simples em pt-BR na tela.
+ */
+import { supabase } from "@/integrations/supabase/client";
+import type {
+  SpacePxCommunity,
+  SpacePxCommunityRequest,
+  SpacePxCommunityRequestStatus,
+  SpacePxFollow,
+} from "./types";
+
+/**
+ * As tabelas `space_px_*` ainda não estão nos tipos gerados do Supabase
+ * (`src/integrations/supabase/types.ts`), porque a migration da Fase 1
+ * ainda não foi aplicada em produção. Até os tipos serem regenerados, o
+ * acesso passa por esta interface mínima e tipada pelos tipos de
+ * `types.ts` — um único cast, neste arquivo, em vez de casts espalhados
+ * pela UI. Quando os tipos gerados incluírem as tabelas, esta interface
+ * sai e as chamadas usam o cliente tipado direto.
+ */
+interface DbError {
+  message?: string;
+  code?: string;
+}
+
+interface SelectBuilder<T> extends PromiseLike<{ data: T[] | null; error: DbError | null }> {
+  eq(column: string, value: string): SelectBuilder<T>;
+  order(column: string, options: { ascending: boolean }): SelectBuilder<T>;
+  range(from: number, to: number): SelectBuilder<T>;
+}
+
+interface InsertBuilder<T> extends PromiseLike<{ data: T | null; error: DbError | null }> {
+  select(columns: string): {
+    single(): Promise<{ data: T | null; error: DbError | null }>;
+  };
+}
+
+interface DeleteBuilder extends PromiseLike<{ error: DbError | null }> {
+  eq(column: string, value: string): DeleteBuilder;
+}
+
+interface TableBuilder<T> {
+  select(columns: string): SelectBuilder<T>;
+  insert(values: Record<string, unknown>): InsertBuilder<T>;
+  delete(): DeleteBuilder;
+}
+
+export interface SpacePxDb {
+  from<T>(table: string): TableBuilder<T>;
+}
+
+const defaultDb = supabase as unknown as SpacePxDb;
+
+/** Quem segue cada comunidade (para contagem e para o estado "seguindo"). */
+export type CommunityFollow = Pick<SpacePxFollow, "user_id" | "target_id">;
+
+function fail(context: string, error: DbError | null): never {
+  // O erro cru (SQL/RLS) fica só no console; a tela mostra texto simples.
+  console.error(context, error);
+  throw new Error(context);
+}
+
+/** Comunidades ativas, na ordem de criação (as de lançamento primeiro). */
+export async function fetchCommunities(
+  db: SpacePxDb = defaultDb,
+): Promise<SpacePxCommunity[]> {
+  const { data, error } = await db
+    .from<SpacePxCommunity>("space_px_communities")
+    .select("id, slug, name, description, created_by, status, created_at")
+    .eq("status", "ativa")
+    .order("created_at", { ascending: true });
+  if (error || !data) fail("Falha ao carregar comunidades do Space PX", error);
+  return data;
+}
+
+/**
+ * Todos os follows de comunidade (a RLS permite leitura a autenticados),
+ * paginados: sem paginação, o PostgREST corta a resposta em 1000 linhas
+ * e a contagem de seguidores (e o estado "seguindo") ficaria errada em
+ * silêncio quando a base crescer.
+ */
+export async function fetchCommunityFollows(
+  db: SpacePxDb = defaultDb,
+): Promise<CommunityFollow[]> {
+  const pageSize = 1000;
+  const follows: CommunityFollow[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await db
+      .from<CommunityFollow>("space_px_follows")
+      .select("user_id, target_id")
+      .eq("target_type", "comunidade")
+      .order("created_at", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error || !data) {
+      fail("Falha ao carregar comunidades seguidas do Space PX", error);
+    }
+    follows.push(...data);
+    if (data.length < pageSize) return follows;
+  }
+}
+
+/**
+ * Seguir uma comunidade. Se o follow já existe (toque duplo, outra aba),
+ * o banco recusa pela unicidade (23505) e isso conta como sucesso: o
+ * estado desejado — seguindo — já vale.
+ */
+export async function followCommunity(
+  userId: string,
+  communityId: string,
+  db: SpacePxDb = defaultDb,
+): Promise<void> {
+  const { error } = await db.from("space_px_follows").insert({
+    user_id: userId,
+    target_type: "comunidade",
+    target_id: communityId,
+  });
+  if (error && error.code !== "23505") {
+    fail("Falha ao seguir comunidade do Space PX", error);
+  }
+}
+
+/** Deixar de seguir uma comunidade (apaga só o follow do próprio usuário). */
+export async function unfollowCommunity(
+  userId: string,
+  communityId: string,
+  db: SpacePxDb = defaultDb,
+): Promise<void> {
+  const { error } = await db
+    .from("space_px_follows")
+    .delete()
+    .eq("user_id", userId)
+    .eq("target_type", "comunidade")
+    .eq("target_id", communityId);
+  if (error) fail("Falha ao deixar de seguir comunidade do Space PX", error);
+}
+
+/** Pedidos de nova comunidade do próprio usuário, do mais novo ao mais velho. */
+export async function fetchMyCommunityRequests(
+  userId: string,
+  db: SpacePxDb = defaultDb,
+): Promise<SpacePxCommunityRequest[]> {
+  const { data, error } = await db
+    .from<SpacePxCommunityRequest>("space_px_community_requests")
+    .select("id, requester_id, name, description, reason, status, created_at")
+    .eq("requester_id", userId)
+    .order("created_at", { ascending: false });
+  if (error || !data) fail("Falha ao carregar pedidos de comunidade do Space PX", error);
+  return data;
+}
+
+export interface CommunityRequestInput {
+  name: string;
+  description: string;
+  reason: string;
+}
+
+export const COMMUNITY_REQUEST_NAME_MAX = 60;
+export const COMMUNITY_REQUEST_TEXT_MAX = 280;
+
+/**
+ * Validação do pedido em pt-BR simples. Só o nome é obrigatório: o
+ * formulário é curto (cap. 16.4) e quem está na estrada não pode travar
+ * num campo longo — descrição e motivo ajudam a aprovação, mas são
+ * opcionais.
+ */
+export function validateCommunityRequest(input: CommunityRequestInput): string | null {
+  const name = input.name.trim();
+  if (!name) return "Dê um nome para a comunidade que você quer pedir.";
+  if (name.length > COMMUNITY_REQUEST_NAME_MAX) {
+    return `O nome pode ter até ${COMMUNITY_REQUEST_NAME_MAX} letras.`;
+  }
+  if (input.description.trim().length > COMMUNITY_REQUEST_TEXT_MAX) {
+    return `A descrição pode ter até ${COMMUNITY_REQUEST_TEXT_MAX} letras.`;
+  }
+  if (input.reason.trim().length > COMMUNITY_REQUEST_TEXT_MAX) {
+    return `O motivo pode ter até ${COMMUNITY_REQUEST_TEXT_MAX} letras.`;
+  }
+  return null;
+}
+
+/**
+ * Enviar o pedido de nova comunidade. Nasce `pendente` (a RLS exige) e
+ * não cria nada na hora: a aprovação é do Bino ou de Daniel (cap. 5).
+ */
+export async function requestCommunity(
+  userId: string,
+  input: CommunityRequestInput,
+  db: SpacePxDb = defaultDb,
+): Promise<SpacePxCommunityRequest> {
+  const { data, error } = await db
+    .from<SpacePxCommunityRequest>("space_px_community_requests")
+    .insert({
+      requester_id: userId,
+      name: input.name.trim(),
+      description: input.description.trim(),
+      reason: input.reason.trim(),
+      status: "pendente",
+    })
+    .select("id, requester_id, name, description, reason, status, created_at")
+    .single();
+  if (error || !data) fail("Falha ao pedir comunidade do Space PX", error);
+  return data;
+}
+
+/** Rótulo simples do andamento do pedido, para a lista "Meus pedidos". */
+export function communityRequestStatusLabel(
+  status: SpacePxCommunityRequestStatus,
+): string {
+  switch (status) {
+    case "pendente":
+      return "Aguardando análise";
+    case "aprovada":
+      return "Aprovada";
+    case "recusada":
+      return "Recusada";
+    case "ajustada":
+      return "Aprovada com ajuste";
+  }
+}
+
+/** Quantas pessoas seguem cada comunidade, por id da comunidade. */
+export function followerCounts(follows: CommunityFollow[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const follow of follows) {
+    counts.set(follow.target_id, (counts.get(follow.target_id) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** Ids das comunidades que o usuário segue. */
+export function followedCommunityIds(
+  follows: CommunityFollow[],
+  userId: string | null | undefined,
+): Set<string> {
+  const ids = new Set<string>();
+  if (!userId) return ids;
+  for (const follow of follows) {
+    if (follow.user_id === userId) ids.add(follow.target_id);
+  }
+  return ids;
+}
+
+function normalizeText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+/** Busca por nome ou descrição, sem se importar com acento nem caixa. */
+export function filterCommunities(
+  communities: SpacePxCommunity[],
+  query: string,
+): SpacePxCommunity[] {
+  const term = normalizeText(query);
+  if (!term) return communities;
+  return communities.filter(
+    (community) =>
+      normalizeText(community.name).includes(term) ||
+      normalizeText(community.description).includes(term),
+  );
+}
