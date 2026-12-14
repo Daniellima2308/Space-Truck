@@ -444,33 +444,27 @@ const TripDetailPage = () => {
 
   return (
     <div className="min-h-screen bg-background pb-24">
-      <header className="px-4 pt-6 pb-2">
-        <div className="rounded-2xl border border-border bg-card p-3.5">
+      <header className="px-4 pt-5 pb-1">
+        <div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <button
                 onClick={() => navigate("/")}
-                className="mt-0.5 rounded-xl bg-secondary p-2 transition-colors hover:bg-accent min-h-[44px] min-w-[44px]"
+                className="mt-0.5 rounded-[12px] p-2 transition-colors hover:bg-accent min-h-[48px] min-w-[48px]" aria-label="Voltar"
               >
                 <FontAwesomeIcon icon={iconArrowLeft} className="h-5 w-5" />
               </button>
               <div className="min-w-0 space-y-1">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
-                  Viagem
-                </p>
-                <h1 className="truncate text-base font-bold text-foreground sm:max-w-[28ch]">
+                <h1 className="truncate text-xl font-black tracking-tight text-foreground sm:max-w-[28ch]">
                   {tripLabel}
                 </h1>
                 <div className="min-w-0 space-y-1">
                   {vehicle?.plate && (
                     <p className="truncate text-xs font-medium text-muted-foreground">
-                      Placa {vehicle.plate}
+                      {vehicle.plate} · {isOpen ? "rodando" : "finalizada"}
                     </p>
                   )}
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                    <span className="inline-flex items-center rounded-full border border-border/60 bg-secondary/60 px-2 py-0.5 font-medium">
-                      {isOpen ? "Viagem em andamento" : "Viagem finalizada"}
-                    </span>
                     {trip.createdAt && (
                       <span className="truncate">
                         {new Date(trip.createdAt).toLocaleDateString("pt-BR")}
@@ -482,42 +476,21 @@ const TripDetailPage = () => {
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2 sm:flex-nowrap">
-              <button
-                onClick={() => exportSingleTripPdf(trip, data.vehicles)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-border/70 px-3 py-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
-              >
-                <FontAwesomeIcon icon={iconFileDown} className="h-4 w-4" /> PDF
-              </button>
 
-              {isOpen && (
-                <>
-                  <button
-                    onClick={() => setShowFinishModal(true)}
-                    disabled={isFinishingTrip || isDeletingTrip}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 min-h-[48px] rounded-xl border border-border bg-secondary px-3.5 py-2 text-sm font-bold text-foreground transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
-                  >
-                    {isFinishingTrip ? (
-                      <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <FontAwesomeIcon icon={iconCheckCircle} className="h-4 w-4" />
-                    )}
-                    Finalizar viagem
-                  </button>
-
-                  <DropdownMenu>
+              <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
                         aria-label="Mais ações da viagem"
                         disabled={isFinishingTrip || isDeletingTrip}
-                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-border/70 bg-background text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+                        className="inline-flex min-h-[48px] min-w-[48px] items-center justify-center rounded-[12px] text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         <FontAwesomeIcon icon={iconMoreVertical} className="h-4 w-4" />
                       </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                       align="end"
-                      className="w-56 rounded-xl"
+                      className="w-56 rounded-[12px]"
                     >
                       <DropdownMenuItem
                         onClick={() => exportSingleTripPdf(trip, data.vehicles)}
@@ -526,6 +499,12 @@ const TripDetailPage = () => {
                         <FontAwesomeIcon icon={iconFileDown} className="h-4 w-4 text-muted-foreground" />
                         Exportar PDF
                       </DropdownMenuItem>
+                      {isOpen && (
+                        <DropdownMenuItem onClick={() => setShowFinishModal(true)} className="gap-2">
+                          <FontAwesomeIcon icon={iconCheckCircle} className="h-4 w-4 text-muted-foreground" />
+                          Finalizar viagem
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         onClick={() => setShowDeleteTripDialog(true)}
@@ -540,23 +519,21 @@ const TripDetailPage = () => {
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                </>
-              )}
             </div>
           </div>
         </div>
       </header>
 
       <div className="px-4 space-y-4">
-        <section aria-label="Saldo da viagem" className="rounded-2xl border border-border bg-card p-4">
+        <section aria-label="Saldo da viagem" className="rounded-[12px] border border-border bg-card p-4 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.35)] dark:bg-gradient-to-b dark:from-card dark:to-background dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_16px_40px_-20px_rgba(0,0,0,0.8)]">
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             {isOpen ? "Quanto sobrou até agora" : "Quanto sobrou da viagem"}
           </p>
-          <p className={`tabular-nums mt-1 text-4xl font-extrabold tracking-tight ${(isOpen ? netToDate : netTotal) >= 0 ? "text-profit" : "text-expense"}`}>
+          <p className={`tabular-nums mt-1 text-5xl font-black tracking-tighter ${(isOpen ? netToDate : netTotal) >= 0 ? "text-profit" : "text-expense"}`}>
             {(isOpen ? netToDate : netTotal) >= 0 ? "+" : "−"} {formatCurrency(Math.abs(isOpen ? netToDate : netTotal))}
           </p>
           <div className="mt-4 space-y-2" aria-label="Receita contra despesa">
-            <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`Bruto de frete ${formatCurrency(revenueForBar)}, custo ${formatCurrency(costForBar)}`}>
+            <div className="flex h-2.5 overflow-hidden rounded-[12px] bg-secondary" role="img" aria-label={`Bruto de frete ${formatCurrency(revenueForBar)}, custo ${formatCurrency(costForBar)}`}>
               <div className="bg-profit" style={{ width: `${revenueShare}%` }} />
               <div className="bg-expense" style={{ width: `${100 - revenueShare}%` }} />
             </div>
@@ -573,34 +550,33 @@ const TripDetailPage = () => {
               <button
                 type="button"
                 onClick={() => { setTab("expenses"); setShowForm(true); document.getElementById("lancamentos")?.scrollIntoView?.({ behavior: "smooth" }); }}
-                className="flex min-h-[56px] flex-1 items-center justify-center rounded-xl bg-primary px-4 text-base font-bold text-primary-foreground transition-opacity hover:opacity-90"
+                className="flex min-h-[56px] flex-1 items-center justify-center rounded-[12px] bg-primary px-4 text-base font-black shadow-[0_8px_24px_-8px_hsl(var(--primary)/0.7)] text-primary-foreground transition-opacity hover:opacity-90"
               >
                 + Lançar gasto
               </button>
               <button
                 type="button"
                 onClick={() => { setTab("freights"); setShowForm(true); document.getElementById("lancamentos")?.scrollIntoView?.({ behavior: "smooth" }); }}
-                className="flex min-h-[56px] flex-1 items-center justify-center rounded-xl border border-border bg-secondary px-4 text-base font-bold text-secondary-foreground transition-opacity hover:opacity-90"
+                className="flex min-h-[56px] flex-1 items-center justify-center rounded-[12px] border border-border px-4 text-base font-black text-secondary-foreground transition-opacity hover:opacity-90"
               >
                 + Lançar frete
               </button>
             </div>
           )}
           {isOpen && (
-            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-              {smartBanner.message}
-            </p>
+            <div className="mt-4 flex items-center gap-3">
+              <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-11 w-11 shrink-0 rounded-[12px] object-cover" />
+              <p className="text-sm font-semibold leading-snug text-foreground">
+                {(isOpen ? netToDate : netTotal) >= 0 ? "Tá sobrando. Segue firme que eu cuido da conta." : "Tá no vermelho por enquanto. Bora virar esse jogo."}
+              </p>
+            </div>
           )}
         </section>
 
         {isOpen && (
         <section className="space-y-2">
           <div>
-            <h2 className="text-sm font-bold text-foreground">Frete atual</h2>
-            <p className="text-xs text-muted-foreground">
-              Acompanhe o trecho que está rodando agora e o que falta para
-              chegar.
-            </p>
+            <h2 className="text-base font-black tracking-tight text-foreground">Frete atual</h2>
           </div>
           <TripHeroCard trip={trip} vehicle={vehicle} />
         </section>
@@ -608,12 +584,9 @@ const TripDetailPage = () => {
 
         <div id="lancamentos" className="space-y-2">
           <div>
-            <h2 className="text-base font-bold text-foreground">Lançamentos da viagem</h2>
-            <p className="text-xs text-muted-foreground">
-              Alterne entre fretes, abastecimentos e despesas para revisar o que já entrou e o que ainda falta lançar.
-            </p>
+            <h2 className="text-base font-black tracking-tight text-foreground">Lançamentos</h2>
           </div>
-          <div className="flex gap-1 rounded-lg bg-secondary p-1">
+          <div className="flex gap-1 border-b border-border">
           {(
             [
               ["freights", "Fretes", iconMapPin],
@@ -627,9 +600,9 @@ const TripDetailPage = () => {
                 setTab(key);
                 setShowForm(false);
               }}
-              className={`flex-1 flex min-h-[48px] items-center justify-center gap-1.5 py-2 rounded-md text-sm font-semibold transition-colors ${
+              className={`flex-1 flex min-h-[48px] items-center justify-center gap-1.5 py-2 rounded-t-[12px] text-sm font-bold transition-colors ${
                 tab === key
-                  ? "bg-accent text-foreground"
+                  ? "bg-card text-foreground shadow-[inset_0_-3px_0_hsl(var(--primary))]"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -679,7 +652,7 @@ const TripDetailPage = () => {
         )}
       </div>
         <section aria-label="Resumo técnico" className="space-y-3 px-4 pt-4">
-          <button type="button" onClick={() => setShowTechnical((v) => !v)} aria-expanded={showTechnical} className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-border bg-card px-4 text-left text-sm font-bold">
+          <button type="button" onClick={() => setShowTechnical((v) => !v)} aria-expanded={showTechnical} className="flex min-h-[48px] w-full items-center justify-between rounded-[12px] border border-border px-4 text-left text-sm font-black">
             Resumo técnico
             <span aria-hidden="true">{showTechnical ? "−" : "+"}</span>
           </button>
