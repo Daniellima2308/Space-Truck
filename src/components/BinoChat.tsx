@@ -587,6 +587,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setSurface("idle");
     setMiniId(null);
     setMiniOutgoing([]);
+    pendingSendsRef.current = [];
     setComposerText("");
     setView("list");
     setSearch("");
@@ -2350,6 +2351,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       ? miniChat.messages.slice(miniFirstUser)
       : [];
   const miniLast = miniMessages[miniMessages.length - 1];
+  const miniEndRef = useRef<HTMLDivElement | null>(null);
+  const miniScrollKey = `${miniMessages.length}-${miniOutgoing.length}-${sending}`;
+  useEffect(() => {
+    const anchor = miniEndRef.current;
+    if (miniOpen && anchor && typeof anchor.scrollIntoView === "function") {
+      anchor.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "end" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [miniOpen, miniScrollKey]);
   const miniFailed = miniId
     ? failedSends.find((entry) => entry.conversationId === miniId)
     : undefined;
@@ -2393,7 +2403,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         <div
           ref={wrapRef}
           data-testid="bino-medallion-wrap"
-          className={`fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
+          className={`bino-motion-scope fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
           style={{
             ...(medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }),
             willChange: "transform",
@@ -2476,6 +2486,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 {!online && miniLast?.role === "user" && miniLast.pending && (
                   <p className="text-xs font-bold text-muted-foreground">Guardei aqui. Envio quando o sinal voltar.</p>
                 )}
+                <div ref={miniEndRef} aria-hidden="true" />
                 {miniFailed && (
                   <div className="rounded-[12px] border border-border bg-background p-2.5">
                     <p className="text-xs font-bold text-foreground">{miniFailed.error ?? "Não consegui responder agora."}</p>
@@ -2545,7 +2556,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             ref={medallionRef}
             type="button"
             data-testid="bino-chat-button"
-            aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, segure para falar"
+            aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, deslize para baixo para fechar, segure para falar, arraste devagar para reposicionar"
             aria-expanded={medallionExpanded || composerOpen || miniOpen}
             onClick={() => {
               if (gestureHandledRef.current) { gestureHandledRef.current = false; return; }
@@ -2620,17 +2631,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               } else if (gesture === "swipe-up") {
                 // Repetir o gesto fecha o painel (cancelar óbvio).
                 gestureHandledRef.current = true;
-                setComposerText("");
                 surfaceEvent("swipe-up");
               } else if (gesture === "swipe-side") {
                 // Repetir pro lado fecha caixa + conversa compacta.
                 gestureHandledRef.current = true;
-                setComposerText("");
                 surfaceEvent("swipe-side");
               } else if (gesture === "swipe-down") {
                 // Gesto reverso: deslizar pra baixo fecha o que abriu.
                 gestureHandledRef.current = true;
-                setComposerText("");
                 surfaceEvent("swipe-down");
               } else if (gesture === "none") {
                 gestureHandledRef.current = true;

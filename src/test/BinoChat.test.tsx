@@ -2953,7 +2953,14 @@ describe("cobertura do chat do Bino", () => {
     await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
     // Tocar na resposta abre a conversa inteira, com o histórico.
-    const replies = await within(screen.getByTestId("bino-mini")).findAllByRole("button", { name: /Abrir a conversa inteira/i });
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("bino-mini")).getAllByRole("button", {
+          name: /Abrir a conversa inteira/i,
+        }),
+      ).toHaveLength(2),
+    );
+    const replies = within(screen.getByTestId("bino-mini")).getAllByRole("button", { name: /Abrir a conversa inteira/i });
     fireEvent.click(replies[replies.length - 1]);
     expect(await screen.findByRole("dialog", { name: /Chat do Bino/i })).toBeTruthy();
     expect(screen.getAllByText("E o pedágio?").length).toBeGreaterThan(0);
