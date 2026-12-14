@@ -2330,22 +2330,21 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // conversa compacta, SEM abrir a tela cheia — assim que a conversa
   // nova estiver ativa. Expandir depois também não perde o envio.
   useEffect(() => {
-    const head = pendingSendsRef.current[0];
-    if (!head || view !== "chat" || !active) return;
-    // Item preso à conversa e à conta de origem: trocar de conversa
-    // espera voltar pra ela; trocar de conta descarta (isolamento).
-    if (head.userId !== userId) {
-      pendingSendsRef.current.shift();
-      setMiniOutgoing((current) => current.slice(1));
-      setMiniSendTick((tick) => tick + 1);
-      return;
-    }
-    if (head.conversationId !== active.id) return;
-    // Ocupado (enviando/esvaziando fila): segura o texto e tenta de novo
-    // quando liberar, senão a mensagem some sem enviar.
+    if (pendingSendsRef.current.length === 0 || view !== "chat" || !active) return;
+    // Ocupado (enviando/esvaziando fila): segura os textos e tenta de
+    // novo quando liberar, senão a mensagem some sem enviar.
     if (sending || flushing || flushingRef.current) return;
-    const text = (pendingSendsRef.current.shift() as { text: string }).text;
-    setMiniOutgoing((current) => current.slice(1));
+    // Cada item é preso à conversa e à conta de origem. Envia o
+    // primeiro item DESTA conversa (ordem preservada dentro dela);
+    // item de outra conversa espera voltar pra ela sem travar os
+    // seguintes, e item de outra conta é descartado (isolamento).
+    const index = pendingSendsRef.current.findIndex(
+      (item) => item.userId === userId && item.conversationId === active.id,
+    );
+    if (index < 0) return;
+    const [item] = pendingSendsRef.current.splice(index, 1);
+    setMiniOutgoing((current) => current.filter((_, at) => at !== index));
+    const text = item.text;
     void sendMessage(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, active, sending, flushing, miniSendTick]);
