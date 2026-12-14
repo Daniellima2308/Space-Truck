@@ -124,7 +124,7 @@ const LoginPage = () => {
 
         {/* Links */}
         <div className="flex flex-col items-center gap-3 text-sm pb-4">
-          <Link to="/register" className="text-primary hover:underline font-semibold">
+          <Link to="/register" className="text-profit hover:underline font-semibold">
             Criar conta gratuita
           </Link>
           <Link to="/forgot-password" className="text-muted-foreground hover:text-foreground text-xs">

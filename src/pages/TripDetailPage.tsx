@@ -288,7 +288,10 @@ const TripDetailPage = () => {
         : "Custo/KM";
 
   const revenueForBar = isOpen ? grossToDate : grossTotal;
-  const costForBar = totalOperationalCosts + (isOpen ? commissionsToDate : commissionsTotal);
+  const costForBar =
+    totalOperationalCosts +
+    personalExpenses +
+    (isOpen ? commissionsToDate : commissionsTotal);
   const revenueShare = revenueForBar + costForBar > 0 ? Math.round((revenueForBar / (revenueForBar + costForBar)) * 100) : 50;
   const activeFreight = getCurrentFreight(trip);
   const smartBanner = computeSmartBanner(
@@ -549,30 +552,39 @@ const TripDetailPage = () => {
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             {isOpen ? "Quanto sobrou até agora" : "Quanto sobrou da viagem"}
           </p>
-          <p className={`tabular-nums mt-1 text-4xl font-extrabold tracking-tight ${(isOpen ? netToDate : netTotal) >= 0 ? "text-foreground" : "text-expense"}`}>
+          <p className={`tabular-nums mt-1 text-4xl font-extrabold tracking-tight ${(isOpen ? netToDate : netTotal) >= 0 ? "text-profit" : "text-expense"}`}>
             {(isOpen ? netToDate : netTotal) >= 0 ? "+" : "−"} {formatCurrency(Math.abs(isOpen ? netToDate : netTotal))}
           </p>
           <div className="mt-4 space-y-2" aria-label="Receita contra despesa">
-            <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`Receita ${formatCurrency(isOpen ? grossToDate : grossTotal)}, despesa ${formatCurrency(totalOperationalCosts + (isOpen ? commissionsToDate : commissionsTotal))}`}>
+            <div className="flex h-3 overflow-hidden rounded-full bg-secondary" role="img" aria-label={`Receita ${formatCurrency(revenueForBar)}, despesa ${formatCurrency(costForBar)}`}>
               <div className="bg-profit" style={{ width: `${revenueShare}%` }} />
               <div className="bg-expense" style={{ width: `${100 - revenueShare}%` }} />
             </div>
             <div className="tabular-nums flex items-center justify-between text-sm font-semibold">
-              <span className="text-profit">+ {formatCurrency(isOpen ? grossToDate : grossTotal)}</span>
-              <span className="text-expense">− {formatCurrency(totalOperationalCosts + (isOpen ? commissionsToDate : commissionsTotal))}</span>
+              <span className="text-profit">+ {formatCurrency(revenueForBar)}</span>
+              <span className="text-expense">− {formatCurrency(costForBar)}</span>
             </div>
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Entrou de frete</span><span>Saiu de custo</span>
             </div>
           </div>
           {isOpen && (
-            <button
-              type="button"
-              onClick={() => { setTab("expenses"); setShowForm(true); document.getElementById("lancamentos")?.scrollIntoView({ behavior: "smooth" }); }}
-              className="mt-4 flex min-h-[56px] w-full items-center justify-center rounded-xl bg-primary px-4 text-base font-bold text-primary-foreground transition-opacity hover:opacity-90"
-            >
-              + Lançar gasto ou frete
-            </button>
+            <div className="mt-4 flex gap-2">
+              <button
+                type="button"
+                onClick={() => { setTab("expenses"); setShowForm(true); document.getElementById("lancamentos")?.scrollIntoView?.({ behavior: "smooth" }); }}
+                className="flex min-h-[56px] flex-1 items-center justify-center rounded-xl bg-primary px-4 text-base font-bold text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                + Lançar gasto
+              </button>
+              <button
+                type="button"
+                onClick={() => { setTab("freights"); setShowForm(true); document.getElementById("lancamentos")?.scrollIntoView?.({ behavior: "smooth" }); }}
+                className="flex min-h-[56px] flex-1 items-center justify-center rounded-xl border border-border bg-secondary px-4 text-base font-bold text-secondary-foreground transition-opacity hover:opacity-90"
+              >
+                + Lançar frete
+              </button>
+            </div>
           )}
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             {smartBanner.message}
@@ -651,7 +663,7 @@ const TripDetailPage = () => {
           />
         )}
       </div>
-        <section aria-label="Resumo técnico" className="space-y-3">
+        <section aria-label="Resumo técnico" className="space-y-3 px-4 pt-4">
           <button type="button" onClick={() => setShowTechnical((v) => !v)} aria-expanded={showTechnical} className="flex min-h-[48px] w-full items-center justify-between rounded-xl border border-border bg-card px-4 text-left text-sm font-bold">
             Resumo técnico
             <span aria-hidden="true">{showTechnical ? "−" : "+"}</span>

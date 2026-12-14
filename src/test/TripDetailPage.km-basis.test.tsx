@@ -72,7 +72,16 @@ const trip: Trip = {
       date: "2026-03-18",
     },
   ],
-  personalExpenses: [],
+  personalExpenses: [
+    {
+      id: "personal-1",
+      tripId: "trip-1",
+      category: "almoco_janta",
+      description: "Almoço",
+      value: 100,
+      date: "2026-03-18",
+    },
+  ],
   freights: [
     {
       id: "freight-1",
@@ -153,6 +162,12 @@ describe("TripDetailPage KM basis", () => {
     );
 
     expect(screen.getByText("Quanto sobrou até agora")).toBeInTheDocument();
+    // Barra fecha com o saldo: receita 2.000 − custo 500 (200 pedágio + 200 comissão + 100 pessoal)
+    expect(screen.getByRole("img", { name: /Receita R\$\s*2\.000,00, despesa R\$\s*500,00/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Lançar frete" }));
+    expect(screen.getByText("Freight tab mock")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "+ Lançar gasto" }));
+    expect(screen.getByText("Expense tab mock")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /resumo técnico/i }));
     expect(screen.getByText("KM considerado até agora")).toBeInTheDocument();
     expect(screen.getByText("1.138 km")).toBeInTheDocument();
