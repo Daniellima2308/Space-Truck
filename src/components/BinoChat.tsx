@@ -217,6 +217,16 @@ export function BinoChat() {
   const [formFocused, setFormFocused] = useState(false);
   const longPressRef = useRef<number | null>(null);
   const longPressedRef = useRef(false);
+  // Medalhao arrastavel: posicao salva no aparelho, presa dentro da tela
+  // e acima da navegacao. Arrastar nao dispara toque curto nem longo.
+  const [medallionPos, setMedallionPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const raw = window.localStorage.getItem("bino-medallion-pos");
+      return raw ? (JSON.parse(raw) as { x: number; y: number }) : null;
+    } catch { return null; }
+  });
+  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean } | null>(null);
+  const draggedRef = useRef(false);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
@@ -2211,7 +2221,10 @@ export function BinoChat() {
   return (
     <>
       {!open && !formFocused && (
-        <div className="fixed bottom-[84px] right-4 z-40 flex flex-col items-end gap-2">
+        <div
+          className="fixed z-40 flex flex-col items-end gap-2"
+          style={medallionPos ? { left: medallionPos.x, top: medallionPos.y } : { right: 16, bottom: 84 }}
+        >
           {medallionExpanded && (
             <div className="flex flex-col items-end gap-1.5" role="group" aria-label="Atalhos do Bino nesta tela">
               {(window.location.pathname.includes("/trip")
@@ -2233,11 +2246,14 @@ export function BinoChat() {
             aria-label="Abrir o chat do Bino: toque para atalhos, segure para falar"
             aria-expanded={medallionExpanded}
             onClick={() => {
+              if (draggedRef.current) { draggedRef.current = false; return; }
               if (longPressedRef.current) { longPressedRef.current = false; return; }
               if (medallionExpanded) { setMedallionExpanded(false); openChat(); }
               else setMedallionExpanded(true);
             }}
-            onPointerDown={() => {
+            onPointerDown={(event) => {
+              const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false };
               longPressedRef.current = false;
               longPressRef.current = window.setTimeout(() => {
                 longPressedRef.current = true;
@@ -2246,9 +2262,31 @@ export function BinoChat() {
                 window.setTimeout(() => { void startRecording(); }, 350);
               }, 500);
             }}
-            onPointerUp={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
-            onPointerLeave={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
-            className="relative flex h-16 w-16 items-center justify-center rounded-full bg-card shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 transition active:scale-[0.97]"
+            onPointerMove={(event) => {
+              const drag = dragRef.current;
+              if (!drag) return;
+              const dx = event.clientX - drag.startX;
+              const dy = event.clientY - drag.startY;
+              if (!drag.moved && Math.hypot(dx, dy) < 8) return;
+              drag.moved = true;
+              draggedRef.current = true;
+              if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              const x = Math.min(Math.max(8, drag.baseX + dx), window.innerWidth - 72);
+              const y = Math.min(Math.max(8, drag.baseY + dy), window.innerHeight - 148);
+              setMedallionPos({ x, y });
+            }}
+            onPointerUp={() => {
+              if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              if (dragRef.current?.moved) {
+                setMedallionPos((pos) => {
+                  if (pos) { try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(pos)); } catch { /* sem salvar */ } }
+                  return pos;
+                });
+              }
+              dragRef.current = null;
+            }}
+            onPointerCancel={() => { dragRef.current = null; }}
+            className="relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 transition active:scale-[0.97]"
           >
             <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-14 w-14 rounded-full object-cover" />
             <span aria-hidden="true" className={`absolute bottom-1 right-1 h-3.5 w-3.5 rounded-full border-2 border-card ${online ? "bg-green-500 animate-pulse" : "bg-amber-500"}`} />
