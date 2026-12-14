@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SpacePXCommunitiesPage from "@/pages/space-px/SpacePXCommunitiesPage";
 
@@ -598,12 +598,16 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     });
     expect(within(myRequests).getByText("Comida e descanso")).toBeInTheDocument();
 
-    releaseRequests();
-    await waitFor(() => {
-      expect(
-        within(myRequests).getAllByText("Comida e descanso"),
-      ).toHaveLength(1);
+    // Libera a resposta antiga e espera ela ser processada; a
+    // conferência é na região viva da tela, não no nó guardado antes
+    // (um nó desmontado manteria o conteúdo velho e esconderia o bug).
+    await act(async () => {
+      releaseRequests();
     });
+    const liveRegion = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(liveRegion).getAllByText("Comida e descanso")).toHaveLength(1);
     expect(dbState.requests).toHaveLength(1);
   });
 

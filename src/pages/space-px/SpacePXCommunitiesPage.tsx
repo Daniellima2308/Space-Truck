@@ -125,7 +125,12 @@ const SpacePXCommunitiesPage = () => {
         setMyRequests((current) => {
           const loadedIds = new Set(loadedRequests.map((request) => request.id));
           return [
-            ...current.filter((request) => !loadedIds.has(request.id)),
+            // Só pedidos do usuário atual: se a conta trocou com a
+            // página montada, pedido da conta anterior não fica exposto.
+            ...current.filter(
+              (request) =>
+                request.requester_id === userId && !loadedIds.has(request.id),
+            ),
             ...loadedRequests,
           ];
         });

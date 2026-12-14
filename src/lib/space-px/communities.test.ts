@@ -180,7 +180,9 @@ describe("acesso às tabelas space_px_*", () => {
         const builder = {
           select: () => builder,
           eq: () => builder,
-          gt: (_column: string, value: string) => {
+          gt: (column: string, value: string) => {
+            // O cursor tem que ser no id único, não em outra coluna.
+            expect(column).toBe("id");
             cursor = value;
             return builder;
           },
