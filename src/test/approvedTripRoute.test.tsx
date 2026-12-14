@@ -36,7 +36,9 @@ it("abre a viagem pelo ID no link direto de um motorista com acesso aprovado", a
   window.history.replaceState(null, "", "/app/trip/123");
   try {
     render(<App />);
-    expect(await screen.findByText("Viagem em andamento")).toBeVisible();
+    // Rótulo do saldo de viagem aberta no redesign Fintech v2 (#299);
+    // "Viagem em andamento" saiu da tela naquela mudança.
+    expect(await screen.findByText("Quanto sobrou até agora")).toBeVisible();
   } finally {
     window.history.replaceState(null, "", "/");
   }
