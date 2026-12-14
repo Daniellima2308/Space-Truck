@@ -292,7 +292,7 @@ const TripDetailPage = () => {
     totalOperationalCosts +
     personalExpenses +
     (isOpen ? commissionsToDate : commissionsTotal);
-  const revenueShare = revenueForBar + costForBar > 0 ? Math.round((revenueForBar / (revenueForBar + costForBar)) * 100) : 50;
+  const revenueShare = revenueForBar + costForBar > 0 ? Math.round((revenueForBar / (revenueForBar + costForBar)) * 100) : 0;
   const activeFreight = getCurrentFreight(trip);
   const smartBanner = computeSmartBanner(
     trip,
