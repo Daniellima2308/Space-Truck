@@ -329,7 +329,7 @@ export function BinoChat() {
             .map((entry) => entry.messageId ?? entry.queueId)
             .filter((id): id is string => Boolean(id)),
           error:
-            "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+            "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
           manualOnly: true,
         }));
     },
@@ -2236,7 +2236,7 @@ export function BinoChat() {
                       aria-hidden="true"
                       className={`h-2 w-2 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`}
                     />
-                    {online ? "Online" : "Sem sinal"}
+                    {online ? "Na escuta" : "Sem sinal"}
                   </p>
                 </div>
                 <button
@@ -2337,7 +2337,7 @@ export function BinoChat() {
                       <p className="mt-1 text-xs text-muted-foreground">
                         {searching
                           ? "Tenta outra palavra — a busca é por palavra, não pela frase inteira."
-                          : "Toca em Nova conversa para falar com o Bino."}
+                          : "Toca em Nova conversa pra falar comigo."}
                       </p>
                       {searching && (
                         <button
@@ -2507,8 +2507,7 @@ export function BinoChat() {
                 <section className="rounded-3xl border border-border bg-card p-4">
                   <h3 className="text-base font-black text-foreground">Apagar conversas</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Apaga todas as tuas conversas com o Bino neste celular. Não dá para
-                    desfazer.
+                    Eu guardo nossas conversas só neste celular. Apagar apaga tudo e não dá pra desfazer.
                   </p>
                   {confirmClearAll ? (
                     <span className="mt-3 flex gap-2">
@@ -2559,14 +2558,14 @@ export function BinoChat() {
                   <BinoAvatar size="sm" />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-black text-foreground">
-                      {active ? displayBinoTitle(active) : "Conversa com o Bino"}
+                      {active ? displayBinoTitle(active) : "Conversa comigo"}
                     </p>
                     <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                       <span
                         aria-hidden="true"
                         className={`h-1.5 w-1.5 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`}
                       />
-                      {online ? "Online" : "Sem sinal"}
+                      {online ? "Na escuta" : "Sem sinal"}
                     </p>
                   </div>
                   <button
@@ -2593,14 +2592,14 @@ export function BinoChat() {
                       className="rounded-3xl border border-amber-500/40 bg-amber-500/10 p-4"
                     >
                       <p className="text-sm font-semibold text-foreground">
-                        Sem sinal. Tua pergunta fica salva e envia sozinha quando voltar.
+                        Sem sinal agora. Pode mandar que eu salvo e envio quando voltar.
                       </p>
                     </div>
                   )}
 
                   {!userId && (
                     <div role="alert" className="rounded-3xl border border-warning/30 bg-warning/10 p-4 text-sm font-semibold text-foreground">
-                      Faça login para usar o Bino.
+                      Entra na tua conta pra falar comigo.
                     </div>
                   )}
 
@@ -2658,7 +2657,7 @@ export function BinoChat() {
                             message.role === "user" ? "text-black/60" : "text-muted-foreground"
                           }`}
                         >
-                          {message.pending ? "Aguardando envio" : formatBinoTime(message.createdAt)}
+                          {message.pending ? (online ? "Enviando" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
                         </p>
                       </div>
                     </div>
@@ -2919,12 +2918,12 @@ export function BinoChat() {
 
                 <form onSubmit={handleSubmit} className="border-t border-border bg-background p-4">
                   <label htmlFor="bino-chat-input" className="sr-only">
-                    Escreva tua pergunta para o Bino
+                    Escreva tua pergunta pra mim
                   </label>
                   {recording ? (
                     <div>
                     <p className="mb-2 text-xs font-bold text-foreground">
-                      Não fala CPF, placa nem dado bancário. O áudio vai pro Google.
+                      Evita falar CPF, placa ou banco. Mando o áudio pro Google transcrever.
                     </p>
                     <span role="status" aria-live="polite" className="sr-only">
                       Gravando áudio. Ao atingir 1 minuto, envia sozinho.
@@ -2981,7 +2980,7 @@ export function BinoChat() {
                           void sendMessage(input);
                         }
                       }}
-                      placeholder="Pergunta pro Bino…"
+                      placeholder="Fala ou digita pra mim…"
                       rows={1}
                       // O campo nunca trava enquanto o Bino responde: dá
                       // para ir digitando a próxima pergunta. Só sem login
@@ -2993,7 +2992,7 @@ export function BinoChat() {
                       type="submit"
                       data-testid="bino-chat-send"
                       disabled={sending || !userId || input.trim().length === 0}
-                      aria-label="Enviar pergunta para o Bino"
+                      aria-label="Enviar pergunta pra mim"
                       className="flex h-11 min-w-11 items-center justify-center rounded-full bg-gradient-to-br from-lime-400 to-green-500 text-black shadow-sm transition active:scale-[0.98] disabled:opacity-50"
                     >
                       <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
