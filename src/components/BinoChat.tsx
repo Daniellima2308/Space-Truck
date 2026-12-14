@@ -244,6 +244,7 @@ export function BinoChat() {
   const draggedRef = useRef(false);
   const gestureHandledRef = useRef(false);
   const pendingVoiceRef = useRef(false);
+  const pendingSendRef = useRef<string | null>(null);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
@@ -2244,6 +2245,16 @@ export function BinoChat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, view, active]);
 
+  // Caixa de digitar (deslizar pro lado): enviar envia de verdade,
+  // assim que a conversa nova estiver aberta.
+  useEffect(() => {
+    if (!pendingSendRef.current || !open || view !== "chat" || !active) return;
+    const text = pendingSendRef.current;
+    pendingSendRef.current = null;
+    void sendMessage(text);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, view, active]);
+
   return (
     <>
       {!open && !formFocused && (
@@ -2277,9 +2288,9 @@ export function BinoChat() {
                 const text = composerText.trim();
                 setComposerOpen(false);
                 setComposerText("");
+                if (text) pendingSendRef.current = text;
                 openChat();
                 if (conversations.length > 0) startNewChat();
-                if (text) setInput(text);
               }}
             >
               <label htmlFor="bino-composer" className="sr-only">Fala ou digita pra mim</label>
@@ -2319,6 +2330,7 @@ export function BinoChat() {
               openChat();
             }}
             onPointerDown={(event) => {
+              try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* sem captura */ }
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
               dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false, startedAt: performance.now() };
               longPressedRef.current = false;
