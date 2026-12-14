@@ -175,6 +175,19 @@ function BinoRecordingBar({
   compact?: boolean;
 }) {
   const progress = Math.min(100, (seconds / MAX_AUDIO_SECONDS) * 100);
+  const sendRef = useRef<HTMLButtonElement | null>(null);
+  // Foco não se perde na troca campo↔barra (gitar, PR #307): entra
+  // no botão de enviar e volta pro microfone ao sair da gravação.
+  useEffect(() => {
+    sendRef.current?.focus({ preventScroll: true });
+    return () => {
+      window.requestAnimationFrame(() => {
+        document
+          .querySelector<HTMLElement>('[data-testid="bino-mini-mic"], [data-testid="bino-chat-mic"]')
+          ?.focus({ preventScroll: true });
+      });
+    };
+  }, []);
   return (
     <div data-testid="bino-chat-recording">
       <p className="mb-2 px-1 text-xs font-bold text-foreground">
@@ -225,6 +238,7 @@ function BinoRecordingBar({
             <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
           </button>
           <button
+            ref={sendRef}
             type="button"
             onClick={onSend}
             aria-label="Parar e enviar o áudio"
@@ -2681,7 +2695,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 placeholder="Fala ou digita pra mim…"
                 className="h-12 min-w-0 flex-1 rounded-[12px] bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
               />
-              <button type="button" aria-label="Gravar áudio pro Bino"
+              <button type="button" data-testid="bino-mini-mic" aria-label="Gravar áudio pro Bino"
                 onClick={startMiniRecording}
                 className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-foreground">
                 <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
@@ -2708,6 +2722,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             aria-expanded={medallionExpanded || composerOpen || miniOpen}
             onClick={() => {
               if (gestureHandledRef.current) { gestureHandledRef.current = false; return; }
+              // Gravando na miniatura, clicar abre a conversa com os
+              // controles visíveis — nunca a lista com o microfone
+              // capturando escondido (Codex, PR #307).
+              if (recording && miniOpen) { expandMini(); return; }
               surfaceEvent("open-full");
               setComposerText("");
               openChat();
@@ -2803,17 +2821,17 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 // Repetir o gesto fecha o painel (cancelar óbvio).
                 // Deslizar gravando descarta: nada captura escondido.
                 gestureHandledRef.current = true;
-                if (recording) cancelRecording();
+                cancelRecording();
                 surfaceEvent("swipe-up");
               } else if (gesture === "swipe-side") {
                 // Repetir pro lado fecha caixa + conversa compacta.
                 gestureHandledRef.current = true;
-                if (recording) cancelRecording();
+                cancelRecording();
                 surfaceEvent("swipe-side");
               } else if (gesture === "swipe-down") {
                 // Gesto reverso: deslizar pra baixo fecha o que abriu.
                 gestureHandledRef.current = true;
-                if (recording) cancelRecording();
+                cancelRecording();
                 surfaceEvent("swipe-down");
               } else if (gesture === "none") {
                 gestureHandledRef.current = true;
