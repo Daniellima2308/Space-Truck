@@ -240,7 +240,7 @@ export function BinoChat() {
       return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - 72), y: Math.min(Math.max(8, parsed.y), window.innerHeight - 148) };
     } catch { return null; }
   });
-  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; startedAt: number } | null>(null);
+  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; startedAt: number; lockedSwipe: "up" | "side" | null } | null>(null);
   const draggedRef = useRef(false);
   const gestureHandledRef = useRef(false);
   const pendingVoiceRef = useRef(false);
@@ -2332,7 +2332,7 @@ export function BinoChat() {
             onPointerDown={(event) => {
               try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* sem captura */ }
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false, startedAt: performance.now() };
+              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false, startedAt: performance.now(), lockedSwipe: null };
               longPressedRef.current = false;
               gestureHandledRef.current = false;
               longPressRef.current = window.setTimeout(() => {
@@ -2356,7 +2356,10 @@ export function BinoChat() {
                   window.clearTimeout(longPressRef.current);
                   longPressRef.current = null;
                 }
-                setGestureHint(swipeDirection(dx, dy));
+                const dir = swipeDirection(dx, dy);
+                if (dir && sample.elapsedMs <= 400) drag.lockedSwipe = dir;
+                setGestureHint(drag.lockedSwipe ?? dir);
+                if (drag.lockedSwipe) return;
                 if (!shouldStartDrag(sample)) return;
                 drag.moved = true;
                 draggedRef.current = true;
@@ -2373,10 +2376,12 @@ export function BinoChat() {
               const drag = dragRef.current;
               dragRef.current = null;
               if (!drag) return;
-              const gesture = classifyGesture(
+              const gesture = drag.lockedSwipe
+                ? (drag.lockedSwipe === "up" ? "swipe-up" : "swipe-side")
+                : classifyGesture(
                 { dx: event.clientX - drag.startX, dy: event.clientY - drag.startY, elapsedMs: performance.now() - drag.startedAt },
                 { longPressed: longPressedRef.current, dragging: drag.moved },
-              );
+                );
               if (gesture === "drag") {
                 gestureHandledRef.current = true;
                 setMedallionPos((pos) => {
