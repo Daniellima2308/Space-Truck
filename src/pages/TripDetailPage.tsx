@@ -563,14 +563,6 @@ const TripDetailPage = () => {
               </button>
             </div>
           )}
-          {isOpen && (
-            <div className="mt-4 flex items-center gap-3">
-              <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-11 w-11 shrink-0 rounded-[12px] object-cover" />
-              <p className="text-sm font-semibold leading-snug text-foreground">
-                {(isOpen ? netToDate : netTotal) >= 0 ? "Tá sobrando. Segue firme que eu cuido da conta." : "Tá no vermelho por enquanto. Bora virar esse jogo."}
-              </p>
-            </div>
-          )}
         </section>
 
         {isOpen && (

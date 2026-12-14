@@ -68,7 +68,7 @@ describe("chat do Bino", () => {
   it("mostra o botão do Bino e abre o chat com a saudação da primeira vez", () => {
     render(<BinoChat />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
     expect(
@@ -80,7 +80,7 @@ describe("chat do Bino", () => {
 
   it("envia a pergunta e mostra a resposta do Bino", async () => {
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     // A pergunta não pode ser igual ao rótulo de uma sugestão ("Esse
     // frete vale a pena?"): quando o sorteio mostra esse chip, ele vira
@@ -104,7 +104,7 @@ describe("chat do Bino", () => {
   it("sem sinal, guarda a pergunta e avisa que será enviada sozinha", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Tem blitz na BR-101?" },
@@ -129,7 +129,7 @@ describe("chat do Bino", () => {
       new Error("Edge Function returned a non-2xx status code"),
     );
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Oi, Bino" },
@@ -145,7 +145,7 @@ describe("chat do Bino", () => {
   it("sem login, não chama a função e pede login", () => {
     authMock.user = null;
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     expect(screen.getByText("Entra na tua conta pra falar comigo.")).toBeInTheDocument();
     expect(callBinoChatMock).not.toHaveBeenCalled();
@@ -175,7 +175,7 @@ describe("chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     expect(screen.getByTestId("bino-chat-list")).toBeInTheDocument();
     expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
@@ -216,7 +216,7 @@ describe("chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     // A pesquisa é visivelmente uma pesquisa: campo "Buscar conversa".
     expect(screen.getByPlaceholderText("Buscar conversa")).toBeInTheDocument();
@@ -257,7 +257,7 @@ describe("chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByText("Onde lança o diesel?"));
 
     expect(document.body.textContent).not.toContain("**");
@@ -280,7 +280,7 @@ describe("chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     fireEvent.click(
       screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
@@ -307,7 +307,7 @@ describe("chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByRole("button", { name: /Configurações do Bino/i }));
 
     expect(screen.getByRole("heading", { name: "IA offline" })).toBeInTheDocument();
@@ -364,7 +364,7 @@ describe("cobertura do chat do Bino", () => {
 
   const openList = () => {
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
   };
 
   it("renomeia uma conversa pela lista", () => {
@@ -429,7 +429,7 @@ describe("cobertura do chat do Bino", () => {
 
   it("Enter envia a pergunta e Escape fecha o chat", async () => {
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     const input = screen.getByTestId("bino-chat-input");
     fireEvent.change(input, { target: { value: "Esse frete vale a pena?" } });
     fireEvent.keyDown(input, { key: "Enter" });
@@ -448,7 +448,7 @@ describe("cobertura do chat do Bino", () => {
     });
     try {
       render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       expect(scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "end" });
     } finally {
       delete (window.HTMLElement.prototype as unknown as Record<string, unknown>)
@@ -459,7 +459,7 @@ describe("cobertura do chat do Bino", () => {
   it("falha de rede ao enviar guarda a pergunta na fila offline", async () => {
     callBinoChatMock.mockRejectedValue(new Error("sem sinal"));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Tem blitz na BR-101?" },
     });
@@ -482,7 +482,7 @@ describe("cobertura do chat do Bino", () => {
       )
       .mockResolvedValueOnce("Tem sim, no km 120.");
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Tem blitz na BR-101?" },
     });
@@ -515,7 +515,7 @@ describe("cobertura do chat do Bino", () => {
   it("falha de rede sem reconexão não reenvia na hora (cota em dobro)", async () => {
     callBinoChatMock.mockRejectedValue(new BinoChatError(BINO_PENDING_NOTICE));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Tem blitz na BR-101?" },
     });
@@ -795,7 +795,7 @@ describe("cobertura do chat do Bino", () => {
       ]),
     );
     const { rerender } = render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
     authMock.user = { id: "conta-b" };
     rerender(<BinoChat />);
@@ -813,7 +813,7 @@ describe("cobertura do chat do Bino", () => {
         }),
     );
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Oi" },
     });
@@ -843,7 +843,7 @@ describe("cobertura do chat do Bino", () => {
     vi.useFakeTimers();
     try {
       render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       fireEvent.change(screen.getByTestId("bino-chat-input"), {
         target: { value: "Oi" },
       });
@@ -869,7 +869,7 @@ describe("cobertura do chat do Bino", () => {
       .mockRejectedValueOnce(new Error("503"))
       .mockResolvedValue("Pode deixar, vou te ajudar com esse frete.");
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Oi" },
     });
@@ -890,7 +890,7 @@ describe("cobertura do chat do Bino", () => {
   it("sem sinal mostra o aviso offline dentro do chat", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     expect(screen.getByTestId("bino-chat-offline")).toHaveTextContent(/Sem sinal/);
   });
 
@@ -898,7 +898,7 @@ describe("cobertura do chat do Bino", () => {
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     try {
       render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       const suggestions = screen.getByTestId("bino-chat-suggestions");
       expect(suggestions.querySelectorAll("button")).toHaveLength(4);
       expect(screen.getByText("Quanto sobra do frete?")).toBeInTheDocument();
@@ -917,7 +917,7 @@ describe("cobertura do chat do Bino", () => {
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     try {
       render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       fireEvent.click(screen.getByText("Quanto sobra do frete?"));
       expect(callBinoChatMock).toHaveBeenCalledWith(
         "Quanto sobra desse frete depois de diesel e pedágio?",
@@ -933,7 +933,7 @@ describe("cobertura do chat do Bino", () => {
 
   it("sem suporte a áudio, o microfone explica em vez de travar", async () => {
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByTestId("bino-chat-mic"));
     expect(await screen.findByText(/não grava áudio/i)).toBeInTheDocument();
   });
@@ -959,7 +959,7 @@ describe("cobertura do chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByText("Áudio"));
     expect(screen.getByTestId("bino-chat-audio")).toBeInTheDocument();
     expect(screen.queryByText(/ainda não transcreve áudio/i)).not.toBeInTheDocument();
@@ -968,7 +968,7 @@ describe("cobertura do chat do Bino", () => {
   it("Tentar de novo falha de novo e mantém o erro simples", async () => {
     callBinoChatMock.mockRejectedValue(new Error("503"));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Oi" },
     });
@@ -989,7 +989,7 @@ describe("cobertura do chat do Bino", () => {
       .mockRejectedValueOnce(new Error("503"))
       .mockRejectedValueOnce(new Error("sem sinal"));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Oi" },
     });
@@ -1040,7 +1040,7 @@ describe("cobertura do chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Oi" },
@@ -1084,7 +1084,7 @@ describe("cobertura do chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByText("Áudio"));
     expect(screen.getByTestId("bino-chat-audio")).toBeInTheDocument();
 
@@ -1145,7 +1145,7 @@ describe("cobertura do chat do Bino", () => {
     ];
     localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByText("Áudio"));
 
     // A partir daqui, o celular não aceita nada — nem o texto sem áudio.
@@ -1178,7 +1178,7 @@ describe("cobertura do chat do Bino", () => {
   it("fechar o erro limpa a mensagem sem reenviar", async () => {
     callBinoChatMock.mockRejectedValue(new Error("503"));
     render(<BinoChat />);
-    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Oi" },
     });
@@ -1272,7 +1272,7 @@ describe("cobertura do chat do Bino", () => {
 
     const openChat = () => {
       render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     };
 
     const startFakeRecording = async () => {
@@ -1571,7 +1571,7 @@ describe("cobertura do chat do Bino", () => {
       // Sair sem escolher enviar descarta: nada foi ao Bino e nada
       // ficou na conversa.
       expect(callBinoAudioMock).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       // Reabre a MESMA conversa: nenhuma bolha [Áudio] guardada, e a
       // fila offline continua vazia.
       const saved = JSON.parse(
@@ -1906,7 +1906,7 @@ describe("cobertura do chat do Bino", () => {
         value: DeferredFileReader,
       });
       const { rerender } = render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       const recorder = await startFakeRecording();
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
@@ -1937,7 +1937,7 @@ describe("cobertura do chat do Bino", () => {
       setupAudio(getUserMedia);
       const clearIntervalSpy = vi.spyOn(window, "clearInterval");
       const { rerender } = render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       const recorder = await startFakeRecording();
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
@@ -1966,7 +1966,7 @@ describe("cobertura do chat do Bino", () => {
       );
       setupAudio(getUserMedia);
       const { rerender } = render(<BinoChat />);
-      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i })); fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
       fireEvent.click(screen.getByTestId("bino-chat-mic"));
       // A permissão ainda não voltou quando a conta troca.
       authMock.user = { id: "conta-b" };

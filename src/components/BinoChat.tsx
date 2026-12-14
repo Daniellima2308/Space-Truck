@@ -147,12 +147,12 @@ function BinoAvatar({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
     lg: "h-14 min-w-14 text-2xl",
   } as const;
   return (
-    <span
+    <img
+      src="/branding/bino/official/bino-avatar-2d-oficial.png"
+      alt=""
       aria-hidden="true"
-      className={`flex items-center justify-center rounded-full bg-gradient-to-br from-lime-300 to-green-500 font-black text-black shadow-md ${sizes[size]}`}
-    >
-      B
-    </span>
+      className={`rounded-full object-cover ring-2 ring-lime-400/70 shadow-md ${sizes[size]}`}
+    />
   );
 }
 
@@ -211,6 +211,25 @@ export function BinoChat() {
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const [open, setOpen] = useState(false);
+  // Medalhao do Bino: escuta (repouso), toque rapido (atalhos da tela),
+  // gaveta aberta (chat). Toque longo fala, estilo PX.
+  const [medallionExpanded, setMedallionExpanded] = useState(false);
+  const [formFocused, setFormFocused] = useState(false);
+  const longPressRef = useRef<number | null>(null);
+  const longPressedRef = useRef(false);
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) setFormFocused(true);
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      const next = e.relatedTarget as HTMLElement | null;
+      if (!next || !(next.tagName === "INPUT" || next.tagName === "TEXTAREA" || next.tagName === "SELECT")) setFormFocused(false);
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => { document.removeEventListener("focusin", onFocusIn); document.removeEventListener("focusout", onFocusOut); };
+  }, []);
   const [view, setView] = useState<BinoView>("list");
   const [conversations, setConversations] = useState<BinoConversation[]>(() =>
     listBinoConversations(userId),
@@ -2039,6 +2058,7 @@ export function BinoChat() {
   }, [userId, cancelRecording]);
 
   const closeChat = () => {
+    setFormFocused(false);
     stopRecordingOnLeave();
     setOpen(false);
   };
@@ -2190,23 +2210,50 @@ export function BinoChat() {
 
   return (
     <>
-      {!open && (
-        <button
-          type="button"
-          data-testid="bino-chat-button"
-          onClick={openChat}
-          aria-label="Abrir o chat do Bino"
-          className="fixed bottom-[84px] right-4 z-40 flex h-14 items-center gap-2 rounded-full bg-gradient-to-r from-lime-400 to-green-500 pr-4 text-base font-black text-black shadow-[0_8px_24px_rgba(34,197,94,0.45)] transition active:scale-[0.97]"
-        >
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/15 text-xl font-black">
-            B
-          </span>
-          <span>Bino</span>
-          <span
-            aria-hidden="true"
-            className={`h-2.5 w-2.5 rounded-full ${online ? "bg-black" : "bg-amber-500"}`}
-          />
-        </button>
+      {!open && !formFocused && (
+        <div className="fixed bottom-[84px] right-4 z-40 flex flex-col items-end gap-2">
+          {medallionExpanded && (
+            <div className="flex flex-col items-end gap-1.5" role="group" aria-label="Atalhos do Bino nesta tela">
+              {(window.location.pathname.includes("/trip")
+                ? ["Quanto sobrou?", "Vale esse frete?", "Lançar um gasto"]
+                : window.location.pathname.includes("/px")
+                  ? ["Avisos da minha rota", "Anunciar no Mercado"]
+                  : ["Como tá meu mês?", "Vale esse frete?"]
+              ).map((label) => (
+                <button key={label} type="button" onClick={() => { setMedallionExpanded(false); openChat(); }}
+                  className="min-h-[44px] rounded-[12px] border border-border bg-card px-3 text-sm font-bold text-foreground shadow-lg">
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            data-testid="bino-chat-button"
+            aria-label="Abrir o chat do Bino: toque para atalhos, segure para falar"
+            aria-expanded={medallionExpanded}
+            onClick={() => {
+              if (longPressedRef.current) { longPressedRef.current = false; return; }
+              if (medallionExpanded) { setMedallionExpanded(false); openChat(); }
+              else setMedallionExpanded(true);
+            }}
+            onPointerDown={() => {
+              longPressedRef.current = false;
+              longPressRef.current = window.setTimeout(() => {
+                longPressedRef.current = true;
+                setMedallionExpanded(false);
+                openChat();
+                window.setTimeout(() => { void startRecording(); }, 350);
+              }, 500);
+            }}
+            onPointerUp={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
+            onPointerLeave={() => { if (longPressRef.current) window.clearTimeout(longPressRef.current); }}
+            className="relative flex h-16 w-16 items-center justify-center rounded-full bg-card shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 transition active:scale-[0.97]"
+          >
+            <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-14 w-14 rounded-full object-cover" />
+            <span aria-hidden="true" className={`absolute bottom-1 right-1 h-3.5 w-3.5 rounded-full border-2 border-card ${online ? "bg-green-500 animate-pulse" : "bg-amber-500"}`} />
+          </button>
+        </div>
       )}
 
       {open && (
