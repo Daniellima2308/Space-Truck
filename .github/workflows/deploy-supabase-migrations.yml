@@ -141,7 +141,7 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-        run: supabase db push --dry-run --remote
+        run: supabase db push --dry-run --include-all --remote
 
       - name: Deploy Supabase migrations
         if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION == 'true'
@@ -150,7 +150,7 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-        run: supabase db push --yes --remote
+        run: supabase db push --yes --include-all --remote
 
       - name: Dry run completed
         if: env.DRY_RUN == 'true'
