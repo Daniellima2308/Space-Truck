@@ -214,12 +214,12 @@ function BinoRecordingBar({
                 de {formatAudioTime(MAX_AUDIO_SECONDS)}
               </span>
             </div>
-            <div aria-hidden="true" className="mt-1.5 flex h-4 items-center gap-[3px]">
+            <div aria-hidden="true" className="mt-1.5 flex h-4 items-center gap-[3px] overflow-hidden">
               {[0.5, 0.9, 0.35, 1, 0.65, 0.85, 0.4, 0.95, 0.55, 0.75, 0.3, 0.9, 0.6, 1, 0.45, 0.8].map(
                 (height, index) => (
                   <span
                     key={index}
-                    className="bino-rec-bar w-[3px] rounded-full bg-gradient-to-t from-green-500 to-lime-300"
+                    className="bino-rec-bar w-[3px] shrink-0 rounded-full bg-gradient-to-t from-green-500 to-lime-300"
                     style={{
                       height: `${Math.round(height * 100)}%`,
                       animationDelay: `${index * 0.09}s`,
@@ -242,7 +242,7 @@ function BinoRecordingBar({
             type="button"
             onClick={onSend}
             aria-label="Parar e enviar o áudio"
-            className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-4 text-sm font-black text-black shadow-[0_0_20px_rgba(129,241,108,0.45)] transition active:scale-95"
+            className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 sm:px-4 text-sm font-black text-black shadow-[0_0_20px_rgba(129,241,108,0.45)] transition active:scale-95"
           >
             <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
             {compact ? "Enviar" : "Parar e enviar"}
@@ -2634,7 +2634,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     </button>
                   </div>
                 )}
-                {!miniFailed && error && (
+                {error && (
                   <div className="rounded-[12px] border border-border bg-background p-2.5" role="alert">
                     <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
                     <p className="mt-0.5 text-xs font-semibold text-muted-foreground">{error}</p>
