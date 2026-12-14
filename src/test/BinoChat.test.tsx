@@ -3155,9 +3155,51 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(btn);
       expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
+      // Sem arrastar, nada é fixado/salvo.
+      expect(localStorage.getItem("bino-medallion-pos")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("dica de arrasto fica fora do fluxo: medalhão não salta no lado esquerdo", () => {
+    vi.useFakeTimers();
+    try {
+      render(<BinoChat />);
+      const btn = screen.getByTestId("bino-chat-button");
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      act(() => { vi.advanceTimersByTime(350); });
+      expect(screen.getByTestId("bino-drag-hint").className).toContain("absolute");
+      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 600 }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancelar o arrasto não consome o próximo clique", () => {
+    vi.useFakeTimers();
+    try {
+      render(<BinoChat />);
+      const btn = screen.getByTestId("bino-chat-button");
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      act(() => { vi.advanceTimersByTime(350); });
+      fireEvent(btn, new MouseEvent("pointercancel", { bubbles: true, clientX: 300, clientY: 600 }));
+      expect(screen.queryByTestId("bino-drag-hint")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+    fireEvent.click(screen.getByTestId("bino-chat-button"));
+    expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeTruthy();
+  });
+
+  it("setas do teclado reposicionam o medalhão e salvam", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    btn.focus();
+    fireEvent.keyDown(btn, { key: "ArrowLeft" });
+    const saved = JSON.parse(localStorage.getItem("bino-medallion-pos") ?? "null") as { x: number; y: number } | null;
+    expect(saved).not.toBeNull();
+    expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
   });
 
   it("abrir clicando NÃO abre o teclado sozinho; enviar fecha o teclado", async () => {

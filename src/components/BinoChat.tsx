@@ -72,6 +72,7 @@ import { stripBinoMarkdown } from "@/lib/binoMarkdown";
 import {
   binoScreenContext,
   classifyGesture,
+  shouldEnterDragMode,
   swipeDirection,
   HOLD_TO_DRAG_MS,
 } from "@/lib/binoGestures";
@@ -315,7 +316,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - 72), y: Math.min(Math.max(8, parsed.y), window.innerHeight - 148) };
     } catch { return null; }
   });
-  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; holdDrag: boolean; prevPos: { x: number; y: number } | null; startedAt: number; lockedSwipe: "up" | "side" | "down" | null } | null>(null);
+  const dragRef = useRef<{ pointerId: number; startX: number; startY: number; curDx: number; curDy: number; baseX: number; baseY: number; moved: boolean; holdDrag: boolean; prevPos: { x: number; y: number } | null; startedAt: number; lockedSwipe: "up" | "side" | "down" | null } | null>(null);
   const gestureHandledRef = useRef(false);
   const pendingVoiceRef = useRef(false);
   // Fila, nunca slot único: enviar de novo enquanto o Bino responde
@@ -2581,16 +2582,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               </span>
             </p>
           )}
-          {dragMode && (
-            <p aria-live="polite" data-testid="bino-drag-hint" className="bino-hint-pill-in rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg">
-              Arrasta pra onde quiser — solta pra deixar aqui
-            </p>
-          )}
           <button
             ref={medallionRef}
             type="button"
             data-testid="bino-chat-button"
-            aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, deslize para baixo para fechar, segure para arrastar e reposicionar"
+            aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, deslize para baixo para fechar, segure para arrastar e reposicionar, setas do teclado também reposicionam"
             aria-expanded={medallionExpanded || composerOpen || miniOpen}
             onClick={() => {
               if (gestureHandledRef.current) { gestureHandledRef.current = false; return; }
@@ -2599,16 +2595,32 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               openChat();
             }}
             onContextMenu={(event) => event.preventDefault()}
+            onKeyDown={(event) => {
+              const step = event.shiftKey ? 48 : 16;
+              const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
+              if (!delta) return;
+              event.preventDefault();
+              const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+              const base = medallionPos ?? { x: rect.left, y: rect.top };
+              const next = {
+                x: Math.min(Math.max(8, base.x + delta[0]), window.innerWidth - 72),
+                y: Math.min(Math.max(8, base.y + delta[1]), window.innerHeight - 148),
+              };
+              setMedallionPos(next);
+              try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(next)); } catch { /* sem salvar */ }
+            }}
             onPointerDown={(event) => {
+              if (dragRef.current) return; // segundo dedo não rouba o gesto
               try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* sem captura */ }
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false, holdDrag: false, prevPos: medallionPos, startedAt: performance.now(), lockedSwipe: null };
+              dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, curDx: 0, curDy: 0, baseX: rect.left, baseY: rect.top, moved: false, holdDrag: false, prevPos: medallionPos, startedAt: performance.now(), lockedSwipe: null };
               gestureHandledRef.current = false;
               // Segurar parado entra em modo arrastar (Daniel,
               // 2026-12-14). Andar antes disso cancela: era deslize.
               holdTimerRef.current = window.setTimeout(() => {
                 const drag = dragRef.current;
                 if (!drag || drag.lockedSwipe || drag.moved) return;
+                if (!shouldEnterDragMode({ dx: drag.curDx, dy: drag.curDy, elapsedMs: performance.now() - drag.startedAt })) return;
                 drag.holdDrag = true;
                 drag.moved = true;
                 gestureHandledRef.current = true;
@@ -2620,9 +2632,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             }}
             onPointerMove={(event) => {
               const drag = dragRef.current;
-              if (!drag) return;
+              if (!drag || event.pointerId !== drag.pointerId) return;
               const dx = event.clientX - drag.startX;
               const dy = event.clientY - drag.startY;
+              drag.curDx = dx;
+              drag.curDy = dy;
               if (drag.holdDrag) {
                 // Modo arrastar: medalhão segue o dedo, preso na tela
                 // e acima da navegação.
@@ -2648,8 +2662,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               setGestureHint(null);
               resetSwipeFollow();
               const drag = dragRef.current;
+              if (!drag || event.pointerId !== drag.pointerId) return;
               dragRef.current = null;
-              if (!drag) return;
               const gesture = drag.holdDrag
                 ? "drag"
                 : drag.lockedSwipe
@@ -2660,11 +2674,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 );
               if (gesture === "drag") {
                 gestureHandledRef.current = true;
-                setMedallionPos((pos) => {
-                  const finalPos = pos ?? { x: drag.baseX, y: drag.baseY };
-                  try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(finalPos)); } catch { /* sem salvar */ }
-                  return finalPos;
-                });
+                // Só salva se arrastou de verdade: segurar e soltar
+                // parado não fixa o medalhão onde ele nem estava.
+                const movedPx = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
+                if (movedPx >= 10 && medallionPos) {
+                  try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(medallionPos)); } catch { /* sem salvar */ }
+                }
               } else if (gesture === "swipe-up") {
                 // Repetir o gesto fecha o painel (cancelar óbvio).
                 gestureHandledRef.current = true;
@@ -2682,7 +2697,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               }
               setDragMode(false);
             }}
-            onPointerCancel={() => {
+            onPointerCancel={(event) => {
+              if (dragRef.current && event.pointerId !== dragRef.current.pointerId) return;
+              gestureHandledRef.current = false;
               if (holdTimerRef.current) { window.clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
               // Cancelou no meio do arrasto: volta pra onde estava.
               if (dragRef.current?.holdDrag) setMedallionPos(dragRef.current.prevPos);
@@ -2695,6 +2712,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             className={`relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card transition ${dragMode ? `cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-lime-400 ${reducedMotion ? "" : "scale-110"}` : "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 active:scale-[0.97]"}`}
           >
             <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-14 w-14 rounded-full object-cover" />
+            {dragMode && (
+              <span aria-live="polite" data-testid="bino-drag-hint" className={`bino-hint-pill-in pointer-events-none absolute -top-10 z-10 whitespace-nowrap rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg ${medallionOnLeft ? "left-0" : "right-0"}`}>
+                Arrasta pra onde quiser — solta pra deixar aqui
+              </span>
+            )}
             <span aria-hidden="true" className={`absolute bottom-1 right-1 h-3.5 w-3.5 rounded-full border-2 border-card ${online ? "bg-green-500 animate-pulse" : "bg-amber-500"}`} />
             {/* Dica permanente de deslize, só no estado bolinha: setinha
                 ^ subindo em loop (opções rápidas) e uma discretinha pro
