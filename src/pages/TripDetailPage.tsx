@@ -586,9 +586,11 @@ const TripDetailPage = () => {
               </button>
             </div>
           )}
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            {smartBanner.message}
-          </p>
+          {isOpen && (
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+              {smartBanner.message}
+            </p>
+          )}
         </section>
 
         {isOpen && (
