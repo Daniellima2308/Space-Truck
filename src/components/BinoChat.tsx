@@ -64,6 +64,13 @@ import {
   type BinoSuggestion,
 } from "@/lib/binoChat";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
+import {
+  binoScreenContext,
+  classifyGesture,
+  shouldStartDrag,
+  swipeDirection,
+  LONG_PRESS_MS,
+} from "@/lib/binoGestures";
 import { BinoMessage } from "@/components/BinoMessage";
 
 type BinoView = "list" | "chat" | "settings";
@@ -211,9 +218,14 @@ export function BinoChat() {
   const { user } = useAuth();
   const userId = user?.id ?? null;
   const [open, setOpen] = useState(false);
-  // Medalhao do Bino: escuta (repouso), toque rapido (atalhos da tela),
-  // gaveta aberta (chat). Toque longo fala, estilo PX.
+  // Medalhao do Bino, gestos do Daniel (2026-12-14): clique abre o
+  // chat completo; deslizar pra cima abre opcoes rapidas da tela;
+  // deslizar pro lado abre a caixa de digitar/gravar; segurar parado
+  // fala (PX); arrastar devagar reposiciona.
   const [medallionExpanded, setMedallionExpanded] = useState(false);
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [composerText, setComposerText] = useState("");
+  const [gestureHint, setGestureHint] = useState<"up" | "side" | null>(null);
   const [formFocused, setFormFocused] = useState(false);
   const longPressRef = useRef<number | null>(null);
   const longPressedRef = useRef(false);
@@ -228,13 +240,14 @@ export function BinoChat() {
       return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - 72), y: Math.min(Math.max(8, parsed.y), window.innerHeight - 148) };
     } catch { return null; }
   });
-  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean } | null>(null);
+  const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean; startedAt: number } | null>(null);
   const draggedRef = useRef(false);
+  const gestureHandledRef = useRef(false);
   const pendingVoiceRef = useRef(false);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) setFormFocused(true);
+      if (t && t.id !== "bino-composer" && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) setFormFocused(true);
     };
     const onFocusOut = (e: FocusEvent) => {
       const next = e.relatedTarget as HTMLElement | null;
@@ -2238,68 +2251,141 @@ export function BinoChat() {
           className="fixed z-40 flex flex-col items-end gap-2"
           style={medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }}
         >
-          {medallionExpanded && (
-            <div className="flex flex-col items-end gap-1.5" role="group" aria-label="Atalhos do Bino nesta tela">
-              {(window.location.pathname.includes("/trip")
-                ? ["Quanto sobrou?", "Vale esse frete?", "Lançar um gasto"]
-                : window.location.pathname.includes("/px")
-                  ? ["Avisos da minha rota", "Anunciar no Mercado"]
-                  : ["Como tá meu mês?", "Vale esse frete?"]
-              ).map((label) => (
-                <button key={label} type="button" onClick={() => { setMedallionExpanded(false); openChat(); if (conversations.length > 0) startNewChat(); setInput(label); }}
-                  className="min-h-[44px] rounded-[12px] border border-border bg-card px-3 text-sm font-bold text-foreground shadow-lg">
-                  {label}
-                </button>
-              ))}
-            </div>
+          {medallionExpanded && (() => {
+            const ctx = binoScreenContext(window.location.pathname);
+            return (
+              <div className="w-[min(320px,calc(100vw-32px))] animate-in fade-in slide-in-from-bottom-2 duration-200 rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
+                <p className="text-sm font-black text-foreground">{ctx.title}</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{ctx.insight}</p>
+                <div className="mt-2 flex flex-col gap-1.5">
+                  {ctx.actions.map((action) => (
+                    <button key={action.label} type="button"
+                      onClick={() => { setMedallionExpanded(false); openChat(); if (conversations.length > 0) startNewChat(); setInput(action.prompt); }}
+                      className="min-h-[52px] rounded-[12px] border border-lime-400/40 bg-background px-3 text-left text-sm font-bold text-foreground active:scale-[0.98]">
+                      {action.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
+          {composerOpen && (
+            <form
+              className="flex w-[min(340px,calc(100vw-32px))] animate-in fade-in slide-in-from-right-2 duration-200 items-center gap-2 rounded-[16px] border border-lime-400/40 bg-card p-2 shadow-2xl"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const text = composerText.trim();
+                setComposerOpen(false);
+                setComposerText("");
+                openChat();
+                if (conversations.length > 0) startNewChat();
+                if (text) setInput(text);
+              }}
+            >
+              <label htmlFor="bino-composer" className="sr-only">Fala ou digita pra mim</label>
+              <input
+                id="bino-composer"
+                autoFocus
+                value={composerText}
+                onChange={(event) => setComposerText(event.target.value)}
+                placeholder="Fala ou digita pra mim…"
+                className="h-12 min-w-0 flex-1 rounded-[12px] bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
+              />
+              <button type="button" aria-label="Gravar áudio pro Bino"
+                onClick={() => { setComposerOpen(false); pendingVoiceRef.current = true; openChat(); if (conversations.length > 0) startNewChat(); }}
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-foreground">
+                <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
+              </button>
+              <button type="submit" aria-label="Enviar pro Bino"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-lime-400 text-black">
+                <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
+              </button>
+            </form>
+          )}
+          {gestureHint && (
+            <p aria-live="polite" className="rounded-full bg-card px-3 py-1.5 text-xs font-bold text-foreground shadow-lg">
+              {gestureHint === "up" ? "↑ Solta pra ver as opções rápidas" : "↔ Solta pra digitar ou gravar"}
+            </p>
           )}
           <button
             type="button"
             data-testid="bino-chat-button"
-            aria-label="Abrir o chat do Bino: toque para atalhos, segure para falar"
-            aria-expanded={medallionExpanded}
+            aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, segure para falar"
+            aria-expanded={medallionExpanded || composerOpen}
             onClick={() => {
-              if (draggedRef.current) { draggedRef.current = false; return; }
-              if (longPressedRef.current) { longPressedRef.current = false; return; }
-              if (medallionExpanded) { setMedallionExpanded(false); openChat(); }
-              else setMedallionExpanded(true);
+              if (gestureHandledRef.current) { gestureHandledRef.current = false; return; }
+              setMedallionExpanded(false);
+              setComposerOpen(false);
+              openChat();
             }}
             onPointerDown={(event) => {
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false };
+              dragRef.current = { startX: event.clientX, startY: event.clientY, baseX: rect.left, baseY: rect.top, moved: false, startedAt: performance.now() };
               longPressedRef.current = false;
+              gestureHandledRef.current = false;
               longPressRef.current = window.setTimeout(() => {
                 longPressedRef.current = true;
+                gestureHandledRef.current = true;
                 setMedallionExpanded(false);
+                setComposerOpen(false);
                 pendingVoiceRef.current = true;
                 openChat();
                 if (conversations.length > 0) startNewChat();
-              }, 500);
+              }, LONG_PRESS_MS);
             }}
             onPointerMove={(event) => {
               const drag = dragRef.current;
-              if (!drag) return;
+              if (!drag || longPressedRef.current) return;
               const dx = event.clientX - drag.startX;
               const dy = event.clientY - drag.startY;
-              if (!drag.moved && Math.hypot(dx, dy) < 8) return;
-              drag.moved = true;
-              draggedRef.current = true;
-              if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              const sample = { dx, dy, elapsedMs: performance.now() - drag.startedAt };
+              if (!drag.moved) {
+                setGestureHint(swipeDirection(dx, dy));
+                if (!shouldStartDrag(sample)) return;
+                drag.moved = true;
+                draggedRef.current = true;
+                setGestureHint(null);
+                if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              }
               const x = Math.min(Math.max(8, drag.baseX + dx), window.innerWidth - 72);
               const y = Math.min(Math.max(8, drag.baseY + dy), window.innerHeight - 148);
               setMedallionPos({ x, y });
             }}
-            onPointerUp={() => {
+            onPointerUp={(event) => {
               if (longPressRef.current) window.clearTimeout(longPressRef.current);
-              if (dragRef.current?.moved) {
+              setGestureHint(null);
+              const drag = dragRef.current;
+              dragRef.current = null;
+              if (!drag) return;
+              const gesture = classifyGesture(
+                { dx: event.clientX - drag.startX, dy: event.clientY - drag.startY, elapsedMs: performance.now() - drag.startedAt },
+                { longPressed: longPressedRef.current, dragging: drag.moved },
+              );
+              if (gesture === "drag") {
+                gestureHandledRef.current = true;
                 setMedallionPos((pos) => {
                   if (pos) { try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(pos)); } catch { /* sem salvar */ } }
                   return pos;
                 });
+              } else if (gesture === "swipe-up") {
+                gestureHandledRef.current = true;
+                setComposerOpen(false);
+                setMedallionExpanded(true);
+              } else if (gesture === "swipe-side") {
+                gestureHandledRef.current = true;
+                setMedallionExpanded(false);
+                setComposerOpen(true);
+              } else if (gesture === "none") {
+                gestureHandledRef.current = true;
               }
-              dragRef.current = null;
+              longPressedRef.current = false;
+              draggedRef.current = false;
             }}
-            onPointerCancel={() => { dragRef.current = null; }}
+            onPointerCancel={() => {
+              if (longPressRef.current) window.clearTimeout(longPressRef.current);
+              dragRef.current = null;
+              setGestureHint(null);
+            }}
             className="relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 transition active:scale-[0.97]"
           >
             <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-14 w-14 rounded-full object-cover" />
