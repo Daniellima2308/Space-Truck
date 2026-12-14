@@ -2818,9 +2818,12 @@ describe("cobertura do chat do Bino", () => {
         selector: "span",
       });
       expect(transcript).toHaveAttribute("aria-live", "polite");
-      expect(screen.getByText(/Áudio vai ao Google para transcrever/i)).toHaveClass(
-        "text-foreground/85",
-      );
+      expect(
+        screen.queryByText(/Áudio vai ao Google para transcrever/i),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(/Fica guardado neste celular/i),
+      ).not.toBeInTheDocument();
     });
 
     it("duas gravações sem espaço na fila ficam as duas com Tentar de novo", async () => {
