@@ -222,7 +222,10 @@ export function BinoChat() {
   const [medallionPos, setMedallionPos] = useState<{ x: number; y: number } | null>(() => {
     try {
       const raw = window.localStorage.getItem("bino-medallion-pos");
-      return raw ? (JSON.parse(raw) as { x: number; y: number }) : null;
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
+      if (typeof parsed.x !== "number" || typeof parsed.y !== "number" || !Number.isFinite(parsed.x) || !Number.isFinite(parsed.y)) return null;
+      return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - 72), y: Math.min(Math.max(8, parsed.y), window.innerHeight - 148) };
     } catch { return null; }
   });
   const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean } | null>(null);
@@ -2243,7 +2246,7 @@ export function BinoChat() {
                   ? ["Avisos da minha rota", "Anunciar no Mercado"]
                   : ["Como tá meu mês?", "Vale esse frete?"]
               ).map((label) => (
-                <button key={label} type="button" onClick={() => { setMedallionExpanded(false); openChat(); }}
+                <button key={label} type="button" onClick={() => { setMedallionExpanded(false); openChat(); if (conversations.length > 0) startNewChat(); setInput(label); }}
                   className="min-h-[44px] rounded-[12px] border border-border bg-card px-3 text-sm font-bold text-foreground shadow-lg">
                   {label}
                 </button>
