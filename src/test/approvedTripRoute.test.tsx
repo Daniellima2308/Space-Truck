@@ -22,6 +22,38 @@ vi.mock("@/components/TollDiagnosticFloatingPanel", () => ({
   TollDiagnosticFloatingPanel: () => null,
 }));
 vi.mock("@/components/DevPreviewBadge", () => ({ DevPreviewBadge: () => null }));
+// As outras telas não são o alvo: mock leve corta o grafo de imports
+// do App inteiro, que estourava o tempo no CI lento.
+vi.mock("@/pages/LandingPage", () => ({ default: () => null }));
+vi.mock("@/pages/WaitingAccessPage", () => ({ default: () => null }));
+vi.mock("@/pages/Dashboard", () => ({ default: () => null }));
+vi.mock("@/pages/VehiclesPage", () => ({ default: () => null }));
+vi.mock("@/pages/NewTripPage", () => ({ default: () => null }));
+vi.mock("@/pages/ActiveTripRedirectPage", () => ({ default: () => null }));
+vi.mock("@/pages/FreightAnalysisPage", () => ({ default: () => null }));
+vi.mock("@/pages/HistoryPage", () => ({ default: () => null }));
+vi.mock("@/pages/ProfilePage", () => ({ default: () => null }));
+vi.mock("@/pages/MaintenancePage", () => ({ default: () => null }));
+vi.mock("@/pages/PersonalExpensesPage", () => ({ default: () => null }));
+vi.mock("@/pages/PXInvitePage", () => ({ default: () => null }));
+vi.mock("@/pages/LoginPage", () => ({ default: () => null }));
+vi.mock("@/pages/RegisterPage", () => ({ default: () => null }));
+vi.mock("@/pages/ForgotPasswordPage", () => ({ default: () => null }));
+vi.mock("@/pages/ResetPasswordPage", () => ({ default: () => null }));
+vi.mock("@/pages/OperationPage", () => ({ default: () => null }));
+vi.mock("@/pages/ToolsPage", () => ({ default: () => null }));
+vi.mock("@/pages/MorePage", () => ({ default: () => null }));
+vi.mock("@/pages/HelpCenterPage", () => ({ default: () => null }));
+vi.mock("@/pages/HelpTopicDetailPage", () => ({ default: () => null }));
+vi.mock("@/pages/SupportRequestPage", () => ({ default: () => null }));
+vi.mock("@/pages/SupportTicketsPage", () => ({ default: () => null }));
+vi.mock("@/pages/NotFound", () => ({ default: () => null }));
+vi.mock("@/pages/space-px/SpacePXLayout", () => ({ default: () => null }));
+vi.mock("@/pages/space-px/SpacePXHomePage", () => ({ default: () => null }));
+vi.mock("@/pages/space-px/SpacePXNoticesPage", () => ({ default: () => null }));
+vi.mock("@/pages/space-px/SpacePXCommunitiesPage", () => ({ default: () => null }));
+vi.mock("@/pages/space-px/SpacePXMarketPage", () => ({ default: () => null }));
+vi.mock("@/pages/space-px/SpacePXProfilePage", () => ({ default: () => null }));
 vi.mock("@/context/AppContext", () => ({
   AppProvider: ({ children }: PropsWithChildren) => children,
 }));
