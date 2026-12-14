@@ -7,16 +7,14 @@ import {
   COMMUNITY_REQUEST_TEXT_MAX,
   communityRequestStatusLabel,
   fetchCommunities,
-  fetchCommunityFollows,
+  fetchCommunityFollowerCounts,
   fetchMyCommunityRequests,
+  fetchMyFollowedCommunityIds,
   filterCommunities,
-  followedCommunityIds,
-  followerCounts,
   followCommunity,
   requestCommunity,
   unfollowCommunity,
   validateCommunityRequest,
-  type CommunityFollow,
 } from "@/lib/space-px/communities";
 import type {
   SpacePxCommunity,
@@ -53,9 +51,16 @@ const SpacePXCommunitiesPage = () => {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [communities, setCommunities] = useState<SpacePxCommunity[]>([]);
-  const [follows, setFollows] = useState<CommunityFollow[]>([]);
+  // "Seguindo" e erro de pedidos guardam de quem são: na troca de conta,
+  // o render seguinte já filtra pelo userId atual, sem esperar o efeito
+  // limpar o estado da conta anterior (que apareceria por um render).
+  const [followed, setFollowed] = useState<{
+    userId: string | null;
+    ids: Set<string>;
+  }>({ userId: null, ids: new Set() });
+  const [counts, setCounts] = useState<Map<string, number>>(new Map());
   const [myRequests, setMyRequests] = useState<SpacePxCommunityRequest[]>([]);
-  const [requestsError, setRequestsError] = useState(false);
+  const [requestsErrorFor, setRequestsErrorFor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [followBusyId, setFollowBusyId] = useState<string | null>(null);
@@ -69,6 +74,16 @@ const SpacePXCommunitiesPage = () => {
   // em rede lenta e criariam dois pedidos iguais.
   const submittingRequestRef = useRef(false);
   const followBusyRef = useRef<string | null>(null);
+  // Id do pedido desta tentativa de formulário, gerado no cliente: se a
+  // resposta se perde e a pessoa tenta de novo sem mudar o texto, o
+  // mesmo id vai de novo e o banco devolve o pedido já criado, sem
+  // duplicar. Texto mudou = tentativa nova, id novo. Sucesso ou troca
+  // de conta apaga.
+  const pendingRequestRef = useRef<{
+    id: string;
+    userId: string;
+    fingerprint: string;
+  } | null>(null);
 
   const userId = user?.id ?? null;
   // Conta ativa no momento da resposta, não a de quando a busca saiu:
@@ -86,15 +101,23 @@ const SpacePXCommunitiesPage = () => {
     setRequestName("");
     setRequestDescription("");
     setRequestReason("");
-    setRequestsError(false);
+    setRequestsErrorFor(null);
+    pendingRequestRef.current = null;
   }, [userId]);
   const selected =
     communities.find((community) => community.id === selectedId) ?? null;
-  const followedIds = useMemo(
-    () => followedCommunityIds(follows, userId),
-    [follows, userId],
+  // Filtro durante o render, não só no efeito: pedidos, "seguindo" e
+  // erro da conta anterior nunca aparecem para a conta atual, nem por
+  // um render entre a troca e o efeito de limpeza.
+  const visibleMyRequests = useMemo(
+    () => myRequests.filter((request) => request.requester_id === userId),
+    [myRequests, userId],
   );
-  const counts = useMemo(() => followerCounts(follows), [follows]);
+  const requestsError = requestsErrorFor !== null && requestsErrorFor === userId;
+  const followedIds = useMemo(
+    () => (followed.userId === userId ? followed.ids : new Set<string>()),
+    [followed, userId],
+  );
 
   // No detalhe de uma comunidade, a barra interna de abas do Space PX
   // fica oculta para o conteúdo não ficar apertado entre duas barras
@@ -107,14 +130,26 @@ const SpacePXCommunitiesPage = () => {
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(false);
-    setRequestsError(false);
+    setRequestsErrorFor(null);
     try {
-      const [loadedCommunities, loadedFollows] = await Promise.all([
+      // Comunidades e "seguindo" (só os follows do próprio usuário) em
+      // paralelo; a contagem de seguidores é um count head por
+      // comunidade, sem baixar follow de ninguém.
+      const [loadedCommunities, loadedFollowedIds] = await Promise.all([
         fetchCommunities(),
-        fetchCommunityFollows(),
+        userId
+          ? fetchMyFollowedCommunityIds(userId)
+          : Promise.resolve(new Set<string>()),
       ]);
+      const loadedCounts = await fetchCommunityFollowerCounts(
+        loadedCommunities.map((community) => community.id),
+      );
       setCommunities(loadedCommunities);
-      setFollows(loadedFollows);
+      setCounts(loadedCounts);
+      // Resposta atrasada de outra conta não marca "seguindo" dela.
+      if (activeUserRef.current === userId) {
+        setFollowed({ userId, ids: loadedFollowedIds });
+      }
       // Convite (PXInvitePage): se o id guardado é o de uma comunidade
       // ativa, abre direto no detalhe. Links antigos de canal
       // (px_channels, canais de rota) não têm comunidade correspondente
@@ -153,7 +188,7 @@ const SpacePXCommunitiesPage = () => {
           ];
         });
       } catch {
-        if (activeUserRef.current === userId) setRequestsError(true);
+        if (activeUserRef.current === userId) setRequestsErrorFor(userId);
       }
     } else if (activeUserRef.current === userId) {
       setMyRequests([]);
@@ -181,23 +216,36 @@ const SpacePXCommunitiesPage = () => {
     try {
       if (isFollowing) {
         await unfollowCommunity(userId, community.id);
-        setFollows((prev) =>
-          prev.filter(
-            (follow) =>
-              !(follow.user_id === userId && follow.target_id === community.id),
-          ),
-        );
+        if (activeUserRef.current !== userId) return;
+        setFollowed((prev) => {
+          if (prev.userId !== userId) return prev;
+          const ids = new Set(prev.ids);
+          ids.delete(community.id);
+          return { userId, ids };
+        });
+        setCounts((prev) => {
+          const next = new Map(prev);
+          next.set(community.id, Math.max(0, (next.get(community.id) ?? 0) - 1));
+          return next;
+        });
         toast({ title: `Você deixou de seguir ${community.name}.` });
       } else {
-        await followCommunity(userId, community.id);
-        setFollows((prev) =>
-          prev.some(
-            (follow) =>
-              follow.user_id === userId && follow.target_id === community.id,
-          )
-            ? prev
-            : [...prev, { user_id: userId, target_id: community.id }],
-        );
+        // `created` falso = já seguia (outra aba): a contagem já inclui
+        // este follow e não sobe de novo.
+        const created = await followCommunity(userId, community.id);
+        if (activeUserRef.current !== userId) return;
+        setFollowed((prev) => {
+          const ids = new Set(prev.userId === userId ? prev.ids : []);
+          ids.add(community.id);
+          return { userId, ids };
+        });
+        if (created) {
+          setCounts((prev) => {
+            const next = new Map(prev);
+            next.set(community.id, (next.get(community.id) ?? 0) + 1);
+            return next;
+          });
+        }
         toast({ title: `Agora você segue ${community.name}.` });
       }
     } catch {
@@ -235,8 +283,30 @@ const SpacePXCommunitiesPage = () => {
     }
     submittingRequestRef.current = true;
     setIsSubmittingRequest(true);
+    // Mesmo texto + mesma conta = mesma tentativa: reutiliza o id para
+    // o retry após resposta perdida não duplicar o pedido.
+    const fingerprint = JSON.stringify([
+      input.name.trim(),
+      input.description.trim(),
+      input.reason.trim(),
+    ]);
+    if (
+      pendingRequestRef.current?.userId !== userId ||
+      pendingRequestRef.current?.fingerprint !== fingerprint
+    ) {
+      pendingRequestRef.current = {
+        id: crypto.randomUUID(),
+        userId,
+        fingerprint,
+      };
+    }
     try {
-      const created = await requestCommunity(userId, input);
+      const created = await requestCommunity(
+        userId,
+        input,
+        pendingRequestRef.current.id,
+      );
+      pendingRequestRef.current = null;
       // Conta trocou durante o envio: o pedido foi gravado para a conta
       // anterior, mas não aparece na tela da conta atual.
       if (activeUserRef.current !== userId) return;
@@ -246,7 +316,7 @@ const SpacePXCommunitiesPage = () => {
         created,
         ...prev.filter((request) => request.id !== created.id),
       ]);
-      setRequestsError(false);
+      setRequestsErrorFor(null);
       setRequestName("");
       setRequestDescription("");
       setRequestReason("");
@@ -591,19 +661,19 @@ const SpacePXCommunitiesPage = () => {
           </section>
         )}
 
-        {!loading && !loadError && (myRequests.length > 0 || requestsError) && (
+        {!loading && !loadError && (visibleMyRequests.length > 0 || requestsError) && (
           <section aria-label="Meus pedidos de comunidade">
             <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest mb-3">
               Meus pedidos
             </h2>
-            {requestsError && myRequests.length === 0 ? (
+            {requestsError && visibleMyRequests.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 Não deu para carregar seus pedidos agora. Tente de novo mais
                 tarde.
               </p>
             ) : (
               <div className="space-y-2">
-                {myRequests.map((request) => (
+                {visibleMyRequests.map((request) => (
                   <div
                     key={request.id}
                     className="bg-card rounded-xl p-4 border border-border/50"
