@@ -52,12 +52,11 @@ vi.mock("@/pages/NotFound", () => ({ default: () => null }));
 // a tela em si já tem testes próprios (TripDetailPage.km-basis).
 vi.mock("@/pages/TripDetailPage", async () => {
   const { useParams } = await import("react-router-dom");
-  return {
-    default: () => {
-      const { id } = useParams();
-      return <div>Viagem em andamento {id}</div>;
-    },
-  };
+  function TripDetailPageMock() {
+    const { id } = useParams();
+    return <div>Viagem em andamento {id}</div>;
+  }
+  return { default: TripDetailPageMock };
 });
 vi.mock("@/pages/space-px/SpacePXLayout", () => ({ default: () => null }));
 vi.mock("@/pages/space-px/SpacePXHomePage", () => ({ default: () => null }));
