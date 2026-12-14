@@ -1,13 +1,18 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BinoChat } from "@/components/BinoChat";
-import { BINO_GREETING_FIRST } from "@/lib/binoChat";
+import {
+  BINO_GREETING_FIRST,
+  BINO_PENDING_NOTICE,
+  BinoChatError,
+} from "@/lib/binoChat";
 
 const authMock = vi.hoisted(() => ({
   user: { id: "conta-a" } as { id: string } | null,
 }));
 
 const callBinoChatMock = vi.hoisted(() => vi.fn());
+const callBinoAudioMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/context/auth-context", () => ({
   useAuth: () => ({ user: authMock.user }),
@@ -15,7 +20,7 @@ vi.mock("@/context/auth-context", () => ({
 
 vi.mock("@/lib/binoChat", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/binoChat")>();
-  return { ...actual, callBinoChat: callBinoChatMock };
+  return { ...actual, callBinoChat: callBinoChatMock, callBinoAudio: callBinoAudioMock };
 });
 
 vi.mock("@/lib/icons", () => ({
@@ -42,6 +47,16 @@ describe("chat do Bino", () => {
     authMock.user = { id: "conta-a" };
     callBinoChatMock.mockReset();
     callBinoChatMock.mockResolvedValue("Pode deixar, vou te ajudar com esse frete.");
+    callBinoAudioMock.mockReset();
+    callBinoAudioMock.mockResolvedValue({
+      reply: "Ouvi sim, parceiro. Pode deixar.",
+      transcript: "Pergunta em áudio",
+    });
+    callBinoAudioMock.mockReset();
+    callBinoAudioMock.mockResolvedValue({
+      reply: "Ouvi sim, parceiro. Pode deixar.",
+      transcript: "Pergunta em áudio",
+    });
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   });
 
@@ -329,6 +344,16 @@ describe("cobertura do chat do Bino", () => {
     authMock.user = { id: "conta-a" };
     callBinoChatMock.mockReset();
     callBinoChatMock.mockResolvedValue("Pode deixar, vou te ajudar com esse frete.");
+    callBinoAudioMock.mockReset();
+    callBinoAudioMock.mockResolvedValue({
+      reply: "Ouvi sim, parceiro. Pode deixar.",
+      transcript: "Pergunta em áudio",
+    });
+    callBinoAudioMock.mockReset();
+    callBinoAudioMock.mockResolvedValue({
+      reply: "Ouvi sim, parceiro. Pode deixar.",
+      transcript: "Pergunta em áudio",
+    });
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   });
 
@@ -447,6 +472,167 @@ describe("cobertura do chat do Bino", () => {
       ) as Array<{ conversationId: string; text: string }>;
       expect(pending.map((item) => item.text)).toEqual(["Tem blitz na BR-101?"]);
     });
+  });
+
+  it("sinal volta durante o envio: pergunta enfileirada depois drena na hora", async () => {
+    let rejectFirst: (error: Error) => void = () => {};
+    callBinoChatMock
+      .mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectFirst = reject; }),
+      )
+      .mockResolvedValueOnce("Tem sim, no km 120.");
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Tem blitz na BR-101?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    // O sinal volta enquanto o envio está pendente: o evento drena a
+    // fila ainda vazia e não volta mais.
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+    // Só depois a falha de rede chega e a pergunta entra na fila.
+    await act(async () => {
+      rejectFirst(new BinoChatError(BINO_PENDING_NOTICE));
+    });
+    // Sem esperar outro envio/reconexão: ela sai na hora e responde.
+    expect(await screen.findByText("Tem sim, no km 120.")).toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenCalledTimes(2);
+    // A pergunta não vai duplicada: fora do histórico da drenagem.
+    expect(callBinoChatMock.mock.calls[1][1]).not.toEqual(
+      expect.arrayContaining([{ role: "user", text: "Tem blitz na BR-101?" }]),
+    );
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+    });
+  });
+
+  it("falha de rede sem reconexão não reenvia na hora (cota em dobro)", async () => {
+    callBinoChatMock.mockRejectedValue(new BinoChatError(BINO_PENDING_NOTICE));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Tem blitz na BR-101?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+    // Navegador disse online o tempo todo: pode ser resposta
+    // perdida — fica na fila, sem segunda chamada imediata.
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    const pending = JSON.parse(
+      localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+    ) as Array<{ text: string }>;
+    expect(pending.map((item) => item.text)).toEqual(["Tem blitz na BR-101?"]);
+  });
+
+  it("fila que falhou temporariamente: pergunta nova entra atrás, em ordem", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", pending: true, createdAt: "2026-12-11T00:01:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([{ conversationId: "chat-1", text: "Tem blitz na BR-101?", messageId: "m1" }]),
+    );
+    // Drenagem ao abrir falha temporariamente e a fila fica.
+    callBinoChatMock
+      .mockRejectedValueOnce(new BinoChatError(BINO_PENDING_NOTICE))
+      .mockResolvedValueOnce("Tem sim, no km 120.")
+      .mockResolvedValueOnce("Pedágio só depois de Porto Alegre.");
+    openList();
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "E pedágio?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    // Não fura a fila: entra atrás e a drenagem sai em ordem —
+    // primeiro a guardada, depois a nova, sem travar a conversa.
+    expect(
+      await screen.findByText("Pedágio só depois de Porto Alegre."),
+    ).toBeInTheDocument();
+    expect(callBinoChatMock.mock.calls.map((call) => call[0])).toEqual([
+      "Tem blitz na BR-101?",
+      "Tem blitz na BR-101?",
+      "E pedágio?",
+    ]);
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+    });
+  });
+
+  it("durante a drenagem da fila, pergunta nova não fura a ordem", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", pending: true, createdAt: "2026-12-11T00:01:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([{ conversationId: "chat-1", text: "Tem blitz na BR-101?", messageId: "m1" }]),
+    );
+    let releaseFlush: (value: string) => void = () => {};
+    callBinoChatMock
+      .mockImplementationOnce(
+        () => new Promise((resolve) => { releaseFlush = resolve; }),
+      )
+      .mockResolvedValueOnce("Pedágio só depois de Porto Alegre.");
+    openList();
+    // A drenagem começou ao abrir com sinal.
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+    // A drenagem conta como envio: o botão de enviar fica travado e
+    // a pergunta nova não sai na frente da guardada.
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "E pedágio?" },
+    });
+    expect(screen.getByTestId("bino-chat-send")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(callBinoChatMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      releaseFlush("Tem sim, no km 120.");
+    });
+    expect(await screen.findByText("Tem sim, no km 120.")).toBeInTheDocument();
+    // Depois da drenagem, enviar volta a funcionar — com o histórico
+    // já incluindo a pergunta guardada e a resposta dela.
+    await waitFor(() =>
+      expect(screen.getByTestId("bino-chat-send")).not.toBeDisabled(),
+    );
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(
+      await screen.findByText("Pedágio só depois de Porto Alegre."),
+    ).toBeInTheDocument();
+    expect(callBinoChatMock.mock.calls[1][0]).toBe("E pedágio?");
+    expect(callBinoChatMock.mock.calls[1][1]).toEqual(
+      expect.arrayContaining([
+        { role: "user", text: "Tem blitz na BR-101?" },
+        { role: "bino", text: "Tem sim, no km 120." },
+      ]),
+    );
   });
 
   it("ao abrir com sinal, envia as perguntas guardadas e limpa a fila", async () => {
@@ -752,7 +938,7 @@ describe("cobertura do chat do Bino", () => {
     expect(await screen.findByText(/não grava áudio/i)).toBeInTheDocument();
   });
 
-  it("mensagem de áudio mostra o player e o aviso de que o Bino ainda não ouve", () => {
+  it("mensagem de áudio mostra o player e a transcrição do que foi falado", () => {
     const seeded = [
       {
         id: "chat-1",
@@ -776,7 +962,7 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByText("Áudio"));
     expect(screen.getByTestId("bino-chat-audio")).toBeInTheDocument();
-    expect(screen.getByText(/ainda não transcreve áudio/i)).toBeInTheDocument();
+    expect(screen.queryByText(/ainda não transcreve áudio/i)).not.toBeInTheDocument();
   });
 
   it("Tentar de novo falha de novo e mantém o erro simples", async () => {
@@ -810,6 +996,9 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
     expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    // Sem sinal de verdade: com sinal, a pergunta enfileirada drenaria
+    // na hora em vez de ficar guardada.
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     fireEvent.click(screen.getByTestId("bino-chat-retry"));
     // O aviso de entrega automática só aparece porque a pergunta foi
     // enfileirada de verdade — e a mensagem fica marcada como pendente.
@@ -1019,6 +1208,7 @@ describe("cobertura do chat do Bino", () => {
       ondataavailable: ((event: { data: Blob }) => void) | null = null;
       onstop: (() => void) | null = null;
       state = "inactive";
+      mimeType = "";
       constructor(public stream: MediaStream) {
         FakeMediaRecorder.instances.push(this);
       }
@@ -1034,6 +1224,8 @@ describe("cobertura do chat do Bino", () => {
     class FakeFileReader {
       result: string | ArrayBuffer | null = null;
       onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
       readAsDataURL() {
         this.result = "data:audio/webm;base64,AAAA";
         this.onload?.();
@@ -1043,6 +1235,7 @@ describe("cobertura do chat do Bino", () => {
     const originalMediaRecorder = window.MediaRecorder;
     const originalFileReader = window.FileReader;
     const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
 
     const setupAudio = (getUserMedia: ReturnType<typeof vi.fn>) => {
       FakeMediaRecorder.instances = [];
@@ -1074,6 +1267,7 @@ describe("cobertura do chat do Bino", () => {
         value: originalFileReader,
       });
       URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
     });
 
     const openChat = () => {
@@ -1084,10 +1278,15 @@ describe("cobertura do chat do Bino", () => {
     const startFakeRecording = async () => {
       fireEvent.click(screen.getByTestId("bino-chat-mic"));
       await screen.findByTestId("bino-chat-recording");
+      // A gravação bruta vai ao Gemini antes de qualquer limpeza:
+      // a tela avisa para não falar dado sensível no áudio.
+      expect(
+        screen.getByText("Não fala CPF, placa nem conta no áudio"),
+      ).toBeInTheDocument();
       return FakeMediaRecorder.instances[0];
     };
 
-    it("grava áudio curto e envia como mensagem com player", async () => {
+    it("grava áudio, o Bino transcreve, mostra o que ouviu e responde", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
       });
@@ -1100,6 +1299,245 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(screen.getByText("Parar e enviar"));
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      // O áudio foi para a função e a transcrição apareceu na conversa.
+      expect(callBinoAudioMock).toHaveBeenCalledWith(
+        { data: "AAAA", mimeType: "audio/webm" },
+        expect.any(Array),
+      );
+      expect(await screen.findAllByText("Pergunta em áudio")).toHaveLength(2);
+      expect(
+        await screen.findByText("Ouvi sim, parceiro. Pode deixar."),
+      ).toBeInTheDocument();
+    });
+
+    it("áudio sem fala pede nova gravação, sem Tentar de novo do mesmo arquivo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError(
+          "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.",
+          "audio_sem_fala",
+        ),
+      );
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+        /Não ouvi fala nesse áudio/i,
+      );
+      // Reenviar os mesmos bytes daria o mesmo erro: sem retry.
+      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("erro definitivo de configuração do áudio não oferece Tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError(
+          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "audio_configuracao",
+        ),
+      );
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+        /problema aqui do Bino/i,
+      );
+      // Repetir não resolve chave/modelo errado e só queimaria o
+      // limite do dia: nenhum botão de retry.
+      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("áudio com erro definitivo sai da fila e não trava a pergunta seguinte", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", audioDurationSeconds: 5, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "E pedágio?", pending: true, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+          { conversationId: "chat-1", text: "E pedágio?", messageId: "m2" },
+        ]),
+      );
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError(
+          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          "audio_configuracao",
+        ),
+      );
+      callBinoChatMock.mockResolvedValue("Pedágio só depois de Porto Alegre.");
+      openChat();
+      fireEvent.click(screen.getAllByText("Áudio")[0]);
+      expect(
+        await screen.findByText("Pedágio só depois de Porto Alegre."),
+      ).toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /problema aqui do Bino/i,
+      );
+      await waitFor(() => {
+        expect(
+          JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+        ).toEqual([]);
+        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      });
+    });
+
+    it("áudio guardado durante o envio da fila é enviado sem esperar outro envio", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", audioDurationSeconds: 5, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,BBBB", audioDurationSeconds: 6, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+        ]),
+      );
+      let releaseFirst: (value: { reply: string; transcript: string }) => void = () => {};
+      callBinoAudioMock
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { releaseFirst = resolve; }),
+        )
+        .mockResolvedValueOnce({ reply: "Só depois.", transcript: "E pedágio?" });
+      openChat();
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      // Segundo áudio entra na fila no meio do envio e o evento de
+      // reconexão bate na trava do flush em andamento.
+      const queue = JSON.parse(
+        localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+      ) as unknown[];
+      queue.push({
+        conversationId: "chat-1",
+        text: "[Áudio]",
+        audio: { data: "BBBB", mimeType: "audio/webm" },
+        messageId: "m2",
+      });
+      localStorage.setItem("bino-chat-pendentes-v2:conta-a", JSON.stringify(queue));
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      act(() => {
+        releaseFirst({ reply: "Tem sim.", transcript: "Tem blitz?" });
+      });
+      // Sem esperar outro envio: o segundo áudio sai na mesma drenagem.
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(2));
+      fireEvent.click((await screen.findAllByText("Tem blitz?"))[0]);
+      expect(await screen.findByText("E pedágio?")).toBeInTheDocument();
+      expect(await screen.findByText("Só depois.")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+        ).toEqual([]);
+        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      });
+    });
+
+    it("dois áudios guardados sem sinal: cada transcrição entra na sua bolha", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", audioDurationSeconds: 5, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,BBBB", audioDurationSeconds: 6, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "BBBB", mimeType: "audio/webm" }, messageId: "m2" },
+        ]),
+      );
+      callBinoAudioMock
+        .mockResolvedValueOnce({ reply: "Tem sim.", transcript: "Tem blitz?" })
+        .mockResolvedValueOnce({ reply: "Só depois.", transcript: "E pedágio?" });
+      openChat();
+      fireEvent.click(screen.getAllByText("Áudio")[0]);
+      expect(await screen.findAllByText("Tem blitz?")).toHaveLength(2);
+      expect(await screen.findByText("E pedágio?")).toBeInTheDocument();
+      expect(await screen.findByText("Tem sim.")).toBeInTheDocument();
+      expect(await screen.findByText("Só depois.")).toBeInTheDocument();
+      await waitFor(() => {
+        expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      });
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+      // O segundo áudio recebe o contexto do primeiro.
+      expect(callBinoAudioMock.mock.calls[1][1]).toEqual(
+        expect.arrayContaining([
+          { role: "user", text: "Tem blitz?" },
+          { role: "bino", text: "Tem sim." },
+        ]),
+      );
+    });
+
+    it("áudio sem sinal e sem espaço para guardar: avisa e deixa tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+        return original.call(this, key, value);
+      };
+      try {
+        openChat();
+        const recorder = await startFakeRecording();
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        fireEvent.click(screen.getByText("Parar e enviar"));
+        expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+          /Sem espaço neste celular/i,
+        );
+        expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+      } finally {
+        Storage.prototype.setItem = original;
+      }
     });
 
     it("cancelar a gravação não envia áudio nenhum", async () => {
@@ -1114,7 +1552,7 @@ describe("cobertura do chat do Bino", () => {
       expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
     });
 
-    it("fechar o chat para a gravação e salva o áudio gravado até ali", async () => {
+    it("fechar o chat descarta a gravação sem enviar", async () => {
       const trackStop = vi.fn();
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: trackStop }],
@@ -1130,11 +1568,22 @@ describe("cobertura do chat do Bino", () => {
       // ele ativo escondido até os 60 s, sem controle nenhum na tela.
       expect(trackStop).toHaveBeenCalled();
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
-      // O áudio gravado até ali ficou salvo na conversa, como
-      // "Parar e enviar": reabre e ele está lá, com player.
+      // Sair sem escolher enviar descarta: nada foi ao Bino e nada
+      // ficou na conversa.
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
-      fireEvent.click(screen.getAllByText("[Áudio]")[0]);
-      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+      // Reabre a MESMA conversa: nenhuma bolha [Áudio] guardada, e a
+      // fila offline continua vazia.
+      const saved = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<{ text: string }> }>;
+      expect(
+        saved.flatMap((chat) => chat.messages.map((m) => m.text)),
+      ).not.toContain("[Áudio]");
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
     });
 
     it("voltar para a lista também para a gravação, sem deixar o microfone ativo", async () => {
@@ -1151,9 +1600,16 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       expect(trackStop).toHaveBeenCalled();
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
-      // O áudio gravado até ali ficou salvo na conversa.
-      fireEvent.click(screen.getAllByText("[Áudio]")[0]);
-      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      const saved = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<{ text: string }> }>;
+      expect(
+        saved.flatMap((chat) => chat.messages.map((m) => m.text)),
+      ).not.toContain("[Áudio]");
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
     });
 
     it("abrir as configurações também para a gravação, sem deixar o microfone ativo", async () => {
@@ -1170,11 +1626,14 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(screen.getByRole("button", { name: /Configurações do Bino/i }));
       expect(trackStop).toHaveBeenCalled();
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
-      // As configurações abriram — e o áudio gravado até ali ficou salvo.
       expect(screen.getByRole("heading", { name: "IA offline" })).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
-      fireEvent.click(screen.getAllByText("[Áudio]")[0]);
-      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      const saved = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<{ text: string }> }>;
+      expect(
+        saved.flatMap((chat) => chat.messages.map((m) => m.text)),
+      ).not.toContain("[Áudio]");
     });
 
     it("microfone negado mostra erro simples em vez de travar", async () => {
@@ -1232,6 +1691,491 @@ describe("cobertura do chat do Bino", () => {
       expect(createObjectURL).toHaveBeenCalled();
     });
 
+    it("fila antiga com perguntas repetidas iguais entrega as duas", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Tem blitz?",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "Tem blitz?", pending: true, createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "Tem blitz?", pending: true, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      // Fila antiga, sem messageId, com o mesmo texto duas vezes.
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "Tem blitz?" },
+          { conversationId: "chat-1", text: "Tem blitz?" },
+        ]),
+      );
+      openChat();
+      await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(2));
+      await waitFor(() => {
+        expect(
+          JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+        ).toEqual([]);
+      });
+    });
+
+    it("sair com a permissão do microfone pendente não grava fora de vista", async () => {
+      const trackStop = vi.fn();
+      let releasePermission: (value: unknown) => void = () => {};
+      const getUserMedia = vi.fn().mockImplementation(
+        () => new Promise((resolve) => { releasePermission = resolve; }),
+      );
+      setupAudio(getUserMedia);
+      openChat();
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      // Fecha o chat antes de a permissão voltar.
+      fireEvent.click(screen.getByRole("button", { name: /Fechar o chat do Bino/i }));
+      await act(async () => {
+        releasePermission({ getTracks: () => [{ stop: trackStop }] });
+      });
+      expect(trackStop).toHaveBeenCalled();
+      expect(FakeMediaRecorder.instances).toHaveLength(0);
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("usa o MIME do áudio gravado, não o esperado antes de gravar", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      recorder.mimeType = "audio/mp4";
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/mp4" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      await waitFor(() =>
+        expect(callBinoAudioMock).toHaveBeenCalledWith(
+          { data: "AAAA", mimeType: "audio/mp4" },
+          expect.any(Array),
+        ),
+      );
+    });
+
+    it("áudio sem fala na fila sai e não trava a pergunta seguinte", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:02:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", createdAt: "2026-12-11T00:01:00.000Z" },
+            { id: "m2", role: "user", text: "E pedágio?", pending: true, createdAt: "2026-12-11T00:02:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+          { conversationId: "chat-1", text: "E pedágio?", messageId: "m2" },
+        ]),
+      );
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError("Não ouvi fala nesse áudio.", "audio_sem_fala"),
+      );
+      callBinoChatMock.mockResolvedValue("Pedágio só depois de Porto Alegre.");
+      openChat();
+      fireEvent.click(screen.getAllByText("Áudio")[0]);
+      expect(
+        await screen.findByText("Pedágio só depois de Porto Alegre."),
+      ).toBeInTheDocument();
+      await waitFor(() => {
+        expect(
+          JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+        ).toEqual([]);
+      });
+    });
+
+    it("se a remoção da fila não gravar, a drenagem para em vez de reenviar", async () => {
+      const seeded = [
+        {
+          id: "chat-1",
+          title: "Áudio",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:01:00.000Z",
+          messages: [
+            { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            { id: "m1", role: "user", text: "[Áudio]", pending: true, audioUrl: "data:audio/webm;base64,AAAA", createdAt: "2026-12-11T00:01:00.000Z" },
+          ],
+        },
+      ];
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "[Áudio]", audio: { data: "AAAA", mimeType: "audio/webm" }, messageId: "m1" },
+        ]),
+      );
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+        return original.call(this, key, value);
+      };
+      try {
+        openChat();
+        await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+        // Dá tempo de um loop reenviar, se existisse.
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        Storage.prototype.setItem = original;
+      }
+    });
+
+    it("áudio novo entra atrás do Tentar de novo antigo de texto, sem apagá-lo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoChatMock.mockRejectedValue(new Error("caiu"));
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError("Não ouvi fala nesse áudio.", "audio_sem_fala"),
+      );
+      openChat();
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Tem blitz?" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      // Retry por mensagem: o áudio espera atrás do texto e o
+      // botão antigo continua — nada é apagado pelo envio novo.
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("stop sem escolher enviar não manda a gravação", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        // Trilhas terminaram sozinhas: o navegador emite stop sem o
+        // usuário apertar "Parar e enviar".
+        recorder.stop();
+      });
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+      // Os controles de gravação somem e o botão de gravar volta.
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-mic")).toBeInTheDocument();
+    });
+
+    it("trocar de conta durante a leitura do áudio não envia na conta nova", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      // Leitura do arquivo controlada pelo teste: o "Parar e enviar"
+      // acontece, mas o base64 só fica pronto depois da troca.
+      class DeferredFileReader {
+        static instance: DeferredFileReader | null = null;
+        result: string | ArrayBuffer | null = null;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        readAsDataURL() {
+          DeferredFileReader.instance = this;
+        }
+      }
+      Object.defineProperty(window, "FileReader", {
+        configurable: true,
+        value: DeferredFileReader,
+      });
+      const { rerender } = render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(DeferredFileReader.instance).not.toBeNull();
+      // Outra conta entra antes de a leitura terminar.
+      authMock.user = { id: "conta-b" };
+      rerender(<BinoChat />);
+      act(() => {
+        const reader = DeferredFileReader.instance;
+        if (reader) {
+          reader.result = "data:audio/webm;base64,AAAA";
+          reader.onload?.();
+        }
+      });
+      // O áudio de quem gravou não vai ao Gemini com a sessão (e a
+      // cota) de quem entrou depois, nem vira bolha na conta nova.
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("trocar de conta durante a gravação cancela gravador, timer e microfone", async () => {
+      const trackStop = vi.fn();
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: trackStop }],
+      });
+      setupAudio(getUserMedia);
+      const clearIntervalSpy = vi.spyOn(window, "clearInterval");
+      const { rerender } = render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      expect(recorder.state).toBe("recording");
+      // Outra conta entra no meio da gravação: voltar para a lista
+      // não pode deixar o microfone capturando invisível.
+      authMock.user = { id: "conta-b" };
+      rerender(<BinoChat />);
+      expect(recorder.state).toBe("inactive");
+      expect(trackStop).toHaveBeenCalled();
+      expect(clearIntervalSpy).toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("trocar de conta com permissão pendente não começa a gravar depois", async () => {
+      const trackStop = vi.fn();
+      let resolveStream: ((stream: unknown) => void) | null = null;
+      const getUserMedia = vi.fn().mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveStream = resolve;
+          }),
+      );
+      setupAudio(getUserMedia);
+      const { rerender } = render(<BinoChat />);
+      fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      // A permissão ainda não voltou quando a conta troca.
+      authMock.user = { id: "conta-b" };
+      rerender(<BinoChat />);
+      await act(async () => {
+        resolveStream?.({ getTracks: () => [{ stop: trackStop }] });
+      });
+      // Pedido invalidado: solta o microfone e não grava fora de vista.
+      expect(FakeMediaRecorder.instances).toHaveLength(0);
+      expect(trackStop).toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("falha de rede sem caber na fila mantém o Tentar de novo do áudio", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError(BINO_PENDING_NOTICE),
+      );
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+        return original.call(this, key, value);
+      };
+      try {
+        openChat();
+        const recorder = await startFakeRecording();
+        // Já existe um item guardado: se a drenagem rodasse, ela
+        // limparia o erro e esconderia o "Tentar de novo" do áudio.
+        original.call(
+          localStorage,
+          "bino-chat-pendentes-v2:conta-a",
+          JSON.stringify([{ conversationId: "outra", text: "Tem blitz?" }]),
+        );
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        fireEvent.click(screen.getByText("Parar e enviar"));
+        expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+          /Sem espaço neste celular/i,
+        );
+        expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+        // A drenagem não rodou: o item guardado continua lá.
+        expect(callBinoChatMock).not.toHaveBeenCalled();
+      } finally {
+        Storage.prototype.setItem = original;
+      }
+    });
+
+    it("stop atrasado da gravação cancelada não para a gravação nova", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const first = await startFakeRecording();
+      // O navegador demora para emitir o stop da gravação cancelada.
+      first.stop = () => {
+        first.state = "inactive";
+      };
+      fireEvent.click(screen.getByRole("button", { name: /Cancelar gravação/i }));
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      // Começa outra gravação antes de o stop antigo chegar.
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      act(() => {
+        first.onstop?.();
+      });
+      // A gravação nova continua, sem erro da antiga por cima.
+      expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
+      expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    // Leitura do arquivo controlada pelo teste: o "Parar e enviar"
+    // acontece, mas o base64 só fica pronto quando o teste libera.
+    class DeferredFileReader {
+      static instance: DeferredFileReader | null = null;
+      result: string | ArrayBuffer | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      readAsDataURL() {
+        DeferredFileReader.instance = this;
+      }
+      release() {
+        this.result = "data:audio/webm;base64,AAAA";
+        this.onload?.();
+      }
+    }
+
+    const setupDeferredReader = () => {
+      DeferredFileReader.instance = null;
+      Object.defineProperty(window, "FileReader", {
+        configurable: true,
+        value: DeferredFileReader,
+      });
+    };
+
+    const seedChatForAudio = () => {
+      localStorage.setItem(
+        "bino-chats:v1:conta-a",
+        JSON.stringify([
+          {
+            id: "chat-1",
+            title: "Tem blitz na BR-101?",
+            createdAt: "2026-12-11T00:00:00.000Z",
+            updatedAt: "2026-12-11T00:01:00.000Z",
+            messages: [
+              { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+              { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:01:00.000Z" },
+            ],
+          },
+        ]),
+      );
+    };
+
+    it("apagar a conversa com a leitura do áudio pendente não envia nem enfileira", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      setupDeferredReader();
+      seedChatForAudio();
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(DeferredFileReader.instance).not.toBeNull();
+      // Apaga a conversa antes de a leitura terminar.
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
+      );
+      act(() => {
+        DeferredFileReader.instance?.release();
+      });
+      // Nada foi ao Bino e nada ficou guardado na fila.
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+    });
+
+    it("apagar tudo com a leitura do áudio pendente não envia nem enfileira", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      setupDeferredReader();
+      seedChatForAudio();
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(DeferredFileReader.instance).not.toBeNull();
+      // Apaga tudo nas configurações antes de a leitura terminar.
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Configurações do Bino/i }));
+      fireEvent.click(screen.getByTestId("bino-chat-clear"));
+      fireEvent.click(screen.getByTestId("bino-chat-clear-confirm"));
+      act(() => {
+        DeferredFileReader.instance?.release();
+      });
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+    });
+
+    it("áudio novo espera atrás do Tentar de novo da pergunta anterior", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoChatMock.mockRejectedValue(new Error("caiu"));
+      openChat();
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Tem blitz?" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-error")).toBeInTheDocument();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      // O áudio entra atrás do retry aguardando, em ordem: não
+      // fura, não apaga o botão e não responde antes da anterior.
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
     it("gravação longa para sozinha aos 60 segundos sem enviar áudio vazio", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
@@ -1252,5 +2196,690 @@ describe("cobertura do chat do Bino", () => {
         vi.useRealTimers();
       }
     });
+    it("segundo áudio durante a transcrição do primeiro sai depois, em ordem", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let releaseFirst: (value: { reply: string; transcript: string }) => void =
+        () => {};
+      callBinoAudioMock
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { releaseFirst = resolve; }),
+        )
+        .mockResolvedValueOnce({
+          reply: "Para mil quilômetros, sim.",
+          transcript: "E para mil quilômetros?",
+        });
+      openChat();
+      const first = await startFakeRecording();
+      act(() => {
+        first.ondataavailable?.({ data: new Blob(["um"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      // Grava o segundo enquanto o primeiro ainda transcreve.
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      const second = FakeMediaRecorder.instances[1];
+      act(() => {
+        second.ondataavailable?.({ data: new Blob(["dois"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      // Serializado: nenhuma chamada nova antes de o primeiro voltar.
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        releaseFirst({ reply: "Tem sim, no km 120.", transcript: "Tem blitz?" });
+      });
+      expect(
+        await screen.findByText("Para mil quilômetros, sim."),
+      ).toBeInTheDocument();
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(2);
+      // O segundo levou o contexto do primeiro.
+      expect(callBinoAudioMock.mock.calls[1][1]).toEqual(
+        expect.arrayContaining([
+          { role: "user", text: "Tem blitz?" },
+          { role: "bino", text: "Tem sim, no km 120." },
+        ]),
+      );
+    });
+
+    it("apagar a conversa durante a chamada não reenfileira o áudio", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      seedChatForAudio();
+      let rejectCall: (error: Error) => void = () => {};
+      callBinoAudioMock.mockImplementationOnce(
+        () => new Promise((_, reject) => { rejectCall = reject; }),
+      );
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
+      );
+      // A chamada falha por rede depois da exclusão.
+      await act(async () => {
+        rejectCall(new BinoChatError(BINO_PENDING_NOTICE));
+      });
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+      expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+    });
+
+    it("gravação vazia avisa em vez de sumir em silêncio", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      await startFakeRecording();
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(
+        await screen.findByText(/gravação veio vazia/i),
+      ).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("erro terminal de áudio não deixa bolha pendente presa", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoAudioMock.mockRejectedValue(
+        new BinoChatError("Não ouvi fala nesse áudio.", "audio_sem_fala"),
+      );
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
+      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+    });
+
+    it("drenagem antiga não apaga o Tentar de novo da gravação nova", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      seedChatForAudio();
+      // A bolha da pergunta antiga existe na conversa, pendente.
+      const seeded = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<Record<string, unknown>> }>;
+      seeded[0].messages.push({
+        id: "m-antiga",
+        role: "user",
+        text: "Pergunta antiga",
+        pending: true,
+        createdAt: "2026-12-11T00:02:00.000Z",
+      });
+      localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "Pergunta antiga", messageId: "m-antiga" },
+        ]),
+      );
+      let releaseFlush: (value: string) => void = () => {};
+      callBinoChatMock.mockImplementationOnce(
+        () => new Promise((resolve) => { releaseFlush = resolve; }),
+      );
+      openChat();
+      await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      // A fila não aceita a gravação nova (sem espaço para ela).
+      const realSetItem = Storage.prototype.setItem;
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith("bino-chat-pendentes")) {
+            throw new Error("QuotaExceededError");
+          }
+          return realSetItem.call(this, key, value);
+        });
+      try {
+        fireEvent.click(screen.getByText("Parar e enviar"));
+        expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+        // A pergunta antiga entrega: o retry da gravação nova fica.
+        await act(async () => {
+          releaseFlush("Resposta da antiga.");
+        });
+        expect(await screen.findByText("Resposta da antiga.")).toBeInTheDocument();
+        expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+        setItemSpy.mockRestore();
+        fireEvent.click(screen.getByTestId("bino-chat-retry"));
+        await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+        expect(callBinoAudioMock.mock.calls[0][1]).toEqual(
+          expect.arrayContaining([
+            { role: "user", text: "Pergunta antiga" },
+            { role: "bino", text: "Resposta da antiga." },
+          ]),
+        );
+      } finally {
+        setItemSpy.mockRestore();
+      }
+    });
+
+    const recordAndStop = async (index: number) => {
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      const recorder = FakeMediaRecorder.instances[index];
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+    };
+
+    it("sinal volta durante a transcrição: o áudio de trás espera o da frente", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let releaseA: (value: { reply: string; transcript: string }) => void = () => {};
+      callBinoAudioMock
+        .mockImplementationOnce(
+          () => new Promise((resolve) => { releaseA = resolve; }),
+        )
+        .mockResolvedValue({ reply: "Resposta B.", transcript: "Pergunta B" });
+      openChat();
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      // B grava atrás de A e entra na fila.
+      await recordAndStop(1);
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      // O sinal volta no meio da transcrição de A: B não fura.
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        releaseA({ reply: "Resposta A.", transcript: "Pergunta A" });
+      });
+      // B sai depois, com a transcrição e a resposta de A no histórico.
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(2));
+      expect(callBinoAudioMock.mock.calls[1][1]).toEqual(
+        expect.arrayContaining([
+          { role: "user", text: "Pergunta A" },
+          { role: "bino", text: "Resposta A." },
+        ]),
+      );
+      expect(await screen.findByText("Resposta B.")).toBeInTheDocument();
+    });
+
+    it("erro terminal do áudio da frente drena o áudio válido de trás", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let failA: (error: Error) => void = () => {};
+      callBinoAudioMock
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => { failA = reject; }),
+        )
+        .mockResolvedValue({ reply: "Resposta B.", transcript: "Pergunta B" });
+      openChat();
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      await recordAndStop(1);
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      await act(async () => {
+        failA(new BinoChatError("Não ouvi fala nesse áudio.", "audio_sem_fala"));
+      });
+      // B não fica preso com sinal: drena sem reabrir nem reconectar.
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText("Resposta B.")).toBeInTheDocument();
+      expect(screen.queryByText("Aguardando envio")).not.toBeInTheDocument();
+      // O aviso do erro terminal de A não some com a drenagem de B.
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /Não ouvi fala nesse áudio/i,
+      );
+    });
+
+    it("erro recuperável do áudio da frente não drena o de trás nem esconde o retry", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let failA: (error: Error) => void = () => {};
+      callBinoAudioMock.mockImplementationOnce(
+        () => new Promise((_, reject) => { failA = reject; }),
+      );
+      openChat();
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      await recordAndStop(1);
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await act(async () => {
+        failA(
+          new BinoChatError(
+            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "audio_indisponivel",
+          ),
+        );
+      });
+      // B espera atrás de A: drenar agora furaria a pergunta com
+      // retry e esconderia o botão dela.
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      expect(screen.getByText("Aguardando envio")).toBeInTheDocument();
+    });
+
+    it("pergunta antiga na fila drena mesmo com retry de gravação nova aguardando", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      seedChatForAudio();
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-1", text: "Tem blitz na BR-101?", messageId: "m1" },
+        ]),
+      );
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const realSetItem = Storage.prototype.setItem;
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith("bino-chat-pendentes")) {
+            throw new Error("QuotaExceededError");
+          }
+          return realSetItem.call(this, key, value);
+        });
+      try {
+        await recordAndStop(0);
+        expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      } finally {
+        setItemSpy.mockRestore();
+      }
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await waitFor(() =>
+        expect(callBinoChatMock).toHaveBeenCalledWith(
+          "Tem blitz na BR-101?",
+          expect.any(Array),
+        ),
+      );
+      expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("fila legada sem messageId drena e falha dela ganha o próprio Tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      seedChatForAudio();
+      // Entrada de versão antiga: sem messageId, só texto.
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([{ conversationId: "chat-1", text: "Pergunta legada" }]),
+      );
+      callBinoChatMock.mockRejectedValueOnce(
+        new BinoChatError("Você atingiu o limite de hoje do Bino.", "limite_diario"),
+      );
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const realSetItem = Storage.prototype.setItem;
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith("bino-chat-pendentes")) {
+            throw new Error("QuotaExceededError");
+          }
+          return realSetItem.call(this, key, value);
+        });
+      try {
+        await recordAndStop(0);
+        expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      } finally {
+        setItemSpy.mockRestore();
+      }
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      // A legada sai primeiro (não fica presa atrás do retry novo) e
+      // a falha dela aparece separada: o aviso principal continua o
+      // de falta de espaço, que é o do botão "Tentar de novo".
+      await waitFor(() =>
+        expect(callBinoChatMock).toHaveBeenCalledWith(
+          "Pergunta legada",
+          expect.any(Array),
+        ),
+      );
+      // Retry por mensagem: os dois avisos e os dois botões
+      // coexistem, o da legada (mais antiga) primeiro.
+      await waitFor(() =>
+        expect(screen.getAllByTestId("bino-chat-retry")).toHaveLength(2),
+      );
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /limite de hoje/i,
+      );
+      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
+        /Sem espaço neste celular/i,
+      );
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("reconexão não drena o áudio de trás enquanto o retry da frente espera", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let failA: (error: Error) => void = () => {};
+      callBinoAudioMock
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => { failA = reject; }),
+        )
+        .mockResolvedValueOnce({ reply: "Resposta A.", transcript: "Pergunta A" })
+        .mockResolvedValueOnce({ reply: "Resposta B.", transcript: "Pergunta B" });
+      openChat();
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      await recordAndStop(1);
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      await act(async () => {
+        failA(
+          new BinoChatError(
+            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "audio_indisponivel",
+          ),
+        );
+      });
+      expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+      // Reconexão posterior também não pode furar A.
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId("bino-chat-retry"));
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(3));
+      expect(callBinoAudioMock.mock.calls[2][1]).toEqual(
+        expect.arrayContaining([
+          { role: "user", text: "Pergunta A" },
+          { role: "bino", text: "Resposta A." },
+        ]),
+      );
+      expect(await screen.findByText("Resposta B.")).toBeInTheDocument();
+    });
+
+    it("falha recuperável numa conversa não bloqueia a fila de outra", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      localStorage.setItem(
+        "bino-chats:v1:conta-a",
+        JSON.stringify([
+          {
+            id: "chat-1",
+            title: "Conversa A",
+            createdAt: "2026-12-11T00:00:00.000Z",
+            updatedAt: "2026-12-11T00:01:00.000Z",
+            messages: [
+              { id: "m0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+            ],
+          },
+          {
+            id: "chat-2",
+            title: "Conversa B",
+            createdAt: "2026-12-11T00:00:00.000Z",
+            updatedAt: "2026-12-11T00:02:00.000Z",
+            messages: [
+              { id: "n0", role: "bino", text: BINO_GREETING_FIRST, createdAt: "2026-12-11T00:00:00.000Z" },
+              { id: "n1", role: "user", text: "Pergunta da outra conversa", pending: true, createdAt: "2026-12-11T00:02:00.000Z" },
+            ],
+          },
+        ]),
+      );
+      let failA: (error: Error) => void = () => {};
+      callBinoAudioMock.mockImplementationOnce(
+        () => new Promise((_, reject) => { failA = reject; }),
+      );
+      openChat();
+      fireEvent.click(screen.getByText("Conversa A"));
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      localStorage.setItem(
+        "bino-chat-pendentes-v2:conta-a",
+        JSON.stringify([
+          { conversationId: "chat-2", text: "Pergunta da outra conversa", messageId: "n1" },
+        ]),
+      );
+      await act(async () => {
+        failA(
+          new BinoChatError(
+            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "audio_indisponivel",
+          ),
+        );
+      });
+      await waitFor(() =>
+        expect(callBinoChatMock).toHaveBeenCalledWith(
+          "Pergunta da outra conversa",
+          expect.any(Array),
+        ),
+      );
+      expect(screen.getByTestId("bino-chat-retry")).toBeInTheDocument();
+    });
+
+    it("retry que falha por rede preserva a posição original antes do áudio de trás", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let failA: (error: Error) => void = () => {};
+      callBinoAudioMock
+        .mockImplementationOnce(
+          () => new Promise((_, reject) => { failA = reject; }),
+        )
+        .mockRejectedValueOnce(new BinoChatError(BINO_PENDING_NOTICE));
+      openChat();
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      await recordAndStop(1);
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      await act(async () => {
+        failA(
+          new BinoChatError(
+            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "audio_indisponivel",
+          ),
+        );
+      });
+      fireEvent.click(await screen.findByTestId("bino-chat-retry"));
+      await waitFor(() => {
+        const queued = JSON.parse(
+          localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+        ) as Array<{ messageId?: string }>;
+        expect(queued).toHaveLength(2);
+      });
+      const chats = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<{ id: string; pending?: boolean }> }>;
+      const pendingIds = chats[0].messages
+        .filter((message) => message.pending)
+        .map((message) => message.id);
+      const queued = JSON.parse(
+        localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+      ) as Array<{ messageId?: string }>;
+      expect(queued.map((item) => item.messageId)).toEqual(pendingIds);
+    });
+
+    it("apagar conversa revoga o endereço blob do player grande", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      seedChatForAudio();
+      URL.createObjectURL = vi.fn(() => "blob:audio-grande");
+      URL.revokeObjectURL = vi.fn();
+      openChat();
+      fireEvent.click(screen.getAllByText("Tem blitz na BR-101?")[0]);
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({
+          data: new Blob(["x".repeat(100_001)], { type: "audio/webm" }),
+        });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
+      fireEvent.click(
+        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
+      );
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:audio-grande");
+    });
+
+    it("áudio da frente que falha por rede volta para a fila antes do de trás", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      let failA: (error: Error) => void = () => {};
+      callBinoAudioMock.mockImplementationOnce(
+        () => new Promise((_, reject) => { failA = reject; }),
+      );
+      openChat();
+      await recordAndStop(0);
+      await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
+      await recordAndStop(1);
+      expect(await screen.findByText("Aguardando envio")).toBeInTheDocument();
+      await act(async () => {
+        failA(new BinoChatError(BINO_PENDING_NOTICE));
+      });
+      // Ordem na fila: A (que estava em andamento) antes de B.
+      await waitFor(() => {
+        const pending = JSON.parse(
+          localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+        ) as Array<{ messageId?: string }>;
+        expect(pending).toHaveLength(2);
+      });
+      const chats = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<{ id: string; pending?: boolean }> }>;
+      const pendingIds = chats[0].messages
+        .filter((message) => message.pending)
+        .map((message) => message.id);
+      const queued = JSON.parse(
+        localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+      ) as Array<{ messageId?: string }>;
+      expect(queued.map((item) => item.messageId)).toEqual(pendingIds);
+      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("gravação e transcrição são anunciadas para tecnologia assistiva", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      expect(
+        screen.getByText(/Gravando áudio\. Ao atingir 1 minuto/i),
+      ).toHaveAttribute("aria-live", "polite");
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      const transcript = await screen.findByText("Pergunta em áudio", {
+        selector: "span",
+      });
+      expect(transcript).toHaveAttribute("aria-live", "polite");
+      expect(screen.getByText(/Áudio vai ao Google para transcrever/i)).toHaveClass(
+        "text-foreground/85",
+      );
+    });
+
+    it("duas gravações sem espaço na fila ficam as duas com Tentar de novo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+      openChat();
+      const realSetItem = Storage.prototype.setItem;
+      const setItemSpy = vi
+        .spyOn(Storage.prototype, "setItem")
+        .mockImplementation(function (this: Storage, key: string, value: string) {
+          if (key.startsWith("bino-chat-pendentes")) {
+            throw new Error("QuotaExceededError");
+          }
+          return realSetItem.call(this, key, value);
+        });
+      try {
+        await recordAndStop(0);
+        expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+        await recordAndStop(1);
+        await waitFor(() =>
+          expect(screen.getAllByTestId("bino-chat-retry")).toHaveLength(2),
+        );
+        // A segunda espera a primeira: ordem preservada.
+        expect(screen.getAllByTestId("bino-chat-retry")[1]).toBeDisabled();
+      } finally {
+        setItemSpy.mockRestore();
+      }
+    });
+
+    it("limite diário não enfileira para reenvio automático", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      callBinoChatMock.mockRejectedValue(
+        new BinoChatError(
+          "Você atingiu o limite de hoje do Bino. Tente de novo amanhã.",
+          "limite_diario",
+        ),
+      );
+      openChat();
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "Tem blitz?" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
+        /limite de hoje/i,
+      );
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]") as unknown[],
+      ).toEqual([]);
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(callBinoChatMock).toHaveBeenCalledTimes(1);
+    });
+
   });
 });

@@ -21,6 +21,20 @@
 // sem cartão (10.000 Neurons por dia) e usa o mesmo modelo gpt-oss-20b do
 // Groq, pelo endpoint OpenAI-compatível do Workers AI. Sem o token e o
 // account ID, ele é pulado.
+// Áudio (2026-12-12, backend do áudio): o papel "chat" aceita áudio no
+// lugar do texto — { audio: { data: base64, mimeType } }, até 60 s no app.
+// Quem transcreve é o próprio Gemini (multimodal, aceita audio/webm e
+// audio/mp4 inline — conferido na doc oficial em 12/12/2026), com a mesma
+// chave que já está no Supabase: nenhum provedor novo, nenhuma chave nova.
+// ATENÇÃO, privacidade do áudio: a gravação bruta vai ao Gemini ANTES de
+// qualquer sanitização — não há como mascarar fala antes de transcrever,
+// então CPF/telefone/conta falados chegam ao Google dentro do áudio. A
+// sanitização vale para a transcrição: ela passa pelas MESMAS regras e
+// sanitização de uma pergunta digitada antes de virar prompt, voltar para
+// a tela ou ficar guardada. Por isso a tela de gravação avisa para não
+// falar CPF, placa nem conta. A resposta segue a cadeia de fallback
+// normal. O áudio não é guardado no servidor: vai inline na chamada e some
+// — quem guarda (se couber) é o celular do usuário, na conversa dele.
 // A personalidade é UM texto só (BINO_PERSONA_BASE), igual para todos os
 // usuários e todos os papéis — o documento completo está em
 // docs/bino-persona-completa.md e a versão do prompt é um resumo dele, para
@@ -274,8 +288,61 @@ export function applyRules(text: string): RuleDecision {
 // coloque dado de outro usuário no prompt (Fase 1 não busca dado nenhum).
 
 const CPF_FORMATADO = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g;
-const PLACA_MERCOSUL = /\b[A-Za-z]{3}\d[A-Za-z]\d{2}\b/g;
+const PLACA_MERCOSUL = /\b[A-Za-z]{3}-?\d[A-Za-z]\d{2}\b/g;
 const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
+// Placa falada com espaço ("ABC 1234", "ABC 1D23"): só mascara com
+// letras maiúsculas ou contexto explícito de placa, senão palavra
+// comum seguida de valor ("por 1500") viraria placa.
+const PLACA_ESPACO = /\b[A-Za-z]{3}\s(?:\d{4}|\d[A-Za-z]\d{2})\b/g;
+function isSpacedPlate(match: string, offset: number, full: string): boolean {
+  const before = full.slice(Math.max(0, offset - 48), offset);
+  if (
+    /placa(?:\s+(?:do|da|de|no|na|meu|minha|caminh[aã]o|carro|ve[ií]culo|[oô]nibus|moto|é|e))*\s*:?\s*$/i.test(
+      before,
+    )
+  ) {
+    return true;
+  }
+  // Maiúsculas só contam em texto misto: quem digita tudo em caixa
+  // alta ("FRETE POR 3500", "ANO 2020") não está ditando placa.
+  return /^[A-Z]{3}\s/.test(match) && /[a-zà-ÿ]/.test(full);
+}
+// Placa ditada letra por letra ("A B C 1 D 2 3", também com
+// pontos: "A. B. C. 1. D. 2. 3") na transcrição.
+const PLACA_SOLETRADA =
+  /\b[A-Za-z](?:[ ,.-]+[A-Za-z]){2}[ ,.-]+\d(?:[ ,.-]+[A-Za-z][ ,.-]+\d[ ,.-]+\d|[ ,.-]+\d[ ,.-]+\d[ ,.-]+\d)\b/g;
+// Separadores misturados ("A.B.C.1D23", "ABC.1D.23", "A. B. C. 1D23"):
+// pontuação entre caracteres, ou letras separadas por espaço. Palavra
+// colada seguida de espaço e valor ("por 3000") nunca é placa.
+const PLACA_MISTA = new RegExp(
+  [
+    /\b[A-Za-z](?:[.,-]\s*[A-Za-z]|[A-Za-z]){2}(?:[.,-]\s*)?\d(?:(?:[.,-]\s*[A-Za-z]|[A-Za-z])(?:[.,-]\s*\d|\d){2}|(?:[.,-]\s*\d|\d){3})\b/
+      .source,
+    /\b[A-Za-z](?:\s+[A-Za-z]){2}\s+\d(?:\s*[A-Za-z]\s*\d\s*\d|\s*\d\s*\d\s*\d)\b/
+      .source,
+  ].join("|"),
+  "g",
+);
+// Data abreviada ("dez.2026") casa com o padrão de placa mista,
+// mas é mês/ano, não placa — salvo contexto explícito de placa
+// ("placa dez.2026"), aí mascara mesmo.
+const DATA_ABREVIADA =
+  /^(jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez)\.(19|20)\d{2}$/i;
+function isAbbreviatedDateNotPlate(
+  match: string,
+  offset: number,
+  full: string,
+): boolean {
+  if (!DATA_ABREVIADA.test(match)) return false;
+  const before = full.slice(Math.max(0, offset - 48), offset);
+  // Contexto explícito de placa, mesmo com palavras no meio
+  // ("A placa é: DEZ.2026", "Minha placa do caminhão é DEZ.2026"):
+  // aí é placa, não data — mascara. Data comum sem "placa" antes
+  // continua preservada.
+  return !/placa(?:\s+(?:do|da|de|no|na|meu|minha|caminh[aã]o|carro|ve[ií]culo|é|e))*\s*:?\s*$/i.test(
+    before,
+  );
+}
 const TELEFONE_COM_DDD =
   /\(?\d{2}\)?[\s-]?9?\d{4}-?\d{4}\b/g;
 const TELEFONE_CELULAR_SEM_FORMATACAO = /\b\d{2}9\d{8}\b/g;
@@ -297,6 +364,9 @@ export function hasSensitiveData(text: string): boolean {
     CPF_FORMATADO,
     PLACA_MERCOSUL,
     PLACA_ANTIGA,
+    PLACA_SOLETRADA,
+    PLACA_MISTA,
+    PLACA_ESPACO,
     TELEFONE_COM_DDD,
     TELEFONE_CELULAR_SEM_FORMATACAO,
     CPF_SO_DIGITOS,
@@ -305,6 +375,22 @@ export function hasSensitiveData(text: string): boolean {
   ];
   return patterns.some((pattern) => {
     pattern.lastIndex = 0;
+    if (pattern === PLACA_ESPACO) {
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(text)) !== null) {
+        if (isSpacedPlate(match[0], match.index, text)) return true;
+      }
+      return false;
+    }
+    if (pattern === PLACA_MISTA) {
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(text)) !== null) {
+        if (!isAbbreviatedDateNotPlate(match[0], match.index, text)) {
+          return true;
+        }
+      }
+      return false;
+    }
     return pattern.test(text);
   });
 }
@@ -339,6 +425,23 @@ export function sanitizeText(text: string): SanitizeResult {
   mask(CPF_SO_DIGITOS, "CPF", "[CPF removido]");
   mask(PLACA_MERCOSUL, "placa", "[placa removida]");
   mask(PLACA_ANTIGA, "placa", "[placa removida]");
+  mask(PLACA_SOLETRADA, "placa", "[placa removida]");
+  PLACA_MISTA.lastIndex = 0;
+  clean = clean.replace(PLACA_MISTA, (match, ...args) => {
+    const offset = args[args.length - 2] as number;
+    const full = args[args.length - 1] as string;
+    if (isAbbreviatedDateNotPlate(match, offset, full)) return match;
+    if (!removed.includes("placa")) removed.push("placa");
+    return "[placa removida]";
+  });
+  PLACA_ESPACO.lastIndex = 0;
+  clean = clean.replace(PLACA_ESPACO, (match, ...args) => {
+    const offset = args[args.length - 2] as number;
+    const full = args[args.length - 1] as string;
+    if (!isSpacedPlate(match, offset, full)) return match;
+    if (!removed.includes("placa")) removed.push("placa");
+    return "[placa removida]";
+  });
   mask(TELEFONE_COM_DDD, "telefone", "[telefone removido]");
   mask(TELEFONE_CELULAR_SEM_FORMATACAO, "telefone", "[telefone removido]");
   mask(CONTA_BANCARIA, "conta bancária", "[conta bancária removida]");
@@ -431,6 +534,23 @@ export function checkRateLimit(
   };
 }
 
+// Devolve a cota cobrada quando a falha é definitiva e do nosso lado
+// (ex. Gemini 401/403/404 na transcrição: chave/modelo errado). Sem o
+// estorno, cada "Tentar de novo" do usuário queimava uma conversa do
+// limite diário dele por um problema que ele não causou e não resolve.
+export function refundRateLimit(
+  userId: string,
+  role: BinoRole,
+  day?: string,
+): void {
+  const bucket: RateLimitBucket = role === "chat" ? "chat" : "moderacao";
+  const today = day ?? new Date().toISOString().slice(0, 10);
+  const entry = rateLimitStore.get(userId);
+  if (!entry || entry.day !== today || entry[bucket] <= 0) return;
+  entry[bucket] -= 1;
+  rateLimitStore.set(userId, entry);
+}
+
 // ---------------------------------------------------------------------------
 // Auth — extrai o user_id do JWT (função pura)
 // ---------------------------------------------------------------------------
@@ -466,9 +586,116 @@ export function isAdminUserId(userId: string, adminIdsCsv: string): boolean {
 // Validação do body (função pura)
 // ---------------------------------------------------------------------------
 
+export interface BinoAudioInput {
+  /** Áudio em base64, sem o prefixo data:. */
+  data: string;
+  mimeType: string;
+}
+
+// Teto do áudio: o app grava no máximo 60 s. 2 MB cobre 60 s de webm/opus
+// ou mp4/aac com folga e barra upload gigante queimando cota da IA.
+export const MAX_AUDIO_BYTES = 2_000_000;
+
+// Formatos que o Gemini aceita inline e que o MediaRecorder produz
+// (Android/Chrome: audio/webm; iPhone/Safari: audio/mp4).
+export const SUPPORTED_AUDIO_MIME_TYPES = [
+  "audio/webm",
+  "audio/mp4",
+  "audio/m4a",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/aac",
+  "audio/ogg",
+  "audio/opus",
+  "audio/wav",
+  "audio/flac",
+] as const;
+
 export type ValidateBodyResult =
-  | { ok: true; role: BinoRole; text: string; history: BinoHistoryMessage[] }
+  | {
+    ok: true;
+    role: BinoRole;
+    text: string;
+    history: BinoHistoryMessage[];
+    audio?: BinoAudioInput;
+  }
   | { ok: false; reason: string; reasonCode: string };
+
+function validateBinoAudio(
+  value: unknown,
+): { ok: true; audio: BinoAudioInput } | { ok: false; reason: string; reasonCode: string } {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  const record = value as Record<string, unknown>;
+  const data = record.data;
+  const rawMime = record.mimeType ?? record.mime_type;
+  // O MediaRecorder manda "audio/webm;codecs=opus": o tipo é o que vem
+  // antes do ";".
+  const mimeType = typeof rawMime === "string"
+    ? rawMime.split(";")[0].trim().toLowerCase()
+    : "";
+  if (
+    !(SUPPORTED_AUDIO_MIME_TYPES as readonly string[]).includes(mimeType)
+  ) {
+    return {
+      ok: false,
+      reason: "Esse formato de áudio não funciona aqui. Tenta gravar de novo.",
+      reasonCode: "audio_formato_nao_suportado",
+    };
+  }
+  if (typeof data !== "string" || data.trim().length === 0) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  const clean = data.replace(/\s+/g, "");
+  // Tamanho antes do padrão: base64 gigante não passa pela regex.
+  if (clean.length > Math.ceil(((MAX_AUDIO_BYTES + 3) * 4) / 3) + 4) {
+    return {
+      ok: false,
+      reason: "Esse áudio ficou longo demais. Grava um de até 1 minuto.",
+      reasonCode: "audio_muito_longo",
+    };
+  }
+  // Padding estrito: "=" só no fim, na quantidade certa, e o total é
+  // múltiplo de 4 — base64 torto é recusado aqui, antes de cobrar a
+  // cota do dia e mandar para o Gemini recusar.
+  if (
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+      .test(clean)
+  ) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  // Tamanho decodificado aproximado a partir do base64.
+  const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
+  const decodedBytes = Math.floor((clean.length * 3) / 4) - padding;
+  if (decodedBytes <= 0) {
+    return {
+      ok: false,
+      reason: "Não consegui ler esse áudio. Tenta gravar de novo.",
+      reasonCode: "audio_invalido",
+    };
+  }
+  if (decodedBytes > MAX_AUDIO_BYTES) {
+    return {
+      ok: false,
+      reason: "Esse áudio ficou longo demais. Grava um de até 1 minuto.",
+      reasonCode: "audio_muito_longo",
+    };
+  }
+  return { ok: true, audio: { data: clean, mimeType } };
+}
 
 export function validateBinoBody(body: unknown): ValidateBodyResult {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
@@ -487,6 +714,26 @@ export function validateBinoBody(body: unknown): ValidateBodyResult {
       ok: false,
       reason: "Papel inválido. Use chat, moderator, feed ou admin.",
       reasonCode: "invalid_role",
+    };
+  }
+
+  // Áudio só no chat: moderador/feed/admin continuam só com texto.
+  if (record.audio !== undefined && record.audio !== null) {
+    if (role !== "chat") {
+      return {
+        ok: false,
+        reason: "Áudio só funciona no chat com o Bino.",
+        reasonCode: "audio_so_no_chat",
+      };
+    }
+    const audio = validateBinoAudio(record.audio);
+    if (!audio.ok) return audio;
+    return {
+      ok: true,
+      role: role as BinoRole,
+      text: "",
+      history: validateBinoHistory(record.history),
+      audio: audio.audio,
     };
   }
 
@@ -815,6 +1062,26 @@ function getProviderConfigs(): ProviderConfig[] {
   return ordered;
 }
 
+// Texto da resposta do Gemini, sem confiar no formato: `parts`
+// fora de array, item null ou `text` não-string viram texto vazio
+// (erro tratável de quem chama), nunca exceção/500 solto.
+function geminiResponseText(data: unknown): string {
+  const candidates = (data as { candidates?: unknown } | null)?.candidates;
+  if (!Array.isArray(candidates)) return "";
+  const parts = (candidates[0] as { content?: { parts?: unknown } } | null)
+    ?.content?.parts;
+  if (!Array.isArray(parts)) return "";
+  return parts
+    .map((part) =>
+      part && typeof part === "object" &&
+        typeof (part as { text?: unknown }).text === "string"
+        ? (part as { text: string }).text
+        : ""
+    )
+    .join("")
+    .trim();
+}
+
 async function callGemini(
   config: ProviderConfig,
   role: BinoRole,
@@ -861,15 +1128,25 @@ async function callGemini(
     };
   }
 
-  const data = await response.json() as {
+  let data: {
     candidates?: Array<{
       content?: { parts?: Array<{ text?: string }> };
+      finishReason?: string;
     }>;
   };
-  const text = (data.candidates?.[0]?.content?.parts ?? [])
-    .map((part) => part.text ?? "")
-    .join("")
-    .trim();
+  try {
+    data = await response.json() as typeof data;
+  } catch {
+    // Corpo truncado/malformado num 2xx: erro tratável, nunca 500 solto.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: config.model,
+      status: 503,
+    };
+  }
+  const text = geminiResponseText(data);
+
 
   if (!text) return { ok: false, provider: "gemini", model: config.model };
   return { ok: true, text, provider: "gemini", model: config.model };
@@ -1188,6 +1465,308 @@ export async function callBrain(
 }
 
 // ---------------------------------------------------------------------------
+// Transcrição de áudio — o próprio Gemini ouve (multimodal)
+// ---------------------------------------------------------------------------
+// Sem provedor novo: a chave do Gemini já está no Supabase e o modelo
+// aceita áudio inline (audio/webm do Android, audio/mp4 do iPhone). As
+// reservas de texto (Groq/OpenRouter/Cloudflare) não ouvem áudio neste
+// caminho — se o Gemini estiver fora, o áudio espera, com erro em pt-BR.
+// A transcrição NÃO é a resposta: ela vira a pergunta do usuário e passa
+// pelas mesmas regras e sanitização de um texto digitado.
+
+export interface TranscribeResult {
+  ok: boolean;
+  text?: string;
+  provider?: string;
+  model?: string;
+  status?: number;
+  reason?: string;
+  reasonCode?: string;
+  // Erro definitivo (401/403/404: chave ou modelo errado): tentar de
+  // novo não resolve, então o cliente não oferece retry e a cota
+  // diária cobrada é estornada. Mesma regra do fallback de texto.
+  definitive?: boolean;
+}
+
+const TRANSCRIBE_TIMEOUT_MS = 30_000;
+export const NO_SPEECH_MARKER = "[sem fala]";
+
+export async function transcribeAudio(
+  audio: BinoAudioInput,
+): Promise<TranscribeResult> {
+  const gemini = getProviderConfigs().find(
+    (provider) => provider.name === "gemini",
+  );
+  if (!gemini?.apiKey) {
+    // Sem chave, NÃO chama rede nenhuma. É definitivo para o áudio:
+    // repetir não resolve, então estorna a cota e o cliente não
+    // oferece retry nem deixa o item travando a fila offline.
+    return {
+      ok: false,
+      status: 502,
+      reasonCode: "audio_configuracao",
+      reason:
+        "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+      definitive: true,
+    };
+  }
+
+  const url =
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(gemini.model)}:generateContent`;
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": gemini.apiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              {
+                text:
+                  "Transcreva exatamente o que a pessoa falou neste áudio, em português do Brasil. " +
+                  "Responda SOMENTE com a transcrição, sem comentários, sem aspas e sem rótulos. " +
+                  `Se não houver fala compreensível, responda somente: ${NO_SPEECH_MARKER}`,
+              },
+              {
+                inline_data: {
+                  mime_type: audio.mimeType,
+                  data: audio.data,
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: { temperature: 0, maxOutputTokens: 1000 },
+      }),
+      signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
+    });
+  } catch (error) {
+    console.error("[bino] transcribe_error", {
+      provider: "gemini",
+      model: gemini.model,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+    };
+  }
+
+  if (!response.ok) {
+    console.error("[bino] transcribe_failed", {
+      provider: "gemini",
+      model: gemini.model,
+      status: response.status,
+    });
+    // 400 com API_KEY_INVALID é configuração, não áudio ruim: o
+    // Gemini responde assim para chave inválida. Definitivo, com
+    // estorno — gravar de novo não resolve chave errada.
+    if (response.status === 400) {
+      let errorReason = "";
+      let errorMessage = "";
+      try {
+        const errorBody = await response.json() as {
+          error?: {
+            message?: string;
+            status?: string;
+            details?: Array<{ reason?: string }>;
+          };
+        };
+        errorReason =
+          errorBody?.error?.details?.find((detail) => detail?.reason)
+            ?.reason ?? "";
+        errorMessage =
+          `${errorBody?.error?.message ?? ""} ${errorBody?.error?.status ?? ""}`;
+      } catch {
+        // Corpo ilegível: segue como áudio inválido abaixo.
+      }
+      // Modelo só de texto em BINO_GEMINI_MODEL: o 400 diz que a
+      // modalidade de áudio não é suportada — é configuração, não
+      // gravação ruim. Definitivo com estorno, sem descartar o
+      // áudio como inválido nem cobrar a cota.
+      // Só frase de modalidade: base64 corrompido/MIME não
+      // suportado citam inline_data/unsupported e continuam sendo
+      // áudio inválido, não configuração.
+      const modelWithoutAudio =
+        /\bmodality\b[^.]{0,80}(not|unsupported|enabled)|audio[^.]{0,40}modality/i
+          .test(errorMessage);
+      if (errorReason === "API_KEY_INVALID" || modelWithoutAudio) {
+        return {
+          ok: false,
+          provider: "gemini",
+          model: gemini.model,
+          status: 502,
+          reasonCode: "audio_configuracao",
+          reason:
+            "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+          definitive: true,
+        };
+      }
+      // 400 é o áudio que o Gemini não aceitou; o resto é queda/limite.
+      return {
+        ok: false,
+        provider: "gemini",
+        model: gemini.model,
+        status: 422,
+        reasonCode: "audio_invalido",
+        reason: "Não consegui entender esse áudio. Tenta gravar de novo.",
+      };
+    }
+    // 401/403/404 é configuração (chave inválida, sem permissão ou
+    // modelo que não existe): definitivo, não é queda temporária.
+    // Tratar como 503 fazia o usuário tentar de novo à toa, queimando
+    // o limite diário dele a cada tentativa.
+    if ([401, 403, 404].includes(response.status)) {
+      return {
+        ok: false,
+        provider: "gemini",
+        model: gemini.model,
+        status: 502,
+        reasonCode: "audio_configuracao",
+        reason:
+          "Não consegui ouvir teu áudio por um problema aqui do Bino. Tenta digitar a pergunta.",
+        definitive: true,
+      };
+    }
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+    };
+  }
+
+  let data: {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+      finishReason?: string;
+    }>;
+    promptFeedback?: { blockReason?: string };
+  };
+  try {
+    data = await response.json() as typeof data;
+  } catch {
+    // Corpo truncado/malformado num 2xx: erro tratável, nunca 500 solto.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+    };
+  }
+  const text = geminiResponseText(data);
+
+  // Transcrição interrompida pelo teto de tokens vem incompleta
+  // mesmo com menos de 4000 caracteres: aceitar responderia sem
+  // parte da pergunta. Terminal, como a longa demais.
+  if (data?.candidates?.[0]?.finishReason === "MAX_TOKENS") {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_muito_longo",
+      reason: "Esse áudio ficou longo demais. Grava um mais curto, de até 1 minuto.",
+    };
+  }
+
+  const finishReason = data?.candidates?.[0]?.finishReason;
+  const safetyFinishReasons = new Set([
+    "SAFETY",
+    "RECITATION",
+    "BLOCKLIST",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "IMAGE_SAFETY",
+    "IMAGE_PROHIBITED_CONTENT",
+  ]);
+  if (
+    data?.promptFeedback?.blockReason ||
+    (finishReason && safetyFinishReasons.has(finishReason))
+  ) {
+    // Recusa do Gemini não é "sem fala": gravar de novo igual não
+    // resolve, então é inválido terminal, sem retry do mesmo arquivo.
+    // O bloqueio pode vir no promptFeedback ou no finishReason do
+    // candidato; sem o segundo, caía como queda temporária.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_invalido",
+      reason: "Não consegui entender esse áudio. Tenta gravar de novo.",
+    };
+  }
+  // Marcador de sem fala mesmo com aspas/pontuação do Gemini
+  // ('"[sem fala]."') continua sendo sem fala, não transcrição.
+  const normalizedMarker = text
+    .replace(/^[\s"'“”‘’]+/, "")
+    .replace(/[\s"'“”‘’.,;:!?]+$/, "");
+  if (normalizedMarker === NO_SPEECH_MARKER) {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_sem_fala",
+      reason:
+        "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.",
+    };
+  }
+  if (!text) {
+    // Resposta vazia/malformada (parts [null], sem candidato) NÃO é
+    // sem fala: é falha recuperável, com retry e item na fila.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 503,
+      reasonCode: "audio_indisponivel",
+      reason:
+        "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+    };
+  }
+
+  // Transcrição longa demais não é cortada em silêncio: pergunta
+  // incompleta geraria resposta errada. Terminal, sem retry do
+  // mesmo arquivo (a transcrição já foi cobrada).
+  if (text.length > MAX_TEXT_LENGTH) {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: gemini.model,
+      status: 422,
+      reasonCode: "audio_muito_longo",
+      reason: "Esse áudio ficou longo demais. Grava um mais curto, de até 1 minuto.",
+    };
+  }
+
+  return {
+    ok: true,
+    text,
+    provider: "gemini",
+    model: gemini.model,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Log estruturado (nunca loga o texto do usuário nem dados removidos)
 // ---------------------------------------------------------------------------
 
@@ -1264,7 +1843,8 @@ async function handleRequest(req: Request): Promise<Response> {
       400,
     );
   }
-  const { role, text, history } = validated;
+  const { role, history, audio } = validated;
+  let text = validated.text;
 
   // Papel admin (Fase 1): rejeitado, salvo se o user_id estiver na lista de
   // admins. O painel de controle do Daniel vem depois — Fase 1 não tem painel.
@@ -1308,6 +1888,42 @@ async function handleRequest(req: Request): Promise<Response> {
     );
   }
 
+  // Áudio: transcreve primeiro (conta no mesmo limite diário do chat,
+  // já cobrado acima) e a transcrição vira a pergunta — daqui para
+  // baixo é idêntico a um texto digitado: regras, sanitização e a
+  // cadeia de fallback da resposta.
+  let transcript: string | undefined;
+  if (audio) {
+    const heard = await transcribeAudio(audio);
+    if (!heard.ok || !heard.text) {
+      // Falha definitiva de configuração não consome o limite do dia.
+      if (heard.definitive) refundRateLimit(userId, role, rate.day);
+      logBino({
+        role,
+        user_id: userId,
+        decision: "error",
+        reason: heard.reasonCode,
+        provider: heard.provider ?? null,
+        model: heard.model ?? null,
+        audio: true,
+      });
+      return jsonResponse(
+        {
+          ok: false,
+          reason: heard.reason ??
+            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+          reasonCode: heard.reasonCode ?? "audio_indisponivel",
+        },
+        heard.status ?? 503,
+      );
+    }
+    text = heard.text;
+    // O que volta para a tela é a transcrição já sanitizada: se a
+    // pessoa falou CPF/placa/telefone, isso não fica guardado na
+    // conversa nem volta escrito para o celular.
+    transcript = sanitizeText(text).text;
+  }
+
   // Camada de regras (grátis, antes de qualquer IA).
   const rules = applyRules(text);
 
@@ -1325,6 +1941,7 @@ async function handleRequest(req: Request): Promise<Response> {
       reason: rules.reason,
       category: rules.category,
       role,
+      ...(transcript ? { transcript } : {}),
     });
   }
 
@@ -1348,6 +1965,7 @@ async function handleRequest(req: Request): Promise<Response> {
         reason: rules.reason,
         category: rules.category,
         role,
+        ...(transcript ? { transcript } : {}),
       });
     }
   }
@@ -1392,6 +2010,7 @@ async function handleRequest(req: Request): Promise<Response> {
     provider: brain.provider,
     model: brain.model,
     sanitized: sanitized.removed,
+    ...(audio ? { audio: true } : {}),
   });
 
   if (role === "moderator") {
@@ -1456,6 +2075,7 @@ async function handleRequest(req: Request): Promise<Response> {
     reply: removeTrailingClosingPhrase(brain.text ?? ""),
     model: brain.model,
     provider: brain.provider,
+    ...(transcript ? { transcript } : {}),
   });
 }
 

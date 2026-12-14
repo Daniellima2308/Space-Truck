@@ -4,6 +4,7 @@ import {
   BINO_GREETING_OFFLINE,
   BINO_GREETING_RETURNING,
   BinoChatError,
+  callBinoAudio,
   callBinoChat,
   clearAllBinoConversations,
   clearPendingBinoMessages,
@@ -21,12 +22,14 @@ import {
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
+  markPendingBinoMessageManualOnly,
   markBinoAsUsed,
   queueBinoMessage,
   queueBinoMessageForChat,
   readBinoHistory,
   readPendingBinoMessages,
   readPendingBinoMessagesForChat,
+  removePendingBinoMessage,
   renameBinoConversation,
   saveBinoConversations,
   saveBinoHistory,
@@ -66,6 +69,11 @@ describe("erros do chat do Bino", () => {
     expect(mapBinoChatError("ia_indisponivel")).toContain("indisponível no momento");
     expect(mapBinoChatError(undefined, "Failed to fetch")).toContain("Sem sinal");
     expect(mapBinoChatError("erro_qualquer")).toContain("Não consegui falar com o Bino");
+    expect(mapBinoChatError("audio_sem_fala")).toContain("Não ouvi fala");
+    expect(mapBinoChatError("audio_muito_longo")).toContain("longo demais");
+    expect(mapBinoChatError("audio_invalido")).toContain("Não consegui entender");
+    expect(mapBinoChatError("audio_indisponivel")).toContain("Não consegui ouvir");
+    expect(mapBinoChatError("audio_configuracao")).toContain("Tenta digitar a pergunta");
     expect(mapBinoChatError("limite_diario")).not.toContain("429");
   });
 });
@@ -90,6 +98,67 @@ describe("várias conversas do Bino", () => {
     saveBinoConversations("conta-a", [chat]);
     expect(listBinoConversations("conta-a")).toEqual([chat]);
     expect(listBinoConversations("conta-b")).toEqual([]);
+  });
+
+  it("conversa com pergunta na fila não cai no corte das 50 conversas", () => {
+    // A conversa mais antiga tem pergunta guardada sem sinal: se ela
+    // caísse no corte, a drenagem descartaria a pergunta como
+    // conversa apagada e ela se perderia.
+    const chats = Array.from({ length: 51 }, (_, index) => ({
+      id: `chat-${index}`,
+      title: `Conversa ${index}`,
+      createdAt: "2026-12-11T00:00:00.000Z",
+      updatedAt: new Date(Date.UTC(2026, 11, 11, 0, index)).toISOString(),
+      messages: [
+        {
+          id: `m-${index}`,
+          role: "user" as const,
+          text: `Pergunta ${index}`,
+          createdAt: "2026-12-11T00:00:00.000Z",
+        },
+      ],
+    }));
+    queueBinoMessageForChat("conta-a", "chat-0", "Pergunta 0", undefined, "m-0");
+    saveBinoConversations("conta-a", chats);
+    const saved = listBinoConversations("conta-a");
+    // A com fila fica fora do corte: 50 sem fila + ela = 51, e
+    // nenhuma conversa nova some por causa da pendente antiga.
+    expect(saved).toHaveLength(51);
+    expect(saved.some((chat) => chat.id === "chat-0")).toBe(true);
+    expect(saved.some((chat) => chat.id === "chat-1")).toBe(true);
+    expect(listPendingBinoMessages("conta-a")).toHaveLength(1);
+  });
+
+  it("51 conversas pendentes e uma nova: nenhuma some no corte", () => {
+    const chats = Array.from({ length: 52 }, (_, index) => ({
+      id: `chat-${index}`,
+      title: `Conversa ${index}`,
+      createdAt: "2026-12-11T00:00:00.000Z",
+      updatedAt: new Date(Date.UTC(2026, 11, 11, 0, index)).toISOString(),
+      messages: [
+        {
+          id: `m-${index}`,
+          role: "user" as const,
+          text: `Pergunta ${index}`,
+          createdAt: "2026-12-11T00:00:00.000Z",
+        },
+      ],
+    }));
+    // 51 mais antigas com fila; a mais nova (chat-51) sem fila.
+    for (let index = 0; index < 51; index += 1) {
+      queueBinoMessageForChat(
+        "conta-a",
+        `chat-${index}`,
+        `Pergunta ${index}`,
+        undefined,
+        `m-${index}`,
+      );
+    }
+    saveBinoConversations("conta-a", chats);
+    const saved = listBinoConversations("conta-a");
+    expect(saved).toHaveLength(52);
+    expect(saved.some((chat) => chat.id === "chat-0")).toBe(true);
+    expect(saved.some((chat) => chat.id === "chat-51")).toBe(true);
   });
 
   it("pesquisa por palavra no título e no conteúdo, sem acento", () => {
@@ -140,7 +209,10 @@ describe("várias conversas do Bino", () => {
       createdAt: "2026-12-11T00:00:00.000Z",
     });
     expect(chat.title).toBe("Conversa nova");
-    expect(displayBinoTitle(chat)).toBe("Conversa de 11/12");
+    // Data fixa na conversa: sem isso o teste só passava no dia 11/12.
+    expect(
+      displayBinoTitle({ ...chat, createdAt: new Date(2026, 11, 11, 12).toISOString() }),
+    ).toBe("Conversa de 11/12");
     const withSubject: typeof chat = {
       ...chat,
       messages: [
@@ -149,7 +221,7 @@ describe("várias conversas do Bino", () => {
       ],
     };
     expect(displayBinoTitle(withSubject)).toBe("Tem blitz na BR-101?");
-    expect(formatBinoDate("2026-12-11T00:00:00.000Z")).toBe("11/12");
+    expect(formatBinoDate(new Date(2026, 11, 11, 12).toISOString())).toBe("11/12");
   });
 
   it("data ou hora inválida não quebra o título nem a lista", () => {
@@ -314,6 +386,13 @@ describe("várias conversas do Bino", () => {
     ]);
   });
 
+  it("limite diário fica gravado como só-manual na fila", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Pergunta", undefined, "m-1");
+    const [item] = listPendingBinoMessages("conta-a");
+    expect(markPendingBinoMessageManualOnly("conta-a", item)).toBe(true);
+    expect(listPendingBinoMessages("conta-a")[0].manualOnly).toBe(true);
+  });
+
   it("limpa só a fila da conversa apagada e lista as pendentes", () => {
     queueBinoMessageForChat("conta-a", "chat-1", "Tem blitz na BR-101?");
     queueBinoMessageForChat("conta-a", "chat-2", "Quanto sobra?");
@@ -324,10 +403,23 @@ describe("várias conversas do Bino", () => {
     raw.push("texto solto");
     localStorage.setItem("bino-chat-pendentes-v2:conta-a", JSON.stringify(raw));
 
-    expect(listPendingBinoMessages("conta-a")).toEqual([
-      { conversationId: "chat-1", text: "Tem blitz na BR-101?" },
-      { conversationId: "chat-2", text: "Quanto sobra?" },
+    const listed = listPendingBinoMessages("conta-a");
+    expect(listed).toEqual([
+      {
+        conversationId: "chat-1",
+        text: "Tem blitz na BR-101?",
+        queueId: expect.any(String),
+      },
+      {
+        conversationId: "chat-2",
+        text: "Quanto sobra?",
+        queueId: expect.any(String),
+      },
     ]);
+    // Identidade legada é estável entre leituras.
+    expect(listPendingBinoMessages("conta-a").map((item) => item.queueId)).toEqual(
+      listed.map((item) => item.queueId),
+    );
     clearPendingBinoMessagesForChat("conta-a", "chat-1");
     expect(readPendingBinoMessagesForChat("conta-a", "chat-1")).toEqual([]);
     expect(readPendingBinoMessagesForChat("conta-a", "chat-2")).toEqual([
@@ -441,6 +533,193 @@ describe("chamada ao Bino (função bino)", () => {
       name: "BinoChatError",
       reasonCode: undefined,
     });
+  });
+
+  it("FunctionsFetchError do SDK vira aviso de fila offline", async () => {
+    const fetchError = Object.assign(
+      new Error("Failed to send a request to the Edge Function"),
+      { name: "FunctionsFetchError" },
+    );
+    invokeMock.mockResolvedValue({ data: null, error: fetchError });
+    await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
+      message: expect.stringContaining("Sem sinal"),
+    });
+  });
+});
+
+describe("áudio do Bino (função bino)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("envia o áudio e devolve a resposta com a transcrição", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Tem sim, no km 120.",
+        transcript: "Tem blitz na BR-101?",
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).resolves.toEqual({
+      reply: "Tem sim, no km 120.",
+      transcript: "Tem blitz na BR-101?",
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: {
+        role: "chat",
+        audio: { data: "AAAA", mimeType: "audio/webm" },
+        history: [],
+      },
+    });
+  });
+
+  it("áudio segurado pela regra devolve o motivo e a transcrição", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        decision: "reject",
+        reason: "Parece golpe.",
+        transcript: "Pix dobrado, deposita aí",
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/mp4" }, []),
+    ).resolves.toEqual({
+      reply: "Parece golpe.",
+      transcript: "Pix dobrado, deposita aí",
+    });
+  });
+
+  it("sem fala no áudio vira erro simples com o código guardado", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "sem fala", reasonCode: "audio_sem_fala" },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).rejects.toMatchObject({
+      name: "BinoChatError",
+      message: "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.",
+      reasonCode: "audio_sem_fala",
+    });
+  });
+
+  it("áudio guardado sem sinal fica na fila com o áudio junto", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "[Áudio]", {
+      data: "AAAA",
+      mimeType: "audio/webm",
+    });
+    expect(listPendingBinoMessages("conta-a")).toEqual([
+      {
+        conversationId: "chat-1",
+        text: "[Áudio]",
+        audio: { data: "AAAA", mimeType: "audio/webm" },
+        queueId: expect.any(String),
+      },
+    ]);
+    // Apagar a conversa apaga a fila dela — e o áudio junto.
+    clearPendingBinoMessagesForChat("conta-a", "chat-1");
+    expect(listPendingBinoMessages("conta-a")).toEqual([]);
+  });
+
+  it("fila cheia: guardar devolve false em vez de fingir que guardou", () => {
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+      return original.call(this, key, value);
+    };
+    try {
+      expect(
+        queueBinoMessageForChat("conta-a", "chat-1", "[Áudio]", {
+          data: "AAAA",
+          mimeType: "audio/webm",
+        }, "m1"),
+      ).toBe(false);
+    } finally {
+      Storage.prototype.setItem = original;
+    }
+    expect(listPendingBinoMessages("conta-a")).toEqual([]);
+  });
+
+  it("tirar da fila só o enviado preserva o que entrou durante o envio", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "[Áudio]", {
+      data: "AAAA",
+      mimeType: "audio/webm",
+    }, "m1");
+    // Pergunta guardada enquanto a primeira estava na rede.
+    queueBinoMessageForChat("conta-a", "chat-1", "E o pedágio?", undefined, "m2");
+    removePendingBinoMessage("conta-a", {
+      conversationId: "chat-1",
+      text: "[Áudio]",
+      audio: { data: "AAAA", mimeType: "audio/webm" },
+      messageId: "m1",
+    });
+    expect(listPendingBinoMessages("conta-a")).toEqual([
+      { conversationId: "chat-1", text: "E o pedágio?", messageId: "m2" },
+    ]);
+  });
+
+  it("envio que falhou volta para a fila antes do guardado durante a chamada", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Antiga", undefined, "m-antiga");
+    const before = new Set(["m-antiga"]);
+    queueBinoMessageForChat("conta-a", "chat-1", "B", undefined, "m-b");
+    queueBinoMessageForChat("conta-a", "chat-1", "A", undefined, "m-a", {
+      queuedBeforeMessageIds: before,
+    });
+    expect(listPendingBinoMessages("conta-a").map((item) => item.text)).toEqual([
+      "Antiga",
+      "A",
+      "B",
+    ]);
+  });
+
+  it("remover da fila devolve false quando a escrita falha", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Oi", undefined, "m1");
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.includes("pendentes-v2")) throw new Error("QuotaExceededError");
+      return original.call(this, key, value);
+    };
+    try {
+      expect(
+        removePendingBinoMessage("conta-a", {
+          conversationId: "chat-1",
+          text: "Oi",
+          messageId: "m1",
+        }),
+      ).toBe(false);
+    } finally {
+      Storage.prototype.setItem = original;
+    }
+    // O item continua lá: quem drena precisa parar, não reenviar.
+    expect(listPendingBinoMessages("conta-a")).toHaveLength(1);
+  });
+
+  it("histórico mantém '[Áudio]' digitado e tira só o placeholder", () => {
+    const history = historyForBino([
+      { id: "1", role: "user", text: "[Áudio]", createdAt: "2026-12-12T00:00:00.000Z" },
+      {
+        id: "2",
+        role: "user",
+        text: "[Áudio]",
+        audioUrl: "data:audio/webm;base64,AAAA",
+        createdAt: "2026-12-12T00:01:00.000Z",
+      },
+      {
+        // Áudio maior salvo sem audioUrl: placeholder pela duração.
+        id: "3",
+        role: "user",
+        text: "[Áudio]",
+        audioDurationSeconds: 12,
+        createdAt: "2026-12-12T00:02:00.000Z",
+      },
+    ]);
+    expect(history).toEqual([{ role: "user", text: "[Áudio]" }]);
   });
 });
 
