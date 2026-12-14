@@ -18,7 +18,6 @@ import type {
   SpacePxCommunity,
   SpacePxCommunityRequest,
   SpacePxCommunityRequestStatus,
-  SpacePxFollow,
 } from "./types";
 
 /**
@@ -41,6 +40,13 @@ interface SelectBuilder<T> extends PromiseLike<{ data: T[] | null; error: DbErro
   or(filters: string): SelectBuilder<T>;
   order(column: string, options: { ascending: boolean }): SelectBuilder<T>;
   limit(count: number): SelectBuilder<T>;
+  single(): Promise<{ data: T | null; error: DbError | null }>;
+}
+
+/** Contagem sem baixar linha nenhuma (`count: "exact", head: true`). */
+interface CountBuilder
+  extends PromiseLike<{ data: null; error: DbError | null; count: number | null }> {
+  eq(column: string, value: string): CountBuilder;
 }
 
 interface InsertBuilder<T> extends PromiseLike<{ data: T | null; error: DbError | null }> {
@@ -55,6 +61,10 @@ interface DeleteBuilder extends PromiseLike<{ error: DbError | null }> {
 
 interface TableBuilder<T> {
   select(columns: string): SelectBuilder<T>;
+  select(
+    columns: string,
+    options: { count: "exact"; head: true },
+  ): CountBuilder;
   insert(values: Record<string, unknown>): InsertBuilder<T>;
   delete(): DeleteBuilder;
 }
@@ -64,9 +74,6 @@ export interface SpacePxDb {
 }
 
 const defaultDb = supabase as unknown as SpacePxDb;
-
-/** Quem segue cada comunidade (para contagem e para o estado "seguindo"). */
-export type CommunityFollow = Pick<SpacePxFollow, "user_id" | "target_id">;
 
 function fail(context: string, error: DbError | null): never {
   // O erro cru (SQL/RLS) fica só no console; a tela mostra texto simples.
@@ -91,27 +98,28 @@ export async function fetchCommunities(
 }
 
 /**
- * Todos os follows de comunidade (a RLS permite leitura a autenticados),
- * paginados: sem paginação, o PostgREST corta a resposta em 1000 linhas
- * e a contagem de seguidores (e o estado "seguindo") ficaria errada em
- * silêncio quando a base crescer.
- *
- * A paginação é por cursor no `id` (único), não por deslocamento
+ * Ids das comunidades que o próprio usuário segue (estado "seguindo").
+ * Só os follows dele: baixar os de todo mundo para montar contagem e
+ * estado expunha a lista de quem segue o quê e crescia sem limite com
+ * a base. Paginado por cursor no `id` (único), não por deslocamento
  * (range/offset): ordenar só por `created_at` deixa empates sem posição
  * garantida entre páginas, e apagar um follow durante a carga desloca
  * as linhas seguintes, pulando uma. Com o cursor, cada página continua
- * exatamente depois da última linha lida.
+ * exatamente depois da última linha lida — sem isso, o PostgREST corta
+ * a resposta em 1000 linhas e o estado ficaria errado em silêncio.
  */
-export async function fetchCommunityFollows(
+export async function fetchMyFollowedCommunityIds(
+  userId: string,
   db: SpacePxDb = defaultDb,
-): Promise<CommunityFollow[]> {
+): Promise<Set<string>> {
   const pageSize = 1000;
-  const follows: CommunityFollow[] = [];
+  const ids = new Set<string>();
   let cursor: string | null = null;
   for (;;) {
     let query = db
-      .from<CommunityFollow & { id: string }>("space_px_follows")
-      .select("id, user_id, target_id")
+      .from<{ id: string; target_id: string }>("space_px_follows")
+      .select("id, target_id")
+      .eq("user_id", userId)
       .eq("target_type", "comunidade")
       .order("id", { ascending: true })
       .limit(pageSize);
@@ -120,32 +128,59 @@ export async function fetchCommunityFollows(
     if (error || !data) {
       fail("Falha ao carregar comunidades seguidas do Space PX", error);
     }
-    follows.push(
-      ...data.map((row) => ({ user_id: row.user_id, target_id: row.target_id })),
-    );
-    if (data.length < pageSize) return follows;
+    for (const row of data) ids.add(row.target_id);
+    if (data.length < pageSize) return ids;
     cursor = data[data.length - 1].id;
   }
 }
 
 /**
- * Seguir uma comunidade. Se o follow já existe (toque duplo, outra aba),
- * o banco recusa pela unicidade (23505) e isso conta como sucesso: o
- * estado desejado — seguindo — já vale.
+ * Quantas pessoas seguem cada comunidade, por id da comunidade. Uma
+ * contagem `head` por comunidade, todas em paralelo: o banco devolve
+ * só o número, sem baixar follow nenhum (nem expor quem segue). Sem
+ * migration nova — é o `count: "exact"` do PostgREST sobre o índice
+ * `(target_type, target_id)` que a Fase 1 já criou.
+ */
+export async function fetchCommunityFollowerCounts(
+  communityIds: string[],
+  db: SpacePxDb = defaultDb,
+): Promise<Map<string, number>> {
+  const entries = await Promise.all(
+    communityIds.map(async (communityId) => {
+      const { count, error } = await db
+        .from("space_px_follows")
+        .select("id", { count: "exact", head: true })
+        .eq("target_type", "comunidade")
+        .eq("target_id", communityId);
+      if (error || count === null) {
+        fail("Falha ao contar seguidores das comunidades do Space PX", error);
+      }
+      return [communityId, count] as const;
+    }),
+  );
+  return new Map(entries);
+}
+
+/**
+ * Seguir uma comunidade. Devolve `true` se o follow foi criado agora e
+ * `false` se já existia (toque duplo, outra aba): o banco recusa pela
+ * unicidade (23505) e isso conta como sucesso — o estado desejado,
+ * seguindo, já vale — mas a contagem de seguidores não pode subir de
+ * novo por um follow que já estava contado.
  */
 export async function followCommunity(
   userId: string,
   communityId: string,
   db: SpacePxDb = defaultDb,
-): Promise<void> {
+): Promise<boolean> {
   const { error } = await db.from("space_px_follows").insert({
     user_id: userId,
     target_type: "comunidade",
     target_id: communityId,
   });
-  if (error && error.code !== "23505") {
-    fail("Falha ao seguir comunidade do Space PX", error);
-  }
+  if (!error) return true;
+  if (error.code === "23505") return false;
+  fail("Falha ao seguir comunidade do Space PX", error);
 }
 
 /** Deixar de seguir uma comunidade (apaga só o follow do próprio usuário). */
@@ -233,15 +268,25 @@ export function validateCommunityRequest(input: CommunityRequestInput): string |
 /**
  * Enviar o pedido de nova comunidade. Nasce `pendente` (a RLS exige) e
  * não cria nada na hora: a aprovação é do Bino ou de Daniel (cap. 5).
+ *
+ * Idempotente pelo `requestId` gerado no cliente por tentativa de
+ * formulário: se a resposta se perde (rede cai depois de o banco
+ * gravar) e a pessoa tenta de novo com o mesmo id, o banco recusa o
+ * segundo INSERT pela chave primária (23505) e devolvemos o pedido já
+ * criado, em vez de duplicar. A busca do conflito filtra também pelo
+ * `requester_id`: um id que por acaso seja de outra pessoa não é
+ * devolvido (a RLS já barra, o filtro deixa isso explícito).
  */
 export async function requestCommunity(
   userId: string,
   input: CommunityRequestInput,
+  requestId: string,
   db: SpacePxDb = defaultDb,
 ): Promise<SpacePxCommunityRequest> {
   const { data, error } = await db
     .from<SpacePxCommunityRequest>("space_px_community_requests")
     .insert({
+      id: requestId,
       requester_id: userId,
       name: input.name.trim(),
       description: input.description.trim(),
@@ -250,8 +295,18 @@ export async function requestCommunity(
     })
     .select("id, requester_id, name, description, reason, status, created_at")
     .single();
-  if (error || !data) fail("Falha ao pedir comunidade do Space PX", error);
-  return data;
+  if (!error && data) return data;
+  if (error?.code === "23505") {
+    const existing = await db
+      .from<SpacePxCommunityRequest>("space_px_community_requests")
+      .select("id, requester_id, name, description, reason, status, created_at")
+      .eq("id", requestId)
+      .eq("requester_id", userId)
+      .single();
+    if (!existing.error && existing.data) return existing.data;
+    fail("Falha ao pedir comunidade do Space PX", existing.error ?? error);
+  }
+  fail("Falha ao pedir comunidade do Space PX", error);
 }
 
 /** Rótulo simples do andamento do pedido, para a lista "Meus pedidos". */
@@ -268,28 +323,6 @@ export function communityRequestStatusLabel(
     case "ajustada":
       return "Aprovada com ajuste";
   }
-}
-
-/** Quantas pessoas seguem cada comunidade, por id da comunidade. */
-export function followerCounts(follows: CommunityFollow[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const follow of follows) {
-    counts.set(follow.target_id, (counts.get(follow.target_id) ?? 0) + 1);
-  }
-  return counts;
-}
-
-/** Ids das comunidades que o usuário segue. */
-export function followedCommunityIds(
-  follows: CommunityFollow[],
-  userId: string | null | undefined,
-): Set<string> {
-  const ids = new Set<string>();
-  if (!userId) return ids;
-  for (const follow of follows) {
-    if (follow.user_id === userId) ids.add(follow.target_id);
-  }
-  return ids;
 }
 
 function normalizeText(value: string): string {
