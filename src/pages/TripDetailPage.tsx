@@ -505,6 +505,7 @@ const TripDetailPage = () => {
                           Finalizar viagem
                         </DropdownMenuItem>
                       )}
+                      {isOpen && (<>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
                         onClick={() => setShowDeleteTripDialog(true)}
@@ -517,6 +518,7 @@ const TripDetailPage = () => {
                         )}
                         Excluir viagem
                       </DropdownMenuItem>
+                      </>)}
                     </DropdownMenuContent>
                   </DropdownMenu>
             </div>
@@ -529,7 +531,7 @@ const TripDetailPage = () => {
           <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             {isOpen ? "Quanto sobrou até agora" : "Quanto sobrou da viagem"}
           </p>
-          <p className={`tabular-nums mt-1 text-5xl font-black tracking-tighter ${(isOpen ? netToDate : netTotal) >= 0 ? "text-profit" : "text-expense"}`}>
+          <p className={`tabular-nums mt-1 text-[clamp(2rem,11vw,3rem)] font-black tracking-tighter ${(isOpen ? netToDate : netTotal) >= 0 ? "text-profit" : "text-expense"}`}>
             {(isOpen ? netToDate : netTotal) >= 0 ? "+" : "−"} {formatCurrency(Math.abs(isOpen ? netToDate : netTotal))}
           </p>
           <div className="mt-4 space-y-2" aria-label="Receita contra despesa">

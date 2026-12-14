@@ -227,6 +227,7 @@ export function BinoChat() {
   });
   const dragRef = useRef<{ startX: number; startY: number; baseX: number; baseY: number; moved: boolean } | null>(null);
   const draggedRef = useRef(false);
+  const pendingVoiceRef = useRef(false);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
@@ -2218,12 +2219,21 @@ export function BinoChat() {
     setView("list");
   };
 
+  // Toque longo: grava so depois que a gaveta esta aberta numa conversa,
+  // com os controles visiveis (nunca escondido na lista).
+  useEffect(() => {
+    if (!pendingVoiceRef.current || !open || view !== "chat" || !active) return;
+    pendingVoiceRef.current = false;
+    void startRecording();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, view, active]);
+
   return (
     <>
       {!open && !formFocused && (
         <div
           className="fixed z-40 flex flex-col items-end gap-2"
-          style={medallionPos ? { left: medallionPos.x, top: medallionPos.y } : { right: 16, bottom: 84 }}
+          style={medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }}
         >
           {medallionExpanded && (
             <div className="flex flex-col items-end gap-1.5" role="group" aria-label="Atalhos do Bino nesta tela">
@@ -2258,8 +2268,9 @@ export function BinoChat() {
               longPressRef.current = window.setTimeout(() => {
                 longPressedRef.current = true;
                 setMedallionExpanded(false);
+                pendingVoiceRef.current = true;
                 openChat();
-                window.setTimeout(() => { void startRecording(); }, 350);
+                if (conversations.length > 0) startNewChat();
               }, 500);
             }}
             onPointerMove={(event) => {
