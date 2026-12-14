@@ -2959,6 +2959,43 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getAllByText("E o pedágio?").length).toBeGreaterThan(0);
   });
 
+  it("enviar de novo enquanto o Bino responde não perde nenhuma pergunta", async () => {
+    let release: (value: string) => void = () => {};
+    callBinoChatMock.mockImplementationOnce(
+      () => new Promise<string>((resolve) => { release = resolve; }),
+    );
+    render(<BinoChat />);
+    swipeSideToComposer();
+    const send = (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    };
+    send("Primeira?");
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    send("Segunda?");
+    send("Terceira?");
+    release("Resposta um.");
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(3));
+    expect(callBinoChatMock.mock.calls.map((call) => call[0])).toEqual([
+      "Primeira?",
+      "Segunda?",
+      "Terceira?",
+    ]);
+  });
+
+  it("expandir leva o rascunho da miniatura pro chat cheio", async () => {
+    render(<BinoChat />);
+    swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Opa" } });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    const mini = await screen.findByTestId("bino-mini");
+    await within(mini).findByText(/Pode deixar, vou te ajudar/i);
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "rascunho importante" } });
+    fireEvent.click(within(mini).getByRole("button", { name: /^Abrir conversa$/i }));
+    expect(await screen.findByRole("dialog", { name: /Chat do Bino/i })).toBeTruthy();
+    expect(screen.getByTestId("bino-chat-input")).toHaveValue("rascunho importante");
+  });
+
   it("medalhão acompanha o dedo no deslize e volta ao soltar", () => {
     render(<BinoChat />);
     const btn = screen.getByTestId("bino-chat-button");

@@ -255,7 +255,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const miniOpen = surface === "mini";
   const [composerText, setComposerText] = useState("");
   const [miniId, setMiniId] = useState<string | null>(null);
-  const [miniOutgoing, setMiniOutgoing] = useState<string | null>(null);
+  const [miniOutgoing, setMiniOutgoing] = useState<string[]>([]);
   const [miniSendTick, setMiniSendTick] = useState(0);
   const [gestureHint, setGestureHint] = useState<"up" | "side" | "down" | null>(null);
   // O medalhão acompanha o dedo no deslize, amortecido, escrito
@@ -317,7 +317,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const draggedRef = useRef(false);
   const gestureHandledRef = useRef(false);
   const pendingVoiceRef = useRef(false);
-  const pendingSendRef = useRef<string | null>(null);
+  // Fila, nunca slot único: enviar de novo enquanto o Bino responde
+  // não pode sobrescrever a pergunta anterior (Codex/Gitar, PR #304).
+  const pendingSendsRef = useRef<string[]>([]);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
@@ -584,7 +586,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setActiveId(null);
     setSurface("idle");
     setMiniId(null);
-    setMiniOutgoing(null);
+    setMiniOutgoing([]);
     setComposerText("");
     setView("list");
     setSearch("");
@@ -2327,13 +2329,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // conversa compacta, SEM abrir a tela cheia — assim que a conversa
   // nova estiver ativa. Expandir depois também não perde o envio.
   useEffect(() => {
-    if (!pendingSendRef.current || view !== "chat" || !active) return;
+    if (pendingSendsRef.current.length === 0 || view !== "chat" || !active) return;
     // Ocupado (enviando/esvaziando fila): segura o texto e tenta de novo
     // quando liberar, senão a mensagem some sem enviar.
     if (sending || flushing || flushingRef.current) return;
-    const text = pendingSendRef.current;
-    pendingSendRef.current = null;
-    setMiniOutgoing(null);
+    const text = pendingSendsRef.current.shift() as string;
+    setMiniOutgoing((current) => current.slice(1));
     void sendMessage(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, active, sending, flushing, miniSendTick]);
@@ -2359,6 +2360,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const expandMini = () => {
     if (!miniId) return;
     surfaceEvent("expand");
+    // Rascunho da miniatura vai junto pro campo do chat cheio —
+    // expandir pra consultar o histórico não apaga o que ele digitava.
+    if (composerText.trim()) {
+      setInput((current) =>
+        current.trim() ? `${current}\n${composerText}` : composerText,
+      );
+    }
     setComposerText("");
     setActiveId(miniId);
     setView("chat");
@@ -2459,10 +2467,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     </button>
                   ),
                 )}
-                {miniOutgoing && !miniMessages.some((message) => message.role === "user" && message.text === miniOutgoing) && (
-                  <p className="bino-bubble-user max-w-[88%] self-end rounded-[14px] rounded-br-[4px] bg-lime-400 px-3 py-2 text-sm font-semibold text-black">{miniOutgoing}</p>
-                )}
-                {(sending || miniOutgoing) && !miniFailed && miniLast?.role !== "bino" && (
+                {miniOutgoing.map((text, index) => (
+                  <p key={`${index}-${text}`} className="bino-bubble-user max-w-[88%] self-end rounded-[14px] rounded-br-[4px] bg-lime-400 px-3 py-2 text-sm font-semibold text-black">{text}</p>
+                ))}
+                {(sending || miniOutgoing.length > 0) && !miniFailed && miniLast?.role !== "bino" && (
                   <BinoStatusIndicator phase={thinkingLong ? "thinking-long" : "thinking"} />
                 )}
                 {!online && miniLast?.role === "user" && miniLast.pending && (
@@ -2488,8 +2496,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 const text = composerText.trim();
                 if (!text) return;
                 setComposerText("");
-                pendingSendRef.current = text;
-                setMiniOutgoing(text);
+                pendingSendsRef.current.push(text);
+                setMiniOutgoing((current) => [...current, text]);
                 setMiniSendTick((tick) => tick + 1);
                 surfaceEvent("send");
                 // Continuar na mesma conversa compacta; primeira
