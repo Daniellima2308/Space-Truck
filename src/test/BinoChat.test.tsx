@@ -2905,4 +2905,25 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Gravar áudio/i })).toBeTruthy();
   });
+
+  it("caixa de digitar envia de verdade ao confirmar", async () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Quanto sobrou?" } });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalled());
+  });
+
+  it("opção rápida abre o chat com o pedido pronto", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
+    fireEvent.click(screen.getByRole("button", { name: /Resumo geral/i }));
+    expect(screen.getByDisplayValue(/resumo geral/i)).toBeTruthy();
+  });
 });
