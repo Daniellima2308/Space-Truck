@@ -82,59 +82,40 @@ export interface BinoScreenContext {
   actions: BinoQuickAction[];
 }
 
+type ContextRow = [RegExp | null, string, string, [string, string][]];
+
+const SCREEN_CONTEXTS: ContextRow[] = [
+  [/\/trip\//, "Nesta viagem", "Quer que eu olhe o km e o lucro desse trecho?", [
+    ["Lançar abastecimento", "Quero lançar um abastecimento nessa viagem"],
+    ["Adicionar despesa", "Quero adicionar uma despesa nessa viagem"],
+    ["Fechar conta do trecho", "Fecha a conta desse trecho pra mim: quanto sobrou?"],
+  ]],
+  [/\/maintenance/, "Manutenção", "Revisão, média do caminhão e custo fora da curva.", [
+    ["Alertas de revisão", "Tem alguma revisão chegando ou vencida?"],
+    ["Média do caminhão", "Como tá a média histórica do meu caminhão?"],
+    ["Custos fora da curva", "Algum custo de manutenção fora da curva?"],
+  ]],
+  [/\/(history|operation)/, "Relatórios", "Resumo do período e comparativo de faturamento.", [
+    ["Resumo do mês", "Como tá meu mês até agora?"],
+    ["Comparativo de faturamento", "Compara meu faturamento com o mês passado"],
+    ["Custos fora da curva", "Algum custo fora da curva esse mês?"],
+  ]],
+  [/\/px/, "Space PX", "Avisos da rota e Mercado, sem sair daqui.", [
+    ["Avisos da minha rota", "Tem aviso na minha rota agora?"],
+    ["Anunciar no Mercado", "Quero anunciar no Mercado do Space PX"],
+    ["Comunidades pra mim", "Quais comunidades combinam com a minha rota?"],
+  ]],
+  [null, "Início", "Resumo geral e viagens em aberto.", [
+    ["Resumo geral", "Me dá o resumo geral: como tá meu mês?"],
+    ["Viagens em aberto", "Quais viagens estão em aberto?"],
+    ["Comparativo de faturamento", "Compara meu faturamento com o mês passado"],
+  ]],
+];
+
 /** Opções rápidas contextuais por tela (deslizar pra cima). */
 export function binoScreenContext(pathname: string): BinoScreenContext {
-  if (/\/trip\//.test(pathname)) {
-    return {
-      title: "Nesta viagem",
-      insight: "Quer que eu olhe o km e o lucro desse trecho?",
-      actions: [
-        { label: "Lançar abastecimento", prompt: "Quero lançar um abastecimento nessa viagem" },
-        { label: "Adicionar despesa", prompt: "Quero adicionar uma despesa nessa viagem" },
-        { label: "Fechar conta do trecho", prompt: "Fecha a conta desse trecho pra mim: quanto sobrou?" },
-      ],
-    };
-  }
-  if (pathname.includes("/maintenance")) {
-    return {
-      title: "Manutenção",
-      insight: "Revisão, média do caminhão e custo fora da curva.",
-      actions: [
-        { label: "Alertas de revisão", prompt: "Tem alguma revisão chegando ou vencida?" },
-        { label: "Média do caminhão", prompt: "Como tá a média histórica do meu caminhão?" },
-        { label: "Custos fora da curva", prompt: "Algum custo de manutenção fora da curva?" },
-      ],
-    };
-  }
-  if (pathname.includes("/history") || pathname.includes("/operation")) {
-    return {
-      title: "Relatórios",
-      insight: "Resumo do período e comparativo de faturamento.",
-      actions: [
-        { label: "Resumo do mês", prompt: "Como tá meu mês até agora?" },
-        { label: "Comparativo de faturamento", prompt: "Compara meu faturamento com o mês passado" },
-        { label: "Custos fora da curva", prompt: "Algum custo fora da curva esse mês?" },
-      ],
-    };
-  }
-  if (pathname.includes("/px")) {
-    return {
-      title: "Space PX",
-      insight: "Avisos da rota e Mercado, sem sair daqui.",
-      actions: [
-        { label: "Avisos da minha rota", prompt: "Tem aviso na minha rota agora?" },
-        { label: "Anunciar no Mercado", prompt: "Quero anunciar no Mercado do Space PX" },
-        { label: "Comunidades pra mim", prompt: "Quais comunidades combinam com a minha rota?" },
-      ],
-    };
-  }
-  return {
-    title: "Início",
-    insight: "Resumo geral e viagens em aberto.",
-    actions: [
-      { label: "Resumo geral", prompt: "Me dá o resumo geral: como tá meu mês?" },
-      { label: "Viagens em aberto", prompt: "Quais viagens estão em aberto?" },
-      { label: "Comparativo de faturamento", prompt: "Compara meu faturamento com o mês passado" },
-    ],
-  };
+  const [, title, insight, rows] =
+    SCREEN_CONTEXTS.find(([pattern]) => pattern === null || pattern.test(pathname)) ??
+    SCREEN_CONTEXTS[SCREEN_CONTEXTS.length - 1];
+  return { title, insight, actions: rows.map(([label, prompt]) => ({ label, prompt })) };
 }
