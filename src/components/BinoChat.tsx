@@ -76,6 +76,12 @@ import {
   LONG_PRESS_MS,
 } from "@/lib/binoGestures";
 import { BinoMessage } from "@/components/BinoMessage";
+import {
+  reduceBinoSurface,
+  swipeFollow,
+  type BinoSurfaceEvent,
+  type BinoSurfaceMode,
+} from "@/lib/binoInteraction";
 
 type BinoView = "list" | "chat" | "settings";
 
@@ -236,10 +242,63 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // chat completo; deslizar pra cima abre opcoes rapidas da tela;
   // deslizar pro lado abre a caixa de digitar/gravar; segurar parado
   // fala (PX); arrastar devagar reposiciona.
-  const [medallionExpanded, setMedallionExpanded] = useState(false);
-  const [composerOpen, setComposerOpen] = useState(false);
+  // Superfície junto ao medalhão: máquina de estados pura
+  // (docs/bino-interacao-arquitetura.md). Um estado por vez —
+  // opções rápidas, caixinha e conversa compacta nunca se empilham.
+  // Enviar pela caixinha conversa em miniatura, sem tela cheia;
+  // tocar na resposta expande. A conversa é a mesma do chat cheio.
+  const [surface, setSurface] = useState<BinoSurfaceMode>("idle");
+  const surfaceEvent = (event: BinoSurfaceEvent) =>
+    setSurface((mode) => reduceBinoSurface(mode, event));
+  const medallionExpanded = surface === "quick";
+  const composerOpen = surface === "composer" || surface === "mini";
+  const miniOpen = surface === "mini";
   const [composerText, setComposerText] = useState("");
+  const [miniId, setMiniId] = useState<string | null>(null);
+  const [miniOutgoing, setMiniOutgoing] = useState<string | null>(null);
+  const [miniSendTick, setMiniSendTick] = useState(0);
   const [gestureHint, setGestureHint] = useState<"up" | "side" | "down" | null>(null);
+  // O medalhão acompanha o dedo no deslize, amortecido, escrito
+  // direto no DOM via refs — sem re-render a cada movimento (60 fps).
+  // Soltar devolve com mola. Redução de movimento: fica parado.
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const medallionRef = useRef<HTMLButtonElement | null>(null);
+  const hintBarRef = useRef<HTMLSpanElement | null>(null);
+  const reducedMotion =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const applySwipeFollow = (dx: number, dy: number) => {
+    const follow = swipeFollow(dx, dy, reducedMotion);
+    const wrap = wrapRef.current;
+    if (wrap) {
+      wrap.style.transition = "none";
+      wrap.style.transform = `translate(${follow.x}px, ${follow.y}px)`;
+    }
+    const medallion = medallionRef.current;
+    if (medallion && follow.progress > 0) {
+      medallion.style.transform = `scale(${1 + follow.progress * 0.07})`;
+      medallion.style.boxShadow = `0 0 0 ${4 + follow.progress * 7}px rgba(129,241,108,${0.22 + follow.progress * 0.38}), 0 10px 28px rgba(0,0,0,0.4)`;
+    }
+    if (hintBarRef.current) {
+      hintBarRef.current.style.width = `${Math.round(follow.progress * 100)}%`;
+    }
+  };
+  const resetSwipeFollow = () => {
+    const wrap = wrapRef.current;
+    if (wrap) {
+      wrap.style.transition = reducedMotion
+        ? "none"
+        : "transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1)";
+      wrap.style.transform = "translate(0px, 0px)";
+    }
+    const medallion = medallionRef.current;
+    if (medallion) {
+      medallion.style.transform = "";
+      medallion.style.boxShadow = "";
+    }
+    if (hintBarRef.current) hintBarRef.current.style.width = "0%";
+  };
   const [formFocused, setFormFocused] = useState(false);
   const longPressRef = useRef<number | null>(null);
   const longPressedRef = useRef(false);
@@ -523,6 +582,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setConversations(listBinoConversations(userId));
     setPendingCount(countPendingBinoMessages(userId));
     setActiveId(null);
+    setSurface("idle");
+    setMiniId(null);
+    setMiniOutgoing(null);
+    setComposerText("");
     setView("list");
     setSearch("");
     // Gravação é da conta anterior: a tela não mostra mais os
@@ -1231,6 +1294,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     // Retry de outra conversa continua guardado nela.
     clearError();
     markBinoAsUsed(userId);
+    return chat;
   };
 
   const openChat = () => {
@@ -2259,18 +2323,48 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, view, active]);
 
-  // Caixa de digitar (deslizar pro lado): enviar envia de verdade,
-  // assim que a conversa nova estiver aberta.
+  // Caixa de digitar (deslizar pro lado): enviar envia de verdade na
+  // conversa compacta, SEM abrir a tela cheia — assim que a conversa
+  // nova estiver ativa. Expandir depois também não perde o envio.
   useEffect(() => {
-    if (!pendingSendRef.current || !open || view !== "chat" || !active) return;
+    if (!pendingSendRef.current || view !== "chat" || !active) return;
     // Ocupado (enviando/esvaziando fila): segura o texto e tenta de novo
     // quando liberar, senão a mensagem some sem enviar.
     if (sending || flushing || flushingRef.current) return;
     const text = pendingSendRef.current;
     pendingSendRef.current = null;
+    setMiniOutgoing(null);
     void sendMessage(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, view, active, sending, flushing]);
+  }, [view, active, sending, flushing, miniSendTick]);
+
+  const miniChat = miniId
+    ? (conversations.find((chat) => chat.id === miniId) ?? null)
+    : null;
+  const miniFirstUser = miniChat?.messages.findIndex(
+    (message) => message.role === "user",
+  ) ?? -1;
+  const miniMessages =
+    miniChat && miniFirstUser >= 0
+      ? miniChat.messages.slice(miniFirstUser)
+      : [];
+  const miniLast = miniMessages[miniMessages.length - 1];
+  const miniFailed = miniId
+    ? failedSends.find((entry) => entry.conversationId === miniId)
+    : undefined;
+  const closeMini = () => {
+    surfaceEvent("dismiss");
+    setComposerText("");
+  };
+  const expandMini = () => {
+    if (!miniId) return;
+    surfaceEvent("expand");
+    setComposerText("");
+    setActiveId(miniId);
+    setView("chat");
+    setOpen(true);
+    if (online) void flushPending();
+  };
 
   // Dica permanente de deslize: a setinha do lado aponta pro centro da
   // tela, conforme o lado onde o medalhão está parado.
@@ -2278,31 +2372,36 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
   return (
     <>
-      {!open && !formFocused && (medallionExpanded || composerOpen) && (
+      {!open && !formFocused && (medallionExpanded || composerOpen || miniOpen) && (
         <button
           type="button"
           aria-label="Fechar as opções do Bino"
           data-testid="bino-dismiss"
-          onClick={() => { setMedallionExpanded(false); setComposerOpen(false); }}
+          onClick={() => { surfaceEvent("dismiss"); setComposerText(""); }}
           className="fixed inset-0 z-30 cursor-default bg-transparent"
         />
       )}
       {!open && !formFocused && (
         <div
+          ref={wrapRef}
+          data-testid="bino-medallion-wrap"
           className={`fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
-          style={medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }}
+          style={{
+            ...(medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }),
+            willChange: "transform",
+          }}
         >
           {medallionExpanded && (() => {
             const ctx = binoScreenContext(pathname);
             return (
-              <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] animate-in fade-in slide-in-from-bottom-2 duration-200 rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
+              <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-black text-foreground">{ctx.title}</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">{ctx.insight}</p>
                   </div>
                   <button type="button" aria-label="Fechar opções rápidas"
-                    onClick={() => setMedallionExpanded(false)}
+                    onClick={() => surfaceEvent("dismiss")}
                     className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground active:scale-95">
                     <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
                   </button>
@@ -2310,7 +2409,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 <div className="mt-2 flex flex-col gap-1.5">
                   {ctx.actions.map((action) => (
                     <button key={action.label} type="button"
-                      onClick={() => { setMedallionExpanded(false); openChat(); if (conversations.length > 0) startNewChat(); setInput(action.prompt); }}
+                      onClick={() => { surfaceEvent("open-full"); openChat(); if (conversations.length > 0) startNewChat(); setInput(action.prompt); }}
                       className="min-h-[52px] rounded-[12px] border border-lime-400/40 bg-background px-3 text-left text-sm font-bold text-foreground active:scale-[0.98]">
                       {action.label}
                     </button>
@@ -2319,21 +2418,90 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               </div>
             );
           })()}
+          {miniOpen && (
+            <div
+              style={{ maxWidth: "calc(100vw - 32px)" }}
+              className="w-[340px] bino-mini-in rounded-[16px] border border-lime-400/40 bg-card p-3 shadow-2xl"
+              role="group"
+              aria-label="Conversa rápida com o Bino"
+              data-testid="bino-mini"
+            >
+              <div className="flex items-center gap-2">
+                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="sm" /></span>
+                <p className="min-w-0 flex-1 truncate text-sm font-black text-foreground">
+                  Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
+                </p>
+                <button type="button" onClick={expandMini}
+                  className="min-h-[40px] shrink-0 rounded-full border border-lime-400/50 bg-background px-3 text-xs font-black text-foreground active:scale-95">
+                  Abrir conversa
+                </button>
+                <button type="button" aria-label="Fechar a conversa rápida"
+                  onClick={closeMini}
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground active:scale-95">
+                  <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-2 flex max-h-[46vh] flex-col gap-2 overflow-y-auto pr-0.5" aria-live="polite">
+                {miniMessages.map((message) =>
+                  message.role === "user" ? (
+                    <p key={message.id} className="bino-bubble-user max-w-[88%] self-end rounded-[14px] rounded-br-[4px] bg-lime-400 px-3 py-2 text-sm font-semibold text-black">
+                      {message.text}
+                      {message.pending && (
+                        <span className="mt-0.5 block text-[11px] font-bold opacity-70">Aguardando sinal</span>
+                      )}
+                    </p>
+                  ) : (
+                    <button key={message.id} type="button" onClick={expandMini}
+                      aria-label="Abrir a conversa inteira com o Bino"
+                      className="bino-reply-glow max-w-[92%] self-start rounded-[14px] rounded-bl-[4px] border border-border bg-background px-3 py-2 text-left text-sm text-foreground active:scale-[0.99]">
+                      <span className="line-clamp-6 whitespace-pre-wrap">{stripBinoMarkdown(message.text)}</span>
+                      <span className="mt-1 block text-[11px] font-black text-primary-text">Toca pra abrir a conversa</span>
+                    </button>
+                  ),
+                )}
+                {miniOutgoing && !miniMessages.some((message) => message.role === "user" && message.text === miniOutgoing) && (
+                  <p className="bino-bubble-user max-w-[88%] self-end rounded-[14px] rounded-br-[4px] bg-lime-400 px-3 py-2 text-sm font-semibold text-black">{miniOutgoing}</p>
+                )}
+                {(sending || miniOutgoing) && !miniFailed && miniLast?.role !== "bino" && (
+                  <BinoStatusIndicator phase={thinkingLong ? "thinking-long" : "thinking"} />
+                )}
+                {!online && miniLast?.role === "user" && miniLast.pending && (
+                  <p className="text-xs font-bold text-muted-foreground">Guardei aqui. Envio quando o sinal voltar.</p>
+                )}
+                {miniFailed && (
+                  <div className="rounded-[12px] border border-border bg-background p-2.5">
+                    <p className="text-xs font-bold text-foreground">{miniFailed.error ?? "Não consegui responder agora."}</p>
+                    <button type="button" onClick={() => void retrySend(miniFailed)}
+                      className="mt-2 min-h-[44px] rounded-[10px] bg-lime-400 px-3 text-sm font-black text-black active:scale-95">
+                      Tentar de novo
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
           {composerOpen && (
             <form
-              style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] animate-in fade-in slide-in-from-right-2 duration-200 items-center gap-2 rounded-[16px] border border-lime-400/40 bg-card p-2 shadow-2xl"
+              style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] bino-composer-in items-center gap-2 rounded-[16px] border border-lime-400/40 bg-card p-2 shadow-2xl"
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = composerText.trim();
-                setComposerOpen(false);
+                if (!text) return;
                 setComposerText("");
-                if (text) pendingSendRef.current = text;
-                openChat();
-                if (conversations.length > 0) startNewChat();
+                pendingSendRef.current = text;
+                setMiniOutgoing(text);
+                setMiniSendTick((tick) => tick + 1);
+                surfaceEvent("send");
+                // Continuar na mesma conversa compacta; primeira
+                // mensagem abre uma nova — sem tela cheia.
+                if (!miniOpen || !miniId || activeId !== miniId) {
+                  const chat = startNewChat();
+                  setMiniId(chat.id);
+                }
               }}
             >
               <button type="button" aria-label="Fechar a caixa de digitar"
-                onClick={() => { setComposerOpen(false); setComposerText(""); }}
+                onClick={closeMini}
                 className="flex h-12 w-10 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-muted-foreground active:scale-95">
                 <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
               </button>
@@ -2347,30 +2515,34 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 className="h-12 min-w-0 flex-1 rounded-[12px] bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
               />
               <button type="button" aria-label="Gravar áudio pro Bino"
-                onClick={() => { setComposerOpen(false); pendingVoiceRef.current = true; openChat(); if (conversations.length > 0) startNewChat(); }}
+                onClick={() => { closeMini(); pendingVoiceRef.current = true; openChat(); if (conversations.length > 0) startNewChat(); }}
                 className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-foreground">
                 <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
               </button>
               <button type="submit" aria-label="Enviar pro Bino"
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-lime-400 text-black">
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-lime-400 text-black transition active:scale-90 ${composerText.trim() ? "bino-send-ready" : "opacity-70"}`}>
                 <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
               </button>
             </form>
           )}
           {gestureHint && (
-            <p aria-live="polite" className="rounded-full bg-card px-3 py-1.5 text-xs font-bold text-foreground shadow-lg">
-              {gestureHint === "up" ? (medallionExpanded ? "↑ Solta pra fechar as opções" : "↑ Solta pra ver as opções rápidas") : gestureHint === "down" ? (medallionExpanded || composerOpen ? "↓ Solta pra fechar" : "↓ Nada aberto pra fechar") : (composerOpen ? "↔ Solta pra fechar a caixa" : "↔ Solta pra digitar ou gravar")}
+            <p aria-live="polite" className="bino-hint-pill-in relative overflow-hidden rounded-full bg-card px-3 py-1.5 text-xs font-bold text-foreground shadow-lg">
+              <span ref={hintBarRef} aria-hidden="true" className="absolute inset-y-0 left-0 bg-lime-400/30" style={{ width: "0%" }} />
+              <span className="relative">
+              {gestureHint === "up" ? (medallionExpanded ? "↑ Solta pra fechar as opções" : "↑ Solta pra ver as opções rápidas") : gestureHint === "down" ? (medallionExpanded || composerOpen || miniOpen ? "↓ Solta pra fechar" : "↓ Nada aberto pra fechar") : (composerOpen || miniOpen ? "↔ Solta pra fechar a caixa" : "↔ Solta pra digitar ou gravar")}
+              </span>
             </p>
           )}
           <button
+            ref={medallionRef}
             type="button"
             data-testid="bino-chat-button"
             aria-label="Abrir o chat do Bino: clique para abrir, deslize para cima para opções rápidas, deslize para o lado para digitar ou gravar, segure para falar"
-            aria-expanded={medallionExpanded || composerOpen}
+            aria-expanded={medallionExpanded || composerOpen || miniOpen}
             onClick={() => {
               if (gestureHandledRef.current) { gestureHandledRef.current = false; return; }
-              setMedallionExpanded(false);
-              setComposerOpen(false);
+              surfaceEvent("open-full");
+              setComposerText("");
               openChat();
             }}
             onPointerDown={(event) => {
@@ -2382,8 +2554,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               longPressRef.current = window.setTimeout(() => {
                 longPressedRef.current = true;
                 gestureHandledRef.current = true;
-                setMedallionExpanded(false);
-                setComposerOpen(false);
+                surfaceEvent("open-full");
+                setComposerText("");
                 pendingVoiceRef.current = true;
                 openChat();
                 if (conversations.length > 0) startNewChat();
@@ -2403,11 +2575,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 const dir = swipeDirection(dx, dy);
                 if (dir && sample.elapsedMs <= 400) drag.lockedSwipe = dir;
                 setGestureHint(drag.lockedSwipe ?? dir);
+                // Acompanha o dedo amortecido e acende conforme
+                // chega no limiar — direto no DOM, sem re-render.
+                if (drag.lockedSwipe ?? dir) applySwipeFollow(dx, dy);
                 if (drag.lockedSwipe) return;
                 if (!shouldStartDrag(sample)) return;
                 drag.moved = true;
                 draggedRef.current = true;
                 setGestureHint(null);
+                resetSwipeFollow();
                 if (longPressRef.current) window.clearTimeout(longPressRef.current);
               }
               const x = Math.min(Math.max(8, drag.baseX + dx), window.innerWidth - 72);
@@ -2417,6 +2593,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             onPointerUp={(event) => {
               if (longPressRef.current) window.clearTimeout(longPressRef.current);
               setGestureHint(null);
+              resetSwipeFollow();
               const drag = dragRef.current;
               dragRef.current = null;
               if (!drag) return;
@@ -2435,17 +2612,18 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               } else if (gesture === "swipe-up") {
                 // Repetir o gesto fecha o painel (cancelar óbvio).
                 gestureHandledRef.current = true;
-                setComposerOpen(false);
-                setMedallionExpanded((expanded) => !expanded);
+                setComposerText("");
+                surfaceEvent("swipe-up");
               } else if (gesture === "swipe-side") {
+                // Repetir pro lado fecha caixa + conversa compacta.
                 gestureHandledRef.current = true;
-                setMedallionExpanded(false);
-                setComposerOpen((composer) => !composer);
+                setComposerText("");
+                surfaceEvent("swipe-side");
               } else if (gesture === "swipe-down") {
                 // Gesto reverso: deslizar pra baixo fecha o que abriu.
                 gestureHandledRef.current = true;
-                setMedallionExpanded(false);
-                setComposerOpen(false);
+                setComposerText("");
+                surfaceEvent("swipe-down");
               } else if (gesture === "none") {
                 gestureHandledRef.current = true;
               }
@@ -2456,6 +2634,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               if (longPressRef.current) window.clearTimeout(longPressRef.current);
               dragRef.current = null;
               setGestureHint(null);
+              resetSwipeFollow();
             }}
             className="relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 transition active:scale-[0.97]"
           >
@@ -2465,7 +2644,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 ^ subindo em loop (opções rápidas) e uma discretinha pro
                 lado (digitar/gravar). Nunca somem; o aria-label do botão
                 já explica os gestos pra leitor de tela. */}
-            {!medallionExpanded && !composerOpen && (
+            {!medallionExpanded && !composerOpen && !miniOpen && (
               <>
                 <span aria-hidden="true" className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2">
                   <span data-testid="bino-hint-up" className="bino-hint-up flex h-5 w-5 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-black/25">
