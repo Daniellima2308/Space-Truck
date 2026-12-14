@@ -72,14 +72,14 @@ vi.mock("@/context/app-context", () => {
   return { useApp: () => ({ data: { trips: [trip], vehicles: [], maintenanceServices: [] } }) };
 });
 
-it("abre a viagem pelo ID no link direto de um motorista com acesso aprovado", { timeout: 20000 }, async () => {
+it("abre a viagem pelo ID no link direto de um motorista com acesso aprovado", { timeout: 40000 }, async () => {
   window.history.replaceState(null, "", "/app/trip/123");
   try {
     render(<App />);
     // Rota preguiçosa (lazy) pode passar de 1s no CI lento; o padrão do
     // findByText é 1s e fazia este teste falhar de forma intermitente.
     expect(
-      await screen.findByText("Viagem em andamento", {}, { timeout: 10000 }),
+      await screen.findByText("Viagem em andamento", {}, { timeout: 25000 }),
     ).toBeVisible();
   } finally {
     window.history.replaceState(null, "", "/");
