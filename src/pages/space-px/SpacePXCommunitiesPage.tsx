@@ -80,6 +80,13 @@ const SpacePXCommunitiesPage = () => {
     setMyRequests((current) =>
       current.filter((request) => request.requester_id === userId),
     );
+    // O formulário também é da conta anterior: texto digitado por ela
+    // não fica aberto para a conta atual enviar como se fosse dela.
+    setShowRequestForm(false);
+    setRequestName("");
+    setRequestDescription("");
+    setRequestReason("");
+    setRequestsError(false);
   }, [userId]);
   const selected =
     communities.find((community) => community.id === selectedId) ?? null;

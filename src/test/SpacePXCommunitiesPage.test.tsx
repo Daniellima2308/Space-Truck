@@ -698,6 +698,8 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     // Conta troca antes de a resposta do INSERT chegar.
     testControl.currentUser = { id: "user-2" };
     rerender(<SpacePXCommunitiesPage />);
+    // O formulário da conta A fecha e limpa: B não envia o texto dela.
+    expect(screen.queryByLabelText("Nome da comunidade")).not.toBeInTheDocument();
     const myRequests = await screen.findByRole("region", {
       name: "Meus pedidos de comunidade",
     });
