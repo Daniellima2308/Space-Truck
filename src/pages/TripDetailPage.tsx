@@ -591,6 +591,7 @@ const TripDetailPage = () => {
           </p>
         </section>
 
+        {isOpen && (
         <section className="space-y-2">
           <div>
             <h2 className="text-sm font-bold text-foreground">Frete atual</h2>
@@ -601,6 +602,7 @@ const TripDetailPage = () => {
           </div>
           <TripHeroCard trip={trip} vehicle={vehicle} />
         </section>
+        )}
 
         <div id="lancamentos" className="space-y-2">
           <div>

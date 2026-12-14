@@ -230,7 +230,7 @@ describe("TripDetailPage KM basis", () => {
       ...trip,
       status: "finished",
       freights: trip.freights.map((f) => ({ ...f, status: "completed" as const })),
-      expenses: [{ ...trip.expenses[0], value: 5000 }],
+      expenses: [{ ...trip.expenses[0], value: 7000 }],
     };
     appContextMock.useApp.mockReturnValue(buildContext(closedTrip));
     render(
@@ -243,7 +243,8 @@ describe("TripDetailPage KM basis", () => {
     expect(screen.getByText("Quanto sobrou da viagem")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Lançar gasto" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Lançar frete" })).not.toBeInTheDocument();
-    expect(screen.getByText("Hero mock")).toBeInTheDocument();
+    expect(screen.queryByText("Hero mock")).not.toBeInTheDocument();
+    expect(screen.getByText(/− R\$\s*800,00/)).toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: /resumo técnico/i });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
