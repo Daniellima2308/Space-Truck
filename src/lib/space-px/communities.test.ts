@@ -2,11 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   communityRequestStatusLabel,
   fetchCommunities,
-  fetchCommunityFollows,
+  fetchCommunityFollowerCounts,
   fetchMyCommunityRequests,
+  fetchMyFollowedCommunityIds,
   filterCommunities,
-  followedCommunityIds,
-  followerCounts,
   followCommunity,
   requestCommunity,
   unfollowCommunity,
@@ -29,14 +28,33 @@ function community(overrides: Partial<SpacePxCommunity> = {}): SpacePxCommunity 
 }
 
 /** Banco falso mínimo: registra tabela, filtros e valores escritos. */
-function fakeDb(result: { data?: unknown; error?: { message: string; code?: string } | null }) {
-  const calls: Array<{ table: string; op: string; values?: unknown; filters: Array<[string, string]> }> = [];
+function fakeDb(result: {
+  data?: unknown;
+  error?: { message: string; code?: string } | null;
+  count?: number | null;
+}) {
+  const calls: Array<{
+    table: string;
+    op: string;
+    values?: unknown;
+    filters: Array<[string, string]>;
+    selectOptions?: unknown;
+  }> = [];
   const db = {
     from(table: string) {
-      const call = { table, op: "select", values: undefined as unknown, filters: [] as Array<[string, string]> };
+      const call = {
+        table,
+        op: "select",
+        values: undefined as unknown,
+        filters: [] as Array<[string, string]>,
+        selectOptions: undefined as unknown,
+      };
       calls.push(call);
       const builder = {
-        select: vi.fn(() => builder),
+        select: vi.fn((_columns: string, options?: unknown) => {
+          call.selectOptions = options;
+          return builder;
+        }),
         insert: vi.fn((values: unknown) => {
           call.op = "insert";
           call.values = values;
@@ -65,6 +83,7 @@ function fakeDb(result: { data?: unknown; error?: { message: string; code?: stri
           Promise.resolve({
             data: result.data ?? null,
             error: result.error ?? null,
+            count: result.count ?? null,
           }).then(resolve, reject),
       };
       return builder;
@@ -108,25 +127,6 @@ describe("communityRequestStatusLabel", () => {
   });
 });
 
-describe("followerCounts e followedCommunityIds", () => {
-  const follows = [
-    { user_id: "user-1", target_id: "c1" },
-    { user_id: "user-2", target_id: "c1" },
-    { user_id: "user-1", target_id: "c2" },
-  ];
-
-  it("conta seguidores por comunidade", () => {
-    expect(followerCounts(follows).get("c1")).toBe(2);
-    expect(followerCounts(follows).get("c2")).toBe(1);
-    expect(followerCounts(follows).get("c3")).toBeUndefined();
-  });
-
-  it("lista só as comunidades do próprio usuário", () => {
-    expect([...followedCommunityIds(follows, "user-1")].sort()).toEqual(["c1", "c2"]);
-    expect(followedCommunityIds(follows, null).size).toBe(0);
-  });
-});
-
 describe("filterCommunities", () => {
   const communities = [
     community({ id: "c1", name: "Manutenção", description: "Dúvidas sobre o caminhão" }),
@@ -167,21 +167,26 @@ describe("acesso às tabelas space_px_*", () => {
     );
   });
 
-  it("follows são paginados por cursor no id para não truncar em 1000 linhas", async () => {
+  it("seguindo busca só os follows do próprio usuário, paginados por cursor", async () => {
     // Ids com zero à esquerda para a ordem de texto ser a ordem numérica.
     const page = (start: number, size: number) =>
       Array.from({ length: size }, (_, index) => ({
         id: `follow-${String(start + index).padStart(4, "0")}`,
-        user_id: `user-${start + index}`,
-        target_id: "c1",
+        target_id: `c${start + index}`,
       }));
     const cursors: Array<string | null> = [];
+    const filtersSeen: Array<Array<[string, string]>> = [];
     const db = {
       from: () => {
         let cursor: string | null = null;
+        const filters: Array<[string, string]> = [];
+        filtersSeen.push(filters);
         const builder = {
           select: () => builder,
-          eq: () => builder,
+          eq: (column: string, value: string) => {
+            filters.push([column, value]);
+            return builder;
+          },
           gt: (column: string, value: string) => {
             // O cursor tem que ser no id único, não em outra coluna.
             expect(column).toBe("id");
@@ -201,12 +206,104 @@ describe("acesso às tabelas space_px_*", () => {
         return builder;
       },
     } as unknown as SpacePxDb;
-    const follows = await fetchCommunityFollows(db);
-    expect(follows).toHaveLength(1003);
+    const ids = await fetchMyFollowedCommunityIds("user-1", db);
+    expect(ids.size).toBe(1003);
+    expect(ids.has("c0")).toBe(true);
+    // Nunca baixa follow de outra pessoa: toda página filtra o usuário.
+    for (const filters of filtersSeen) {
+      expect(filters).toEqual([
+        ["user_id", "user-1"],
+        ["target_type", "comunidade"],
+      ]);
+    }
     // A segunda página continua depois do último id da primeira, sem
     // deslocamento: apagar uma linha no meio da carga não pula outra.
     expect(cursors).toEqual([null, "follow-0999"]);
-    expect(follows[0]).toEqual({ user_id: "user-0", target_id: "c1" });
+  });
+
+  it("contagem de seguidores é count head por comunidade, em paralelo, sem baixar follows", async () => {
+    const countsByCommunity: Record<string, number> = { c1: 2, c2: 0, c3: 7 };
+    const queries: Array<{
+      selectOptions: unknown;
+      filters: Array<[string, string]>;
+    }> = [];
+    let started = 0;
+    let maxConcurrent = 0;
+    const db = {
+      from: () => {
+        const query = {
+          selectOptions: undefined as unknown,
+          filters: [] as Array<[string, string]>,
+        };
+        queries.push(query);
+        const builder = {
+          select: (_columns: string, options?: unknown) => {
+            query.selectOptions = options;
+            return builder;
+          },
+          eq: (column: string, value: string) => {
+            query.filters.push([column, value]);
+            return builder;
+          },
+          then: (
+            resolve: (value: {
+              data: null;
+              error: null;
+              count: number;
+            }) => unknown,
+          ) => {
+            started += 1;
+            maxConcurrent = Math.max(maxConcurrent, started);
+            const targetId = query.filters.find(
+              ([column]) => column === "target_id",
+            )?.[1];
+            return new Promise((done) => setTimeout(done, 5)).then(() => {
+              started -= 1;
+              return resolve({
+                data: null,
+                error: null,
+                count: countsByCommunity[targetId ?? ""] ?? 0,
+              });
+            });
+          },
+        };
+        return builder;
+      },
+    } as unknown as SpacePxDb;
+    const counts = await fetchCommunityFollowerCounts(["c1", "c2", "c3"], db);
+    expect([...counts.entries()].sort()).toEqual([
+      ["c1", 2],
+      ["c2", 0],
+      ["c3", 7],
+    ]);
+    // Todas as contagens saíram juntas, não uma esperando a outra.
+    expect(maxConcurrent).toBe(3);
+    for (const query of queries) {
+      expect(query.selectOptions).toEqual({ count: "exact", head: true });
+      expect(query.filters[0]).toEqual(["target_type", "comunidade"]);
+    }
+    expect(
+      queries.map((query) => query.filters[1]).sort(),
+    ).toEqual([
+      ["target_id", "c1"],
+      ["target_id", "c2"],
+      ["target_id", "c3"],
+    ]);
+  });
+
+  it("erro na contagem de seguidores vira exceção simples", async () => {
+    const { db } = fakeDb({
+      data: null,
+      error: { message: 'relation "space_px_follows" does not exist' },
+      count: null,
+    });
+    const error = await fetchCommunityFollowerCounts(["c1"], db).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(
+      "Falha ao contar seguidores das comunidades do Space PX",
+    );
   });
 
   it("meus pedidos são paginados por cursor para não truncar em 1000 linhas", async () => {
@@ -256,7 +353,7 @@ describe("acesso às tabelas space_px_*", () => {
 
   it("seguir grava target_type comunidade e target_id da comunidade", async () => {
     const { db, calls } = fakeDb({ data: null, error: null });
-    await followCommunity("user-1", "c1", db);
+    await expect(followCommunity("user-1", "c1", db)).resolves.toBe(true);
     expect(calls[0].table).toBe("space_px_follows");
     expect(calls[0].values).toEqual({
       user_id: "user-1",
@@ -270,7 +367,8 @@ describe("acesso às tabelas space_px_*", () => {
       data: null,
       error: { message: "duplicate key", code: "23505" },
     });
-    await expect(followCommunity("user-1", "c1", db)).resolves.toBeUndefined();
+    // false = já seguia; a tela não sobe a contagem de novo.
+    await expect(followCommunity("user-1", "c1", db)).resolves.toBe(false);
   });
 
   it("deixar de seguir apaga só o follow do usuário naquela comunidade", async () => {
@@ -298,16 +396,110 @@ describe("acesso às tabelas space_px_*", () => {
     const result = await requestCommunity(
       "user-1",
       { name: "  Comida e descanso ", description: " Dicas de parada ", reason: " " },
+      "pedido-1",
       db,
     );
     expect(result.status).toBe("pendente");
     expect(calls[0].table).toBe("space_px_community_requests");
     expect(calls[0].values).toEqual({
+      // Id gerado no cliente: é a chave de idempotência do retry.
+      id: "pedido-1",
       requester_id: "user-1",
       name: "Comida e descanso",
       description: "Dicas de parada",
       reason: "",
       status: "pendente",
     });
+  });
+
+  it("retry com o mesmo id após resposta perdida devolve o pedido já criado, sem duplicar", async () => {
+    const existing = {
+      id: "pedido-1",
+      requester_id: "user-1",
+      name: "Comida e descanso",
+      description: "",
+      reason: "",
+      status: "pendente",
+      created_at: "2026-12-14T00:00:00.000Z",
+    };
+    const selectFilters: Array<[string, string]> = [];
+    let callCount = 0;
+    const db = {
+      from: () => {
+        callCount += 1;
+        const isInsert = callCount === 1;
+        const builder = {
+          select: () => builder,
+          insert: () => builder,
+          eq: (column: string, value: string) => {
+            selectFilters.push([column, value]);
+            return builder;
+          },
+          single: async () =>
+            isInsert
+              ? {
+                  data: null,
+                  error: {
+                    message: "duplicate key value violates unique constraint",
+                    code: "23505",
+                  },
+                }
+              : { data: existing, error: null },
+        };
+        return builder;
+      },
+    } as unknown as SpacePxDb;
+    const result = await requestCommunity(
+      "user-1",
+      { name: "Comida e descanso", description: "", reason: "" },
+      "pedido-1",
+      db,
+    );
+    expect(result).toEqual(existing);
+    // A busca do conflito é pelo id e pelo dono: pedido de outra
+    // pessoa com o mesmo id nunca é devolvido.
+    expect(selectFilters).toEqual([
+      ["id", "pedido-1"],
+      ["requester_id", "user-1"],
+    ]);
+  });
+
+  it("conflito de id sem pedido próprio correspondente vira erro simples", async () => {
+    let callCount = 0;
+    const db = {
+      from: () => {
+        callCount += 1;
+        const isInsert = callCount === 1;
+        const builder = {
+          select: () => builder,
+          insert: () => builder,
+          eq: () => builder,
+          single: async () =>
+            isInsert
+              ? {
+                  data: null,
+                  error: {
+                    message: "duplicate key value violates unique constraint",
+                    code: "23505",
+                  },
+                }
+              : {
+                  data: null,
+                  error: { message: "JSON object requested, 0 rows", code: "PGRST116" },
+                },
+        };
+        return builder;
+      },
+    } as unknown as SpacePxDb;
+    const error = await requestCommunity(
+      "user-1",
+      { name: "Comida e descanso", description: "", reason: "" },
+      "pedido-1",
+      db,
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toBe(
+      "Falha ao pedir comunidade do Space PX",
+    );
   });
 });
