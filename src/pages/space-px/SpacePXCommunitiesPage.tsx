@@ -71,6 +71,16 @@ const SpacePXCommunitiesPage = () => {
   const followBusyRef = useRef<string | null>(null);
 
   const userId = user?.id ?? null;
+  // Conta ativa no momento da resposta, não a de quando a busca saiu:
+  // se a conta troca com a página montada, a resposta atrasada da conta
+  // anterior é descartada e os pedidos dela saem da tela na hora.
+  const activeUserRef = useRef(userId);
+  useEffect(() => {
+    activeUserRef.current = userId;
+    setMyRequests((current) =>
+      current.filter((request) => request.requester_id === userId),
+    );
+  }, [userId]);
   const selected =
     communities.find((community) => community.id === selectedId) ?? null;
   const followedIds = useMemo(
@@ -118,6 +128,7 @@ const SpacePXCommunitiesPage = () => {
     if (userId) {
       try {
         const loadedRequests = await fetchMyCommunityRequests(userId);
+        if (activeUserRef.current !== userId) return;
         // O formulário já está disponível enquanto esta busca roda
         // (loading desligou acima): um pedido enviado nesse intervalo
         // não pode sumir quando a resposta — anterior ao envio — chega.
@@ -135,9 +146,9 @@ const SpacePXCommunitiesPage = () => {
           ];
         });
       } catch {
-        setRequestsError(true);
+        if (activeUserRef.current === userId) setRequestsError(true);
       }
-    } else {
+    } else if (activeUserRef.current === userId) {
       setMyRequests([]);
     }
   }, [userId]);

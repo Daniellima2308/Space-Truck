@@ -22,6 +22,7 @@ const testControl = vi.hoisted(() => ({
   deleteError: null as null | { message: string },
   insertGate: null as null | Promise<void>,
   requestsSelectGate: null as null | Promise<void>,
+  requestsSelectGateOnce: false,
 }));
 
 type Row = Record<string, unknown>;
@@ -167,7 +168,11 @@ function makeBuilder(table: string) {
         // de pedidos, anterior a um envio feito durante o carregamento.
         let rows = filtered();
         if (table === "space_px_community_requests" && testControl.requestsSelectGate) {
-          await testControl.requestsSelectGate;
+          const gate = testControl.requestsSelectGate;
+          if (testControl.requestsSelectGateOnce) {
+            testControl.requestsSelectGate = null;
+          }
+          await gate;
         }
         rows = [...rows].sort((a, b) => {
           for (const order of state.orderColumns) {
@@ -234,6 +239,7 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     testControl.deleteError = null;
     testControl.insertGate = null;
     testControl.requestsSelectGate = null;
+    testControl.requestsSelectGateOnce = false;
     sessionStorage.clear();
   });
 
@@ -609,6 +615,59 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     });
     expect(within(liveRegion).getAllByText("Comida e descanso")).toHaveLength(1);
     expect(dbState.requests).toHaveLength(1);
+  });
+
+  it("troca de conta descarta a resposta atrasada da conta anterior", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    dbState.requests.push(
+      {
+        id: "pedido-a",
+        requester_id: "user-1",
+        name: "Pedido da conta A",
+        description: "",
+        reason: "",
+        status: "pendente",
+        created_at: "2026-12-13T10:00:00.000Z",
+      },
+      {
+        id: "pedido-b",
+        requester_id: "user-2",
+        name: "Pedido da conta B",
+        description: "",
+        reason: "",
+        status: "pendente",
+        created_at: "2026-12-13T10:00:00.000Z",
+      },
+    );
+    let releaseA!: () => void;
+    testControl.requestsSelectGate = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    testControl.requestsSelectGateOnce = true;
+    const { rerender } = render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+
+    // Conta troca com a página montada e a busca de B responde primeiro.
+    testControl.currentUser = { id: "user-2" };
+    rerender(<SpacePXCommunitiesPage />);
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(
+      await within(myRequests).findByText("Pedido da conta B"),
+    ).toBeInTheDocument();
+
+    // A resposta atrasada de A não pode expor os pedidos dela para B.
+    await act(async () => {
+      releaseA();
+    });
+    const liveRegion = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(liveRegion).getByText("Pedido da conta B")).toBeInTheDocument();
+    expect(
+      within(liveRegion).queryByText("Pedido da conta A"),
+    ).not.toBeInTheDocument();
   });
 
   it("convite guardado abre direto no detalhe da comunidade", async () => {
