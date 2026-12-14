@@ -2909,15 +2909,109 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getByRole("button", { name: /Gravar áudio/i })).toBeTruthy();
   });
 
-  it("caixa de digitar envia de verdade ao confirmar", async () => {
-    render(<BinoChat />);
+  const swipeSideToComposer = () => {
     const btn = screen.getByTestId("bino-chat-button");
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+    return btn;
+  };
+
+  it("caixa de digitar envia de verdade ao confirmar", async () => {
+    render(<BinoChat />);
+    swipeSideToComposer();
     fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Quanto sobrou?" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     await waitFor(() => expect(callBinoChatMock).toHaveBeenCalled());
+  });
+
+  it("enviar pela caixinha NÃO abre a tela cheia: responde na conversa compacta", async () => {
+    render(<BinoChat />);
+    swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Opa" } });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    // Miniatura junto ao medalhão, com a mensagem e a resposta.
+    const mini = await screen.findByTestId("bino-mini");
+    expect(mini.className).toContain("bino-mini-in");
+    expect(within(mini).getByText("Opa")).toBeTruthy();
+    expect(await within(mini).findByText(/Pode deixar, vou te ajudar/i)).toBeTruthy();
+    // A tela cheia do clique não abriu, e a caixinha continua pra seguir.
+    expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
+    expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
+  });
+
+  it("conversa compacta continua ali e tocar na resposta expande pro chat cheio", async () => {
+    render(<BinoChat />);
+    swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Opa" } });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    const mini = await screen.findByTestId("bino-mini");
+    await within(mini).findByText(/Pode deixar, vou te ajudar/i);
+    // Segunda mensagem na mesma conversa compacta, sem tela cheia.
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "E o pedágio?" } });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
+    // Tocar na resposta abre a conversa inteira, com o histórico.
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("bino-mini")).getAllByRole("button", {
+          name: /Abrir a conversa inteira/i,
+        }),
+      ).toHaveLength(2),
+    );
+    const replies = within(screen.getByTestId("bino-mini")).getAllByRole("button", { name: /Abrir a conversa inteira/i });
+    fireEvent.click(replies[replies.length - 1]);
+    expect(await screen.findByRole("dialog", { name: /Chat do Bino/i })).toBeTruthy();
+    expect(screen.getAllByText("E o pedágio?").length).toBeGreaterThan(0);
+  });
+
+  it("enviar de novo enquanto o Bino responde não perde nenhuma pergunta", async () => {
+    let release: (value: string) => void = () => {};
+    callBinoChatMock.mockImplementationOnce(
+      () => new Promise<string>((resolve) => { release = resolve; }),
+    );
+    render(<BinoChat />);
+    swipeSideToComposer();
+    const send = (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    };
+    send("Primeira?");
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(1));
+    send("Segunda?");
+    send("Terceira?");
+    release("Resposta um.");
+    await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(3));
+    expect(callBinoChatMock.mock.calls.map((call) => call[0])).toEqual([
+      "Primeira?",
+      "Segunda?",
+      "Terceira?",
+    ]);
+  });
+
+  it("expandir leva o rascunho da miniatura pro chat cheio", async () => {
+    render(<BinoChat />);
+    swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Opa" } });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    const mini = await screen.findByTestId("bino-mini");
+    await within(mini).findByText(/Pode deixar, vou te ajudar/i);
+    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "rascunho importante" } });
+    fireEvent.click(within(mini).getByRole("button", { name: /^Abrir conversa$/i }));
+    expect(await screen.findByRole("dialog", { name: /Chat do Bino/i })).toBeTruthy();
+    expect(screen.getByTestId("bino-chat-input")).toHaveValue("rascunho importante");
+  });
+
+  it("medalhão acompanha o dedo no deslize e volta ao soltar", () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 250, clientY: 602 }));
+    const wrap = screen.getByTestId("bino-medallion-wrap");
+    expect(wrap.style.transform).toContain("translate(-17.5px");
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+    expect(screen.getByTestId("bino-medallion-wrap").style.transform).toContain("translate(0px, 0px)");
   });
 
   it("bolinha mostra dica permanente de deslize: setinha pra cima e pro lado", () => {
