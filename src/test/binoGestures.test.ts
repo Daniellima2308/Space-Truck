@@ -44,8 +44,8 @@ describe("gestos do botão do Bino", () => {
     ).toBe("long-press");
   });
 
-  it("deslize curto demais não dispara", () => {
-    expect(classifyGesture({ dx: 0, dy: -30, elapsedMs: 150 }, idle)).toBe("none");
+  it("deslize curto demais vira clique, não some", () => {
+    expect(classifyGesture({ dx: 0, dy: -30, elapsedMs: 150 }, idle)).toBe("tap");
     expect(shouldStartDrag({ dx: 0, dy: -30, elapsedMs: 150 })).toBe(false);
   });
 });
@@ -62,8 +62,11 @@ describe("opções rápidas por tela", () => {
 
   it("home tem resumo, viagens abertas e comparativo", () => {
     const ctx = binoScreenContext("/app");
-    expect(ctx.actions).toHaveLength(3);
-    expect(ctx.actions[1].label).toContain("aberto");
+    expect(ctx.actions.map((a) => a.label)).toEqual([
+      "Resumo geral",
+      "Viagens em aberto",
+      "Comparativo de faturamento",
+    ]);
   });
 
   it("manutenção tem revisão, média e fora da curva", () => {

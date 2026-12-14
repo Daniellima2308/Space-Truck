@@ -2248,13 +2248,13 @@ export function BinoChat() {
     <>
       {!open && !formFocused && (
         <div
-          className="fixed z-40 flex flex-col items-end gap-2"
+          className={`fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
           style={medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }}
         >
           {medallionExpanded && (() => {
             const ctx = binoScreenContext(window.location.pathname);
             return (
-              <div className="w-[min(320px,calc(100vw-32px))] animate-in fade-in slide-in-from-bottom-2 duration-200 rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
+              <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] animate-in fade-in slide-in-from-bottom-2 duration-200 rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
                 <p className="text-sm font-black text-foreground">{ctx.title}</p>
                 <p className="mt-0.5 text-xs text-muted-foreground">{ctx.insight}</p>
                 <div className="mt-2 flex flex-col gap-1.5">
@@ -2271,7 +2271,7 @@ export function BinoChat() {
           })()}
           {composerOpen && (
             <form
-              className="flex w-[min(340px,calc(100vw-32px))] animate-in fade-in slide-in-from-right-2 duration-200 items-center gap-2 rounded-[16px] border border-lime-400/40 bg-card p-2 shadow-2xl"
+              style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] animate-in fade-in slide-in-from-right-2 duration-200 items-center gap-2 rounded-[16px] border border-lime-400/40 bg-card p-2 shadow-2xl"
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = composerText.trim();
@@ -2340,6 +2340,10 @@ export function BinoChat() {
               const dy = event.clientY - drag.startY;
               const sample = { dx, dy, elapsedMs: performance.now() - drag.startedAt };
               if (!drag.moved) {
+                if (Math.hypot(dx, dy) >= 10 && longPressRef.current) {
+                  window.clearTimeout(longPressRef.current);
+                  longPressRef.current = null;
+                }
                 setGestureHint(swipeDirection(dx, dy));
                 if (!shouldStartDrag(sample)) return;
                 drag.moved = true;

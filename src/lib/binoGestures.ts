@@ -49,7 +49,7 @@ export function classifyGesture(
   if (state.longPressed) return "long-press";
   if (state.dragging) return "drag";
   const { dx, dy, elapsedMs } = sample;
-  if (Math.hypot(dx, dy) < TAP_MAX_PX) return "tap";
+  if (Math.hypot(dx, dy) < SWIPE_MIN_PX) return "tap";
   if (elapsedMs <= SWIPE_MAX_MS) {
     const dir = swipeDirection(dx, dy);
     if (dir === "up") return "swipe-up";
