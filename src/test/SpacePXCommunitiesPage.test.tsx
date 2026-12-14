@@ -1,41 +1,36 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SpacePXCommunitiesPage from "@/pages/space-px/SpacePXCommunitiesPage";
 
-// jsdom não implementa scrollIntoView (usado pelo auto-scroll das mensagens).
-beforeAll(() => {
-  Element.prototype.scrollIntoView = vi.fn();
-});
+/**
+ * Fase 3 do Space PX (Comunidades): a página lê `space_px_communities`,
+ * segue/deixa de seguir em `space_px_follows` (target_type 'comunidade')
+ * e pede nova comunidade em `space_px_community_requests` (pendente),
+ * mostrando os pedidos do próprio usuário. As tabelas antigas
+ * `px_channels`/`px_messages` não são mais usadas aqui.
+ */
 
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
-  channelMock: vi.fn(),
-  removeChannelMock: vi.fn(),
-  storageUploadMock: vi.fn(),
-  storageGetPublicUrlMock: vi.fn(),
 }));
 
-// Controle dos testes: usuário logado, porta do insert (para simular
-// rede lenta) e erro do insert (para simular falha do Supabase).
-// channelsGate segura a resposta do SELECT de canais (fetch inicial).
-// realtimeHandler guarda o callback do canal em tempo real, para o
-// teste disparar uma mensagem como se viesse do Supabase.
-// uploadError simula falha no upload do áudio para o Storage.
 const testControl = vi.hoisted(() => ({
   currentUser: { id: "user-1" } as { id: string } | null,
+  selectErrorTables: new Set<string>(),
+  insertError: null as null | { message: string; code?: string },
+  deleteError: null as null | { message: string },
   insertGate: null as null | Promise<void>,
-  insertError: null as null | { message: string },
-  channelsGate: null as null | Promise<void>,
-  realtimeHandler: null as null | ((payload: { new: Record<string, unknown> }) => void),
-  uploadError: null as null | { message: string },
+  requestsSelectGate: null as null | Promise<void>,
+  requestsSelectGateOnce: false,
 }));
 
 type Row = Record<string, unknown>;
 
 const dbState = vi.hoisted(() => ({
-  channels: [] as Row[],
-  messages: [] as Row[],
+  communities: [] as Row[],
+  follows: [] as Row[],
+  requests: [] as Row[],
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
@@ -50,17 +45,85 @@ vi.mock("@/components/ConnectionIndicator", () => ({
   ConnectionIndicator: () => null,
 }));
 
-function makeBuilder(table: "px_channels" | "px_messages" | "profiles") {
+function rowsFor(table: string): Row[] {
+  if (table === "space_px_communities") return dbState.communities;
+  if (table === "space_px_follows") return dbState.follows;
+  if (table === "space_px_community_requests") return dbState.requests;
+  return [];
+}
+
+function makeBuilder(table: string) {
   const state = {
-    mode: "select" as "select" | "insert",
+    mode: "select" as "select" | "insert" | "delete",
     insertValues: null as Row | null,
     filters: [] as Array<{ column: string; value: unknown }>,
+    gtFilters: [] as Array<{ column: string; value: string }>,
+    orFilter: null as string | null,
+    orderColumns: [] as Array<{ column: string; ascending: boolean }>,
+    limitCount: null as number | null,
+    performed: false,
   };
 
-  const rows = () => {
-    if (table === "px_channels") return dbState.channels;
-    if (table === "px_messages") return dbState.messages;
-    return [];
+  const matchesOr = (row: Row) => {
+    if (!state.orFilter) return true;
+    // Cursor de "Meus pedidos": created_at.lt.X,and(created_at.eq.X,id.lt.Y)
+    const match = state.orFilter.match(
+      /^created_at\.lt\.(.+),and\(created_at\.eq\.(.+),id\.lt\.(.+)\)$/,
+    );
+    if (!match) return false;
+    const createdAt = String(row.created_at ?? "");
+    return (
+      createdAt < match[1] ||
+      (createdAt === match[2] && String(row.id ?? "") < match[3])
+    );
+  };
+
+  const filtered = () =>
+    rowsFor(table).filter(
+      (row) =>
+        state.filters.every((filter) => row[filter.column] === filter.value) &&
+        state.gtFilters.every(
+          (filter) => String(row[filter.column] ?? "") > filter.value,
+        ) &&
+        matchesOr(row),
+    );
+
+  const performInsert = async (): Promise<{ data: Row | null; error: unknown }> => {
+    if (testControl.insertGate) await testControl.insertGate;
+    if (testControl.insertError) {
+      return { data: null, error: testControl.insertError };
+    }
+    if (state.performed || !state.insertValues) {
+      return { data: null, error: null };
+    }
+    state.performed = true;
+    if (table === "space_px_follows") {
+      const duplicate = dbState.follows.some(
+        (row) =>
+          row.user_id === state.insertValues?.user_id &&
+          row.target_type === state.insertValues?.target_type &&
+          row.target_id === state.insertValues?.target_id,
+      );
+      if (duplicate) {
+        return {
+          data: null,
+          error: { message: "duplicate key value violates unique constraint", code: "23505" },
+        };
+      }
+      const created = { id: `follow-${dbState.follows.length + 1}`, ...state.insertValues };
+      dbState.follows.push(created);
+      return { data: created, error: null };
+    }
+    if (table === "space_px_community_requests") {
+      const created = {
+        id: `pedido-${dbState.requests.length + 1}`,
+        created_at: new Date().toISOString(),
+        ...state.insertValues,
+      };
+      dbState.requests.push(created);
+      return { data: created, error: null };
+    }
+    return { data: null, error: null };
   };
 
   const builder = {
@@ -70,718 +133,633 @@ function makeBuilder(table: "px_channels" | "px_messages" | "profiles") {
       state.insertValues = values;
       return builder;
     }),
+    delete: vi.fn(() => {
+      state.mode = "delete";
+      return builder;
+    }),
     eq: vi.fn((column: string, value: unknown) => {
       state.filters.push({ column, value });
       return builder;
     }),
-    gte: vi.fn(() => builder),
-    order: vi.fn(() => builder),
-    limit: vi.fn(() => builder),
-    single: vi.fn(async () => {
-      if (state.mode === "insert" && table === "px_channels" && state.insertValues) {
-        // Porta do insert: o teste pode segurar a resposta para simular
-        // rede lenta e disparar um segundo Enter enquanto o primeiro
-        // ainda está em andamento.
-        if (testControl.insertGate) await testControl.insertGate;
-        if (testControl.insertError) {
-          return { data: null, error: testControl.insertError };
-        }
-        const created = {
-          id: `channel-${dbState.channels.length + 1}`,
-          category: "global",
-          region: null,
-          expires_at: null,
-          created_at: new Date().toISOString(),
-          ...state.insertValues,
-        };
-        dbState.channels.push(created);
-        return { data: created, error: null };
-      }
-      if (table === "profiles") {
-        return { data: { display_name: "Motorista Teste" }, error: null };
-      }
-      const filtered = rows().filter((row) =>
-        state.filters.every((f) => row[f.column] === f.value),
-      );
-      return { data: filtered[0] ?? null, error: null };
+    gt: vi.fn((column: string, value: string) => {
+      state.gtFilters.push({ column, value });
+      return builder;
     }),
+    or: vi.fn((filters: string) => {
+      state.orFilter = filters;
+      return builder;
+    }),
+    order: vi.fn((column: string, options: { ascending: boolean }) => {
+      state.orderColumns.push({ column, ascending: options.ascending });
+      return builder;
+    }),
+    limit: vi.fn((count: number) => {
+      state.limitCount = count;
+      return builder;
+    }),
+    single: vi.fn(async () => performInsert()),
     then: (
-      resolve: (value: { data: Row[] | null; error: null }) => unknown,
+      resolve: (value: { data: Row[] | Row | null; error: unknown }) => unknown,
       reject?: (reason: unknown) => unknown,
     ) => {
-      // Insert de mensagem (texto ou áudio): registra no estado para o
-      // teste afirmar que o envio aconteceu (a tela não adiciona a
-      // mensagem de forma otimista; ela chega pelo tempo real ou refetch).
-      if (state.mode === "insert" && table === "px_messages" && state.insertValues) {
-        dbState.messages.push({
-          id: `message-${dbState.messages.length + 1}`,
-          created_at: new Date().toISOString(),
-          text: null,
-          audio_url: null,
-          ...state.insertValues,
+      const run = async () => {
+        if (state.mode === "insert") return performInsert();
+        if (state.mode === "delete") {
+          if (testControl.deleteError) {
+            return { data: null, error: testControl.deleteError };
+          }
+          const kept = rowsFor(table).filter(
+            (row) =>
+              !state.filters.every((filter) => row[filter.column] === filter.value),
+          );
+          if (table === "space_px_follows") dbState.follows = kept;
+          return { data: null, error: null };
+        }
+        if (testControl.selectErrorTables.has(table)) {
+          return {
+            data: null,
+            error: {
+              message: `relation "public.${table}" does not exist`,
+              code: "42P01",
+            },
+          };
+        }
+        // Foto tirada antes do gate: simula a resposta da busca inicial
+        // de pedidos, anterior a um envio feito durante o carregamento.
+        let rows = filtered();
+        if (table === "space_px_community_requests" && testControl.requestsSelectGate) {
+          const gate = testControl.requestsSelectGate;
+          if (testControl.requestsSelectGateOnce) {
+            testControl.requestsSelectGate = null;
+          }
+          await gate;
+        }
+        rows = [...rows].sort((a, b) => {
+          for (const order of state.orderColumns) {
+            const left = String(a[order.column] ?? "");
+            const right = String(b[order.column] ?? "");
+            const compared = order.ascending
+              ? left.localeCompare(right)
+              : right.localeCompare(left);
+            if (compared !== 0) return compared;
+          }
+          return 0;
         });
-      }
-      // Foto do momento em que a query é aguardada: o SELECT inicial de
-      // canais parte antes de um insert do usuário e não traz o canal novo.
-      const filtered = rows().filter((row) =>
-        state.filters.every((f) => row[f.column] === f.value),
-      );
-      // Porta do SELECT de canais: o teste pode segurar a resposta para
-      // simular um fetch inicial lento que resolve depois da criação.
-      const base =
-        table === "px_channels" &&
-        state.mode === "select" &&
-        testControl.channelsGate
-          ? testControl.channelsGate.then(() => ({
-              data: filtered,
-              error: null,
-            }))
-          : Promise.resolve({ data: filtered, error: null });
-      return base.then(resolve, reject);
+        if (state.limitCount !== null) {
+          rows = rows.slice(0, state.limitCount);
+        }
+        return { data: rows, error: null };
+      };
+      return run().then(resolve, reject);
     },
   };
   return builder;
 }
 
-sharedMocks.fromMock.mockImplementation((table: string) =>
-  makeBuilder(table as "px_channels" | "px_messages" | "profiles"),
-);
-// Guarda o callback do `.on("postgres_changes", ...)` para o teste
-// disparar uma mensagem em tempo real como se viesse do Supabase.
-sharedMocks.channelMock.mockImplementation(() => ({
-  on: vi.fn(
-    (
-      _event: string,
-      _filter: unknown,
-      handler: (payload: { new: Record<string, unknown> }) => void,
-    ) => {
-      testControl.realtimeHandler = handler;
-      return { subscribe: vi.fn() };
-    },
-  ),
-}));
-
-sharedMocks.storageUploadMock.mockImplementation(async (fileName: string) => {
-  if (testControl.uploadError) return { error: testControl.uploadError };
-  return { error: null, data: { path: fileName } };
-});
-sharedMocks.storageGetPublicUrlMock.mockImplementation((fileName: string) => ({
-  data: { publicUrl: `https://storage.test/${fileName}` },
-}));
+sharedMocks.fromMock.mockImplementation((table: string) => makeBuilder(table));
 
 vi.mock("@/integrations/supabase/client", () => ({
-  supabase: {
-    from: sharedMocks.fromMock,
-    channel: sharedMocks.channelMock,
-    removeChannel: sharedMocks.removeChannelMock,
-    storage: {
-      from: () => ({
-        upload: sharedMocks.storageUploadMock,
-        getPublicUrl: sharedMocks.storageGetPublicUrlMock,
-      }),
-    },
-  },
+  supabase: { from: sharedMocks.fromMock },
 }));
 
-// MediaRecorder fake: jsdom não implementa gravação de áudio. O fake
-// entrega um pedaço de áudio ao iniciar e dispara `onstop` ao parar,
-// como um MediaRecorder real faria.
-class FakeMediaRecorder {
-  ondataavailable: ((e: { data: Blob }) => void) | null = null;
-  onstop: (() => void) | null = null;
-  constructor(public stream: unknown) {}
-  start() {
-    this.ondataavailable?.({ data: new Blob(["audio"], { type: "audio/webm" }) });
-  }
-  stop() {
-    this.onstop?.();
-  }
+function seedCommunity(overrides: Partial<Row> = {}) {
+  const community = {
+    id: `comunidade-${dbState.communities.length + 1}`,
+    slug: `comunidade-${dbState.communities.length + 1}`,
+    name: "Avisos",
+    description: "Avisos de estrada e confirmações da galera",
+    created_by: null,
+    status: "ativa",
+    created_at: "2026-12-10T10:00:00.000Z",
+    ...overrides,
+  };
+  dbState.communities.push(community);
+  return community;
 }
 
-const fakeAudioStream = {
-  getTracks: () => [{ stop: vi.fn() }],
-};
-
-// Instala os mocks de áudio (MediaRecorder + microfone) para o teste.
-// `getUserMediaImpl` resolve com o stream fake ou rejeita (microfone negado).
-function installAudioMocks(getUserMediaImpl: () => Promise<unknown>) {
-  vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
-  Object.defineProperty(window.navigator, "mediaDevices", {
-    value: { getUserMedia: vi.fn(getUserMediaImpl) },
-    configurable: true,
+function seedFollow(userId: string, communityId: string) {
+  dbState.follows.push({
+    id: `follow-${dbState.follows.length + 1}`,
+    user_id: userId,
+    target_type: "comunidade",
+    target_id: communityId,
   });
 }
 
-function findMicButton(container: HTMLElement) {
-  const button = Array.from(container.querySelectorAll("button")).find((b) =>
-    b.querySelector('[data-icon="microphone"], [data-icon="microphone-slash"]'),
-  );
-  expect(button).toBeDefined();
-  return button!;
-}
-
-function seedChannel(overrides: Partial<Record<string, unknown>> = {}) {
-  const channel = {
-    id: "channel-1",
-    name: "CH Geral",
-    type: "public",
-    category: "global",
-    region: null,
-    creator_id: null,
-    expires_at: null,
-    created_at: "2026-03-01T00:00:00.000Z",
-    ...overrides,
-  };
-  dbState.channels.push(channel);
-  return channel;
-}
-
-function seedMessage(overrides: Partial<Record<string, unknown>> = {}) {
-  const message = {
-    id: `message-${dbState.messages.length + 1}`,
-    channel_id: "channel-1",
-    user_id: "user-2",
-    display_name: "Ana",
-    text: "Cheguei no posto!",
-    audio_url: null,
-    created_at: new Date().toISOString(),
-    ...overrides,
-  };
-  dbState.messages.push(message);
-  return message;
-}
-
-describe("SpacePXCommunitiesPage — criação de comunidade (B2)", () => {
+describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
   beforeEach(() => {
-    dbState.channels = [];
-    dbState.messages = [];
+    dbState.communities = [];
+    dbState.follows = [];
+    dbState.requests = [];
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
-    sharedMocks.channelMock.mockClear();
     testControl.currentUser = { id: "user-1" };
-    testControl.insertGate = null;
+    testControl.selectErrorTables = new Set();
     testControl.insertError = null;
-    testControl.channelsGate = null;
-    testControl.realtimeHandler = null;
-    testControl.uploadError = null;
+    testControl.deleteError = null;
+    testControl.insertGate = null;
+    testControl.requestsSelectGate = null;
+    testControl.requestsSelectGateOnce = false;
     sessionStorage.clear();
   });
 
   afterEach(() => {
     vi.clearAllMocks();
-    vi.unstubAllGlobals();
-    // Remove o mediaDevices instalado pelos testes de áudio.
-    delete (window.navigator as unknown as Record<string, unknown>).mediaDevices;
     sessionStorage.clear();
   });
 
-  it("mostra estado vazio com botão para criar comunidade", async () => {
+  it("mostra carregando e depois lista comunidades ativas com seguidores", async () => {
+    const avisos = seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedCommunity({
+      id: "c-manutencao",
+      name: "Manutenção",
+      description: "Dúvidas, dicas e ajuda sobre o caminhão",
+      created_at: "2026-12-10T10:01:00.000Z",
+    });
+    seedCommunity({ id: "c-arquivada", name: "Antiga", status: "arquivada" });
+    seedFollow("user-2", avisos.id as string);
+    seedFollow("user-3", avisos.id as string);
+
+    render(<SpacePXCommunitiesPage />);
+    expect(screen.getByText("Carregando comunidades...")).toBeInTheDocument();
+
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+    expect(screen.getByText("Manutenção")).toBeInTheDocument();
+    expect(screen.getByText("2 pessoas seguem")).toBeInTheDocument();
+    expect(screen.getByText("Ninguém segue ainda")).toBeInTheDocument();
+    // Comunidade arquivada não aparece na lista.
+    expect(screen.queryByText("Antiga")).not.toBeInTheDocument();
+    // Só as tabelas novas são consultadas.
+    const tables = sharedMocks.fromMock.mock.calls.map((call) => call[0]);
+    expect(tables).not.toContain("px_channels");
+    expect(tables).not.toContain("px_messages");
+  });
+
+  it("comunidades seguidas vêm primeiro, em seção própria", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedCommunity({
+      id: "c-humor",
+      name: "Humor",
+      description: "Piada, resenha e vida na comunidade",
+      created_at: "2026-12-10T10:01:00.000Z",
+    });
+    seedFollow("user-1", "c-humor");
+
+    render(<SpacePXCommunitiesPage />);
+    const followedSection = await screen.findByRole("region", {
+      name: "Comunidades que você segue",
+    });
+    expect(within(followedSection).getByText("Humor")).toBeInTheDocument();
+    expect(within(followedSection).queryByText("Avisos")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Deixar de seguir Humor" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("estado vazio quando não há comunidade", async () => {
     render(<SpacePXCommunitiesPage />);
     expect(
-      await screen.findByText("Nenhuma comunidade disponível"),
+      await screen.findByText("Nenhuma comunidade disponível ainda"),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: /criar comunidade/i }),
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
     ).toBeInTheDocument();
   });
 
-  it("lista os canais existentes", async () => {
-    dbState.channels.push({
-      id: "channel-1",
-      name: "CH Geral",
-      type: "public",
-      category: "global",
-      region: null,
-      creator_id: null,
-      expires_at: null,
-      created_at: "2026-03-01T00:00:00.000Z",
+  it("erro ao carregar mostra texto simples, sem SQL, e tentar de novo funciona", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    testControl.selectErrorTables.add("space_px_communities");
+
+    render(<SpacePXCommunitiesPage />);
+    expect(
+      await screen.findByText("Não deu para carregar as comunidades"),
+    ).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain("does not exist");
+    expect(document.body.textContent).not.toContain("space_px_communities");
+
+    testControl.selectErrorTables.clear();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+  });
+
+  it("busca filtra por nome sem acento e mostra vazio da busca", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedCommunity({
+      id: "c-manutencao",
+      name: "Manutenção",
+      description: "Dúvidas sobre o caminhão",
+      created_at: "2026-12-10T10:01:00.000Z",
     });
     render(<SpacePXCommunitiesPage />);
-    expect(await screen.findByText("CH Geral")).toBeInTheDocument();
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+
+    const search = screen.getByLabelText("Buscar comunidade");
+    fireEvent.change(search, { target: { value: "manutencao" } });
+    expect(screen.getByText("Manutenção")).toBeInTheDocument();
+    expect(screen.queryByText("Avisos")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "pesca" } });
+    expect(
+      screen.getByText(/nenhuma comunidade encontrada para/i),
+    ).toBeInTheDocument();
   });
 
-  it("cria uma comunidade pública e entra nela", async () => {
+  it("detalhe mostra descrição, seguidores e seguir/deixar de seguir", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    seedFollow("user-2", "c-avisos");
     render(<SpacePXCommunitiesPage />);
-    expect(
-      await screen.findByText("Nenhuma comunidade disponível"),
-    ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /criar comunidade/i }));
-    const input = screen.getByPlaceholderText("Nome da comunidade...");
-    fireEvent.change(input, { target: { value: "BR-101 Sul" } });
-    fireEvent.click(screen.getByRole("button", { name: "Criar" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Abrir comunidade Avisos" }),
+    );
+    expect(screen.getByRole("heading", { name: "Avisos" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Avisos de estrada e confirmações da galera"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("1 pessoa segue")).toBeInTheDocument();
+    expect(screen.getByText(/posts desta comunidade chegam na próxima fase/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Seguir Avisos" }));
+    await waitFor(() => {
+      expect(dbState.follows).toContainEqual(
+        expect.objectContaining({
+          user_id: "user-1",
+          target_type: "comunidade",
+          target_id: "c-avisos",
+        }),
+      );
+    });
+    expect(
+      await screen.findByRole("button", { name: "Deixar de seguir Avisos" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("2 pessoas seguem")).toBeInTheDocument();
+    expect(screen.getByText("Você segue esta comunidade.")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Deixar de seguir Avisos" }),
+    );
+    await waitFor(() => {
+      expect(
+        dbState.follows.some((follow) => follow.user_id === "user-1"),
+      ).toBe(false);
+    });
+    expect(
+      await screen.findByRole("button", { name: "Seguir Avisos" }),
+    ).toBeInTheDocument();
+    // O follow da outra pessoa continua.
+    expect(dbState.follows).toHaveLength(1);
+  });
+
+  it("voltar do detalhe retorna à lista", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    render(<SpacePXCommunitiesPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Abrir comunidade Avisos" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Voltar para a lista de comunidades" }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Abrir comunidade Avisos" }),
+    ).toBeInTheDocument();
+  });
+
+  it("erro ao seguir mostra mensagem simples e mantém o estado", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    testControl.insertError = {
+      message: 'new row violates row-level security policy for table "space_px_follows"',
+    };
+    render(<SpacePXCommunitiesPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Seguir Avisos" }));
+    await waitFor(() => {
+      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Não deu para seguir a comunidade" }),
+      );
+    });
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).not.toContain(
+      "row-level security",
+    );
+    expect(dbState.follows).toHaveLength(0);
+    expect(
+      screen.getByRole("button", { name: "Seguir Avisos" }),
+    ).toBeInTheDocument();
+  });
+
+  it("sem usuário logado, seguir pede login e não grava nada", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    testControl.currentUser = null;
+    render(<SpacePXCommunitiesPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Seguir Avisos" }));
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Faça login novamente para seguir uma comunidade.",
+      }),
+    );
+    expect(dbState.follows).toHaveLength(0);
+  });
+
+  it("pedir nova comunidade: valida nome, envia pendente e aparece em Meus pedidos", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Dê um nome para a comunidade que você quer pedir.",
+      }),
+    );
+    expect(dbState.requests).toHaveLength(0);
+
+    fireEvent.change(screen.getByLabelText("Nome da comunidade"), {
+      target: { value: "Comida e descanso" },
+    });
+    fireEvent.change(screen.getByLabelText(/para que serve/i), {
+      target: { value: "Dicas de restaurante e lugar bom para parar" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
 
     await waitFor(() => {
       expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Comunidade criada." }),
+        expect.objectContaining({
+          title: "Pedido enviado. O Bino vai analisar.",
+        }),
       );
     });
-    const created = dbState.channels.find((c) => c.name === "BR-101 Sul");
-    expect(created).toBeDefined();
-    expect(created?.type).toBe("public");
-    expect(created?.creator_id).toBe("user-1");
-    // Entra na comunidade criada.
-    expect(
-      screen.getByRole("heading", { name: "BR-101 Sul" }),
-    ).toBeInTheDocument();
+    expect(dbState.requests).toHaveLength(1);
+    expect(dbState.requests[0]).toMatchObject({
+      requester_id: "user-1",
+      name: "Comida e descanso",
+      description: "Dicas de restaurante e lugar bom para parar",
+      status: "pendente",
+    });
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(myRequests).getByText("Comida e descanso")).toBeInTheDocument();
+    expect(within(myRequests).getByText("Aguardando análise")).toBeInTheDocument();
   });
 
-  it("não cria comunidade sem nome", async () => {
-    render(<SpacePXCommunitiesPage />);
-    expect(
-      await screen.findByText("Nenhuma comunidade disponível"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /criar comunidade/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Criar" }));
-
-    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Dê um nome para a comunidade." }),
-    );
-    expect(dbState.channels).toHaveLength(0);
-  });
-
-  it("Enter repetido enquanto o insert está em andamento cria só uma comunidade", async () => {
+  it("envio repetido enquanto o pedido está em andamento cria só um pedido", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
     let resolveGate!: () => void;
     testControl.insertGate = new Promise<void>((resolve) => {
       resolveGate = resolve;
     });
     render(<SpacePXCommunitiesPage />);
-    expect(
-      await screen.findByText("Nenhuma comunidade disponível"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /criar comunidade/i }));
-    const input = screen.getByPlaceholderText("Nome da comunidade...");
-    fireEvent.change(input, { target: { value: "BR-101 Sul" } });
-    // Primeiro Enter inicia o insert (fica pendurado na porta).
-    fireEvent.keyDown(input, { key: "Enter" });
-    // Segundo Enter (e um clique no botão) enquanto o primeiro ainda
-    // está em andamento: a trava de reentrada deve ignorar.
-    fireEvent.keyDown(input, { key: "Enter" });
-    fireEvent.click(screen.getByRole("button", { name: "Criar" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    const nameInput = screen.getByLabelText("Nome da comunidade");
+    fireEvent.change(nameInput, { target: { value: "Comida e descanso" } });
+    fireEvent.keyDown(nameInput, { key: "Enter" });
+    fireEvent.keyDown(nameInput, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: /enviando/i }));
 
     resolveGate();
     await waitFor(() => {
-      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Comunidade criada." }),
-      );
+      expect(dbState.requests).toHaveLength(1);
     });
-    expect(dbState.channels.filter((c) => c.name === "BR-101 Sul")).toHaveLength(1);
-    expect(sharedMocks.toastMock).toHaveBeenCalledTimes(1);
   });
 
-  it("erro do Supabase ao criar mostra mensagem amigável (sem SQL cru)", async () => {
+  it("erro ao pedir mantém o texto digitado e mostra mensagem simples", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
     testControl.insertError = {
-      message: 'new row violates row-level security policy for table "px_channels"',
+      message: 'new row violates row-level security policy for table "space_px_community_requests"',
     };
     render(<SpacePXCommunitiesPage />);
-    expect(
-      await screen.findByText("Nenhuma comunidade disponível"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /criar comunidade/i }));
-    const input = screen.getByPlaceholderText("Nome da comunidade...");
-    fireEvent.change(input, { target: { value: "BR-101 Sul" } });
-    fireEvent.click(screen.getByRole("button", { name: "Criar" }));
-
-    await waitFor(() => {
-      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: "Não deu para criar a comunidade",
-          description: "Verifique sua conexão e tente novamente.",
-        }),
-      );
-    });
-    const shown = JSON.stringify(sharedMocks.toastMock.mock.calls);
-    expect(shown).not.toContain("row-level security");
-    expect(dbState.channels).toHaveLength(0);
-  });
-
-  it("não cria comunidade sem usuário logado", async () => {
-    testControl.currentUser = null;
-    render(<SpacePXCommunitiesPage />);
-    expect(
-      await screen.findByText("Nenhuma comunidade disponível"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /criar comunidade/i }));
-    const input = screen.getByPlaceholderText("Nome da comunidade...");
-    fireEvent.change(input, { target: { value: "BR-101 Sul" } });
-    fireEvent.click(screen.getByRole("button", { name: "Criar" }));
-
-    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Faça login novamente para criar uma comunidade.",
-      }),
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
     );
-    expect(dbState.channels).toHaveLength(0);
-  });
-
-  it("fetch inicial tardio não esconde comunidade recém-criada", async () => {
-    // Um canal já existe no banco antes de abrir a tela.
-    dbState.channels.push({
-      id: "channel-1",
-      name: "CH Geral",
-      type: "public",
-      category: "global",
-      region: null,
-      creator_id: null,
-      expires_at: null,
-      created_at: "2026-03-01T00:00:00.000Z",
+    fireEvent.change(screen.getByLabelText("Nome da comunidade"), {
+      target: { value: "Comida e descanso" },
     });
-    // Segura o SELECT inicial de canais (rede lenta): ele parte com a
-    // lista [CH Geral] e só resolve depois da criação.
-    let resolveChannels!: () => void;
-    testControl.channelsGate = new Promise<void>((resolve) => {
-      resolveChannels = resolve;
-    });
-    const { container } = render(<SpacePXCommunitiesPage />);
-    // A lista ainda está vazia (o fetch não resolveu), então a tela de
-    // criação está disponível.
-    expect(
-      await screen.findByText("Nenhuma comunidade disponível"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /criar comunidade/i }));
-    const input = screen.getByPlaceholderText("Nome da comunidade...");
-    fireEvent.change(input, { target: { value: "BR-101 Sul" } });
-    fireEvent.click(screen.getByRole("button", { name: "Criar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
 
     await waitFor(() => {
       expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Comunidade criada." }),
+        expect.objectContaining({ title: "Não deu para enviar o pedido" }),
       );
     });
-    // Criar entra direto no canal novo; a lista fica por trás.
-    expect(screen.getByText("BR-101 Sul")).toBeInTheDocument();
+    expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).not.toContain(
+      "row-level security",
+    );
+    expect(screen.getByLabelText("Nome da comunidade")).toHaveValue(
+      "Comida e descanso",
+    );
+    expect(dbState.requests).toHaveLength(0);
+  });
 
-    // O fetch inicial resolve agora, com a foto de antes do insert
-    // ([CH Geral]): a comunidade recém-criada precisa continuar na lista
-    // junto com a que veio do banco.
-    resolveChannels();
-    // Volta para a lista de comunidades (botão voltar do cabeçalho).
-    const backButton = Array.from(
-      container.querySelectorAll("button"),
-    ).find((b) => b.querySelector('[data-icon="arrow-left"]'));
-    expect(backButton).toBeDefined();
-    fireEvent.click(backButton!);
-    // "CH Geral" só aparece quando o fetch resolve — esperar por ele
-    // garante que o fetch já rodou antes de afirmar que o canal novo
-    // continua na lista.
-    expect(await screen.findByText("CH Geral")).toBeInTheDocument();
-    expect(screen.getByText("BR-101 Sul")).toBeInTheDocument();
+  it("mostra os próprios pedidos com andamento, sem os de outra pessoa", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    dbState.requests.push(
+      {
+        id: "pedido-1",
+        requester_id: "user-1",
+        name: "Comida e descanso",
+        description: "",
+        reason: "",
+        status: "pendente",
+        created_at: "2026-12-13T10:00:00.000Z",
+      },
+      {
+        id: "pedido-2",
+        requester_id: "user-1",
+        name: "BR-101 Sul",
+        description: "",
+        reason: "",
+        status: "aprovada",
+        created_at: "2026-12-12T10:00:00.000Z",
+      },
+      {
+        id: "pedido-3",
+        requester_id: "user-2",
+        name: "Pedido alheio",
+        description: "",
+        reason: "",
+        status: "pendente",
+        created_at: "2026-12-13T11:00:00.000Z",
+      },
+    );
+    render(<SpacePXCommunitiesPage />);
+
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(myRequests).getByText("Comida e descanso")).toBeInTheDocument();
+    expect(within(myRequests).getByText("Aguardando análise")).toBeInTheDocument();
+    expect(within(myRequests).getByText("BR-101 Sul")).toBeInTheDocument();
+    expect(within(myRequests).getByText("Aprovada")).toBeInTheDocument();
+    expect(within(myRequests).queryByText("Pedido alheio")).not.toBeInTheDocument();
+  });
+
+  it("pedido enviado durante a busca inicial não some quando ela responde", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    let releaseRequests!: () => void;
+    testControl.requestsSelectGate = new Promise<void>((resolve) => {
+      releaseRequests = resolve;
+    });
+    render(<SpacePXCommunitiesPage />);
+    // A lista carrega e o formulário libera antes de "Meus pedidos"
+    // responder: o envio nesse intervalo não pode ser sobrescrito.
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    fireEvent.change(screen.getByLabelText("Nome da comunidade"), {
+      target: { value: "Comida e descanso" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(myRequests).getByText("Comida e descanso")).toBeInTheDocument();
+
+    // Libera a resposta antiga e espera ela ser processada; a
+    // conferência é na região viva da tela, não no nó guardado antes
+    // (um nó desmontado manteria o conteúdo velho e esconderia o bug).
+    await act(async () => {
+      releaseRequests();
+    });
+    const liveRegion = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(liveRegion).getAllByText("Comida e descanso")).toHaveLength(1);
+    expect(dbState.requests).toHaveLength(1);
+  });
+
+  it("troca de conta descarta a resposta atrasada da conta anterior", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    dbState.requests.push(
+      {
+        id: "pedido-a",
+        requester_id: "user-1",
+        name: "Pedido da conta A",
+        description: "",
+        reason: "",
+        status: "pendente",
+        created_at: "2026-12-13T10:00:00.000Z",
+      },
+      {
+        id: "pedido-b",
+        requester_id: "user-2",
+        name: "Pedido da conta B",
+        description: "",
+        reason: "",
+        status: "pendente",
+        created_at: "2026-12-13T10:00:00.000Z",
+      },
+    );
+    let releaseA!: () => void;
+    testControl.requestsSelectGate = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    testControl.requestsSelectGateOnce = true;
+    const { rerender } = render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+
+    // Conta troca com a página montada e a busca de B responde primeiro.
+    testControl.currentUser = { id: "user-2" };
+    rerender(<SpacePXCommunitiesPage />);
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
     expect(
-      screen.queryByText("Nenhuma comunidade disponível"),
+      await within(myRequests).findByText("Pedido da conta B"),
+    ).toBeInTheDocument();
+
+    // A resposta atrasada de A não pode expor os pedidos dela para B.
+    await act(async () => {
+      releaseA();
+    });
+    const liveRegion = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(liveRegion).getByText("Pedido da conta B")).toBeInTheDocument();
+    expect(
+      within(liveRegion).queryByText("Pedido da conta A"),
     ).not.toBeInTheDocument();
   });
 
-  it("a tela do canal deixa o campo de mensagem acima da BottomNav (B3)", async () => {
-    dbState.channels.push({
-      id: "channel-1",
-      name: "CH Geral",
-      type: "public",
-      category: "global",
-      region: null,
-      creator_id: null,
-      expires_at: null,
-      created_at: "2026-03-01T00:00:00.000Z",
+  it("envio atrasado da conta anterior não aparece para a conta atual", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    dbState.requests.push({
+      id: "pedido-b",
+      requester_id: "user-2",
+      name: "Pedido da conta B",
+      description: "",
+      reason: "",
+      status: "pendente",
+      created_at: "2026-12-13T10:00:00.000Z",
     });
-    const { container } = render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
+    let releaseInsert!: () => void;
+    testControl.insertGate = new Promise<void>((resolve) => {
+      releaseInsert = resolve;
+    });
+    const { rerender } = render(<SpacePXCommunitiesPage />);
+    expect(await screen.findByText("Avisos")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /pedir nova comunidade/i }),
+    );
+    fireEvent.change(screen.getByLabelText("Nome da comunidade"), {
+      target: { value: "Pedido enviado pela conta A" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar pedido" }));
+
+    // Conta troca antes de a resposta do INSERT chegar.
+    testControl.currentUser = { id: "user-2" };
+    rerender(<SpacePXCommunitiesPage />);
+    // O formulário da conta A fecha e limpa: B não envia o texto dela.
+    expect(screen.queryByLabelText("Nome da comunidade")).not.toBeInTheDocument();
+    const myRequests = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
     expect(
-      await screen.findByPlaceholderText("Mensagem..."),
+      await within(myRequests).findByText("Pedido da conta B"),
     ).toBeInTheDocument();
-    // A raiz da tela do canal (h-screen flex flex-col) precisa do pb-24 para
-    // o campo de mensagem não ficar sob a BottomNav fixa (64px).
-    expect(container.firstChild).toHaveClass("pb-24");
+
+    await act(async () => {
+      releaseInsert();
+    });
+    // O pedido foi gravado para A, mas não fica exposto para B.
+    expect(dbState.requests).toHaveLength(2);
+    const liveRegion = await screen.findByRole("region", {
+      name: "Meus pedidos de comunidade",
+    });
+    expect(within(liveRegion).getByText("Pedido da conta B")).toBeInTheDocument();
+    expect(
+      within(liveRegion).queryByText("Pedido enviado pela conta A"),
+    ).not.toBeInTheDocument();
   });
 
-  it("o composer de mensagem existe só na aba Conversa, por desenho (B3)", async () => {
-    dbState.channels.push({
-      id: "channel-1",
-      name: "CH Geral",
-      type: "public",
-      category: "global",
-      region: null,
-      creator_id: null,
-      expires_at: null,
-      created_at: "2026-03-01T00:00:00.000Z",
-    });
-    const { container } = render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-
-    // Conversa: o composer existe e a raiz tem pb-24.
-    expect(
-      await screen.findByPlaceholderText("Mensagem..."),
-    ).toBeInTheDocument();
-    expect(container.firstChild).toHaveClass("pb-24");
-
-    // Áudios: não há composer (a aba é só para ouvir); a raiz continua
-    // com pb-24.
-    fireEvent.click(screen.getByRole("button", { name: "Áudios" }));
-    expect(
-      await screen.findByText("Nenhum áudio neste canal"),
-    ).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("Mensagem...")).not.toBeInTheDocument();
-    expect(container.firstChild).toHaveClass("pb-24");
-
-    // Sobre: não há composer (a aba é só informação do canal).
-    fireEvent.click(screen.getByRole("button", { name: "Sobre" }));
-    expect(
-      await screen.findByText("Mensagens ficam disponíveis por 2 horas."),
-    ).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText("Mensagem...")).not.toBeInTheDocument();
-    expect(container.firstChild).toHaveClass("pb-24");
-
-    // De volta à Conversa: o composer volta a existir.
-    fireEvent.click(screen.getByRole("button", { name: "Conversa" }));
-    expect(
-      await screen.findByPlaceholderText("Mensagem..."),
-    ).toBeInTheDocument();
-  });
-
-  it("convite via sessionStorage entra direto no canal", async () => {
-    seedChannel();
-    sessionStorage.setItem("px_invite_channel", "channel-1");
-
+  it("convite guardado abre direto no detalhe da comunidade", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    sessionStorage.setItem("px_invite_channel", "c-avisos");
     render(<SpacePXCommunitiesPage />);
 
-    // O fetch inicial encontra o convite e seleciona o canal sozinho.
     expect(
-      await screen.findByPlaceholderText("Mensagem..."),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: "CH Geral" }),
+      await screen.findByRole("heading", { name: "Avisos" }),
     ).toBeInTheDocument();
     expect(sessionStorage.getItem("px_invite_channel")).toBeNull();
   });
 
-  it("convite para canal inexistente não quebra a lista", async () => {
-    seedChannel();
-    sessionStorage.setItem("px_invite_channel", "canal-inexistente");
-
+  it("convite para comunidade inexistente não quebra a lista", async () => {
+    seedCommunity({ id: "c-avisos", name: "Avisos" });
+    sessionStorage.setItem("px_invite_channel", "c-inexistente");
     render(<SpacePXCommunitiesPage />);
 
-    expect(await screen.findByText("CH Geral")).toBeInTheDocument();
     expect(
-      screen.queryByPlaceholderText("Mensagem..."),
-    ).not.toBeInTheDocument();
+      await screen.findByRole("button", { name: "Abrir comunidade Avisos" }),
+    ).toBeInTheDocument();
     expect(sessionStorage.getItem("px_invite_channel")).toBeNull();
-  });
-
-  it("mensagem em tempo real aparece na conversa", async () => {
-    seedChannel();
-    render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-    expect(
-      await screen.findByPlaceholderText("Mensagem..."),
-    ).toBeInTheDocument();
-
-    expect(testControl.realtimeHandler).toBeDefined();
-    act(() => {
-      testControl.realtimeHandler!({
-        new: {
-          id: "message-1",
-          channel_id: "channel-1",
-          user_id: "user-2",
-          display_name: "Ana",
-          text: "Cheguei no posto!",
-          audio_url: null,
-          created_at: new Date().toISOString(),
-        },
-      });
-    });
-
-    expect(await screen.findByText("Cheguei no posto!")).toBeInTheDocument();
-    expect(screen.getByText("Ana")).toBeInTheDocument();
-  });
-
-  it("exibe as mensagens do canal com nome e horário", async () => {
-    seedChannel();
-    seedMessage({
-      id: "message-1",
-      user_id: "user-2",
-      display_name: "Ana",
-      text: "Cheguei no posto!",
-    });
-    seedMessage({
-      id: "message-2",
-      user_id: "user-1",
-      display_name: "Motorista Teste",
-      text: "Boa! Tô chegando aí.",
-    });
-
-    render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-
-    expect(await screen.findByText("Cheguei no posto!")).toBeInTheDocument();
-    expect(screen.getByText("Boa! Tô chegando aí.")).toBeInTheDocument();
-    // Nome de quem não sou eu aparece; a minha mensagem não mostra nome.
-    expect(screen.getByText("Ana")).toBeInTheDocument();
-  });
-
-  it("aba Áudios lista só as mensagens de voz", async () => {
-    seedChannel();
-    seedMessage({
-      id: "message-1",
-      user_id: "user-2",
-      display_name: "Ana",
-      text: "Mensagem de texto",
-      audio_url: null,
-    });
-    seedMessage({
-      id: "message-2",
-      user_id: "user-2",
-      display_name: "Ana",
-      text: null,
-      audio_url: "https://storage.test/audio1.webm",
-    });
-
-    const { container } = render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-    expect(
-      await screen.findByText("Mensagem de texto"),
-    ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Áudios" }));
-    await waitFor(() => {
-      expect(
-        container.querySelector('audio[src="https://storage.test/audio1.webm"]'),
-      ).toBeInTheDocument();
-    });
-    expect(screen.queryByText("Mensagem de texto")).not.toBeInTheDocument();
-  });
-
-  it("rótulos de categoria cobrem privado e categoria desconhecida", async () => {
-    seedChannel({ id: "channel-1", name: "Canal Fechado", category: "private" });
-    seedChannel({ id: "channel-2", name: "Canal X", category: "regional" });
-
-    render(<SpacePXCommunitiesPage />);
-
-    expect(await screen.findByText("Canal Fechado")).toBeInTheDocument();
-    expect(screen.getByText("Privado")).toBeInTheDocument();
-    // Categoria sem rótulo próprio mostra o valor cru.
-    expect(screen.getByText("regional")).toBeInTheDocument();
-  });
-
-  it("envia mensagem de texto com Enter e pelo botão, e limpa o campo", async () => {
-    seedChannel();
-    const { container } = render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-    const input = await screen.findByPlaceholderText("Mensagem...");
-    expect(input).toBeInTheDocument();
-
-    fireEvent.change(input, { target: { value: "Olá pessoal" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-
-    await waitFor(() => {
-      expect(input).toHaveValue("");
-    });
-    expect(dbState.messages).toHaveLength(1);
-    expect(dbState.messages[0]).toMatchObject({
-      channel_id: "channel-1",
-      user_id: "user-1",
-      text: "Olá pessoal",
-    });
-
-    // O botão de enviar aparece quando há texto e faz o mesmo envio.
-    fireEvent.change(input, { target: { value: "Alguém por perto?" } });
-    const sendButton = Array.from(container.querySelectorAll("button")).find((b) =>
-      b.querySelector('[data-icon="paper-plane"]'),
-    );
-    expect(sendButton).toBeDefined();
-    fireEvent.click(sendButton!);
-
-    await waitFor(() => {
-      expect(input).toHaveValue("");
-    });
-    expect(dbState.messages).toHaveLength(2);
-    expect(dbState.messages[1]).toMatchObject({ text: "Alguém por perto?" });
-  });
-
-  it("grava e envia mensagem de voz", async () => {
-    installAudioMocks(() => Promise.resolve(fakeAudioStream));
-    seedChannel();
-    const { container } = render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-    expect(
-      await screen.findByPlaceholderText("Mensagem..."),
-    ).toBeInTheDocument();
-
-    const micButton = findMicButton(container);
-    fireEvent.pointerDown(micButton);
-    // A gravação começou (ícone de microfone cortado).
-    await waitFor(() => {
-      expect(
-        container.querySelector('[data-icon="microphone-slash"]'),
-      ).toBeInTheDocument();
-    });
-
-    fireEvent.pointerUp(micButton);
-    await waitFor(() => {
-      expect(dbState.messages).toHaveLength(1);
-    });
-    expect(dbState.messages[0]).toMatchObject({
-      channel_id: "channel-1",
-      user_id: "user-1",
-      text: null,
-    });
-    expect(dbState.messages[0].audio_url).toMatch(
-      /^https:\/\/storage\.test\/audio\/user-1\/\d+\.webm$/,
-    );
-    expect(sharedMocks.storageUploadMock).toHaveBeenCalled();
-    // Voltou ao microfone normal (gravação encerrada).
-    expect(
-      container.querySelector('[data-icon="microphone"]'),
-    ).toBeInTheDocument();
-  });
-
-  it("microfone negado mostra erro sem quebrar a tela", async () => {
-    installAudioMocks(() => Promise.reject(new Error("Permission denied")));
-    seedChannel();
-    const { container } = render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-    expect(
-      await screen.findByPlaceholderText("Mensagem..."),
-    ).toBeInTheDocument();
-
-    fireEvent.pointerDown(findMicButton(container));
-
-    await waitFor(() => {
-      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: "Erro",
-          description: "Não foi possível acessar o microfone.",
-        }),
-      );
-    });
-    expect(dbState.messages).toHaveLength(0);
-  });
-
-  it("falha no upload do áudio mostra erro e não insere a mensagem", async () => {
-    testControl.uploadError = { message: "falha no storage" };
-    installAudioMocks(() => Promise.resolve(fakeAudioStream));
-    seedChannel();
-    const { container } = render(<SpacePXCommunitiesPage />);
-    fireEvent.click(await screen.findByText("CH Geral"));
-    expect(
-      await screen.findByPlaceholderText("Mensagem..."),
-    ).toBeInTheDocument();
-
-    fireEvent.pointerDown(findMicButton(container));
-    await waitFor(() => {
-      expect(
-        container.querySelector('[data-icon="microphone-slash"]'),
-      ).toBeInTheDocument();
-    });
-
-    fireEvent.pointerUp(findMicButton(container));
-    await waitFor(() => {
-      expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Erro no upload" }),
-      );
-    });
-    expect(dbState.messages).toHaveLength(0);
   });
 });
