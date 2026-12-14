@@ -45,6 +45,14 @@ import {
  * detalhe mostra nome, descrição, seguidores e o botão de seguir — sem
  * conteúdo simulado. Erros técnicos nunca aparecem: só texto simples.
  */
+/**
+ * Botão principal no padrão Fintech: limão sólido com texto escuro
+ * sólido, igual nos dois temas. O par antigo (`gradient-profit` +
+ * `text-primary-foreground`, branco no tema claro) ficava abaixo de
+ * 4,5:1 sobre o verde do gradiente; limão-400 com preto dá ~13,9:1.
+ */
+const primaryButtonClass = "bg-lime-400 text-black";
+
 const SpacePXCommunitiesPage = () => {
   const { user } = useAuth();
   const { setTabBarVisible } = useSpacePXTabBar();
@@ -58,7 +66,9 @@ const SpacePXCommunitiesPage = () => {
     userId: string | null;
     ids: Set<string>;
   }>({ userId: null, ids: new Set() });
-  const [counts, setCounts] = useState<Map<string, number>>(new Map());
+  // `null` = contagem indisponível daquela comunidade (degrada só ela,
+  // sem derrubar a lista nem bloquear seguir).
+  const [counts, setCounts] = useState<Map<string, number | null>>(new Map());
   const [myRequests, setMyRequests] = useState<SpacePxCommunityRequest[]>([]);
   const [requestsErrorFor, setRequestsErrorFor] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -215,7 +225,9 @@ const SpacePXCommunitiesPage = () => {
     setFollowBusyId(community.id);
     try {
       if (isFollowing) {
-        await unfollowCommunity(userId, community.id);
+        // `removed` falso = nada foi apagado (outra aba já deixou de
+        // seguir): o estado muda, mas a contagem não desconta de novo.
+        const removed = await unfollowCommunity(userId, community.id);
         if (activeUserRef.current !== userId) return;
         setFollowed((prev) => {
           if (prev.userId !== userId) return prev;
@@ -223,11 +235,17 @@ const SpacePXCommunitiesPage = () => {
           ids.delete(community.id);
           return { userId, ids };
         });
-        setCounts((prev) => {
-          const next = new Map(prev);
-          next.set(community.id, Math.max(0, (next.get(community.id) ?? 0) - 1));
-          return next;
-        });
+        if (removed) {
+          setCounts((prev) => {
+            const current = prev.get(community.id);
+            // Contagem indisponível continua indisponível: não inventa
+            // número a partir de um total que não conhecemos.
+            if (typeof current !== "number") return prev;
+            const next = new Map(prev);
+            next.set(community.id, Math.max(0, current - 1));
+            return next;
+          });
+        }
         toast({ title: `Você deixou de seguir ${community.name}.` });
       } else {
         // `created` falso = já seguia (outra aba): a contagem já inclui
@@ -241,8 +259,10 @@ const SpacePXCommunitiesPage = () => {
         });
         if (created) {
           setCounts((prev) => {
+            const current = prev.get(community.id);
+            if (typeof current !== "number") return prev;
             const next = new Map(prev);
-            next.set(community.id, (next.get(community.id) ?? 0) + 1);
+            next.set(community.id, current + 1);
             return next;
           });
         }
@@ -340,7 +360,8 @@ const SpacePXCommunitiesPage = () => {
   };
 
   const followerText = (communityId: string) => {
-    const count = counts.get(communityId) ?? 0;
+    const count = counts.get(communityId);
+    if (typeof count !== "number") return "Seguidores indisponíveis agora";
     if (count === 0) return "Ninguém segue ainda";
     if (count === 1) return "1 pessoa segue";
     return `${count} pessoas seguem`;
@@ -363,7 +384,7 @@ const SpacePXCommunitiesPage = () => {
         className={`min-h-[48px] px-4 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 flex-shrink-0 disabled:opacity-50 ${
           isFollowing
             ? "bg-secondary text-foreground border border-border"
-            : "gradient-profit text-primary-foreground"
+            : primaryButtonClass
         } ${className}`}
       >
         {isFollowing && <FontAwesomeIcon icon={iconCheck} className="w-4 h-4" />}
@@ -521,7 +542,7 @@ const SpacePXCommunitiesPage = () => {
             <button
               type="button"
               onClick={() => void load()}
-              className="mt-4 min-h-[48px] px-5 rounded-xl gradient-profit text-primary-foreground text-sm font-semibold"
+              className={`mt-4 min-h-[48px] px-5 rounded-xl ${primaryButtonClass} text-sm font-semibold`}
             >
               Tentar de novo
             </button>
@@ -652,7 +673,7 @@ const SpacePXCommunitiesPage = () => {
                   type="button"
                   onClick={() => void submitRequest()}
                   disabled={isSubmittingRequest}
-                  className="w-full min-h-[52px] rounded-xl gradient-profit text-primary-foreground text-sm font-semibold disabled:opacity-50"
+                  className={`w-full min-h-[52px] rounded-xl ${primaryButtonClass} text-sm font-semibold disabled:opacity-50`}
                 >
                   {isSubmittingRequest ? "Enviando..." : "Enviar pedido"}
                 </button>
