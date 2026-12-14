@@ -2260,11 +2260,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // assim que a conversa nova estiver aberta.
   useEffect(() => {
     if (!pendingSendRef.current || !open || view !== "chat" || !active) return;
+    // Ocupado (enviando/esvaziando fila): segura o texto e tenta de novo
+    // quando liberar, senão a mensagem some sem enviar.
+    if (sending || flushing || flushingRef.current) return;
     const text = pendingSendRef.current;
     pendingSendRef.current = null;
     void sendMessage(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, view, active]);
+  }, [open, view, active, sending, flushing]);
 
   return (
     <>
