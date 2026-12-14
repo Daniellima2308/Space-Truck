@@ -2593,7 +2593,7 @@ export function BinoChat() {
                       className="rounded-3xl border border-amber-500/40 bg-amber-500/10 p-4"
                     >
                       <p className="text-sm font-semibold text-foreground">
-                        Sem sinal. Tua mensagem vai assim que a internet voltar.
+                        Sem sinal. Tua pergunta fica salva e envia sozinha quando voltar.
                       </p>
                     </div>
                   )}
@@ -2924,7 +2924,7 @@ export function BinoChat() {
                   {recording ? (
                     <div>
                     <p className="mb-2 text-xs font-bold text-foreground">
-                      Não fala CPF, placa nem conta no áudio
+                      Não fala CPF, placa nem dado bancário. O áudio vai pro Google.
                     </p>
                     <span role="status" aria-live="polite" className="sr-only">
                       Gravando áudio. Ao atingir 1 minuto, envia sozinho.

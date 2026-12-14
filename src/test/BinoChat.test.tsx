@@ -1281,7 +1281,7 @@ describe("cobertura do chat do Bino", () => {
       // A gravação bruta vai ao Gemini antes de qualquer limpeza:
       // a tela avisa para não falar dado sensível no áudio.
       expect(
-        screen.getByText("Não fala CPF, placa nem conta no áudio"),
+        screen.getByText("Não fala CPF, placa nem dado bancário. O áudio vai pro Google."),
       ).toBeInTheDocument();
       return FakeMediaRecorder.instances[0];
     };
