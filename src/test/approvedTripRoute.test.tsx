@@ -36,7 +36,11 @@ it("abre a viagem pelo ID no link direto de um motorista com acesso aprovado", a
   window.history.replaceState(null, "", "/app/trip/123");
   try {
     render(<App />);
-    expect(await screen.findByText("Viagem em andamento")).toBeVisible();
+    // Rota preguiçosa (lazy) pode passar de 1s no CI lento; o padrão do
+    // findByText é 1s e fazia este teste falhar de forma intermitente.
+    expect(
+      await screen.findByText("Viagem em andamento", {}, { timeout: 5000 }),
+    ).toBeVisible();
   } finally {
     window.history.replaceState(null, "", "/");
   }
