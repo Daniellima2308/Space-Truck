@@ -4,14 +4,16 @@
  * Os 22 GIFs originais (~36 MB) foram normalizados para uma âncora
  * comum (mesmo centro, mesma base, mesma escala de cabeça/ombros
  * dentro do círculo) e convertidos para WebP animado 192px
- * (~4 MB no total). Os arquivos vivem em
- * `public/branding/bino/animacoes/` e o service worker
- * (`public/sw.js`) baixa o pacote inteiro uma vez e serve do
- * cache depois — sem internet os GIFs continuam aparecendo.
+ * (~2,4 MB no total). A fonte vive em base64 em
+ * `.github/bino-animacoes-b64/` e o plugin do Vite decodifica no
+ * build pra `/branding/bino/animacoes/`; o service worker (gerado
+ * no build, cache versionado pelo hash do pacote) baixa tudo uma
+ * vez e serve do cache depois — sem internet os GIFs continuam
+ * aparecendo.
  *
  * Para crescer: gerar o GIF novo, normalizar com a mesma âncora,
- * salvar `<nome>.webp` + `<nome>.png` (pôster estático) na pasta,
- * adicionar a entrada aqui e na lista do service worker.
+ * salvar `<nome>.webp.b64` + `<nome>.png.b64` na pasta e adicionar
+ * a entrada aqui (a lista do service worker é derivada da pasta).
  */
 
 const BASE = "/branding/bino/animacoes";

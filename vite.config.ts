@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 
@@ -14,32 +15,62 @@ const BINO_ANIMACOES_B64_DIR = path.resolve(
 );
 const BINO_ANIMACOES_URL_PREFIX = "/branding/bino/animacoes/";
 
+let binoAnimationsCache: Map<string, Buffer> | undefined;
+
 function readBinoAnimations(): Map<string, Buffer> {
+  if (binoAnimationsCache) return binoAnimationsCache;
   const files = new Map<string, Buffer>();
-  if (!fs.existsSync(BINO_ANIMACOES_B64_DIR)) return files;
-  for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR)) {
-    if (!entry.endsWith(".b64")) continue;
-    const name = entry.slice(0, -".b64".length);
-    const encoded = fs.readFileSync(
-      path.join(BINO_ANIMACOES_B64_DIR, entry),
-      "utf8",
-    );
-    files.set(name, Buffer.from(encoded.trim(), "base64"));
+  if (fs.existsSync(BINO_ANIMACOES_B64_DIR)) {
+    for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR).sort()) {
+      if (!entry.endsWith(".b64")) continue;
+      const name = entry.slice(0, -".b64".length);
+      const encoded = fs.readFileSync(
+        path.join(BINO_ANIMACOES_B64_DIR, entry),
+        "utf8",
+      );
+      files.set(name, Buffer.from(encoded.trim(), "base64"));
+    }
   }
+  binoAnimationsCache = files;
   return files;
+}
+
+// O sw.js final é gerado aqui: nome do cache = hash do pacote (mudou
+// qualquer animação, o cache antigo é apagado no activate e o pacote
+// novo baixa) e lista de arquivos derivada da pasta, sem duplicar à mão.
+function renderServiceWorker(files: Map<string, Buffer>): string {
+  const template = fs.readFileSync(
+    path.resolve(import.meta.dirname, "public/sw.js"),
+    "utf8",
+  );
+  const hash = crypto.createHash("sha256");
+  for (const [name, source] of files) hash.update(name).update(source);
+  const version = hash.digest("hex").slice(0, 12);
+  const list = [...files.keys()].map(
+    (name) => `${BINO_ANIMACOES_URL_PREFIX}${name}`,
+  );
+  return template
+    .replace("__BINO_CACHE_VERSION__", version)
+    .replace("__BINO_FILES__", JSON.stringify(list, null, 2));
 }
 
 function binoAnimationsPlugin(): Plugin {
   return {
     name: "bino-animations-base64",
     generateBundle() {
-      for (const [name, source] of readBinoAnimations()) {
+      const files = readBinoAnimations();
+      for (const [name, source] of files) {
         this.emitFile({
           type: "asset",
           fileName: `branding/bino/animacoes/${name}`,
           source,
         });
       }
+      this.emitFile({
+        type: "asset",
+        fileName: "sw.js",
+        source: renderServiceWorker(files),
+      });
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
