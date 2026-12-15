@@ -97,9 +97,11 @@ describe("chat do Bino", () => {
     // A pergunta aparece no título do chat e no balão da mensagem.
     expect(await screen.findAllByText("Esse frete vale a pena mesmo?")).toHaveLength(2);
     // O Bino lembra da conversa: a saudação vai junto como histórico.
-    expect(callBinoChatMock).toHaveBeenCalledWith("Esse frete vale a pena mesmo?", [
-      { role: "bino", text: BINO_GREETING_FIRST },
-    ]);
+    expect(callBinoChatMock).toHaveBeenCalledWith(
+      "Esse frete vale a pena mesmo?",
+      [{ role: "bino", text: BINO_GREETING_FIRST }],
+      expect.any(AbortSignal),
+    );
     expect(
       await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
     ).toBeInTheDocument();
@@ -926,6 +928,7 @@ describe("cobertura do chat do Bino", () => {
       expect(callBinoChatMock).toHaveBeenCalledWith(
         "Quanto sobra desse frete depois de diesel e pedágio?",
         expect.any(Array),
+        expect.any(AbortSignal),
       );
       expect(
         await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
@@ -3361,5 +3364,106 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
     fireEvent.click(screen.getByRole("button", { name: /Resumo geral/i }));
     expect(screen.getByDisplayValue(/resumo geral/i)).toBeTruthy();
+  });
+
+  it("ações da resposta: copiar, gostei, refazer e mais curta", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Quanto gasto de diesel?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    await screen.findByText("Pode deixar, vou te ajudar com esse frete.");
+
+    const copies = screen.getAllByTestId("bino-action-copy");
+    fireEvent.click(copies[copies.length - 1]);
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        "Pode deixar, vou te ajudar com esse frete.",
+      ),
+    );
+    expect(await screen.findByText("Copiado")).toBeInTheDocument();
+
+    const likes = screen.getAllByTestId("bino-action-like");
+    fireEvent.click(likes[likes.length - 1]);
+    await waitFor(() =>
+      expect(likes[likes.length - 1]).toHaveAttribute("aria-pressed", "true"),
+    );
+    await waitFor(() => {
+      const saved = localStorage.getItem("bino-chats:v1:conta-a") ?? "";
+      expect(saved).toContain('"feedback":"gostei"');
+    });
+
+    callBinoChatMock.mockResolvedValueOnce("Resposta refeita, parceiro.");
+    const redos = screen.getAllByTestId("bino-action-redo");
+    fireEvent.click(redos[redos.length - 1]);
+    expect(await screen.findByText("Resposta refeita, parceiro.")).toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("Quanto gasto de diesel?"),
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+
+    callBinoChatMock.mockResolvedValueOnce("Curta.");
+    const shorters = screen.getAllByTestId("bino-action-shorter");
+    fireEvent.click(shorters[shorters.length - 1]);
+    expect(await screen.findByText("Curta.")).toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("bem mais curto"),
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("Parar cancela a espera e a pergunta fica com Tentar de novo", async () => {
+    callBinoChatMock.mockImplementation(
+      (_text: string, _history: unknown, signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(
+              new BinoChatError(
+                "Parei por aqui. Tua pergunta tá guardada, é só tentar de novo quando quiser.",
+                "cancelado",
+              ),
+            ),
+          );
+        }),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Pergunta demorada" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    fireEvent.click(await screen.findByTestId("bino-action-stop"));
+    expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+    expect(screen.getAllByText("Pergunta demorada").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("bino-action-stop")).not.toBeInTheDocument();
+  });
+
+  it("não gostei marca e desmarca; copiar falhando avisa sem travar", async () => {
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn().mockRejectedValue(new Error("sem permissão")) },
+    });
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "E esse pedágio?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    await screen.findByText("Pode deixar, vou te ajudar com esse frete.");
+
+    const dislikes = screen.getAllByTestId("bino-action-dislike");
+    const dislike = dislikes[dislikes.length - 1];
+    fireEvent.click(dislike);
+    await waitFor(() => expect(dislike).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(dislike);
+    await waitFor(() => expect(dislike).toHaveAttribute("aria-pressed", "false"));
+
+    const copies = screen.getAllByTestId("bino-action-copy");
+    fireEvent.click(copies[copies.length - 1]);
+    expect(await screen.findByText(/Não consegui copiar agora/i)).toBeInTheDocument();
   });
 });

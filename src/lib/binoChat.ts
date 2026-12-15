@@ -48,6 +48,8 @@ export interface BinoChatMessage {
    */
   audioUrl?: string;
   audioDurationSeconds?: number;
+  /** Avaliação do motorista sobre esta resposta minha. Fica neste celular. */
+  feedback?: "gostei" | "nao-gostei";
 }
 
 const HISTORY_PREFIX = "bino-chat-historico:";
@@ -782,12 +784,15 @@ function isNetworkFailure(error: unknown): boolean {
   );
 }
 
-async function invokeBino(body: Record<string, unknown>): Promise<BinoChatResponse> {
+async function invokeBino(
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<BinoChatResponse> {
   let data: BinoChatResponse | null = null;
   let error: unknown = null;
 
   try {
-    const result = await supabase.functions.invoke("bino", { body });
+    const result = await supabase.functions.invoke("bino", { body, signal });
     data = result.data as BinoChatResponse | null;
     error = result.error;
   } catch (error_) {
@@ -795,6 +800,12 @@ async function invokeBino(body: Record<string, unknown>): Promise<BinoChatRespon
   }
 
   if (error) {
+    if (signal?.aborted) {
+      throw new BinoChatError(
+        "Parei por aqui. Tua pergunta tá guardada, é só tentar de novo quando quiser.",
+        "cancelado",
+      );
+    }
     if (isNetworkFailure(error)) {
       throw new BinoChatError(BINO_PENDING_NOTICE);
     }
@@ -821,8 +832,9 @@ async function invokeBino(body: Record<string, unknown>): Promise<BinoChatRespon
 export async function callBinoChat(
   text: string,
   history: Array<{ role: "user" | "bino"; text: string }> = [],
+  signal?: AbortSignal,
 ): Promise<string> {
-  const data = await invokeBino({ role: "chat", text, history });
+  const data = await invokeBino({ role: "chat", text, history }, signal);
 
   if (data.decision === "reject" || data.decision === "hold") {
     return data.reason ?? "Não consegui responder isso agora.";

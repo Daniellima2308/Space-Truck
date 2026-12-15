@@ -452,6 +452,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  // Pedido em andamento que o botão Parar pode cancelar (envio direto
+  // ou refazer). A pergunta nunca se perde: ela já está na conversa.
+  const abortRef = useRef<AbortController | null>(null);
+  const [canStop, setCanStop] = useState(false);
   // Sugestões sorteadas: 3 por vez, sem repetir as 3 anteriores.
   const [suggestions, setSuggestions] = useState<BinoSuggestion[]>(() =>
     drawBinoSuggestions(),
@@ -1503,9 +1508,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
     const queuedBefore = queuedMessageIds(active.id);
     beginDirectSending();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setCanStop(true);
     try {
       // O Bino lembra da conversa: o histórico vai junto.
-      const reply = await callBinoChat(text, historyForBino(priorMessages));
+      const reply = await callBinoChat(
+        text,
+        historyForBino(priorMessages),
+        controller.signal,
+      );
       const replyId = appendReply(active.id, reply);
       // Áudio guardado atrás deste envio sai agora, com contexto.
       if (typeof navigator !== "undefined" && navigator.onLine) {
@@ -1596,6 +1608,97 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         });
       }
     } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setCanStop(false);
+      }
+      endDirectSending();
+    }
+  };
+
+  // Parar: cancela o pedido em andamento e libera a tela. A pergunta
+  // continua na conversa e ganha o "Tentar de novo".
+  const stopGenerating = () => {
+    abortRef.current?.abort();
+  };
+
+  const copyReply = async (message: BinoChatMessage) => {
+    try {
+      await navigator.clipboard.writeText(stripBinoMarkdown(message.text));
+      setCopiedMessageId(message.id);
+      window.setTimeout(
+        () =>
+          setCopiedMessageId((current) =>
+            current === message.id ? null : current,
+          ),
+        2000,
+      );
+    } catch {
+      setError("Não consegui copiar agora. Segura na resposta pra selecionar o texto.");
+    }
+  };
+
+  const rateReply = (messageId: string, feedback: "gostei" | "nao-gostei") => {
+    if (!active) return;
+    updateConversation(active.id, (chat) => ({
+      ...chat,
+      messages: chat.messages.map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              feedback: message.feedback === feedback ? undefined : feedback,
+            }
+          : message,
+      ),
+    }));
+  };
+
+  // Refazer / mais curta: reenvia a pergunta que gerou esta resposta,
+  // com a instrução junto, e troca o texto desta bolha. Sem bolha nova.
+  const regenerateReply = async (
+    message: BinoChatMessage,
+    mode: "refazer" | "mais-curta",
+  ) => {
+    if (!active || sending || flushingRef.current || !userId || !online) return;
+    const index = active.messages.findIndex((entry) => entry.id === message.id);
+    const question = [...active.messages.slice(0, index)]
+      .reverse()
+      .find((entry) => entry.role === "user");
+    if (!question) return;
+    const prior = active.messages.slice(
+      0,
+      active.messages.findIndex((entry) => entry.id === question.id),
+    );
+    const instruction =
+      mode === "mais-curta"
+        ? "\n\n(Responde de novo, bem mais curto e direto.)"
+        : "\n\n(Refaz tua resposta, de outro jeito.)";
+    beginDirectSending();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setCanStop(true);
+    try {
+      const reply = await callBinoChat(
+        `${question.text}${instruction}`,
+        historyForBino(prior),
+        controller.signal,
+      );
+      updateConversation(active.id, (chat) => ({
+        ...chat,
+        messages: chat.messages.map((entry) =>
+          entry.id === message.id
+            ? { ...entry, text: reply, feedback: undefined }
+            : entry,
+        ),
+      }));
+      setTypingMessageId(message.id);
+    } catch (error_) {
+      setError(friendlyBinoError(error_));
+    } finally {
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setCanStop(false);
+      }
       endDirectSending();
     }
   };
@@ -3338,6 +3441,62 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         >
                           {message.pending ? (online ? "Aguardando envio" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
                         </p>
+                        {message.role === "bino" && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              data-testid="bino-action-copy"
+                              onClick={() => void copyReply(message)}
+                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground"
+                            >
+                              {copiedMessageId === message.id ? "Copiado" : "Copiar"}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-like"
+                              aria-pressed={message.feedback === "gostei"}
+                              onClick={() => rateReply(message.id, "gostei")}
+                              className={`flex h-9 items-center rounded-full border px-3 text-[11px] font-bold ${
+                                message.feedback === "gostei"
+                                  ? "border-lime-500 bg-lime-500/15 text-foreground"
+                                  : "border-border text-muted-foreground"
+                              }`}
+                            >
+                              Gostei
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-dislike"
+                              aria-pressed={message.feedback === "nao-gostei"}
+                              onClick={() => rateReply(message.id, "nao-gostei")}
+                              className={`flex h-9 items-center rounded-full border px-3 text-[11px] font-bold ${
+                                message.feedback === "nao-gostei"
+                                  ? "border-lime-500 bg-lime-500/15 text-foreground"
+                                  : "border-border text-muted-foreground"
+                              }`}
+                            >
+                              Não gostei
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-redo"
+                              disabled={sending || !online}
+                              onClick={() => void regenerateReply(message, "refazer")}
+                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground disabled:opacity-50"
+                            >
+                              Refazer
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-shorter"
+                              disabled={sending || !online}
+                              onClick={() => void regenerateReply(message, "mais-curta")}
+                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground disabled:opacity-50"
+                            >
+                              Mais curta
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -3350,7 +3509,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     resposta não volta, "Digitando…" enquanto ela aparece
                     letra por letra na bolha. */}
                 {(sending || typingMessageId) && (
-                  <div className="px-4 pb-1" role="status" aria-live="polite">
+                  <div className="flex items-center gap-2 px-4 pb-1" role="status" aria-live="polite">
                     <BinoStatusIndicator
                       phase={
                         sending
@@ -3360,6 +3519,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           : "typing"
                       }
                     />
+                    {sending && canStop && (
+                      <button
+                        type="button"
+                        data-testid="bino-action-stop"
+                        onClick={stopGenerating}
+                        className="flex h-9 items-center rounded-full border border-border px-4 text-xs font-black text-foreground"
+                      >
+                        Parar
+                      </button>
+                    )}
                   </div>
                 )}
 
