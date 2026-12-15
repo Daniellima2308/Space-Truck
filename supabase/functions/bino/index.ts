@@ -1134,7 +1134,7 @@ const EXPENSE_KEYWORDS: Array<{ category: ExpenseCategory; pattern: RegExp }> = 
 
 function extractStation(text: string): string | undefined {
   const match = text.match(
-    /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s*$|[,.;])/i,
+    /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+r\$\s*\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s*$|[,.;])/i,
   );
   if (!match) return undefined;
   const station = sanitizeText(match[1])
@@ -4490,9 +4490,12 @@ export async function handleRequest(req: Request): Promise<Response> {
 
     // Comando do chat tem precedência sobre a coleta, igual ao texto:
     // com foto ele vira sufixo da análise e nenhum cartão é montado.
+    // Foto nova não continua coleta antiga: legenda "hoje" não
+    // completa rascunho anterior nem bloqueia a leitura nova.
+    // A legenda atual corrige a notinha via captionDraft abaixo.
     const flow: LaunchFlowResult = commandReply
       ? { kind: "none" }
-      : launchFlow(sanitized.text, sanitizedHistory);
+      : launchFlow(sanitized.text, image ? [] : sanitizedHistory);
     if (flow.kind === "question" || flow.kind === "complete") {
       captionDraft = flow.draft;
     }

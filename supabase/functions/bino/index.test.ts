@@ -4255,3 +4255,80 @@ Deno.test("foto: JSON em array não vaza cru pro motorista", async () => {
     restoreEnv();
   }
 });
+
+Deno.test("notinha handler: foto nova com legenda 'hoje' não completa coleta antiga", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "abastecimento",
+        value: 700,
+        liters: 150,
+        station: "Graal",
+        date: "2026-12-10",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-12", {
+      role: "chat",
+      message: "hoje",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+      history: [
+        { role: "user", text: "[Foto]" },
+        {
+          role: "bino",
+          text:
+            "Li na notinha: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+        },
+      ],
+    }));
+    const body = await response.json() as {
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(body.proposal?.kind, "abastecimento");
+    assertEquals(body.proposal?.value, 700);
+    assertEquals(body.proposal?.date, todaySaoPaulo());
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("notinha handler: valor depois do posto na legenda é correção", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "abastecimento",
+        value: 700,
+        liters: 150,
+        station: "Outro",
+        date: "2026-12-14",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-13", {
+      role: "chat",
+      message: "posto Graal R$ 650",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const body = await response.json() as {
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(body.proposal?.value, 650);
+    assertEquals(body.proposal?.station, "Graal");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
