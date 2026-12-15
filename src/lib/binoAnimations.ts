@@ -104,25 +104,23 @@ export const BINO_SITUATIONS = {
 
 export type BinoSituation = keyof typeof BINO_SITUATIONS;
 
-/** Última variante mostrada por situação, pra não repetir em sequência. */
-const lastPicked = new Map<BinoSituation, BinoAnimationState>();
-
 /**
- * Sorteia a variante da situação sem repetir a anterior da mesma
- * situação (com uma variante só, devolve ela). `random` injetável
- * pra teste determinístico.
+ * Sorteia a variante da situação sem repetir a anterior DESTE avatar
+ * (com uma variante só, devolve ela). O anterior é por instância:
+ * medalhão e cabeçalho na mesma situação ao mesmo tempo não podem
+ * travar a rotação um do outro. `random` injetável pra teste.
  */
 export function pickBinoAnimation(
   situation: BinoSituation,
+  previous?: BinoAnimationState | null,
   random: () => number = Math.random,
 ): BinoAnimationState {
   const variants = BINO_SITUATIONS[situation];
-  const last = lastPicked.get(situation);
   const pool =
-    variants.length > 1 ? variants.filter((state) => state !== last) : variants;
-  const picked = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
-  lastPicked.set(situation, picked);
-  return picked;
+    variants.length > 1
+      ? variants.filter((state) => state !== previous)
+      : variants;
+  return pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
 }
 
 /** Todos os arquivos do pacote, para o service worker baixar de uma vez. */

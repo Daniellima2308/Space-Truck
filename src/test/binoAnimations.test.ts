@@ -41,9 +41,9 @@ describe("binoAnimations", () => {
 
   it("rotação de variantes nunca repete a mesma em sequência", () => {
     for (const situation of ["repouso", "erro", "sucesso", "comemorando"] as const) {
-      let previous = pickBinoAnimation(situation, () => 0);
+      let previous = pickBinoAnimation(situation, null, () => 0);
       for (let i = 0; i < 30; i += 1) {
-        const next = pickBinoAnimation(situation, () => 0);
+        const next = pickBinoAnimation(situation, previous, () => 0);
         expect(next).not.toBe(previous);
         previous = next;
       }

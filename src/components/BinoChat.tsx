@@ -332,18 +332,24 @@ function BinoAvatar({
   const [state, setState] = useState<BinoAnimationState>(() =>
     pickBinoAnimation(situation),
   );
-  // Situação mudou (ex.: entrou em gravação): sorteia da nova lista.
+  // Situação mudou (ex.: entrou em gravação): ajusta durante o
+  // render, sem nenhum frame com a expressão da situação anterior.
+  const [shownSituation, setShownSituation] = useState(situation);
+  if (shownSituation !== situation) {
+    setShownSituation(situation);
+    setState(pickBinoAnimation(situation, state));
+  }
   const situationRef = useRef(situation);
-  useEffect(() => {
-    if (situationRef.current !== situation) {
-      situationRef.current = situation;
-      setState(pickBinoAnimation(situation));
-    }
-  }, [situation]);
+  situationRef.current = situation;
+  const stateRef = useRef(state);
+  stateRef.current = state;
   useEffect(() => {
     if (!rotateMs || reducedMotion) return;
     const timer = window.setInterval(
-      () => setState(pickBinoAnimation(situationRef.current)),
+      () =>
+        setState(
+          pickBinoAnimation(situationRef.current, stateRef.current),
+        ),
       rotateMs,
     );
     return () => window.clearInterval(timer);
