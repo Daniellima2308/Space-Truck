@@ -12,6 +12,7 @@ import {
   BINO_PERSONA_BASE,
   buildTripLabel,
   buildUserDataSummary,
+  chatCommandReply,
   callBrain,
   checkRateLimit,
   decodeJwtSub,
@@ -28,11 +29,14 @@ import {
   handleUndoLaunch,
   hasSensitiveData,
   isAdminUserId,
+  isLaunchIntent,
+  launchFlow,
   isTransientProviderStatus,
   MAX_AUDIO_BYTES,
   MAX_HISTORY_MESSAGES,
   parseMoneyValue,
   parseProposal,
+  proposalFromDraft,
   refundRateLimit,
   removeTrailingClosingPhrase,
   resetRateLimits,
@@ -360,7 +364,7 @@ Deno.test("persona: moderador continua respondendo só em JSON e segurando na d�
 });
 
 Deno.test("persona: chat continua com respostas curtas", () => {
-  assert(SYSTEM_PROMPTS.chat.includes("no máximo 5 frases"));
+  assert(SYSTEM_PROMPTS.chat.includes("no máximo 3 frases"));
 });
 
 Deno.test("persona: nunca escrever caminho de código nem lista numerada longa", () => {
@@ -2617,4 +2621,125 @@ Deno.test("confirmar repetido devolve alreadySaved antes de exigir viagem aberta
     restore();
     restoreEnv();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Coleta guiada (falas exatas do vídeo de 2026-12-15)
+// ---------------------------------------------------------------------------
+
+Deno.test("coleta: 'lança uma despesa' pergunta o valor, não cai no cérebro", () => {
+  const flow = launchFlow("Lança uma despesa", []);
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assertEquals(flow.reply, "Bora lançar essa despesa. Quanto foi?");
+  }
+});
+
+Deno.test("coleta: despesa em pedaços monta o cartão", () => {
+  const history = [
+    { role: "user" as const, text: "Lança uma despesa" },
+    { role: "bino" as const, text: "Bora lançar essa despesa. Quanto foi?" },
+    { role: "user" as const, text: "85 reais" },
+    {
+      role: "bino" as const,
+      text: "Anotado o valor. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?",
+    },
+  ];
+  const flow = launchFlow("alimentação", history);
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
+    const proposal = proposalFromDraft(flow.draft, PROPOSAL_CTX);
+    assert(proposal !== null);
+    assertEquals(proposal.kind, "despesa");
+    assertEquals(proposal.value, 85);
+    assertEquals(proposal.category, "alimentacao");
+  }
+});
+
+Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", () => {
+  assert(isLaunchIntent("lança abastecida pra mim"));
+  const first = launchFlow("Pretendo trocar amanhã, lança abastecida pra mim", []);
+  assertEquals(first.kind, "question");
+  if (first.kind === "question") {
+    assertEquals(first.reply, "Bora lançar esse abastecimento. Quanto deu no total?");
+    assertEquals(first.draft.dateOffsetDays, 1);
+  }
+  const history = [
+    { role: "user" as const, text: "Pretendo trocar amanhã, lança abastecida pra mim" },
+    { role: "bino" as const, text: "Bora lançar esse abastecimento. Quanto deu no total?" },
+    { role: "user" as const, text: "300 reais, 50 litros" },
+    {
+      role: "bino" as const,
+      text: "Em qual posto foi? Se não lembrar, fala \"não sei\" que eu sigo sem.",
+    },
+  ];
+  const flow = launchFlow("posto Graal", history);
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
+    const proposal = proposalFromDraft(flow.draft, PROPOSAL_CTX);
+    assert(proposal !== null);
+    assertEquals(proposal.kind, "abastecimento");
+    assertEquals(proposal.value, 300);
+    assertEquals(proposal.liters, 50);
+    assertEquals(proposal.station, "Graal");
+    // "amanhã" respeitado: hoje do contexto é 2026-12-15.
+    assertEquals(proposal.date, "2026-12-16");
+  }
+});
+
+Deno.test("coleta: 'lança pedágio aí pra mim' pergunta o valor", () => {
+  const flow = launchFlow("lança pedágio aí pra mim", []);
+  assertEquals(flow.kind, "question");
+});
+
+Deno.test("coleta: cancelar no meio encerra sem lançar", () => {
+  const history = [
+    { role: "user" as const, text: "Lança uma despesa" },
+    { role: "bino" as const, text: "Bora lançar essa despesa. Quanto foi?" },
+  ];
+  const flow = launchFlow("cancela, deixa pra lá", history);
+  assertEquals(flow.kind, "cancelled");
+});
+
+Deno.test("coleta: conversa antiga não é sequestrada", () => {
+  const history = [
+    { role: "user" as const, text: "Lança uma despesa" },
+    { role: "bino" as const, text: "Beleza, e como tá o bruto hoje?" },
+  ];
+  assertEquals(launchFlow("85 reais", history).kind, "none");
+  assertEquals(launchFlow("como lanço uma despesa?", []).kind, "none");
+});
+
+Deno.test("coleta: frete sem rota pergunta origem e destino", () => {
+  const first = launchFlow("lança um frete de 5000 reais", []);
+  assertEquals(first.kind, "question");
+  const history = [
+    { role: "user" as const, text: "lança um frete de 5000 reais" },
+    { role: "bino" as const, text: "De onde sai esse frete?" },
+    { role: "user" as const, text: "Osório" },
+    { role: "bino" as const, text: "E vai pra onde?" },
+  ];
+  const flow = launchFlow("São Paulo", history);
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
+    const proposal = proposalFromDraft(flow.draft, PROPOSAL_CTX);
+    assert(proposal !== null);
+    assertEquals(proposal.origin, "Osório");
+    assertEquals(proposal.destination, "São Paulo");
+    assertEquals(proposal.value, 5000);
+  }
+});
+
+Deno.test("comando do chat: como cancelo o envio tem resposta própria", () => {
+  const reply = chatCommandReply("Como cancelo o envio?");
+  assert(reply !== null);
+  assert(reply.includes("Cancelar envio"));
+  assertEquals(chatCommandReply("quanto sobrou na viagem?"), null);
+});
+
+Deno.test("prompt: um assunto por vez e mapa sem caminho inventado", () => {
+  assert(BINO_PERSONA_BASE.includes("Um assunto por resposta"));
+  assert(BINO_PERSONA_BASE.includes("nunca emende alerta de manutenção"));
+  assert(BINO_APP_MAP.includes("NÃO é despesa da viagem"));
+  assert(BINO_APP_MAP.includes("Despesas → Adicionar despesa"));
 });
