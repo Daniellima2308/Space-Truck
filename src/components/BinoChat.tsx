@@ -1108,6 +1108,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [recordingSilent, setRecordingSilent] = useState(false);
   const recordingStartedAtRef = useRef(0);
   const recordingPeakRef = useRef(0);
+  const analyserActiveRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const levelRafRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -2087,21 +2088,30 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           "Não consegui descartar",
           "Não consegui tirar essa pergunta da fila neste celular. Libera espaço e tenta de novo.",
         );
-        return;
+        return false;
       }
       refreshPendingQueue(userId);
     }
+    const chatMessages =
+      conversationsRef.current.find((chat) => chat.id === entry.conversationId)
+        ?.messages ?? [];
     const bubbleId =
       entry.bubbleId ??
       (entry.messageId &&
-      conversationsRef.current
-        .find((chat) => chat.id === entry.conversationId)
-        ?.messages.some((message) => message.id === entry.messageId)
+      chatMessages.some((message) => message.id === entry.messageId)
         ? entry.messageId
-        : undefined);
+        : chatMessages.find(
+            (message) =>
+              message.pending &&
+              message.role === "user" &&
+              (entry.audio
+                ? Boolean(message.audioUrl)
+                : message.text === entry.text),
+          )?.id);
     if (bubbleId) setMessagePending(entry.conversationId, bubbleId, false);
     setFailedSends((current) => current.filter((item) => item !== entry));
     clearError();
+    return true;
     if (isOnlineNow()) void flushPending();
   };
 
@@ -2774,7 +2784,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           error:
             "Não consegui tirar essa pergunta da fila neste celular. Libera espaço e tenta de novo.",
         });
-        return;
+        return false;
       }
       refreshPendingQueue(userId);
       setMessagePending(failedSend.conversationId, bubbleId, false);
@@ -3216,7 +3226,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           ? Math.round((Date.now() - recordingStartedAtRef.current) / 1000)
           : 0,
       );
-      if (seconds >= 2 && recordingPeakRef.current > 0 && recordingPeakRef.current < 0.02) {
+      if (seconds >= 2 && analyserActiveRef.current && recordingPeakRef.current === 0) {
         if (
           userIdRef.current === ownerId &&
           !deletedConversationIdsRef.current.has(conversationId)
@@ -3479,6 +3489,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       setRecordingSeconds(0);
       recordingStartedAtRef.current = Date.now();
       recordingPeakRef.current = 0;
+      analyserActiveRef.current = false;
       setRecordingSilent(false);
       // Onda ligada ao microfone de verdade: sem isso a barrinha
       // dançava igual com silêncio e o motorista só descobria
@@ -3491,6 +3502,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         if (AudioCtor) {
           const context = new AudioCtor();
           audioContextRef.current = context;
+        analyserActiveRef.current = true;
           const source = context.createMediaStreamSource(stream);
           const analyser = context.createAnalyser();
           analyser.fftSize = 256;
@@ -4849,8 +4861,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                                   message.id === entry.bubbleId,
                               ),
                           )
-                          .forEach((entry) => discardFailedSend(entry));
-                        clearError();
+                          .every((entry) => discardFailedSend(entry)) &&
+                          clearError();
                       }}
                       className="mt-2 flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95"
                     >

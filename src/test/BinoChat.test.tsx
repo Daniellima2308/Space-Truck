@@ -219,6 +219,23 @@ describe("chat do Bino", () => {
     expect(screen.getByTestId("bino-chat-audio")).not.toHaveAttribute("controls");
   });
 
+  it("nova conversa reaproveita a vazia de saudação em vez de duplicar", () => {
+    const seeded = [{
+      id: "chat-1", title: "Opa, e aí?",
+      createdAt: "2026-12-11T00:00:00.000Z", updatedAt: "2026-12-11T00:01:00.000Z",
+      messages: [
+        { id: "m1", role: "user", text: "Opa, e aí?", createdAt: "2026-12-11T00:00:00.000Z" },
+        { id: "m2", role: "bino", text: "Opa, e aí? De volta na estrada?", createdAt: "2026-12-11T00:00:30.000Z" },
+      ],
+    }];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Nova conversa/i }));
+    const saved = JSON.parse(localStorage.getItem("bino-chats:v1:conta-a") ?? "[]") as unknown[];
+    expect(saved).toHaveLength(1);
+  });
+
   it("quando a IA falha, mostra frase simples e nunca o erro técnico", async () => {
     callBinoChatMock.mockRejectedValue(
       new Error("Edge Function returned a non-2xx status code"),
