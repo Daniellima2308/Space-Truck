@@ -3865,3 +3865,129 @@ Deno.test("notinha: leitura inválida ou com dado pessoal não vira lançamento"
   assertEquals(comPlaca.station, undefined);
   assertEquals(comPlaca.date, undefined);
 });
+
+Deno.test("notinha: cartão concluído não é semente de lançamento novo", () => {
+  // Sequência do Codex na PR #320: notinha virou cartão, depois o
+  // motorista começa OUTRA despesa — categoria e data da notinha
+  // antiga não podem vazar pro lançamento novo.
+  const history = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: despesa · R$ 85,00 · alimentação · Almoço · 14/12/2026.\n\nMontei o cartão com o que li na notinha. Confere aí embaixo e confirma se tiver certo — nada entra antes do teu toque. Se algo tiver errado, cancela e me fala o certo.",
+    },
+    { role: "user" as const, text: "lança uma despesa" },
+    {
+      role: "bino" as const,
+      text: "Bora lançar essa despesa. Quanto foi?",
+    },
+  ];
+  const flow = launchFlow("50", history);
+  // Sem herdar motivo/data: pergunta o motivo do gasto novo.
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assertEquals(flow.draft.value, 50);
+    assertEquals(flow.draft.category, undefined);
+    assertEquals(flow.draft.date, undefined);
+  }
+});
+
+Deno.test("notinha handler: data da legenda manda mais que a da foto", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "abastecimento",
+        value: 700,
+        liters: 150,
+        station: "Graal",
+        date: "2026-12-10",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-5", {
+      role: "chat",
+      message: "lança abastecimento ontem",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const body = await response.json() as {
+      reply: string;
+      proposal?: Record<string, unknown>;
+    };
+    const [year, month, day] = todaySaoPaulo().split("-").map(Number);
+    const ontem = new Date(Date.UTC(year, month - 1, day - 1))
+      .toISOString().slice(0, 10);
+    assertEquals(body.proposal?.date, ontem);
+    assert(!body.reply.includes("10/12/2026"));
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("notinha handler: falha ao ler viagem não vira 'sem viagem aberta'", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "trips?": () => new Error("postgrest fora do ar"),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "despesa",
+        value: 85,
+        category: "alimentacao",
+        description: "Almoço",
+        date: "2026-12-14",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-6", {
+      role: "chat",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const body = await response.json() as {
+      reply: string;
+      proposal?: unknown;
+    };
+    assertEquals(body.proposal, undefined);
+    assert(body.reply.includes("Não consegui ver tua viagem agora"));
+    assert(!body.reply.includes("precisa ter uma viagem aberta"));
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("foto: JSON truncado ou sem reply nunca vaza cru pro motorista", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  let texto = '{"reply":"Li tua notinha","receipt":{"kind":"despesa","val';
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiOk(texto),
+  });
+  try {
+    let result = await analyzeImage({
+      data: JPEG_SAMPLE,
+      mimeType: "image/jpeg",
+    });
+    assertEquals(result.ok, true);
+    assert(!result.text?.includes("{"));
+    assertEquals(result.receipt, null);
+
+    texto = '{"reply":"","receipt":null}';
+    result = await analyzeImage({ data: JPEG_SAMPLE, mimeType: "image/jpeg" });
+    assertEquals(result.ok, true);
+    assert(!result.text?.includes("{"));
+    assertEquals(result.receipt, null);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});

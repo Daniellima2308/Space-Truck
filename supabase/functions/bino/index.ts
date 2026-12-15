@@ -1346,6 +1346,12 @@ function mergeLaunchText(
     ...draft,
     dateOffsetDays: draftDateOffset(normalized, draft.dateOffsetDays),
   };
+  // Data relativa dita pelo usuário ("ontem") é data informada:
+  // marca como conhecida e manda mais que data lida na notinha.
+  if (/\b(hoje|ontem|anteontem|antes de ontem|amanha)\b/.test(normalized)) {
+    next.date = undefined;
+    next.dateKnown = true;
+  }
 
   if (/\b(diesel|combustivel|abastec\w*)\b/.test(normalized)) {
     next.kind = "abastecimento";
@@ -1563,12 +1569,10 @@ export function launchFlow(
     for (let i = history.length - 1; i >= 0; i -= 1) {
       const message = history[i];
       if (message.role === "bino" && !isCollectionQuestion(message.text)) {
-        // A resposta da foto com resumo da notinha + pergunta de
-        // coleta É parte da coleta: entra como semente do rascunho.
-        if (parseReceiptSummary(message.text)) {
-          segment.unshift(message);
-          continue;
-        }
+        // Resumo de notinha que já virou cartão (sem pergunta de
+        // coleta) encerra aquela coleta: nunca é semente de um
+        // lançamento novo. Só resumo COM pergunta de coleta entra,
+        // pelo caminho normal abaixo.
         break;
       }
       segment.unshift(message);
@@ -1785,8 +1789,19 @@ export function receiptSummary(draft: BinoLaunchDraft): string {
     }
     if (draft.description) parts.push(draft.description);
   }
-  if (draft.date) parts.push(formatDateBR(draft.date));
-  else if (draft.dateKnown === false) parts.push("sem data legível");
+  if (draft.date) {
+    parts.push(formatDateBR(draft.date));
+  } else if (draft.dateKnown === false) {
+    parts.push("sem data legível");
+  } else if (draft.dateKnown) {
+    // Data dita na legenda ("ontem"): grava a data resolvida no
+    // resumo pra coleta seguinte reconstruir o mesmo dia.
+    const [year, month, day] = todaySaoPaulo().split("-").map(Number);
+    const resolved = new Date(
+      Date.UTC(year, month - 1, day + draft.dateOffsetDays),
+    ).toISOString().slice(0, 10);
+    parts.push(formatDateBR(resolved));
+  }
   return `Li na notinha: ${parts.join(" · ")}.`;
 }
 
@@ -4080,8 +4095,10 @@ export async function analyzeImage(
   }
 
   // JSON {reply, receipt}: leitura da notinha validada no servidor.
-  // Resposta fora do formato (modelo antigo) segue como análise
-  // comum, sem lançamento — nunca quebra a foto por formato.
+  // Texto puro (modelo antigo) segue como análise comum, sem
+  // lançamento. Mas resposta que COMEÇA como JSON e não parseia
+  // (truncada) ou vem sem reply nunca vaza crua pro motorista:
+  // vira pedido neutro pra mandar de novo, sem cartão.
   let reply = text;
   let receipt: BinoReceipt | null = null;
   try {
@@ -4092,8 +4109,13 @@ export async function analyzeImage(
     if (typeof parsed.reply === "string" && parsed.reply.trim()) {
       reply = parsed.reply.trim();
       receipt = validateReceipt(parsed.receipt);
+    } else if (text.trim().startsWith("{")) {
+      reply = "Não consegui ler a foto direito. Me manda de novo ou conta o que tem nela.";
     }
   } catch {
+    if (text.trim().startsWith("{")) {
+      reply = "Não consegui ler a foto direito. Me manda de novo ou conta o que tem nela.";
+    }
     // Texto puro: análise comum.
   }
 
@@ -4364,6 +4386,8 @@ export async function handleRequest(req: Request): Promise<Response> {
   // Contexto da viagem aberta pra montar cartão também a partir da
   // leitura da notinha (foto), depois da análise.
   let tripContext: ProposalContext | null = null;
+  // Falha de leitura dos dados NÃO é "sem viagem aberta".
+  let tripReadFailed = false;
   let captionDraft: BinoLaunchDraft | null = null;
   let chatCommand = false;
   if (role === "chat") {
@@ -4461,6 +4485,8 @@ export async function handleRequest(req: Request): Promise<Response> {
         deterministicSuffix = reply;
       }
       proposal = null;
+      tripContext = null;
+      tripReadFailed = true;
       userDataSummary = undefined;
       prompt = sanitized.text;
     }
@@ -4532,10 +4558,23 @@ export async function handleRequest(req: Request): Promise<Response> {
         ...(captionDraft?.category
           ? { category: captionDraft.category }
           : {}),
+        // Data dita na legenda ("ontem", data da coleta) manda
+        // mais que a data lida na foto.
+        ...(captionDraft?.dateKnown
+          ? {
+            date: captionDraft.date,
+            dateOffsetDays: captionDraft.dateOffsetDays,
+            dateKnown: true,
+          }
+          : {}),
       };
       const summary = receiptSummary(draft);
       const question = collectionQuestion(draft);
-      if (!tripContext) {
+      if (tripReadFailed) {
+        deterministicSuffix =
+          `${summary}\n\nNão consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço contigo.`;
+        brain.text = summary;
+      } else if (!tripContext) {
         deterministicSuffix =
           `${summary}\n\nPra eu lançar isso, precisa ter uma viagem aberta. Abre em Operação → Nova Viagem e me manda a foto de novo que eu monto o cartão.`;
         brain.text = summary;

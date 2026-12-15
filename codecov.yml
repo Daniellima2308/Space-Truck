@@ -29,3 +29,7 @@ ignore:
   - "dist/**"
   - "storybook-static/**"
   - "src/integrations/supabase/types.ts"
+  # Stories são vitrine do Storybook, não código de produção
+  # (mesma exclusão que o Sonar já faz em sonar-project.properties).
+  - "src/**/*.stories.ts"
+  - "src/**/*.stories.tsx"
