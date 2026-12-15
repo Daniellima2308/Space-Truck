@@ -61,6 +61,7 @@ vi.mock("@/lib/icons", () => ({
   iconLoader2: {},
   iconMessageCircle: {},
   iconMic: {},
+  iconMoreVertical: {},
   iconPencil: {},
   iconPlus: {},
   iconReceipt: {},
@@ -321,7 +322,10 @@ describe("chat do Bino", () => {
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -409,7 +413,10 @@ describe("cobertura do chat do Bino", () => {
     seedOneChat();
     openList();
     fireEvent.click(
-      screen.getByRole("button", { name: /Renomear conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Renomear conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.change(screen.getByTestId("bino-chat-rename-input"), {
       target: { value: "Blitz na 101" },
@@ -423,7 +430,10 @@ describe("cobertura do chat do Bino", () => {
     seedOneChat();
     openList();
     fireEvent.click(
-      screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.click(screen.getByRole("button", { name: /Cancelar exclusão/i }));
     expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
@@ -436,7 +446,10 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getByText("Tem sim, no km 120.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
     fireEvent.click(
-      screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -2265,7 +2278,10 @@ describe("cobertura do chat do Bino", () => {
       // Apaga a conversa antes de a leitura terminar.
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
-        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+        screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
       );
       fireEvent.click(
         screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -2424,7 +2440,10 @@ describe("cobertura do chat do Bino", () => {
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
-        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+        screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
       );
       fireEvent.click(
         screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -2915,7 +2934,10 @@ describe("cobertura do chat do Bino", () => {
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
-        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+        screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
       );
       fireEvent.click(
         screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -3052,7 +3074,7 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Resumo geral/i })).toBeTruthy();
   });
 
@@ -3202,9 +3224,9 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     fireEvent.click(screen.getByTestId("bino-dismiss"));
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
     expect(screen.getByTestId("bino-hint-up")).toBeTruthy();
   });
 
@@ -3231,11 +3253,11 @@ describe("cobertura do chat do Bino", () => {
     };
     swipeUp();
     fireEvent.click(screen.getByRole("button", { name: /Fechar opções rápidas/i }));
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
     swipeUp();
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     swipeUp();
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
   });
 
   it("dica durante o gesto diz fechar quando soltar vai fechar", () => {
@@ -3247,11 +3269,11 @@ describe("cobertura do chat do Bino", () => {
       if (release) fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
     };
     swipeUp(true);
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     swipeUp(false);
     expect(screen.getByText(/Solta pra fechar as opções/i)).toBeTruthy();
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
   });
 
   it("cancelar o deslize: X e repetir pro lado fecham a caixa de digitar", () => {
@@ -3502,6 +3524,68 @@ describe("cobertura do chat do Bino", () => {
     const copies = screen.getAllByTestId("bino-action-copy");
     fireEvent.click(copies[copies.length - 1]);
     expect(await screen.findByText(/Não consegui copiar agora/i)).toBeInTheDocument();
+  });
+
+  it("menu da conversa: setas navegam e Escape fecha só o menu", () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:00:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    const menu = screen.getByRole("menu", { name: /Opções da conversa/i });
+    expect(document.activeElement).toBe(menu);
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /Renomear conversa/i }),
+    );
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /Excluir conversa/i }),
+    );
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /Renomear conversa/i }),
+    );
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: /Opções da conversa/i })).toBeNull();
+    // O chat continua aberto: Escape local não fecha a janela inteira.
+    expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
+  });
+
+  it("movimento reduzido ligado no sistema troca o WebP pelo pôster", () => {
+    let listener: ((event: { matches: boolean }) => void) | undefined;
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_: string, cb: typeof listener) => {
+        listener = cb;
+      },
+      removeEventListener: () => undefined,
+    })) as typeof window.matchMedia;
+    try {
+      const { container } = render(<BinoChat />);
+      const img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toMatch(/\.webp$/);
+      act(() => listener?.({ matches: true }));
+      expect(container.querySelector("img")?.getAttribute("src")).toMatch(
+        /\.png$/,
+      );
+    } finally {
+      window.matchMedia = original;
+    }
   });
 });
 

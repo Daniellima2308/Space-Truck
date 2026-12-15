@@ -34,6 +34,7 @@ import {
   iconFuel,
   iconLoader2,
   iconMic,
+  iconMoreVertical,
   iconPencil,
   iconPlus,
   iconReceipt,
@@ -87,6 +88,10 @@ import {
   type BinoConversation,
   type BinoSuggestion,
 } from "@/lib/binoChat";
+import {
+  binoAnimationSrc,
+  type BinoAnimationState,
+} from "@/lib/binoAnimations";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
 import { formatCurrency, formatNumber } from "@/lib/calculations";
 import {
@@ -216,21 +221,21 @@ function BinoRecordingBar({
       <span role="status" aria-live="polite" className="sr-only">
         Gravando áudio. Ao atingir 1 minuto, envia sozinho.
       </span>
-      <div className="bino-rec-in relative overflow-hidden rounded-[20px] border border-lime-400/50 bg-gradient-to-br from-[#0a1f12] via-[#07150c] to-black px-3 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.55),0_0_0_1px_rgba(129,241,108,0.12),0_0_24px_rgba(129,241,108,0.18)]">
+      <div className="bino-rec-in relative overflow-hidden rounded-[1.75rem] bg-muted/70 px-3 py-2.5">
         <div className="flex items-center gap-3">
           <span className="relative flex h-11 w-11 shrink-0 items-center justify-center">
             <span aria-hidden="true" className="bino-rec-ring absolute inset-0 rounded-full border-2 border-lime-400/70" />
-            <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_0_18px_rgba(129,241,108,0.55)]">
+            <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full bg-lime-400 text-black">
               <FontAwesomeIcon icon={iconMic} className="h-4 w-4" />
             </span>
-            <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 animate-pulse rounded-full bg-red-500 ring-2 ring-black" />
+            <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 animate-pulse rounded-full bg-red-500 ring-2 ring-background" />
           </span>
           <div className="min-w-0 flex-1">
             <div className="flex items-baseline gap-2">
-              <span className="text-lg font-black tabular-nums leading-none text-white">
+              <span className="text-lg font-bold tabular-nums leading-none text-foreground">
                 {formatAudioTime(seconds)}
               </span>
-              <span className="text-[11px] font-bold tabular-nums text-lime-300/80">
+              <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
                 de {formatAudioTime(MAX_AUDIO_SECONDS)}
               </span>
             </div>
@@ -239,7 +244,7 @@ function BinoRecordingBar({
                 (height, index) => (
                   <span
                     key={index}
-                    className="bino-rec-bar w-[3px] shrink-0 rounded-full bg-gradient-to-t from-green-500 to-lime-300"
+                    className="bino-rec-bar w-[3px] shrink-0 rounded-full bg-lime-500 dark:bg-lime-400"
                     style={{
                       height: `${Math.round(height * 100)}%`,
                       animationDelay: `${index * 0.09}s`,
@@ -253,7 +258,7 @@ function BinoRecordingBar({
             type="button"
             onClick={onCancel}
             aria-label="Cancelar gravação"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/5 text-white transition active:scale-90"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-90"
           >
             <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
           </button>
@@ -262,15 +267,15 @@ function BinoRecordingBar({
             type="button"
             onClick={onSend}
             aria-label="Parar e enviar o áudio"
-            className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 sm:px-4 text-sm font-black text-black shadow-[0_0_20px_rgba(129,241,108,0.45)] transition active:scale-95"
+            className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95 sm:px-4"
           >
             <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
             {compact ? "Enviar" : "Parar e enviar"}
           </button>
         </div>
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-white/10">
+        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-foreground/10">
           <div
-            className="h-full bg-gradient-to-r from-green-500 to-lime-300 transition-[width] duration-1000 ease-linear"
+            className="h-full bg-lime-500 transition-[width] duration-1000 ease-linear dark:bg-lime-400"
             style={{ width: `${progress}%` }}
           />
         </div>
@@ -279,19 +284,46 @@ function BinoRecordingBar({
   );
 }
 
+
+/** Preferência de movimento reduzido, reativa: ligou no sistema, o
+ * WebP animado troca pelo pôster PNG sem esperar outro render. */
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
 /** Avatar do Bino: círculo verde-limão com a inicial, sobre o preto. */
-function BinoAvatar({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
+function BinoAvatar({
+  size = "md",
+  state = "idle",
+}: Readonly<{
+  size?: "sm" | "md" | "lg";
+  state?: BinoAnimationState;
+}>) {
   const sizes = {
     sm: "h-9 min-w-9 text-base",
     md: "h-12 min-w-12 text-xl",
     lg: "h-14 min-w-14 text-2xl",
   } as const;
+  const reducedMotion = useReducedMotion();
   return (
     <img
-      src="/branding/bino/official/bino-avatar-2d-oficial.png"
+      src={binoAnimationSrc(state, reducedMotion)}
       alt=""
       aria-hidden="true"
-      className={`rounded-full object-cover ring-2 ring-lime-400/70 shadow-md ${sizes[size]}`}
+      className={`rounded-full object-cover ring-1 ring-border ${sizes[size]}`}
     />
   );
 }
@@ -313,6 +345,7 @@ function BinoStatusIndicator({
   phase: "thinking" | "thinking-long" | "typing";
 }) {
   const isTyping = phase === "typing";
+  const reducedMotion = useReducedMotion();
   const label =
     phase === "typing"
       ? "Digitando…"
@@ -325,14 +358,18 @@ function BinoStatusIndicator({
         {!isTyping && (
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-lime-400 opacity-40" />
         )}
-        <span
-          className={`relative flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-lime-300 to-green-500 text-base font-black text-black shadow-md ${isTyping ? "animate-bounce" : ""}`}
-        >
-          B
-        </span>
+        <img
+          src={binoAnimationSrc(
+            isTyping ? "digitando" : "pensando",
+            reducedMotion,
+          )}
+          alt=""
+          aria-hidden="true"
+          className={`relative h-9 w-9 rounded-full object-cover ring-1 ring-border ${isTyping ? "animate-bounce" : ""}`}
+        />
       </span>
-      <span className="flex items-center gap-2 rounded-full border border-border bg-card px-3 py-2 shadow-sm">
-        <span className="text-xs font-black text-foreground">{label}</span>
+      <span className="flex items-center gap-2 py-2">
+        <span className="text-[13px] font-medium text-muted-foreground">{label}</span>
         <span className="flex items-center gap-1" aria-hidden="true">
           {[0, 1, 2].map((dot) => (
             <span
@@ -788,10 +825,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const medallionRef = useRef<HTMLButtonElement | null>(null);
   const hintBarRef = useRef<HTMLSpanElement | null>(null);
-  const reducedMotion =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = useReducedMotion();
   const applySwipeFollow = (dx: number, dy: number) => {
     const follow = swipeFollow(dx, dy, reducedMotion);
     const wrap = wrapRef.current;
@@ -870,6 +904,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [menuChatId, setMenuChatId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
@@ -3336,57 +3371,57 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           {medallionExpanded && (() => {
             const ctx = binoScreenContext(pathname);
             return (
-              <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[16px] border border-border bg-card p-3 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
+              <section style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[1.5rem] border border-border/60 bg-card p-4 shadow-2xl" aria-label="Opções rápidas do Bino nesta tela">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-black text-foreground">{ctx.title}</p>
+                    <p className="text-[15px] font-bold text-foreground">{ctx.title}</p>
                     <p className="mt-0.5 text-xs text-muted-foreground">{ctx.insight}</p>
                   </div>
                   <button type="button" aria-label="Fechar opções rápidas"
                     onClick={() => surfaceEvent("dismiss")}
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground active:scale-95">
+                    className="-mr-1 -mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95">
                     <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
                   </button>
                 </div>
-                <div className="mt-2 flex flex-col gap-1.5">
+                <div className="mt-3 flex flex-col gap-2">
                   {ctx.actions.map((action) => (
                     <button key={action.label} type="button"
                       onClick={() => { surfaceEvent("open-full"); openChat(); if (conversations.length > 0) startNewChat(); setInput(action.prompt); }}
-                      className="min-h-[52px] rounded-[12px] border border-lime-400/40 bg-background px-3 text-left text-sm font-bold text-foreground active:scale-[0.98]">
+                      className="min-h-[52px] rounded-2xl bg-muted/70 px-4 text-left text-sm font-semibold text-foreground transition hover:bg-muted active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
                       {action.label}
                     </button>
                   ))}
                 </div>
-              </div>
+              </section>
             );
           })()}
           {miniOpen && (
             <div
               style={{ maxWidth: "calc(100vw - 32px)" }}
-              className="w-[340px] bino-mini-in rounded-[16px] border border-lime-400/40 bg-card p-3 shadow-2xl"
+              className="w-[340px] bino-mini-in rounded-[1.5rem] border border-border/60 bg-card p-4 shadow-2xl"
               role="group"
               aria-label="Conversa rápida com o Bino"
               data-testid="bino-mini"
             >
               <div className="flex items-center gap-2">
                 <span className="bino-avatar-bob inline-flex"><BinoAvatar size="sm" /></span>
-                <p className="min-w-0 flex-1 truncate text-sm font-black text-foreground">
+                <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">
                   Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
                 </p>
                 <button type="button" onClick={expandMini}
-                  className="min-h-[40px] shrink-0 rounded-full border border-lime-400/50 bg-background px-3 text-xs font-black text-foreground active:scale-95">
+                  className="min-h-[40px] shrink-0 rounded-full bg-muted/70 px-3.5 text-xs font-bold text-foreground transition hover:bg-muted active:scale-95">
                   Abrir conversa
                 </button>
                 <button type="button" aria-label="Fechar a conversa rápida"
                   onClick={closeMini}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-background text-muted-foreground active:scale-95">
+                  className="-mr-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95">
                   <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
                 </button>
               </div>
               <div className="mt-2 flex max-h-[46vh] flex-col gap-2 overflow-y-auto pr-0.5" aria-live="polite">
                 {miniMessages.map((message) =>
                   message.role === "user" ? (
-                    <p key={message.id} className="bino-bubble-user max-w-[88%] self-end rounded-[14px] rounded-br-[4px] bg-lime-400 px-3 py-2 text-sm font-semibold text-black">
+                    <p key={message.id} className="bino-bubble-user max-w-[88%] self-end rounded-[1.25rem] rounded-br-md bg-muted px-3.5 py-2 text-sm text-foreground">
                       {message.text}
                       {message.pending && (
                         <span className="mt-0.5 block text-[11px] font-bold opacity-70">Aguardando sinal</span>
@@ -3396,9 +3431,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     <div key={message.id} className="flex w-full flex-col items-start">
                       <button type="button" onClick={expandMini}
                         aria-label="Abrir a conversa inteira com o Bino"
-                        className="bino-reply-glow max-w-[92%] self-start rounded-[14px] rounded-bl-[4px] border border-border bg-background px-3 py-2 text-left text-sm text-foreground active:scale-[0.99]">
+                        className="max-w-[95%] self-start px-1 py-1 text-left text-sm leading-relaxed text-foreground transition active:scale-[0.99]">
                         <span className="line-clamp-6 whitespace-pre-wrap">{stripBinoMarkdown(message.text)}</span>
-                        <span className="mt-1 block text-[11px] font-black text-primary-text">Toca pra abrir a conversa</span>
+                        <span className="mt-1.5 block text-[11px] font-semibold text-muted-foreground">Toca pra abrir a conversa</span>
                       </button>
                       {message.proposal && miniId && (
                         <div className="w-[92%]">
@@ -3415,7 +3450,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   ),
                 )}
                 {miniOutgoing.map((text, index) => (
-                  <p key={`${index}-${text}`} className="bino-bubble-user max-w-[88%] self-end rounded-[14px] rounded-br-[4px] bg-lime-400 px-3 py-2 text-sm font-semibold text-black">{text}</p>
+                  <p key={`${index}-${text}`} className="bino-bubble-user max-w-[88%] self-end rounded-[1.25rem] rounded-br-md bg-muted px-3.5 py-2 text-sm text-foreground">{text}</p>
                 ))}
                 {(sending || miniOutgoing.length > 0) && !miniFailed && miniLast?.role !== "bino" && (
                   <BinoStatusIndicator phase={thinkingLong ? "thinking-long" : "thinking"} />
@@ -3425,16 +3460,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 )}
                 <div ref={miniEndRef} aria-hidden="true" />
                 {miniFailed && (
-                  <div className="rounded-[12px] border border-border bg-background p-2.5">
+                  <div className="rounded-2xl bg-warning/10 p-3">
                     <p className="text-xs font-bold text-foreground">{miniFailed.error ?? "Não consegui responder agora."}</p>
                     <button type="button" onClick={() => void retrySend(miniFailed)}
-                      className="mt-2 min-h-[44px] rounded-[10px] bg-lime-400 px-3 text-sm font-black text-black active:scale-95">
+                      className="mt-2 min-h-[44px] rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95">
                       Tentar de novo
                     </button>
                   </div>
                 )}
                 {error && (!miniFailed || errorTitle === "Não consegui gravar o áudio") && (
-                  <div className="rounded-[12px] border border-border bg-background p-2.5" role="alert">
+                  <div className="rounded-2xl bg-warning/10 p-3" role="alert">
                     <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
                     <p className="mt-0.5 text-xs font-semibold text-muted-foreground">{error}</p>
                   </div>
@@ -3454,7 +3489,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           )}
           {composerOpen && !recording && (
             <form
-              style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] bino-composer-in items-center gap-2 rounded-[16px] border border-lime-400/40 bg-card p-2 shadow-2xl"
+              style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] bino-composer-in items-center gap-1 rounded-[1.75rem] border border-border/60 bg-card p-1.5 shadow-2xl"
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = composerText.trim();
@@ -3483,7 +3518,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             >
               <button type="button" aria-label="Fechar a caixa de digitar"
                 onClick={closeMini}
-                className="flex h-12 w-10 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-muted-foreground active:scale-95">
+                className="flex h-11 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95">
                 <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
               </button>
               <label htmlFor="bino-composer" className="sr-only">Fala ou digita pra mim</label>
@@ -3492,15 +3527,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 value={composerText}
                 onChange={(event) => setComposerText(event.target.value)}
                 placeholder="Fala ou digita pra mim…"
-                className="h-12 min-w-0 flex-1 rounded-[12px] bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
+                className="h-11 min-w-0 flex-1 rounded-full bg-muted/70 px-4 text-[15px] text-foreground outline-none transition focus:bg-muted placeholder:text-muted-foreground"
               />
               <button type="button" data-testid="bino-mini-mic" aria-label="Gravar áudio pro Bino"
                 onClick={startMiniRecording}
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-foreground">
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-95">
                 <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
               </button>
               <button type="submit" aria-label="Enviar pro Bino"
-                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] bg-lime-400 text-black transition active:scale-90 ${composerText.trim() ? "bino-send-ready" : "opacity-70"}`}>
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition active:scale-90 ${composerText.trim() ? "bino-send-ready" : "opacity-70"}`}>
                 <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
               </button>
             </form>
@@ -3651,7 +3686,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             data-dragging={dragMode || undefined}
             className={`relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card transition ${dragMode ? `cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-lime-400 ${reducedMotion ? "" : "scale-110"}` : "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 active:scale-[0.97]"}`}
           >
-            <img src="/branding/bino/official/bino-avatar-2d-oficial.png" alt="" className="h-14 w-14 rounded-full object-cover" />
+            <img src={binoAnimationSrc("idle", reducedMotion)} alt="" className="h-14 w-14 rounded-full object-cover" />
             {dragMode && (
               <span aria-live="polite" data-testid="bino-drag-hint" className={`bino-hint-pill-in pointer-events-none absolute -top-10 z-10 whitespace-nowrap rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg ${medallionOnLeft ? "left-0" : "right-0"}`}>
                 Arrasta pra onde quiser — solta pra deixar aqui
@@ -3697,19 +3732,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             if (event.key === "Escape") closeChat();
           }}
         >
-          <div className="absolute inset-x-2 bottom-2 flex max-h-[92vh] flex-col overflow-hidden rounded-[2rem] border border-lime-400/25 bg-background shadow-2xl">
-            <div className="bg-gradient-to-r from-lime-400/15 via-background to-background p-4 pb-3">
+          <div className="absolute inset-x-2 bottom-2 flex max-h-[92vh] flex-col overflow-hidden rounded-[1.75rem] border border-border/60 bg-background shadow-2xl">
+            {view === "list" && (
+            <div className="px-5 pb-2 pt-5">
               <div className="flex items-center gap-3">
-                <BinoAvatar size="lg" />
+                <BinoAvatar size="md" />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[11px] font-black uppercase tracking-[0.2em] text-primary-text">
-                    Space Truck
-                  </p>
-                  <h2 className="text-2xl font-black leading-tight text-foreground">Bino</h2>
-                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                    Frete, rota e contas
-                  </p>
-                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <h2 className="text-xl font-bold leading-tight text-foreground">Bino</h2>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
                     <span
                       aria-hidden="true"
                       className={`h-2 w-2 rounded-full ${online ? "bg-green-500" : "bg-amber-500"}`}
@@ -3721,19 +3751,20 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   type="button"
                   onClick={closeChat}
                   aria-label="Fechar o chat do Bino"
-                  className="flex h-12 min-w-12 items-center justify-center rounded-2xl border border-border bg-card px-4 text-sm font-black text-foreground shadow-sm"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   <FontAwesomeIcon icon={iconX} className="h-5 w-5" />
                 </button>
               </div>
             </div>
 
+            )}
             {view === "list" && (
-              <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
+              <div className="flex min-h-0 flex-1 flex-col px-3 pb-3">
                 {/* Pesquisa: pequena, cinza e com lupa — visivelmente uma
                     pesquisa, nunca um campo de pergunta. O campo de pergunta
                     é grande, verde e fica só dentro da conversa. */}
-                <div className="flex items-center gap-2 rounded-full border border-border bg-muted/50 px-3">
+                <div className="mx-2 flex items-center gap-2.5 rounded-full bg-muted/70 px-4 transition focus-within:bg-muted">
                   <FontAwesomeIcon
                     icon={iconSearch}
                     className="h-4 w-4 shrink-0 text-muted-foreground"
@@ -3748,7 +3779,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Buscar conversa"
-                    className="h-11 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
+                    className="h-12 min-w-0 flex-1 bg-transparent text-[15px] text-foreground outline-none placeholder:text-muted-foreground"
                   />
                   {searching && (
                     <button
@@ -3779,12 +3810,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   </p>
                 )}
 
-                <div className="mt-3 flex items-center gap-2">
+                <div className="mx-2 mt-3 flex items-center gap-1">
                   <button
                     type="button"
                     data-testid="bino-chat-new"
                     onClick={startNewChat}
-                    className="flex h-14 flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-lime-400 to-green-500 px-4 text-base font-black text-black shadow-[0_6px_20px_rgba(34,197,94,0.35)] transition active:scale-[0.98]"
+                    className="flex h-12 flex-1 items-center justify-center gap-2 rounded-full bg-lime-400 px-4 text-[15px] font-bold text-black transition hover:bg-lime-300 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   >
                     <FontAwesomeIcon icon={iconPlus} className="h-5 w-5" />
                     <span>Nova conversa</span>
@@ -3793,22 +3824,22 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     type="button"
                     onClick={() => setView("settings")}
                     aria-label="Configurações do Bino"
-                    className="flex h-14 min-w-14 items-center justify-center rounded-2xl border border-border bg-card text-foreground shadow-sm"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <FontAwesomeIcon icon={iconSettings} className="h-5 w-5" />
                   </button>
                 </div>
 
-                <p className="mt-4 px-1 text-[11px] font-black uppercase tracking-[0.18em] text-muted-foreground">
+                <p className="mt-5 px-4 text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                   Recentes
                 </p>
                 <div
                   data-testid="bino-chat-list"
-                  className="mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto"
+                  className="mt-1 min-h-0 flex-1 overflow-y-auto pb-2"
                 >
                   {visibleConversations.length === 0 && (
-                    <div className="rounded-3xl border border-border bg-card p-5 text-center">
-                      <BinoAvatar size="md" />
+                    <div className="flex flex-col items-center px-6 py-10 text-center">
+                      <BinoAvatar size="lg" state="acenando" />
                       <p className="mt-3 text-sm font-bold text-foreground">
                         {searching ? "Nenhuma conversa com esse texto." : "Nenhuma conversa ainda."}
                       </p>
@@ -3821,7 +3852,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         <button
                           type="button"
                           onClick={() => setSearch("")}
-                          className="mt-3 inline-flex h-11 items-center rounded-2xl border border-border bg-background px-4 text-sm font-black text-foreground"
+                          className="mt-4 inline-flex h-11 items-center rounded-full bg-muted px-5 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
                         >
                           Ver todas as conversas
                         </button>
@@ -3834,50 +3865,129 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     const lastMessage = chat.messages[chat.messages.length - 1];
                     const hasPending = chat.messages.some((message) => message.pending);
                     return (
-                      <div
-                        key={chat.id}
-                        className="flex items-center gap-3 rounded-3xl border border-border bg-card p-3"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="flex h-11 min-w-11 items-center justify-center rounded-full bg-gradient-to-br from-lime-300/30 to-green-500/20 text-base font-black text-primary-text"
-                        >
-                          {displayTitle.charAt(0).toUpperCase()}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => openConversation(chat.id)}
-                          className="min-w-0 flex-1 text-left"
-                        >
-                          <span className="flex items-baseline justify-between gap-2">
-                            <span className="truncate text-sm font-black text-foreground">
-                              {displayTitle}
-                            </span>
-                            <span className="shrink-0 text-[11px] font-bold text-muted-foreground">
-                              {formatBinoDate(chat.updatedAt)}
-                            </span>
-                          </span>
-                          <span className="mt-0.5 flex items-center gap-1.5">
-                            <span className="block truncate text-xs text-muted-foreground">
-                              {lastMessage
-                                ? stripBinoMarkdown(lastMessage.text)
-                                : "Conversa vazia"}
-                            </span>
-                            {hasPending && (
-                              <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-black text-amber-600">
-                                Guardada
+                      <div key={chat.id} className="relative">
+                        <div className="group flex items-center gap-1 rounded-2xl px-2 py-1 transition hover:bg-foreground/[0.04]">
+                          <button
+                            type="button"
+                            onClick={() => openConversation(chat.id)}
+                            className="min-w-0 flex-1 rounded-xl px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            <span className="flex items-baseline justify-between gap-3">
+                              <span className="truncate text-[15px] font-semibold text-foreground">
+                                {displayTitle}
                               </span>
-                            )}
-                          </span>
-                        </button>
-                        {renamingId === chat.id ? (
-                          <span className="flex items-center gap-1">
+                              <span className="shrink-0 text-xs text-muted-foreground">
+                                {formatBinoDate(chat.updatedAt)}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 flex items-center gap-2">
+                              <span className="block truncate text-[13px] text-muted-foreground">
+                                {lastMessage
+                                  ? stripBinoMarkdown(lastMessage.text)
+                                  : "Conversa vazia"}
+                              </span>
+                              {hasPending && (
+                                <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                                  Guardada
+                                </span>
+                              )}
+                            </span>
+                          </button>
+                          {renamingId !== chat.id && confirmDeleteId !== chat.id && (
+                            <button
+                              type="button"
+                              aria-label={`Opções da conversa ${displayTitle}`}
+                              aria-haspopup="menu"
+                              aria-expanded={menuChatId === chat.id}
+                              onClick={() =>
+                                setMenuChatId((current) =>
+                                  current === chat.id ? null : chat.id,
+                                )
+                              }
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            >
+                              <FontAwesomeIcon icon={iconMoreVertical} className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                        {menuChatId === chat.id && (
+                          <div
+                            role="menu"
+                            tabIndex={-1}
+                            ref={(node) => {
+                              if (node && !node.contains(document.activeElement)) {
+                                node.focus();
+                              }
+                            }}
+                            aria-label={`Opções da conversa ${displayTitle}`}
+                            className="absolute right-3 top-12 z-20 w-52 overflow-hidden rounded-2xl border border-border/60 bg-card py-1.5 shadow-xl outline-none"
+                            onKeyDown={(event) => {
+                              if (event.key === "Escape") {
+                                event.stopPropagation();
+                                setMenuChatId(null);
+                              }
+                              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                                event.preventDefault();
+                                const items = Array.from(
+                                  event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                                    '[role="menuitem"]',
+                                  ),
+                                );
+                                const index = items.indexOf(
+                                  document.activeElement as HTMLButtonElement,
+                                );
+                                const next =
+                                  event.key === "ArrowDown"
+                                    ? items[(index + 1) % items.length]
+                                    : items[(index - 1 + items.length) % items.length];
+                                next?.focus();
+                              }
+                            }}
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              aria-label={`Renomear conversa ${displayTitle}`}
+                              onClick={() => {
+                                setMenuChatId(null);
+                                setRenamingId(chat.id);
+                                setRenameValue(displayTitle);
+                              }}
+                              className="flex h-11 w-full items-center gap-3 px-4 text-left text-sm font-medium text-foreground transition hover:bg-foreground/[0.06]"
+                            >
+                              <FontAwesomeIcon icon={iconPencil} className="h-4 w-4 text-muted-foreground" />
+                              Renomear
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              aria-label={`Excluir conversa ${displayTitle}`}
+                              onClick={() => {
+                                setMenuChatId(null);
+                                setConfirmDeleteId(chat.id);
+                              }}
+                              className="flex h-11 w-full items-center gap-3 px-4 text-left text-sm font-medium text-destructive transition hover:bg-destructive/10"
+                            >
+                              <FontAwesomeIcon icon={iconTrash2} className="h-4 w-4" />
+                              Excluir
+                            </button>
+                          </div>
+                        )}
+                        {renamingId === chat.id && (
+                          <div className="flex items-center gap-2 px-4 pb-3 pt-1">
                             <input
                               data-testid="bino-chat-rename-input"
                               value={renameValue}
                               onChange={(event) => setRenameValue(event.target.value)}
+                              onKeyDown={(event) => {
+                                if (event.key === "Escape") {
+                                  event.stopPropagation();
+                                  setRenamingId(null);
+                                }
+                              }}
                               aria-label="Novo nome da conversa"
-                              className="h-11 w-28 rounded-xl border border-border bg-background px-2 text-sm text-foreground outline-none focus:border-primary"
+                              autoFocus
+                              className="h-11 min-w-0 flex-1 rounded-full bg-muted/70 px-4 text-[15px] text-foreground outline-none transition focus:bg-muted focus:ring-2 focus:ring-primary"
                             />
                             <button
                               type="button"
@@ -3887,31 +3997,30 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                                 setConversations(listBinoConversations(userId));
                                 setRenamingId(null);
                               }}
-                              className="flex h-11 min-w-11 items-center justify-center rounded-xl bg-primary px-2 text-sm font-black text-primary-foreground"
+                              className="flex h-11 shrink-0 items-center justify-center rounded-full bg-lime-400 px-5 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95"
                             >
-                              OK
+                              Salvar
                             </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            aria-label={`Renomear conversa ${displayTitle}`}
-                            onClick={() => {
-                              setRenamingId(chat.id);
-                              setRenameValue(displayTitle);
-                            }}
-                            className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
-                          >
-                            <FontAwesomeIcon icon={iconPencil} className="h-4 w-4" />
-                          </button>
+                            <button
+                              type="button"
+                              aria-label="Cancelar renomear"
+                              onClick={() => setRenamingId(null)}
+                              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] active:scale-95"
+                            >
+                              <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                            </button>
+                          </div>
                         )}
-                        {confirmDeleteId === chat.id ? (
-                          <span className="flex items-center gap-1">
+                        {confirmDeleteId === chat.id && (
+                          <div className="flex items-center gap-2 px-4 pb-3 pt-1">
+                            <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                              Excluir esta conversa?
+                            </p>
                             <button
                               type="button"
                               aria-label="Confirmar exclusão da conversa"
                               onClick={() => handleDelete(chat.id)}
-                              className="flex h-11 min-w-11 items-center justify-center rounded-xl bg-destructive px-2 text-sm font-black text-destructive-foreground"
+                              className="flex h-11 shrink-0 items-center justify-center rounded-full bg-destructive px-5 text-sm font-bold text-destructive-foreground transition active:scale-95"
                             >
                               Excluir
                             </button>
@@ -3919,20 +4028,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                               type="button"
                               aria-label="Cancelar exclusão"
                               onClick={() => setConfirmDeleteId(null)}
-                              className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
+                              className="flex h-11 shrink-0 items-center justify-center rounded-full bg-muted px-5 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-95"
                             >
-                              <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                              Cancelar
                             </button>
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            aria-label={`Excluir conversa ${displayTitle}`}
-                            onClick={() => setConfirmDeleteId(chat.id)}
-                            className="flex h-11 min-w-11 items-center justify-center rounded-xl border border-border bg-background text-foreground"
-                          >
-                            <FontAwesomeIcon icon={iconTrash2} className="h-4 w-4" />
-                          </button>
+                          </div>
                         )}
                       </div>
                     );
@@ -3942,27 +4042,27 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             )}
 
             {view === "settings" && (
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+              <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-3">
                 <button
                   type="button"
                   onClick={() => setView("list")}
-                  className="flex h-12 items-center gap-2 rounded-2xl border border-border bg-card px-4 text-sm font-black text-foreground"
+                  className="-ml-2 flex h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98]"
                 >
                   <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   Voltar para as conversas
                 </button>
 
-                <section className="rounded-3xl border border-border bg-card p-4">
-                  <h3 className="text-base font-black text-foreground">IA offline</h3>
+                <section className="mt-2">
+                  <h3 className="text-base font-bold text-foreground">IA offline</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     A IA offline ainda não chegou. Quando chegar, tu escolhe uma vez se quer
                     baixar ou continuar só com a versão online. As opções vão ser:
                   </p>
-                  <ul className="mt-3 space-y-2">
+                  <ul className="mt-2 divide-y divide-border/60">
                     {OFFLINE_OPTIONS.map((option) => (
                       <li
                         key={option.name}
-                        className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-background p-3"
+                        className="flex items-center justify-between gap-3 py-3"
                       >
                         <span className="text-sm font-bold text-foreground">
                           {option.name} — {option.model}
@@ -3970,7 +4070,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                             {option.hint}
                           </span>
                         </span>
-                        <span className="shrink-0 rounded-full bg-muted px-2 py-1 text-xs font-black text-muted-foreground">
+                        <span className="shrink-0 rounded-full bg-muted px-2.5 py-1 text-xs font-semibold text-muted-foreground">
                           {option.size}
                         </span>
                       </li>
@@ -3982,8 +4082,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   </p>
                 </section>
 
-                <section className="rounded-3xl border border-border bg-card p-4">
-                  <h3 className="text-base font-black text-foreground">Apagar conversas</h3>
+                <section className="mt-8 border-t border-border/60 pt-6">
+                  <h3 className="text-base font-bold text-foreground">Apagar conversas</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     Eu guardo nossas conversas só neste celular. Apagar apaga tudo e não dá pra desfazer.
                   </p>
@@ -3993,14 +4093,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         type="button"
                         data-testid="bino-chat-clear-confirm"
                         onClick={handleClearAll}
-                        className="flex h-12 flex-1 items-center justify-center rounded-2xl bg-destructive px-4 text-sm font-black text-destructive-foreground"
+                        className="flex h-12 flex-1 items-center justify-center rounded-full bg-destructive px-4 text-sm font-bold text-destructive-foreground transition active:scale-[0.98]"
                       >
                         Apagar tudo
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmClearAll(false)}
-                        className="flex h-12 flex-1 items-center justify-center rounded-2xl border border-border bg-background px-4 text-sm font-black text-foreground"
+                        className="flex h-12 flex-1 items-center justify-center rounded-full bg-muted px-4 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
                       >
                         Cancelar
                       </button>
@@ -4010,7 +4110,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       type="button"
                       data-testid="bino-chat-clear"
                       onClick={() => setConfirmClearAll(true)}
-                      className="mt-3 flex h-12 w-full items-center justify-center rounded-2xl border border-destructive/40 bg-destructive/10 px-4 text-sm font-black text-foreground"
+                      className="mt-4 flex h-12 w-full items-center justify-center rounded-full bg-destructive/10 px-4 text-sm font-bold text-destructive transition hover:bg-destructive/15 active:scale-[0.98]"
                     >
                       Apagar todas as conversas
                     </button>
@@ -4021,7 +4121,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
             {view === "chat" && (
               <>
-                <div className="flex items-center gap-2 px-4 pt-3">
+                <div className="flex items-center gap-1 px-3 pt-3">
                   <button
                     type="button"
                     onClick={() => {
@@ -4029,13 +4129,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       setView("list");
                     }}
                     aria-label="Voltar para as conversas"
-                    className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-card text-foreground"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
                   <BinoAvatar size="sm" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-black text-foreground">
+                    <p className="truncate text-[15px] font-semibold text-foreground">
                       {active ? displayBinoTitle(active) : "Conversa comigo"}
                     </p>
                     <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -4053,21 +4153,29 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       setView("settings");
                     }}
                     aria-label="Configurações do Bino"
-                    className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-card text-foreground"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <FontAwesomeIcon icon={iconSettings} className="h-4 w-4" />
+                  </button>
+                <button
+                    type="button"
+                    onClick={closeChat}
+                    aria-label="Fechar o chat do Bino"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <FontAwesomeIcon icon={iconX} className="h-5 w-5" />
                   </button>
                 </div>
 
                 <div
                   data-testid="bino-chat-messages"
-                  className="max-h-[55vh] flex-1 space-y-3 overflow-y-auto p-4"
+                  className="max-h-[55vh] flex-1 space-y-5 overflow-y-auto px-5 py-4"
                 >
                   {!online && (
                     <div
                       data-testid="bino-chat-offline"
                       role="status"
-                      className="rounded-3xl border border-amber-500/40 bg-amber-500/10 p-4"
+                      className="rounded-2xl bg-amber-500/10 px-4 py-3"
                     >
                       <p className="text-sm font-semibold text-foreground">
                         Sem sinal agora. Pode mandar que eu salvo e envio quando voltar.
@@ -4076,7 +4184,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   )}
 
                   {!userId && (
-                    <div role="alert" className="rounded-3xl border border-warning/30 bg-warning/10 p-4 text-sm font-semibold text-foreground">
+                    <div role="alert" className="rounded-2xl bg-warning/10 px-4 py-3 text-sm font-medium text-foreground">
                       Entra na tua conta pra falar comigo.
                     </div>
                   )}
@@ -4086,13 +4194,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       key={message.id}
                       className={`flex gap-2 ${message.role === "user" ? "justify-end" : "justify-start"}`}
                     >
-                      {message.role === "bino" && <BinoAvatar size="sm" />}
-                      <div className={`flex max-w-[80%] flex-col ${message.proposal ? "w-full" : ""}`}>
+                      <div className={`flex flex-col ${message.role === "user" ? "max-w-[85%]" : "w-full"}`}>
                       <div
-                        className={`rounded-3xl px-4 py-3 text-sm leading-relaxed ${
+                        className={`text-[15px] leading-relaxed ${
                           message.role === "user"
-                            ? "rounded-br-md bg-gradient-to-br from-lime-400 to-green-500 font-semibold text-black shadow-sm"
-                            : "rounded-bl-md border border-border bg-card text-foreground shadow-sm"
+                            ? "rounded-[1.4rem] rounded-br-md bg-muted px-4 py-2.5 text-foreground"
+                            : "text-foreground"
                         }`}
                       >
                         {message.role === "bino" ? (
@@ -4114,7 +4221,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                               data-testid="bino-chat-audio"
                               className="w-full"
                             />
-                            <span className="mt-1 block text-[11px] font-bold text-black/60">
+                            <span className="mt-1 block text-[11px] font-medium text-muted-foreground">
                               Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)}
                             </span>
                             <span
@@ -4131,13 +4238,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         ) : (
                           <p className="whitespace-pre-wrap break-words">{message.text}</p>
                         )}
-                        <p
-                          className={`mt-1 text-right text-[10px] font-bold ${
-                            message.role === "user" ? "text-black/60" : "text-muted-foreground"
-                          }`}
-                        >
-                          {message.pending ? (online ? "Aguardando envio" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
-                        </p>
+                        {message.role === "user" && (
+                          <p className="mt-1 text-right text-[11px] text-muted-foreground">
+                            {message.pending ? (online ? "Aguardando envio" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
+                          </p>
+                        )}
                       </div>
                       {message.role === "bino" && message.proposal && (
                         <BinoProposalCard
@@ -4203,7 +4308,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   <div
                     role="alert"
                     data-testid="bino-chat-secondary-error"
-                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
+                    className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
                     <p className="text-sm font-semibold text-foreground">
                       {secondaryError}
@@ -4218,7 +4323,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   <div
                     role="alert"
                     data-testid="bino-chat-error"
-                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
+                    className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
                     <p className="text-sm font-black text-foreground">
                       {errorTitle ?? "Não consegui responder"}
@@ -4248,7 +4353,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                             data-testid="bino-chat-retry"
                             disabled={index > 0 || sending}
                             onClick={() => void retrySend(entry)}
-                            className="mt-1 flex h-11 w-full items-center justify-center rounded-2xl bg-primary px-4 text-sm font-black text-primary-foreground disabled:opacity-50"
+                            className="mt-2 flex h-11 w-full items-center justify-center rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-[0.98] disabled:opacity-50"
                           >
                             {index > 0
                               ? "Tentar de novo (depois da anterior)"
@@ -4324,7 +4429,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           void flushPending();
                         }
                       }}
-                      className="mt-2 flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-background text-foreground"
+                      className="mt-2 flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95"
                     >
                       <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
                     </button>
@@ -4335,7 +4440,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   <div
                     role="alert"
                     data-testid="bino-chat-storage-full"
-                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
+                    className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
                     <p className="text-sm font-black text-foreground">
                       Não consegui salvar a conversa neste celular
@@ -4348,7 +4453,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       type="button"
                       aria-label="Entendi, fechar aviso"
                       onClick={() => setStorageFullNotice(false)}
-                      className="mt-2 flex h-11 items-center justify-center rounded-2xl border border-border bg-background px-4 text-sm font-black text-foreground"
+                      className="mt-2 flex h-11 items-center justify-center rounded-full bg-muted px-5 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
                     >
                       Entendi
                     </button>
@@ -4359,7 +4464,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   <div
                     role="status"
                     data-testid="bino-chat-audio-dropped"
-                    className="mx-4 mb-2 rounded-3xl border border-warning/30 bg-warning/10 p-3"
+                    className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
                     <p className="text-sm font-black text-foreground">
                       O áudio não coube no celular
@@ -4372,7 +4477,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       type="button"
                       aria-label="Entendi, fechar aviso"
                       onClick={() => setAudioDroppedNotice(false)}
-                      className="mt-2 flex h-11 items-center justify-center rounded-2xl border border-border bg-background px-4 text-sm font-black text-foreground"
+                      className="mt-2 flex h-11 items-center justify-center rounded-full bg-muted px-5 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
                     >
                       Entendi
                     </button>
@@ -4382,7 +4487,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 {pendingCount > 0 && (
                   <div
                     data-testid="bino-chat-pending-notice"
-                    className="mx-4 mb-2 rounded-2xl border border-border bg-muted/20 p-3 text-xs font-semibold text-muted-foreground"
+                    className="mx-5 mb-3 rounded-2xl bg-muted/60 px-4 py-3 text-xs font-medium text-muted-foreground"
                   >
                     {flushing
                       ? "Enviando tuas perguntas guardadas…"
@@ -4394,7 +4499,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     anteriores. Tocar manda a pergunta e sorteia outras 3. */}
                 <div
                   data-testid="bino-chat-suggestions"
-                  className="flex gap-2 overflow-x-auto border-t border-border px-4 pt-3"
+                  className="flex gap-2 overflow-x-auto px-5 pb-1 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   {suggestions.map((suggestion) => (
                     <button
@@ -4408,7 +4513,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         );
                         void sendMessage(suggestion.prompt);
                       }}
-                      className="h-10 shrink-0 rounded-full border border-lime-400/40 bg-lime-400/10 px-3 text-xs font-black text-foreground transition active:scale-[0.97]"
+                      className="h-10 shrink-0 rounded-full bg-muted/70 px-4 text-[13px] font-medium text-foreground transition hover:bg-muted active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       {suggestion.label}
                     </button>
@@ -4424,14 +4529,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         ),
                       )
                     }
-                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 text-xs font-black text-foreground transition active:scale-[0.97]"
+                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-4 text-[13px] font-medium text-foreground transition hover:bg-muted active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <FontAwesomeIcon icon={iconRefreshCw} className="h-3.5 w-3.5" />
                     Mais
                   </button>
                 </div>
 
-                <form onSubmit={handleSubmit} className="border-t border-border bg-background p-4">
+                <form onSubmit={handleSubmit} className="bg-background px-4 pb-4 pt-2">
                   <label htmlFor="bino-chat-input" className="sr-only">
                     Escreva tua pergunta pra mim
                   </label>
@@ -4442,7 +4547,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       onCancel={cancelRecording}
                     />
                   ) : (
-                  <div className="flex items-end gap-1 rounded-3xl border-2 border-primary/40 bg-card px-2 py-2 shadow-sm focus-within:border-primary">
+                  <div className="flex items-end gap-1 rounded-[1.75rem] bg-muted/70 px-2 py-1.5 transition focus-within:bg-muted focus-within:ring-2 focus-within:ring-primary/50">
                     <button
                       type="button"
                       data-testid="bino-chat-mic"
@@ -4478,7 +4583,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       data-testid="bino-chat-send"
                       disabled={sending || !userId || input.trim().length === 0}
                       aria-label="Enviar pergunta pra mim"
-                      className="flex h-11 min-w-11 items-center justify-center rounded-full bg-gradient-to-br from-lime-400 to-green-500 text-black shadow-sm transition active:scale-[0.98] disabled:opacity-50"
+                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition hover:bg-lime-300 active:scale-95 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60"
                     >
                       <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
                     </button>
