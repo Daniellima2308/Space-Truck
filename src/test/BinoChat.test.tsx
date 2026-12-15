@@ -97,9 +97,11 @@ describe("chat do Bino", () => {
     // A pergunta aparece no título do chat e no balão da mensagem.
     expect(await screen.findAllByText("Esse frete vale a pena mesmo?")).toHaveLength(2);
     // O Bino lembra da conversa: a saudação vai junto como histórico.
-    expect(callBinoChatMock).toHaveBeenCalledWith("Esse frete vale a pena mesmo?", [
-      { role: "bino", text: BINO_GREETING_FIRST },
-    ]);
+    expect(callBinoChatMock).toHaveBeenCalledWith(
+      "Esse frete vale a pena mesmo?",
+      [{ role: "bino", text: BINO_GREETING_FIRST }],
+      expect.any(AbortSignal),
+    );
     expect(
       await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
     ).toBeInTheDocument();
@@ -926,6 +928,7 @@ describe("cobertura do chat do Bino", () => {
       expect(callBinoChatMock).toHaveBeenCalledWith(
         "Quanto sobra desse frete depois de diesel e pedágio?",
         expect.any(Array),
+        expect.any(AbortSignal),
       );
       expect(
         await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
@@ -1312,127 +1315,6 @@ describe("cobertura do chat do Bino", () => {
       expect(
         await screen.findByText("Ouvi sim, parceiro. Pode deixar."),
       ).toBeInTheDocument();
-    });
-
-    const swipeSideToComposer = () => {
-      const btn = screen.getByTestId("bino-chat-button");
-      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
-      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
-      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
-    };
-
-    it("microfone da caixinha grava na miniatura, sem abrir a tela cheia", async () => {
-      const getUserMedia = vi.fn().mockResolvedValue({
-        getTracks: () => [{ stop: vi.fn() }],
-      });
-      setupAudio(getUserMedia);
-      render(<BinoChat />);
-      swipeSideToComposer();
-      fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
-      const bar = await screen.findByTestId("bino-chat-recording");
-      // Barra premium: onda animada, tempo e teto, sem texto cortado.
-      expect(bar.querySelectorAll(".bino-rec-bar").length).toBeGreaterThan(8);
-      expect(within(bar).getByText("0:00")).toBeInTheDocument();
-      expect(within(bar).getByText("de 1:00")).toBeInTheDocument();
-      expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
-      const recorder = FakeMediaRecorder.instances[0];
-      act(() => {
-        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
-      });
-      fireEvent.click(within(bar).getByRole("button", { name: /Parar e enviar/i }));
-      // Resposta na miniatura, caixinha de volta, tela cheia fechada.
-      const mini = await screen.findByTestId("bino-mini");
-      expect(await within(mini).findByText(/Ouvi sim, parceiro/i)).toBeInTheDocument();
-      expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
-      expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
-      expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeInTheDocument();
-      expect(document.activeElement).not.toBe(
-        screen.getByPlaceholderText(/Fala ou digita pra mim/i),
-      );
-    });
-
-    it("cancelar a gravação da miniatura descarta e nada é enviado", async () => {
-      const getUserMedia = vi.fn().mockResolvedValue({
-        getTracks: () => [{ stop: vi.fn() }],
-      });
-      setupAudio(getUserMedia);
-      render(<BinoChat />);
-      swipeSideToComposer();
-      fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
-      const bar = await screen.findByTestId("bino-chat-recording");
-      const recorder = FakeMediaRecorder.instances[0];
-      act(() => {
-        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
-      });
-      fireEvent.click(within(bar).getByRole("button", { name: /Cancelar gravação/i }));
-      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
-      expect(callBinoAudioMock).not.toHaveBeenCalled();
-      expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
-    });
-
-    it("fechar a miniatura gravando descarta a gravação", async () => {
-      const getUserMedia = vi.fn().mockResolvedValue({
-        getTracks: () => [{ stop: vi.fn() }],
-      });
-      setupAudio(getUserMedia);
-      render(<BinoChat />);
-      swipeSideToComposer();
-      fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
-      await screen.findByTestId("bino-chat-recording");
-      const recorder = FakeMediaRecorder.instances[0];
-      act(() => {
-        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
-      });
-      fireEvent.click(screen.getByRole("button", { name: /Fechar a conversa rápida/i }));
-      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
-      expect(callBinoAudioMock).not.toHaveBeenCalled();
-    });
-
-    it("erro de microfone aparece na miniatura, sem abrir a tela cheia", async () => {
-      setupAudio(vi.fn().mockRejectedValue(new DOMException("negado", "NotAllowedError")));
-      render(<BinoChat />);
-      swipeSideToComposer();
-      fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
-      const alert = await screen.findByRole("alert");
-      expect(alert).toHaveTextContent(/Não consegui gravar o áudio/i);
-      expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
-    });
-
-    it("deslizar pra baixo gravando descarta a gravação da miniatura", async () => {
-      const getUserMedia = vi.fn().mockResolvedValue({
-        getTracks: () => [{ stop: vi.fn() }],
-      });
-      setupAudio(getUserMedia);
-      render(<BinoChat />);
-      swipeSideToComposer();
-      fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
-      await screen.findByTestId("bino-chat-recording");
-      const recorder = FakeMediaRecorder.instances[0];
-      act(() => {
-        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
-      });
-      const btn = screen.getByTestId("bino-chat-button");
-      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 500 }));
-      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 580 }));
-      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 600 }));
-      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
-      expect(callBinoAudioMock).not.toHaveBeenCalled();
-    });
-
-    it("clicar no medalhão gravando abre a conversa com controles, não a lista", async () => {
-      const getUserMedia = vi.fn().mockResolvedValue({
-        getTracks: () => [{ stop: vi.fn() }],
-      });
-      setupAudio(getUserMedia);
-      render(<BinoChat />);
-      swipeSideToComposer();
-      // O clique que o navegador dispara após o deslize é consumido.
-      fireEvent.click(screen.getByTestId("bino-chat-button"));
-      fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
-      await screen.findByTestId("bino-chat-recording");
-      fireEvent.click(screen.getByTestId("bino-chat-button"));
-      expect(await screen.findByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
-      expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
     });
 
     it("áudio sem fala pede nova gravação, sem Tentar de novo do mesmo arquivo", async () => {
@@ -3361,5 +3243,82 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
     fireEvent.click(screen.getByRole("button", { name: /Resumo geral/i }));
     expect(screen.getByDisplayValue(/resumo geral/i)).toBeTruthy();
+  });
+
+  it("ações da resposta: copiar, gostei, refazer e mais curta", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Quanto gasto de diesel?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    await screen.findByText("Pode deixar, vou te ajudar com esse frete.");
+
+    const copies = screen.getAllByTestId("bino-action-copy");
+    fireEvent.click(copies[copies.length - 1]);
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        "Pode deixar, vou te ajudar com esse frete.",
+      ),
+    );
+    expect(await screen.findByText("Copiado")).toBeInTheDocument();
+
+    const likes = screen.getAllByTestId("bino-action-like");
+    fireEvent.click(likes[likes.length - 1]);
+    await waitFor(() =>
+      expect(likes[likes.length - 1]).toHaveAttribute("aria-pressed", "true"),
+    );
+    await waitFor(() => {
+      const saved = localStorage.getItem("bino-chats:v1:conta-a") ?? "";
+      expect(saved).toContain('"feedback":"gostei"');
+    });
+
+    callBinoChatMock.mockResolvedValueOnce("Resposta refeita, parceiro.");
+    const redos = screen.getAllByTestId("bino-action-redo");
+    fireEvent.click(redos[redos.length - 1]);
+    expect(await screen.findByText("Resposta refeita, parceiro.")).toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("Quanto gasto de diesel?"),
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+
+    callBinoChatMock.mockResolvedValueOnce("Curta.");
+    const shorters = screen.getAllByTestId("bino-action-shorter");
+    fireEvent.click(shorters[shorters.length - 1]);
+    expect(await screen.findByText("Curta.")).toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenLastCalledWith(
+      expect.stringContaining("bem mais curto"),
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("Parar cancela a espera e a pergunta fica com Tentar de novo", async () => {
+    callBinoChatMock.mockImplementation(
+      (_text: string, _history: unknown, signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(
+              new BinoChatError(
+                "Parei por aqui. Tua pergunta tá guardada, é só tentar de novo quando quiser.",
+                "cancelado",
+              ),
+            ),
+          );
+        }),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Pergunta demorada" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    fireEvent.click(await screen.findByTestId("bino-action-stop"));
+    expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
+    expect(screen.getAllByText("Pergunta demorada").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("bino-action-stop")).not.toBeInTheDocument();
   });
 });

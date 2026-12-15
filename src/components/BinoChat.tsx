@@ -157,108 +157,6 @@ function formatAudioTime(totalSeconds: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
-/**
- * Barra de gravação premium (Daniel, 2026-12-14): grafite profundo,
- * anel verde-limão pulsando, onda de voz animada, tempo tabular e
- * progresso até o teto de 1 minuto — sem texto cortado. A mesma
- * barra serve o chat cheio e a miniatura; só muda a largura.
- */
-function BinoRecordingBar({
-  seconds,
-  onSend,
-  onCancel,
-  compact = false,
-}: {
-  seconds: number;
-  onSend: () => void;
-  onCancel: () => void;
-  compact?: boolean;
-}) {
-  const progress = Math.min(100, (seconds / MAX_AUDIO_SECONDS) * 100);
-  const sendRef = useRef<HTMLButtonElement | null>(null);
-  // Foco não se perde na troca campo↔barra (gitar, PR #307): entra
-  // no botão de enviar e volta pro microfone ao sair da gravação.
-  useEffect(() => {
-    sendRef.current?.focus({ preventScroll: true });
-    return () => {
-      window.requestAnimationFrame(() => {
-        document
-          .querySelector<HTMLElement>('[data-testid="bino-mini-mic"], [data-testid="bino-chat-mic"]')
-          ?.focus({ preventScroll: true });
-      });
-    };
-  }, []);
-  return (
-    <div data-testid="bino-chat-recording">
-      <p className="mb-2 px-1 text-xs font-bold text-foreground">
-        Evita falar CPF, placa ou banco. Mando o áudio pro Google transcrever.
-      </p>
-      <span role="status" aria-live="polite" className="sr-only">
-        Gravando áudio. Ao atingir 1 minuto, envia sozinho.
-      </span>
-      <div className="bino-rec-in relative overflow-hidden rounded-[20px] border border-lime-400/50 bg-gradient-to-br from-[#0a1f12] via-[#07150c] to-black px-3 py-2.5 shadow-[0_12px_36px_rgba(0,0,0,0.55),0_0_0_1px_rgba(129,241,108,0.12),0_0_24px_rgba(129,241,108,0.18)]">
-        <div className="flex items-center gap-3">
-          <span className="relative flex h-11 w-11 shrink-0 items-center justify-center">
-            <span aria-hidden="true" className="bino-rec-ring absolute inset-0 rounded-full border-2 border-lime-400/70" />
-            <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_0_18px_rgba(129,241,108,0.55)]">
-              <FontAwesomeIcon icon={iconMic} className="h-4 w-4" />
-            </span>
-            <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 animate-pulse rounded-full bg-red-500 ring-2 ring-black" />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2">
-              <span className="text-lg font-black tabular-nums leading-none text-white">
-                {formatAudioTime(seconds)}
-              </span>
-              <span className="text-[11px] font-bold tabular-nums text-lime-300/80">
-                de {formatAudioTime(MAX_AUDIO_SECONDS)}
-              </span>
-            </div>
-            <div aria-hidden="true" className="mt-1.5 flex h-4 items-center gap-[3px] overflow-hidden">
-              {[0.5, 0.9, 0.35, 1, 0.65, 0.85, 0.4, 0.95, 0.55, 0.75, 0.3, 0.9, 0.6, 1, 0.45, 0.8].map(
-                (height, index) => (
-                  <span
-                    key={index}
-                    className="bino-rec-bar w-[3px] shrink-0 rounded-full bg-gradient-to-t from-green-500 to-lime-300"
-                    style={{
-                      height: `${Math.round(height * 100)}%`,
-                      animationDelay: `${index * 0.09}s`,
-                    }}
-                  />
-                ),
-              )}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onCancel}
-            aria-label="Cancelar gravação"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/20 bg-white/5 text-white transition active:scale-90"
-          >
-            <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
-          </button>
-          <button
-            ref={sendRef}
-            type="button"
-            onClick={onSend}
-            aria-label="Parar e enviar o áudio"
-            className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 sm:px-4 text-sm font-black text-black shadow-[0_0_20px_rgba(129,241,108,0.45)] transition active:scale-95"
-          >
-            <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
-            {compact ? "Enviar" : "Parar e enviar"}
-          </button>
-        </div>
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-white/10">
-          <div
-            className="h-full bg-gradient-to-r from-green-500 to-lime-300 transition-[width] duration-1000 ease-linear"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-      </div>
-    </div>
-  );
-}
-
 /** Avatar do Bino: círculo verde-limão com a inicial, sobre o preto. */
 function BinoAvatar({ size = "md" }: { size?: "sm" | "md" | "lg" }) {
   const sizes = {
@@ -420,6 +318,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   });
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; curDx: number; curDy: number; baseX: number; baseY: number; moved: boolean; holdDrag: boolean; prevPos: { x: number; y: number } | null; startedAt: number; lockedSwipe: "up" | "side" | "down" | null } | null>(null);
   const gestureHandledRef = useRef(false);
+  const pendingVoiceRef = useRef(false);
   // Fila, nunca slot único: enviar de novo enquanto o Bino responde
   // não pode sobrescrever a pergunta anterior (Codex/Gitar, PR #304).
   const pendingSendsRef = useRef<Array<{ text: string; conversationId: string; userId: string | null }>>([]);
@@ -452,6 +351,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  // Pedido em andamento que o botão Parar pode cancelar (envio direto
+  // ou refazer). A pergunta nunca se perde: ela já está na conversa.
+  const abortRef = useRef<AbortController | null>(null);
   // Sugestões sorteadas: 3 por vez, sem repetir as 3 anteriores.
   const [suggestions, setSuggestions] = useState<BinoSuggestion[]>(() =>
     drawBinoSuggestions(),
@@ -1503,9 +1406,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
     const queuedBefore = queuedMessageIds(active.id);
     beginDirectSending();
+    const controller = new AbortController();
+    abortRef.current = controller;
     try {
       // O Bino lembra da conversa: o histórico vai junto.
-      const reply = await callBinoChat(text, historyForBino(priorMessages));
+      const reply = await callBinoChat(
+        text,
+        historyForBino(priorMessages),
+        controller.signal,
+      );
       const replyId = appendReply(active.id, reply);
       // Áudio guardado atrás deste envio sai agora, com contexto.
       if (typeof navigator !== "undefined" && navigator.onLine) {
@@ -1596,6 +1505,90 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         });
       }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      endDirectSending();
+    }
+  };
+
+  // Parar: cancela o pedido em andamento e libera a tela. A pergunta
+  // continua na conversa e ganha o "Tentar de novo".
+  const stopGenerating = () => {
+    abortRef.current?.abort();
+  };
+
+  const copyReply = async (message: BinoChatMessage) => {
+    try {
+      await navigator.clipboard.writeText(stripBinoMarkdown(message.text));
+      setCopiedMessageId(message.id);
+      window.setTimeout(
+        () =>
+          setCopiedMessageId((current) =>
+            current === message.id ? null : current,
+          ),
+        2000,
+      );
+    } catch {
+      setError("Não consegui copiar agora. Segura na resposta pra selecionar o texto.");
+    }
+  };
+
+  const rateReply = (messageId: string, feedback: "gostei" | "nao-gostei") => {
+    if (!active) return;
+    updateConversation(active.id, (chat) => ({
+      ...chat,
+      messages: chat.messages.map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              feedback: message.feedback === feedback ? undefined : feedback,
+            }
+          : message,
+      ),
+    }));
+  };
+
+  // Refazer / mais curta: reenvia a pergunta que gerou esta resposta,
+  // com a instrução junto, e troca o texto desta bolha. Sem bolha nova.
+  const regenerateReply = async (
+    message: BinoChatMessage,
+    mode: "refazer" | "mais-curta",
+  ) => {
+    if (!active || sending || flushingRef.current || !userId || !online) return;
+    const index = active.messages.findIndex((entry) => entry.id === message.id);
+    const question = [...active.messages.slice(0, index)]
+      .reverse()
+      .find((entry) => entry.role === "user");
+    if (!question) return;
+    const prior = active.messages.slice(
+      0,
+      active.messages.findIndex((entry) => entry.id === question.id),
+    );
+    const instruction =
+      mode === "mais-curta"
+        ? "\n\n(Responde de novo, bem mais curto e direto.)"
+        : "\n\n(Refaz tua resposta, de outro jeito.)";
+    beginDirectSending();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    try {
+      const reply = await callBinoChat(
+        `${question.text}${instruction}`,
+        historyForBino(prior),
+        controller.signal,
+      );
+      updateConversation(active.id, (chat) => ({
+        ...chat,
+        messages: chat.messages.map((entry) =>
+          entry.id === message.id
+            ? { ...entry, text: reply, feedback: undefined }
+            : entry,
+        ),
+      }));
+      setTypingMessageId(message.id);
+    } catch (error_) {
+      setError(friendlyBinoError(error_));
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       endDirectSending();
     }
   };
@@ -2274,14 +2267,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setOpen(false);
   };
 
-  // Sem conversa alvo, grava na ativa (chat cheio). Com alvo, grava
-  // na conversa da miniatura — mesmo gravador, mesma transcrição,
-  // sem abrir a tela cheia (Daniel, 2026-12-14).
-  const startRecording = async (targetConversationId?: string) => {
+  const startRecording = async () => {
     // Envio escolhido ainda esperando o evento stop: começar outra
     // gravação agora apagaria a autorização e derrubaria o envio.
-    if (recording || authorizedRecorderRef.current !== null || !userId) return;
-    if (!targetConversationId && !active) return;
+    if (recording || authorizedRecorderRef.current !== null || !userId || !active) return;
     const MediaRecorderCtor =
       typeof window !== "undefined" ? window.MediaRecorder : undefined;
     if (!MediaRecorderCtor || !navigator.mediaDevices?.getUserMedia) {
@@ -2290,7 +2279,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       showError("Não consegui gravar o áudio", "Este aparelho não grava áudio aqui. Escreve tua pergunta que eu respondo.");
       return;
     }
-    const conversationId = targetConversationId ?? (active as BinoConversation).id;
+    const conversationId = active.id;
     const ownerId = userId;
     const requestId = recordingRequestRef.current + 1;
     recordingRequestRef.current = requestId;
@@ -2435,6 +2424,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setView("list");
   };
 
+  // Toque longo: grava so depois que a gaveta esta aberta numa conversa,
+  // com os controles visiveis (nunca escondido na lista).
+  useEffect(() => {
+    if (!pendingVoiceRef.current || !open || view !== "chat" || !active) return;
+    pendingVoiceRef.current = false;
+    void startRecording();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, view, active]);
+
   // Caixa de digitar (deslizar pro lado): enviar envia de verdade na
   // conversa compacta, SEM abrir a tela cheia — assim que a conversa
   // nova estiver ativa. Expandir depois também não perde o envio.
@@ -2482,28 +2480,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     ? failedSends.find((entry) => entry.conversationId === miniId)
     : undefined;
   const closeMini = () => {
-    // Fechar a miniatura gravando descarta a gravação: microfone
-    // nunca fica capturando fora de vista. Envio já escolhido
-    // ("Parar e enviar") é preservado pelo cancelRecording.
-    cancelRecording();
     surfaceEvent("dismiss");
     setComposerText("");
-  };
-  // Microfone da caixinha/miniatura: grava ali mesmo, na conversa
-  // compacta, sem abrir a tela cheia. Primeira gravação abre uma
-  // conversa nova; continuar grava na mesma miniatura.
-  const startMiniRecording = () => {
-    if (recording) return;
-    (document.getElementById("bino-composer") as HTMLInputElement | null)?.blur();
-    clearError();
-    let targetId = miniId;
-    if (!miniOpen || !miniId || activeId !== miniId) {
-      const chat = startNewChat();
-      targetId = chat.id;
-      setMiniId(chat.id);
-    }
-    surfaceEvent("send");
-    void startRecording(targetId as string);
   };
   const expandMini = () => {
     if (!miniId) return;
@@ -2533,7 +2511,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           type="button"
           aria-label="Fechar as opções do Bino"
           data-testid="bino-dismiss"
-          onClick={closeMini}
+          onClick={() => { surfaceEvent("dismiss"); setComposerText(""); }}
           className="fixed inset-0 z-30 cursor-default bg-transparent"
         />
       )}
@@ -2634,26 +2612,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     </button>
                   </div>
                 )}
-                {error && (!miniFailed || errorTitle === "Não consegui gravar o áudio") && (
-                  <div className="rounded-[12px] border border-border bg-background p-2.5" role="alert">
-                    <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
-                    <p className="mt-0.5 text-xs font-semibold text-muted-foreground">{error}</p>
-                  </div>
-                )}
               </div>
             </div>
           )}
-          {composerOpen && recording && (
-            <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[340px]">
-              <BinoRecordingBar
-                seconds={recordingSeconds}
-                onSend={stopRecording}
-                onCancel={cancelRecording}
-                compact
-              />
-            </div>
-          )}
-          {composerOpen && !recording && (
+          {composerOpen && (
             <form
               style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] bino-composer-in items-center gap-2 rounded-[16px] border border-lime-400/40 bg-card p-2 shadow-2xl"
               onSubmit={(event) => {
@@ -2695,8 +2657,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 placeholder="Fala ou digita pra mim…"
                 className="h-12 min-w-0 flex-1 rounded-[12px] bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
               />
-              <button type="button" data-testid="bino-mini-mic" aria-label="Gravar áudio pro Bino"
-                onClick={startMiniRecording}
+              <button type="button" aria-label="Gravar áudio pro Bino"
+                onClick={() => { closeMini(); pendingVoiceRef.current = true; openChat(); if (conversations.length > 0) startNewChat(); }}
                 className="flex h-12 w-12 shrink-0 items-center justify-center rounded-[12px] border border-border bg-background text-foreground">
                 <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
               </button>
@@ -2722,10 +2684,6 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             aria-expanded={medallionExpanded || composerOpen || miniOpen}
             onClick={() => {
               if (gestureHandledRef.current) { gestureHandledRef.current = false; return; }
-              // Gravando na miniatura, clicar abre a conversa com os
-              // controles visíveis — nunca a lista com o microfone
-              // capturando escondido (Codex, PR #307).
-              if (recording && miniOpen) { expandMini(); return; }
               surfaceEvent("open-full");
               setComposerText("");
               openChat();
@@ -2819,19 +2777,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 }
               } else if (gesture === "swipe-up") {
                 // Repetir o gesto fecha o painel (cancelar óbvio).
-                // Deslizar gravando descarta: nada captura escondido.
                 gestureHandledRef.current = true;
-                cancelRecording();
                 surfaceEvent("swipe-up");
               } else if (gesture === "swipe-side") {
                 // Repetir pro lado fecha caixa + conversa compacta.
                 gestureHandledRef.current = true;
-                cancelRecording();
                 surfaceEvent("swipe-side");
               } else if (gesture === "swipe-down") {
                 // Gesto reverso: deslizar pra baixo fecha o que abriu.
                 gestureHandledRef.current = true;
-                cancelRecording();
                 surfaceEvent("swipe-down");
               } else if (gesture === "none") {
                 gestureHandledRef.current = true;
@@ -3338,6 +3292,62 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         >
                           {message.pending ? (online ? "Aguardando envio" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
                         </p>
+                        {message.role === "bino" && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <button
+                              type="button"
+                              data-testid="bino-action-copy"
+                              onClick={() => void copyReply(message)}
+                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground"
+                            >
+                              {copiedMessageId === message.id ? "Copiado" : "Copiar"}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-like"
+                              aria-pressed={message.feedback === "gostei"}
+                              onClick={() => rateReply(message.id, "gostei")}
+                              className={`flex h-9 items-center rounded-full border px-3 text-[11px] font-bold ${
+                                message.feedback === "gostei"
+                                  ? "border-lime-500 bg-lime-500/15 text-foreground"
+                                  : "border-border text-muted-foreground"
+                              }`}
+                            >
+                              Gostei
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-dislike"
+                              aria-pressed={message.feedback === "nao-gostei"}
+                              onClick={() => rateReply(message.id, "nao-gostei")}
+                              className={`flex h-9 items-center rounded-full border px-3 text-[11px] font-bold ${
+                                message.feedback === "nao-gostei"
+                                  ? "border-lime-500 bg-lime-500/15 text-foreground"
+                                  : "border-border text-muted-foreground"
+                              }`}
+                            >
+                              Não gostei
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-redo"
+                              disabled={sending || !online}
+                              onClick={() => void regenerateReply(message, "refazer")}
+                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground disabled:opacity-50"
+                            >
+                              Refazer
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="bino-action-shorter"
+                              disabled={sending || !online}
+                              onClick={() => void regenerateReply(message, "mais-curta")}
+                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground disabled:opacity-50"
+                            >
+                              Mais curta
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -3350,7 +3360,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     resposta não volta, "Digitando…" enquanto ela aparece
                     letra por letra na bolha. */}
                 {(sending || typingMessageId) && (
-                  <div className="px-4 pb-1" role="status" aria-live="polite">
+                  <div className="flex items-center gap-2 px-4 pb-1" role="status" aria-live="polite">
                     <BinoStatusIndicator
                       phase={
                         sending
@@ -3360,6 +3370,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           : "typing"
                       }
                     />
+                    {sending && (
+                      <button
+                        type="button"
+                        data-testid="bino-action-stop"
+                        onClick={stopGenerating}
+                        className="flex h-9 items-center rounded-full border border-border px-4 text-xs font-black text-foreground"
+                      >
+                        Parar
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -3600,11 +3620,41 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     Escreva tua pergunta pra mim
                   </label>
                   {recording ? (
-                    <BinoRecordingBar
-                      seconds={recordingSeconds}
-                      onSend={stopRecording}
-                      onCancel={cancelRecording}
-                    />
+                    <div>
+                    <p className="mb-2 text-xs font-bold text-foreground">
+                      Evita falar CPF, placa ou banco. Mando o áudio pro Google transcrever.
+                    </p>
+                    <span role="status" aria-live="polite" className="sr-only">
+                      Gravando áudio. Ao atingir 1 minuto, envia sozinho.
+                    </span>
+                    <div
+                      data-testid="bino-chat-recording"
+                      className="flex h-14 items-center gap-3 rounded-3xl border-2 border-red-500/50 bg-red-500/10 px-4"
+                    >
+                      <span className="h-3 w-3 shrink-0 animate-pulse rounded-full bg-red-500" />
+                      <span className="text-base font-black text-foreground">
+                        {formatAudioTime(recordingSeconds)}
+                      </span>
+                      <span className="flex-1 text-xs font-bold text-muted-foreground">
+                        Gravando… até {formatAudioTime(MAX_AUDIO_SECONDS)}, aí envia sozinho
+                      </span>
+                      <button
+                        type="button"
+                        onClick={stopRecording}
+                        className="flex h-11 items-center rounded-2xl bg-primary px-3 text-sm font-black text-primary-foreground"
+                      >
+                        Parar e enviar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelRecording}
+                        aria-label="Cancelar gravação"
+                        className="flex h-11 min-w-11 items-center justify-center rounded-2xl border border-border bg-background text-foreground"
+                      >
+                        <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                      </button>
+                    </div>
+                    </div>
                   ) : (
                   <div className="flex items-end gap-1 rounded-3xl border-2 border-primary/40 bg-card px-2 py-2 shadow-sm focus-within:border-primary">
                     <button
