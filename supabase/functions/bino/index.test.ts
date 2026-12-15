@@ -4015,3 +4015,59 @@ Deno.test("notinha: negar o valor borrado não confirma o candidato", () => {
     assertEquals(corrigiu.draft.value, 650);
   }
 });
+
+Deno.test("notinha: confirmação com 'não' depois ainda confirma", () => {
+  const history = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+    },
+  ];
+  for (
+    const confirmacao of [
+      "sim, o valor não está errado",
+      "isso mesmo, não tem erro",
+    ]
+  ) {
+    const flow = launchFlow(confirmacao, history);
+    assertEquals(flow.kind, "complete");
+    if (flow.kind === "complete") assertEquals(flow.draft.value, 700);
+  }
+});
+
+Deno.test("notinha handler: correção na legenda sem verbo de lançamento vale", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "abastecimento",
+        value: 700,
+        liters: 150,
+        station: "Graal",
+        date: "2026-12-14",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-7", {
+      role: "chat",
+      message: "foi R$ 650, não 700",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const body = await response.json() as {
+      reply: string;
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(body.proposal?.value, 650);
+    assert(body.reply.includes("R$ 650,00"));
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});

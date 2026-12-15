@@ -1374,7 +1374,18 @@ function mergeLaunchText(
     if (value !== null) {
       next.value = value;
       next.uncertainValue = undefined;
-    } else if (/\b(nao|nunca|errado|incorreto)\b/.test(normalized)) {
+    } else if (
+      /^(sim|isso|confirma|confirmo|certo|exato|e esse|eh esse)\b/.test(normalized)
+    ) {
+      // Confirmação na frente manda, mesmo com "não" depois
+      // ("sim, o valor não está errado").
+      next.value = draft.uncertainValue;
+      next.uncertainValue = undefined;
+    } else if (
+      /^(nao|nunca)\b/.test(normalized) ||
+      /\b(nao|nunca)\s+(e|eh|esta|ta|foi|era)\b/.test(normalized) ||
+      /\b(errado|incorreto)\b/.test(normalized)
+    ) {
       // Negação ("não é esse", "não está certo") nunca confirma o
       // valor borrado: a coleta segue pedindo o valor certo.
       return next;
@@ -4430,6 +4441,14 @@ export async function handleRequest(req: Request): Promise<Response> {
       : launchFlow(sanitized.text, sanitizedHistory);
     if (flow.kind === "question" || flow.kind === "complete") {
       captionDraft = flow.draft;
+    } else if (image && !commandReply && flow.kind === "none") {
+      // Foto de notinha lança sozinha: correção na legenda ("foi
+      // R$ 650, não 700") vale mesmo sem verbo de lançamento.
+      captionDraft = mergeLaunchText(
+        { dateOffsetDays: 0 },
+        sanitized.text,
+        false,
+      );
     }
     if (flow.kind === "cancelled" || flow.kind === "question") {
       if (!image) return deterministic(flow.reply);
