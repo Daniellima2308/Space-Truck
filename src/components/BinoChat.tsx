@@ -3889,10 +3889,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           const analyser = context.createAnalyser();
           analyser.fftSize = 256;
           source.connect(analyser);
-          // Só marca ativo depois de ligado de verdade: se a fiação
-          // falhar, a gravação não pode ser descartada como silêncio.
-          void context.resume().catch(() => undefined);
-          analyserActiveRef.current = true;
+          // Só marca ativo com o contexto rodando de verdade: se a
+          // fiação ou o resume falharem, a gravação não pode ser
+          // descartada como silêncio.
+          void context
+            .resume()
+            .then(() => {
+              if (audioContextRef.current === context) {
+                analyserActiveRef.current = context.state === "running";
+              }
+            })
+            .catch(() => {
+              analyserActiveRef.current = false;
+            });
           const data = new Uint8Array(analyser.frequencyBinCount);
           let lastPaint = 0;
           const paint = (now: number) => {
