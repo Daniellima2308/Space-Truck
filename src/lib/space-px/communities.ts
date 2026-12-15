@@ -36,6 +36,8 @@ interface DbError {
 
 interface SelectBuilder<T> extends PromiseLike<{ data: T[] | null; error: DbError | null }> {
   eq(column: string, value: string): SelectBuilder<T>;
+  in(column: string, values: string[]): SelectBuilder<T>;
+  is(column: string, value: null): SelectBuilder<T>;
   gt(column: string, value: string): SelectBuilder<T>;
   or(filters: string): SelectBuilder<T>;
   order(column: string, options: { ascending: boolean }): SelectBuilder<T>;
@@ -62,8 +64,14 @@ interface DeleteBuilder
   select(columns: string): DeleteBuilder;
 }
 
+interface UpdateBuilder<T> extends PromiseLike<{ data: T[] | null; error: DbError | null }> {
+  eq(column: string, value: string): UpdateBuilder<T>;
+  select(columns: string): UpdateBuilder<T>;
+}
+
 interface TableBuilder<T> {
   select(columns: string): SelectBuilder<T>;
+  update(values: Record<string, unknown>): UpdateBuilder<T>;
   select(
     columns: string,
     options: { count: "exact"; head: true },
