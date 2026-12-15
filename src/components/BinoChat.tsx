@@ -3914,11 +3914,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           <div
                             role="menu"
                             tabIndex={-1}
-                            ref={(node) => {
-                              if (node && !node.contains(document.activeElement)) {
-                                node.focus();
-                              }
-                            }}
+                            autoFocus
                             aria-label={`Opções da conversa ${displayTitle}`}
                             className="absolute right-3 top-12 z-20 w-52 overflow-hidden rounded-2xl border border-border/60 bg-card py-1.5 shadow-xl outline-none"
                             onKeyDown={(event) => {
@@ -4043,14 +4039,24 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
             {view === "settings" && (
               <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setView("list")}
-                  className="-ml-2 flex h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98]"
-                >
-                  <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
-                  Voltar para as conversas
-                </button>
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setView("list")}
+                    className="-ml-2 flex h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98]"
+                  >
+                    <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
+                    Voltar para as conversas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeChat}
+                    aria-label="Fechar o chat do Bino"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <FontAwesomeIcon icon={iconX} className="h-5 w-5" />
+                  </button>
+                </div>
 
                 <section className="mt-2">
                   <h3 className="text-base font-bold text-foreground">IA offline</h3>
