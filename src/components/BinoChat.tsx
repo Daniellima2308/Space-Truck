@@ -339,6 +339,24 @@ function useReducedMotion(): boolean {
  * de tempos em tempos (repouso do medalhão/cabeçalho); movimento
  * reduzido mostra o pôster parado e não gira.
  */
+/** Situação do palco único (cabeçalho): prioridade do momento. */
+function headerSituation(state: {
+  recording: boolean;
+  sending: boolean;
+  thinkingLong: boolean;
+  typing?: boolean;
+  error?: boolean;
+  reaction?: BinoSituation | null;
+  online: boolean;
+}): BinoSituation {
+  if (state.recording) return "ouvindo";
+  if (state.sending) return state.thinkingLong ? "confuso" : "pensando";
+  if (state.typing) return "digitando";
+  if (state.error) return "erro";
+  if (state.reaction) return state.reaction;
+  return state.online ? "repouso" : "sem-sinal";
+}
+
 function BinoAvatar({
   size = "md",
   situation = "repouso",
@@ -3472,7 +3490,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               data-testid="bino-mini"
             >
               <div className="flex items-center gap-2">
-                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="md" situation={recording ? "ouvindo" : sending ? (thinkingLong ? "confuso" : "pensando") : miniFailed || error ? "erro" : reaction ?? (online ? "repouso" : "sem-sinal")} rotateMs={14000} /></span>
+                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="md" situation={headerSituation({ recording, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} rotateMs={14000} /></span>
                 <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">
                   Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
                 </p>
@@ -3763,6 +3781,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 ele fica sonolento junto com o pontinho âmbar. */}
             <BinoAvatar
               size="lg"
+              animated={!miniOpen && !composerOpen && !medallionExpanded}
               situation={online ? "repouso" : "sem-sinal"}
               rotateMs={14000}
             />
@@ -4222,7 +4241,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
-                  <BinoAvatar size="md" situation={recording ? "ouvindo" : sending ? (thinkingLong ? "confuso" : "pensando") : typingMessageId ? "digitando" : error ? "erro" : reaction ?? (online ? "repouso" : "sem-sinal")} rotateMs={14000} />
+                  <BinoAvatar size="md" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error), reaction, online })} rotateMs={14000} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-semibold leading-tight text-foreground">
                       Bino
