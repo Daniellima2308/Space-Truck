@@ -127,8 +127,10 @@ describe("chat do Bino", () => {
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
-    // A pergunta aparece no título do chat e no balão da mensagem.
-    expect(await screen.findAllByText("Esse frete vale a pena mesmo?")).toHaveLength(2);
+    // A pergunta aparece só no balão: o cabeçalho é o nome do Bino,
+    // nunca o título da conversa (defeito do print de Daniel).
+    expect(await screen.findAllByText("Esse frete vale a pena mesmo?")).toHaveLength(1);
+    expect(screen.getByText("Bino")).toBeInTheDocument();
     // O Bino lembra da conversa: a saudação vai junto como histórico.
     expect(callBinoChatMock).toHaveBeenCalledWith(
       "Esse frete vale a pena mesmo?",
@@ -151,7 +153,7 @@ describe("chat do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
     // A pergunta aparece no título do chat e no balão da mensagem.
-    expect(await screen.findAllByText("Tem blitz na BR-101?")).toHaveLength(2);
+    expect(await screen.findAllByText("Tem blitz na BR-101?")).toHaveLength(1);
     expect(callBinoChatMock).not.toHaveBeenCalled();
     expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/Sem sinal/);
     expect(screen.getByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
@@ -964,6 +966,24 @@ describe("cobertura do chat do Bino", () => {
     }
   });
 
+  it("sugestões somem depois da primeira mensagem e só um Bino anima", async () => {
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    expect(screen.getByTestId("bino-chat-suggestions")).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Opa eai" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(await screen.findByText("Pode deixar, vou te ajudar com esse frete.")).toBeInTheDocument();
+    expect(screen.queryByTestId("bino-chat-suggestions")).not.toBeInTheDocument();
+    // Cabeçalho identifica o Bino, não a primeira mensagem.
+    expect(screen.getByText("Bino")).toBeInTheDocument();
+    expect(screen.getAllByText("Opa eai")).toHaveLength(1);
+    // Um Bino só na tela: o do cabeçalho, palco de todas as trocas.
+    const dialog = screen.getByRole("dialog", { name: /Chat do Bino/i });
+    expect(dialog.querySelectorAll("[data-bino-situation]")).toHaveLength(1);
+  });
+
   it("tocar numa sugestão manda a pergunta dela para o Bino", async () => {
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     try {
@@ -1356,7 +1376,7 @@ describe("cobertura do chat do Bino", () => {
         { data: "AAAA", mimeType: "audio/webm" },
         expect.any(Array),
       );
-      expect(await screen.findAllByText("Pergunta em áudio")).toHaveLength(2);
+      expect(await screen.findAllByText("Pergunta em áudio")).toHaveLength(1);
       expect(
         await screen.findByText("Ouvi sim, parceiro. Pode deixar."),
       ).toBeInTheDocument();
@@ -1666,7 +1686,7 @@ describe("cobertura do chat do Bino", () => {
         .mockResolvedValueOnce({ reply: "Só depois.", transcript: "E pedágio?" });
       openChat();
       fireEvent.click(screen.getAllByText("Áudio")[0]);
-      expect(await screen.findAllByText("Tem blitz?")).toHaveLength(2);
+      expect(await screen.findAllByText("Tem blitz?")).toHaveLength(1);
       expect(await screen.findByText("E pedágio?")).toBeInTheDocument();
       expect(await screen.findByText("Tem sim.")).toBeInTheDocument();
       expect(await screen.findByText("Só depois.")).toBeInTheDocument();
