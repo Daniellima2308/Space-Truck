@@ -184,6 +184,27 @@ describe("chat do Bino", () => {
     expect(callBinoChatMock).not.toHaveBeenCalled();
   });
 
+  it("erro de item legado sem bolha aparece no rodapé e o X descarta", async () => {
+    const seeded = [{
+      id: "chat-1", title: "Tem blitz na BR-101?",
+      createdAt: "2026-12-11T00:00:00.000Z", updatedAt: "2026-12-11T00:01:00.000Z",
+      messages: [{ id: "m0", role: "bino", text: "Opa, e aí?", createdAt: "2026-12-11T00:00:00.000Z" }],
+    }];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem("bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([{ conversationId: "chat-1", text: "Tem blitz na BR-101?" }]));
+    callBinoChatMock.mockRejectedValue(new Error("falha terminal"));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Tem blitz na BR-101?"));
+    const error = await screen.findByTestId("bino-chat-error");
+    expect(error).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Fechar erro/i }));
+    await waitFor(() => {
+      expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+    });
+  });
+
   it("menu da conversa fecha ao tocar fora", () => {
     const seeded = [{
       id: "chat-1", title: "Tem blitz na BR-101?",
