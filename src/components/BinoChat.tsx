@@ -16,8 +16,9 @@
 // pesquisa — lupa, pequena e cinza — e nunca se confunde com o campo
 // de pergunta, que é grande e verde.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
+import { AppContext } from "@/context/app-context";
 import { useInRouterContext, useLocation } from "react-router-dom";
 import {
   FontAwesomeIcon,
@@ -25,14 +26,20 @@ import {
   iconChevronDown,
   iconChevronLeft,
   iconChevronRight,
+  iconAlertTriangle,
   iconCheck,
   iconChevronUp,
+  iconCircleCheck,
   iconCopyOutline,
+  iconFuel,
+  iconLoader2,
   iconMic,
   iconMoreVertical,
   iconPencil,
   iconPlus,
+  iconReceipt,
   iconRefreshCw,
+  iconRoute,
   iconSearch,
   iconSend,
   iconSettings,
@@ -45,9 +52,12 @@ import {
 } from "@/lib/icons";
 import {
   BINO_PENDING_NOTICE,
+  BINO_PROPOSAL_OFFLINE_NOTICE,
+  BINO_PROPOSAL_UNKNOWN_NOTICE,
   BinoChatError,
   callBinoAudio,
-  callBinoChat,
+  callBinoChatWithProposal,
+  confirmBinoProposal,
   clearAllBinoConversations,
   countPendingBinoMessages,
   createBinoConversation,
@@ -60,6 +70,8 @@ import {
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
+  isDefinitiveBinoProposalError,
+  isUncertainBinoProposalError,
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
@@ -70,6 +82,7 @@ import {
   renameBinoConversation,
   saveBinoConversations,
   titleFromMessage,
+  undoBinoRecord,
   type BinoAudioPayload,
   type BinoChatMessage,
   type BinoConversation,
@@ -82,6 +95,7 @@ import {
   type BinoSituation,
 } from "@/lib/binoAnimations";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
+import { formatCurrency, formatNumber } from "@/lib/calculations";
 import {
   binoScreenContext,
   classifyGesture,
@@ -548,6 +562,270 @@ export function BinoReplyActions({
   );
 }
 
+
+const BINO_PROPOSAL_COPY = {
+  despesa: { title: "Lançar despesa", icon: iconReceipt, sign: "−" },
+  abastecimento: { title: "Lançar abastecimento", icon: iconFuel, sign: "−" },
+  frete: { title: "Lançar frete", icon: iconRoute, sign: "+" },
+} as const;
+
+function formatProposalDate(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!match) return iso;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return date.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+/**
+ * Cartão de confirmação do lançamento que eu montei a partir da
+ * conversa. Nada entra no app sem o toque em "Confirmar": o cartão
+ * mostra o valor grande e tabular, os detalhes em linhas com
+ * divisória fina (sem caixinha dentro de caixinha) e os dois
+ * caminhos — confirmar em limão, cancelar discreto. Depois de
+ * lançado, vira um recibo quieto com "Desfazer"; cancelado e
+ * desfeito esmaecem sem sumir, para a conversa continuar contando
+ * a história certa. O mesmo cartão serve o chat cheio e a
+ * miniatura, sem quebrar gesto nem ações da resposta.
+ */
+export function BinoProposalCard({
+  message,
+  undoing = false,
+  onConfirm,
+  onCancel,
+  onUndo,
+}: {
+  message: BinoChatMessage;
+  /** Desfazer em andamento (o estado "salvo" continua na tela). */
+  undoing?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+  onUndo: () => void;
+}) {
+  const proposal = message.proposal;
+  if (!proposal) return null;
+  const status = message.proposalStatus ?? "pendente";
+  const copy = BINO_PROPOSAL_COPY[proposal.kind];
+  const valueLabel = `${copy.sign} ${formatCurrency(proposal.value)}`;
+  const faded =
+    status === "cancelado" || status === "desfeito" || status === "recusado";
+  // Confirmação enviada sem resposta: pode ter lançado. Sem
+  // Cancelar (cancelar afirmaria "não lancei nada"); só tentar de
+  // novo, que a idempotência torna seguro.
+  const uncertain = status === "erro" && message.proposalUncertain === true;
+
+  const details: Array<{ label: string; value: string }> = [];
+  if (proposal.kind === "frete") {
+    if (proposal.origin || proposal.destination) {
+      details.push({
+        label: "Rota",
+        value: [proposal.origin, proposal.destination]
+          .filter(Boolean)
+          .join(" → "),
+      });
+    }
+  }
+  if (proposal.kind === "abastecimento") {
+    if (proposal.station) {
+      details.push({ label: "Posto", value: proposal.station });
+    }
+    if (proposal.liters !== undefined) {
+      details.push({
+        label: "Litros",
+        value: `${formatNumber(proposal.liters)} L · ${formatCurrency(proposal.value / proposal.liters)}/L`,
+      });
+    }
+  }
+  if (proposal.kind === "despesa" && proposal.categoryLabel) {
+    details.push({ label: "Categoria", value: proposal.categoryLabel });
+  }
+  if (proposal.description) {
+    details.push({ label: "Descrição", value: proposal.description });
+  }
+  details.push({ label: "Data", value: formatProposalDate(proposal.date) });
+  details.push({ label: "Viagem", value: proposal.tripLabel });
+
+  const primaryButton =
+    "flex min-h-12 flex-1 items-center justify-center gap-2 rounded-full bg-primary px-4 text-sm font-black text-primary-foreground shadow-sm transition-all duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none disabled:opacity-60";
+  const ghostButton =
+    "flex min-h-12 items-center justify-center rounded-full border border-border px-5 text-sm font-bold text-foreground transition-all duration-150 hover:bg-foreground/[0.06] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none disabled:opacity-50";
+
+  return (
+    <div
+      data-testid="bino-proposal-card"
+      role="group"
+      aria-label={`${copy.title} de ${formatCurrency(proposal.value)} na viagem ${proposal.tripLabel}`}
+      className={`mt-2 w-full min-w-0 rounded-[20px] border border-border bg-card p-4 shadow-sm transition-opacity duration-200 ${faded ? "opacity-60" : ""}`}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary-text"
+        >
+          <FontAwesomeIcon icon={copy.icon} className="h-[18px] w-[18px]" />
+        </span>
+        <p className="min-w-0 flex-1 text-sm font-black leading-tight text-foreground">
+          {copy.title}
+          <span className="block truncate text-xs font-semibold text-muted-foreground">
+            {status === "salvo"
+              ? "Já entrou na viagem"
+              : status === "cancelado"
+                ? "Não lancei nada"
+                : status === "desfeito"
+                  ? "Tirei da viagem"
+                  : status === "recusado"
+                    ? "Não lancei nada"
+                    : uncertain
+                      ? "Não sei se lançou"
+                      : "Confere antes de eu lançar"}
+          </span>
+        </p>
+      </div>
+
+      <p
+        data-testid="bino-proposal-value"
+        className={`mt-3 text-[28px] font-black leading-none tabular-nums tracking-tight ${
+          proposal.kind === "frete" ? "text-primary-text" : "text-foreground"
+        }`}
+      >
+        {valueLabel}
+      </p>
+
+      <dl className="mt-3">
+        {details.map((detail) => (
+          <div
+            key={detail.label}
+            className="flex items-baseline justify-between gap-4 border-t border-border/60 py-2 first:border-t-0 first:pt-0"
+          >
+            <dt className="shrink-0 text-xs font-semibold text-muted-foreground">
+              {detail.label}
+            </dt>
+            <dd className="min-w-0 break-words text-right text-sm font-bold tabular-nums text-foreground">
+              {detail.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {(status === "erro" || status === "salvo" || status === "recusado") && message.proposalError && (
+        <p
+          role="alert"
+          data-testid="bino-proposal-error"
+          className="mt-3 flex items-start gap-2 text-sm font-semibold leading-snug text-foreground"
+        >
+          <FontAwesomeIcon
+            icon={iconAlertTriangle}
+            className="mt-0.5 h-4 w-4 shrink-0 text-amber-500"
+            aria-hidden="true"
+          />
+          <span>{message.proposalError}</span>
+        </p>
+      )}
+      {(status === "pendente" || status === "salvando" || status === "erro") && (
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            data-testid="bino-proposal-confirm"
+            aria-label={
+              status === "erro"
+                ? `Tentar de novo lançar ${formatCurrency(proposal.value)}`
+                : `Confirmar lançamento de ${formatCurrency(proposal.value)}`
+            }
+            disabled={status === "salvando"}
+            onClick={onConfirm}
+            className={primaryButton}
+          >
+            {status === "salvando" ? (
+              <>
+                <FontAwesomeIcon
+                  icon={iconLoader2}
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+                Lançando…
+              </>
+            ) : status === "erro" ? (
+              "Tentar de novo"
+            ) : (
+              <>
+                <FontAwesomeIcon icon={iconCheck} className="h-4 w-4" aria-hidden="true" />
+                Confirmar
+              </>
+            )}
+          </button>
+          {!uncertain && (
+            <button
+              type="button"
+              data-testid="bino-proposal-cancel"
+              aria-label="Cancelar lançamento"
+              disabled={status === "salvando"}
+              onClick={onCancel}
+              className={ghostButton}
+            >
+              Cancelar
+            </button>
+          )}
+        </div>
+      )}
+
+      {status === "salvo" && (
+        <div className="mt-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2">
+          <p
+            role="status"
+            className="flex items-center gap-1.5 text-sm font-bold text-primary-text"
+          >
+            <FontAwesomeIcon icon={iconCircleCheck} className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Tá lançado
+          </p>
+          <button
+            type="button"
+            data-testid="bino-proposal-undo"
+            aria-label="Desfazer lançamento"
+            disabled={undoing || !message.savedRecord}
+            onClick={onUndo}
+            className="flex min-h-11 shrink-0 items-center gap-2 rounded-full px-3 text-sm font-bold text-muted-foreground transition-all duration-150 hover:bg-foreground/[0.06] hover:text-foreground active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50"
+          >
+            {undoing ? (
+              <>
+                <FontAwesomeIcon
+                  icon={iconLoader2}
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+                Desfazendo…
+              </>
+            ) : (
+              "Desfazer"
+            )}
+          </button>
+        </div>
+      )}
+
+      {status === "cancelado" && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
+          <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
+          Cancelado
+        </p>
+      )}
+      {status === "desfeito" && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
+          <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
+          Desfeito
+        </p>
+      )}
+      {status === "recusado" && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
+          <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
+          Não lançado
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function BinoChat() {
   const inRouter = useInRouterContext();
   return inRouter ? <BinoChatRouted /> : <BinoChatInner pathname={window.location.pathname} />;
@@ -560,6 +838,18 @@ function BinoChatRouted() {
 
 function BinoChatInner({ pathname }: { pathname: string }) {
   const { user } = useAuth();
+  // Reconcilia viagem/financeiro depois de confirmar/desfazer pelo
+  // cartão. useContext direto (sem useApp) porque fora do
+  // AppProvider — story, teste — o chat continua de pé sem refresh.
+  const appContext = useContext(AppContext);
+  const refreshAppData = () => {
+    // Falha de refresh nunca vira falha do lançamento: o registro
+    // já entrou (ou saiu) no servidor; a tela se acerta no próximo
+    // carregamento.
+    void Promise.resolve()
+      .then(() => appContext?.refreshData())
+      .catch(() => undefined);
+  };
   const userId = user?.id ?? null;
   const [open, setOpen] = useState(false);
   // Medalhao do Bino, gestos do Daniel (2026-12-14): clique abre o
@@ -672,6 +962,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  // Cartões desfazendo agora, por mensagem: o estado guardado
+  // continua "salvo" até o servidor confirmar que desfez.
+  const [undoingProposalIds, setUndoingProposalIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   // Reação breve do avatar do cabeçalho ao que acabou de acontecer:
   // copiou = sucesso, gostei = comemorando, não gostei = confuso.
   // Volta sozinha pro repouso; nunca compete com gravação/erro.
@@ -1032,8 +1327,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   );
 
   const appendReply = useCallback(
-    (conversationId: string, text: string) => {
-      const reply = newMessage("bino", text);
+    (conversationId: string, text: string, proposal?: BinoChatMessage["proposal"]) => {
+      const reply: BinoChatMessage = proposal
+        ? {
+            ...newMessage("bino", text),
+            proposal,
+            proposalStatus: "pendente",
+          }
+        : newMessage("bino", text);
       updateConversation(conversationId, (chat) => ({
         ...chat,
         messages: [...chat.messages, reply],
@@ -1388,7 +1689,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             )?.id;
           applyTranscript(item.conversationId, targetId, result.transcript);
           setMessagePending(item.conversationId, targetId, false);
-          const replyId = appendReply(item.conversationId, result.reply);
+          const replyId = appendReply(item.conversationId, result.reply, result.proposal);
           rememberDelivery(
             item.conversationId,
             result.transcript || item.text,
@@ -1397,7 +1698,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             replyId,
           );
         } else {
-          const reply = await callBinoChat(
+          const { reply, proposal } = await callBinoChatWithProposal(
             item.text,
             historyWithDelivered(item.conversationId, ownMessages),
           );
@@ -1421,7 +1722,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               };
             });
           }
-          const replyId = appendReply(item.conversationId, reply);
+          const replyId = appendReply(item.conversationId, reply, proposal);
           rememberDelivery(
             item.conversationId,
             item.text,
@@ -1742,12 +2043,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setCanStop(true);
     try {
       // O Bino lembra da conversa: o histórico vai junto.
-      const reply = await callBinoChat(
+      const { reply, proposal } = await callBinoChatWithProposal(
         text,
         historyForBino(priorMessages),
         controller.signal,
       );
-      const replyId = appendReply(active.id, reply);
+      const replyId = appendReply(active.id, reply, proposal);
       // Áudio guardado atrás deste envio sai agora, com contexto.
       if (typeof navigator !== "undefined" && navigator.onLine) {
         void flushPending({
@@ -1887,6 +2188,220 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     }));
   };
 
+  // Cartão de lançamento: confirmar/cancelar/desfazer mexem só na
+  // mensagem dona do cartão, na conversa dela (chat cheio ou
+  // miniatura). Lançamento nunca entra em fila offline: sem sinal,
+  // o cartão mostra o erro e espera o próximo toque.
+  const patchProposalMessage = (
+    conversationId: string,
+    messageId: string,
+    patch: Partial<BinoChatMessage>,
+    // Identidade do cartão que gerou o patch: se a resposta foi
+    // refeita e o cartão trocou no meio, o patch antigo (ex.: o
+    // sucesso de um confirmar) nunca marca a proposta nova.
+    expectedIdempotencyKey?: string,
+  ) => {
+    updateConversation(conversationId, (chat) => ({
+      ...chat,
+      messages: chat.messages.map((message) =>
+        message.id === messageId &&
+        (expectedIdempotencyKey === undefined ||
+          message.proposal?.idempotencyKey === expectedIdempotencyKey)
+          ? { ...message, ...patch }
+          : message,
+      ),
+    }));
+  };
+
+  const confirmProposal = async (
+    conversationId: string,
+    message: BinoChatMessage,
+  ) => {
+    const proposal = message.proposal;
+    if (!proposal) return;
+    if (
+      message.proposalStatus === "salvando" ||
+      message.proposalStatus === "salvo" ||
+      message.proposalStatus === "cancelado" ||
+      message.proposalStatus === "desfeito" ||
+      message.proposalStatus === "recusado"
+    ) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      // Nada foi enviado agora. Se uma tentativa anterior já tinha
+      // resultado desconhecido, ele continua desconhecido — não
+      // vira "não lancei nada" só porque o sinal caiu de novo.
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        message.proposalUncertain
+          ? {
+              proposalStatus: "erro",
+              proposalUncertain: true,
+              proposalError: BINO_PROPOSAL_UNKNOWN_NOTICE,
+            }
+          : {
+              proposalStatus: "erro",
+              proposalUncertain: undefined,
+              proposalError: BINO_PROPOSAL_OFFLINE_NOTICE,
+            },
+        proposal.idempotencyKey,
+      );
+      return;
+    }
+    const ownerId = userId;
+    patchProposalMessage(
+      conversationId,
+      message.id,
+      {
+        proposalStatus: "salvando",
+        proposalError: undefined,
+      },
+      proposal.idempotencyKey,
+    );
+    try {
+      const { record } = await confirmBinoProposal(proposal);
+      // Trocou de conta no meio: o lançamento foi da conta que
+      // confirmou, mas o cartão dela não entra na conversa da nova.
+      if (userIdRef.current !== ownerId) return;
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalStatus: "salvo",
+          proposalUncertain: undefined,
+          savedRecord: record,
+          proposalError: undefined,
+        },
+        proposal.idempotencyKey,
+      );
+      refreshAppData();
+    } catch (error_) {
+      if (userIdRef.current !== ownerId) return;
+      // Recusa definitiva: motivo na tela, sem "Tentar de novo"
+      // inútil. Erro passageiro continua com retry. Mas se uma
+      // tentativa anterior já ficou incerta, uma falha nova que não
+      // prova que nada gravou (ex.: login vencido no retry, viagem
+      // que fechou depois) NÃO limpa a incerteza: a primeira pode
+      // ter lançado. Provam que nada gravou: recusa de validação
+      // do próprio lançamento e as recusas do RPC de viagem
+      // encerrada/não encontrada — ele só as devolve quando não
+      // existe registro com esse id (se tivesse gravado, a
+      // repetição devolveria already_saved).
+      const reasonCode =
+        error_ instanceof BinoChatError ? error_.reasonCode : undefined;
+      const provesNothingSaved =
+        reasonCode === "valor_invalido" ||
+        reasonCode === "categoria_invalida" ||
+        reasonCode === "proposta_invalida" ||
+        reasonCode === "viagem_encerrada" ||
+        reasonCode === "viagem_nao_encontrada";
+      const stillUncertain =
+        isUncertainBinoProposalError(error_) ||
+        (message.proposalUncertain === true && !provesNothingSaved);
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalStatus:
+            isDefinitiveBinoProposalError(error_) && !stillUncertain
+              ? "recusado"
+              : "erro",
+          // Falha depois do envio sem recusa do servidor: pode ter
+          // lançado. O cartão perde o Cancelar e fica só com o
+          // "Tentar de novo" idempotente.
+          proposalUncertain: stillUncertain ? true : undefined,
+          proposalError: friendlyBinoError(error_),
+        },
+        proposal.idempotencyKey,
+      );
+    }
+  };
+
+  const cancelProposal = (conversationId: string, message: BinoChatMessage) => {
+    if (
+      message.proposalStatus === "salvando" ||
+      message.proposalStatus === "salvo" ||
+      // Resultado desconhecido não se cancela: pode ter lançado.
+      message.proposalUncertain
+    ) {
+      return;
+    }
+    patchProposalMessage(
+      conversationId,
+      message.id,
+      {
+        proposalStatus: "cancelado",
+        proposalUncertain: undefined,
+        proposalError: undefined,
+      },
+      message.proposal?.idempotencyKey,
+    );
+  };
+
+  const undoProposal = async (
+    conversationId: string,
+    message: BinoChatMessage,
+  ) => {
+    if (
+      message.proposalStatus !== "salvo" ||
+      !message.savedRecord ||
+      undoingProposalIds.has(message.id)
+    ) {
+      return;
+    }
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      // Antes do envio dá para afirmar; falha depois de enviar usa
+      // a frase de resultado desconhecido da lib.
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalError:
+            "Sem sinal agora, então não desfiz nada. Tenta de novo quando o sinal voltar.",
+        },
+        message.proposal?.idempotencyKey,
+      );
+      return;
+    }
+    const ownerId = userId;
+    setUndoingProposalIds((current) => new Set(current).add(message.id));
+    try {
+      await undoBinoRecord(message.savedRecord);
+      if (userIdRef.current !== ownerId) return;
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalStatus: "desfeito",
+          proposalUncertain: undefined,
+          proposalError: undefined,
+        },
+        message.proposal?.idempotencyKey,
+      );
+      refreshAppData();
+    } catch (error_) {
+      if (userIdRef.current !== ownerId) return;
+      // Continua "salvo": o registro segue na viagem e o Desfazer
+      // continua ali para tentar de novo.
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalError: friendlyBinoError(error_),
+        },
+        message.proposal?.idempotencyKey,
+      );
+    } finally {
+      setUndoingProposalIds((current) => {
+        const next = new Set(current);
+        next.delete(message.id);
+        return next;
+      });
+    }
+  };
+
   // Refazer / mais curta: reenvia a pergunta que gerou esta resposta,
   // com a instrução junto, e troca o texto desta bolha. Sem bolha nova.
   const regenerateReply = async (
@@ -1912,18 +2427,52 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     abortRef.current = controller;
     setCanStop(true);
     try {
-      const reply = await callBinoChat(
+      const { reply, proposal } = await callBinoChatWithProposal(
         `${question.text}${instruction}`,
         historyForBino(prior),
         controller.signal,
       );
       updateConversation(active.id, (chat) => ({
         ...chat,
-        messages: chat.messages.map((entry) =>
-          entry.id === message.id
-            ? { ...entry, text: reply, feedback: undefined }
-            : entry,
-        ),
+        messages: chat.messages.map((entry) => {
+          if (entry.id !== message.id) return entry;
+          // Resposta refeita não carrega cartão pendente da versão
+          // anterior (o texto novo pode dizer outra coisa); cartão
+          // já lançado, em salvamento ou com resultado desconhecido
+          // continua, porque o registro existe (ou pode existir) de
+          // verdade — trocar agora perderia o Desfazer ou marcaria
+          // a proposta nova com o destino da antiga.
+          const keepCard =
+            entry.proposalStatus === "salvo" ||
+            entry.proposalStatus === "desfeito" ||
+            entry.proposalStatus === "salvando" ||
+            (entry.proposalStatus === "erro" &&
+              entry.proposalUncertain === true);
+          return {
+            ...entry,
+            text: reply,
+            feedback: undefined,
+            ...(keepCard
+              ? {}
+              : proposal
+                ? {
+                    // A resposta refeita pode trazer cartão novo:
+                    // ele entra pendente no lugar do anterior.
+                    proposal,
+                    proposalStatus: "pendente" as const,
+                    proposalUncertain: undefined,
+                    savedRecord: undefined,
+                    proposalError: undefined,
+                  }
+                : {
+                    proposal: undefined,
+                    proposalStatus: undefined,
+                    proposalUncertain: undefined,
+                    savedRecord: undefined,
+                    proposalError: undefined,
+                  }),
+          };
+        }),
       }));
       setTypingMessageId(message.id);
     } catch (error_) {
@@ -2104,7 +2653,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         const result = await callBinoAudio(failedSend.audio, retryHistory);
         applyTranscript(failedSend.conversationId, bubbleId, result.transcript);
         setMessagePending(failedSend.conversationId, bubbleId, false);
-        const replyId = appendReply(failedSend.conversationId, result.reply);
+        const replyId = appendReply(failedSend.conversationId, result.reply, result.proposal);
         seed = {
           conversationId: failedSend.conversationId,
           userText: result.transcript || failedSend.text,
@@ -2113,9 +2662,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           replyId,
         };
       } else {
-        const reply = await callBinoChat(failedSend.text, retryHistory);
+        const { reply, proposal } = await callBinoChatWithProposal(
+          failedSend.text,
+          retryHistory,
+        );
         setMessagePending(failedSend.conversationId, bubbleId, false);
-        const replyId = appendReply(failedSend.conversationId, reply);
+        const replyId = appendReply(failedSend.conversationId, reply, proposal);
         seed = {
           conversationId: failedSend.conversationId,
           userText: failedSend.text,
@@ -2311,7 +2863,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         const result = await callBinoAudio(audio, history);
         applyTranscript(conversationId, messageId, result.transcript);
         setMessagePending(conversationId, messageId, false);
-        const replyId = appendReply(conversationId, result.reply);
+        const replyId = appendReply(conversationId, result.reply, result.proposal);
         // Áudio guardado atrás deste sai agora, em ordem e com o
         // contexto desta entrega, mesmo sem salvar ainda.
         if (typeof navigator !== "undefined" && navigator.onLine) {
@@ -2944,12 +3496,25 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       )}
                     </p>
                   ) : (
-                    <button key={message.id} type="button" onClick={expandMini}
-                      aria-label="Abrir a conversa inteira com o Bino"
-                      className="max-w-[95%] self-start px-1 py-1 text-left text-sm leading-relaxed text-foreground transition active:scale-[0.99]">
-                      <span className="line-clamp-6 whitespace-pre-wrap">{stripBinoMarkdown(message.text)}</span>
-                      <span className="mt-1.5 block text-[11px] font-semibold text-muted-foreground">Toca pra abrir a conversa</span>
-                    </button>
+                    <div key={message.id} className="flex w-full flex-col items-start">
+                      <button type="button" onClick={expandMini}
+                        aria-label="Abrir a conversa inteira com o Bino"
+                        className="max-w-[95%] self-start px-1 py-1 text-left text-sm leading-relaxed text-foreground transition active:scale-[0.99]">
+                        <span className="line-clamp-6 whitespace-pre-wrap">{stripBinoMarkdown(message.text)}</span>
+                        <span className="mt-1.5 block text-[11px] font-semibold text-muted-foreground">Toca pra abrir a conversa</span>
+                      </button>
+                      {message.proposal && miniId && (
+                        <div className="w-[92%]">
+                          <BinoProposalCard
+                            message={message}
+                            undoing={undoingProposalIds.has(message.id)}
+                            onConfirm={() => void confirmProposal(miniId, message)}
+                            onCancel={() => cancelProposal(miniId, message)}
+                            onUndo={() => void undoProposal(miniId, message)}
+                          />
+                        </div>
+                      )}
+                    </div>
                   ),
                 )}
                 {miniOutgoing.map((text, index) => (
@@ -3429,11 +3994,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           <div
                             role="menu"
                             tabIndex={-1}
-                            ref={(node) => {
-                              if (node && !node.contains(document.activeElement)) {
-                                node.focus();
-                              }
-                            }}
+                            ref={(el) => {
+                            if (el && !el.dataset.focused) {
+                              el.dataset.focused = "1";
+                              el.focus();
+                            }
+                          }}
                             aria-label={`Opções da conversa ${displayTitle}`}
                             className="absolute right-3 top-12 z-20 w-52 overflow-hidden rounded-2xl border border-border/60 bg-card py-1.5 shadow-xl outline-none"
                             onKeyDown={(event) => {
@@ -3558,14 +4124,24 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
             {view === "settings" && (
               <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setView("list")}
-                  className="-ml-2 flex h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98]"
-                >
-                  <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
-                  Voltar para as conversas
-                </button>
+                <div className="flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setView("list")}
+                    className="-ml-2 flex h-11 items-center gap-2 rounded-full px-3 text-sm font-semibold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98]"
+                  >
+                    <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
+                    Voltar para as conversas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={closeChat}
+                    aria-label="Fechar o chat do Bino"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <FontAwesomeIcon icon={iconX} className="h-5 w-5" />
+                  </button>
+                </div>
 
                 <section className="mt-2">
                   <h3 className="text-base font-bold text-foreground">IA offline</h3>
@@ -3760,11 +4336,24 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           </p>
                         )}
                       </div>
+                      {message.role === "bino" && message.proposal && (
+                        <BinoProposalCard
+                          message={message}
+                          undoing={undoingProposalIds.has(message.id)}
+                          onConfirm={() => void confirmProposal(active.id, message)}
+                          onCancel={() => cancelProposal(active.id, message)}
+                          onUndo={() => void undoProposal(active.id, message)}
+                        />
+                      )}
                       {message.role === "bino" && (
                         <BinoReplyActions
                           message={message}
                           copied={copiedMessageId === message.id}
-                          redoDisabled={sending || !online}
+                          redoDisabled={
+                            sending ||
+                            !online ||
+                            message.proposalStatus === "salvando"
+                          }
                           onCopy={() => void copyReply(message)}
                           onRate={(feedback) => rateReply(message.id, feedback)}
                           onRegenerate={(mode) => void regenerateReply(message, mode)}

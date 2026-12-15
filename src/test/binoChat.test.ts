@@ -6,6 +6,8 @@ import {
   BinoChatError,
   callBinoAudio,
   callBinoChat,
+  callBinoChatWithProposal,
+  confirmBinoProposal,
   clearAllBinoConversations,
   clearPendingBinoMessages,
   clearPendingBinoMessagesForChat,
@@ -19,12 +21,15 @@ import {
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
+  isDefinitiveBinoProposalError,
+  isUncertainBinoProposalError,
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
   markPendingBinoMessageManualOnly,
   markBinoAsUsed,
   queueBinoMessage,
+  parseBinoProposal,
   queueBinoMessageForChat,
   readBinoHistory,
   readPendingBinoMessages,
@@ -35,7 +40,9 @@ import {
   saveBinoHistory,
   searchBinoConversations,
   titleFromMessage,
+  undoBinoRecord,
   type BinoChatMessage,
+  type BinoProposal,
 } from "@/lib/binoChat";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -752,5 +759,401 @@ describe("fila offline e histórico do Bino", () => {
     markBinoAsUsed("conta-a");
     expect(hasUsedBinoBefore("conta-a")).toBe(true);
     expect(hasUsedBinoBefore("conta-b")).toBe(false);
+  });
+});
+
+describe("lançamento com confirmação do Bino", () => {
+  const proposal: BinoProposal = {
+    kind: "despesa",
+    idempotencyKey: "22222222-2222-4222-8222-222222222222",
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Osório → São Paulo",
+    value: 85,
+    category: "alimentacao",
+    categoryLabel: "Alimentação",
+    description: "Almoço no posto",
+    date: "2026-12-15",
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("devolve a proposta válida junto da resposta, sem campo estranho", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Montei a despesa pra ti.",
+        proposal: { ...proposal, campoEstranho: "sai fora" },
+      },
+      error: null,
+    });
+    await expect(
+      callBinoChatWithProposal("Gastei 85 no almoço", []),
+    ).resolves.toEqual({ reply: "Montei a despesa pra ti.", proposal });
+    // O caminho antigo continua devolvendo só o texto.
+    await expect(callBinoChat("Gastei 85 no almoço", [])).resolves.toBe(
+      "Montei a despesa pra ti.",
+    );
+  });
+
+  it("proposta inválida é ignorada e nunca quebra o chat", async () => {
+    const invalidas: unknown[] = [
+      null,
+      "despesa",
+      { ...proposal, kind: "pix" },
+      { ...proposal, value: 0 },
+      { ...proposal, value: -10 },
+      { ...proposal, value: Number.NaN },
+      { ...proposal, value: "85" },
+      { ...proposal, tripId: "" },
+      { ...proposal, idempotencyKey: 42 },
+      { ...proposal, date: "15/12/2026" },
+      { ...proposal, date: "2026-02-31" },
+      // Alinhado ao servidor: data só YYYY-MM-DD de calendário,
+      // valor até 1 milhão e sem arredondar pra zero, UUIDs de
+      // verdade e litros dentro do limite.
+      { ...proposal, date: "2026-02-30" },
+      { ...proposal, date: "2026-12-15T08:30:00.000Z" },
+      { ...proposal, value: 1_000_001 },
+      { ...proposal, value: 0.001 },
+      { ...proposal, idempotencyKey: "lanc-1" },
+      { ...proposal, tripId: "viagem-1" },
+      { ...proposal, kind: "abastecimento", liters: 10_001 },
+      { ...proposal, kind: "abastecimento", liters: 0.001 },
+      { ...proposal, kind: "abastecimento", liters: "120" },
+    ];
+    for (const invalida of invalidas) {
+      expect(parseBinoProposal(invalida)).toBeUndefined();
+      invokeMock.mockResolvedValue({
+        data: { ok: true, reply: "Beleza.", proposal: invalida },
+        error: null,
+      });
+      await expect(callBinoChatWithProposal("Oi", [])).resolves.toEqual({
+        reply: "Beleza.",
+      });
+    }
+  });
+
+  it("litros dentro do limite ficam; fora dele a proposta some", () => {
+    expect(
+      parseBinoProposal({
+        kind: "abastecimento",
+        idempotencyKey: "33333333-3333-4333-8333-333333333333",
+        tripId: "11111111-1111-4111-8111-111111111111",
+        tripLabel: "Osório → São Paulo",
+        value: 742.8,
+        station: "Posto Renascença",
+        liters: 120,
+        date: "2026-12-15",
+      }),
+    ).toEqual({
+      kind: "abastecimento",
+      idempotencyKey: "33333333-3333-4333-8333-333333333333",
+      tripId: "11111111-1111-4111-8111-111111111111",
+      tripLabel: "Osório → São Paulo",
+      value: 742.8,
+      station: "Posto Renascença",
+      liters: 120,
+      date: "2026-12-15",
+    });
+    // No teto do servidor passa; acima, some em vez de falhar sempre.
+    expect(
+      parseBinoProposal({ ...proposal, value: 1_000_000 }),
+    ).toMatchObject({ value: 1_000_000 });
+  });
+
+  it("áudio também devolve a proposta; regra que segura não traz cartão", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Montei pra ti.",
+        transcript: "Gastei 85 no almoço",
+        proposal,
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).resolves.toEqual({
+      reply: "Montei pra ti.",
+      transcript: "Gastei 85 no almoço",
+      proposal,
+    });
+
+    invokeMock.mockResolvedValue({
+      data: { ok: true, decision: "hold", reason: "Isso vai para revisão.", proposal },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Oi", [])).resolves.toEqual({
+      reply: "Isso vai para revisão.",
+    });
+  });
+
+  it("confirmar chama a função com a proposta e devolve o registro", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, record: { table: "expenses", id: "exp-1" } },
+      error: null,
+    });
+    await expect(confirmBinoProposal(proposal)).resolves.toEqual({
+      record: { table: "expenses", id: "exp-1" },
+      alreadySaved: false,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: { action: "confirmar_lancamento", proposal },
+    });
+
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        record: { table: "expenses", id: "exp-1" },
+        alreadySaved: true,
+      },
+      error: null,
+    });
+    await expect(confirmBinoProposal(proposal)).resolves.toMatchObject({
+      alreadySaved: true,
+    });
+  });
+
+  it("desfazer chama a função com o registro guardado", async () => {
+    invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
+    await expect(
+      undoBinoRecord({ table: "expenses", id: "exp-1" }),
+    ).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: {
+        action: "desfazer_lancamento",
+        record: { table: "expenses", id: "exp-1" },
+      },
+    });
+  });
+
+  it("erro ao confirmar/desfazer vira frase simples, nunca técnica", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "constraint violation 23505", reasonCode: "erro_interno" },
+      error: null,
+    });
+    // Falha depois do envio é resultado desconhecido: nunca afirma
+    // que não lançou/não desfez.
+    await expect(confirmBinoProposal(proposal)).rejects.toMatchObject({
+      name: "BinoChatError",
+      message: expect.stringContaining("Não sei se esse lançamento chegou"),
+    });
+    await expect(undoBinoRecord({ table: "expenses", id: "exp-1" })).rejects.toMatchObject({
+      message: expect.stringContaining("Não sei se desfiz"),
+    });
+
+    // Resposta sem registro não finge que lançou.
+    invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
+    await expect(confirmBinoProposal(proposal)).rejects.toMatchObject({
+      message: expect.stringContaining("não lança duas vezes"),
+    });
+  });
+
+  it("rede caindo depois do envio é resultado desconhecido, sem afirmar que não lançou", async () => {
+    const fetchError = Object.assign(
+      new Error("Failed to send a request to the Edge Function"),
+      { name: "FunctionsFetchError" },
+    );
+    invokeMock.mockResolvedValue({ data: null, error: fetchError });
+    const confirmError = await confirmBinoProposal(proposal).catch(
+      (error_: unknown) => error_,
+    );
+    expect((confirmError as BinoChatError).message).toContain(
+      "Não sei se esse lançamento chegou",
+    );
+    expect((confirmError as BinoChatError).message).not.toContain(
+      "não lancei nada",
+    );
+    expect(isUncertainBinoProposalError(confirmError)).toBe(true);
+
+    const undoError = await undoBinoRecord({ table: "expenses", id: "exp-1" })
+      .catch((error_: unknown) => error_);
+    expect((undoError as BinoChatError).message).toContain("não sei se desfiz");
+    expect((undoError as BinoChatError).message).not.toContain(
+      "não desfiz nada",
+    );
+    expect(isUncertainBinoProposalError(undoError)).toBe(true);
+
+    // Recusa definitiva e falta de login são resposta do servidor:
+    // nada foi lançado, resultado não é desconhecido.
+    expect(
+      isUncertainBinoProposalError(
+        new BinoChatError("x", "viagem_encerrada"),
+      ),
+    ).toBe(false);
+    expect(
+      isUncertainBinoProposalError(new BinoChatError("x", "nao_autenticado")),
+    ).toBe(false);
+  });
+
+  it("cartão guardado volta da conversa; salvando preso vira erro seguro", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Gastei 85 no almoço",
+      createdAt: "2026-12-15T00:00:00.000Z",
+    });
+    chat.messages.push(
+      {
+        id: "m2",
+        role: "bino",
+        text: "Montei pra ti.",
+        createdAt: "2026-12-15T00:01:00.000Z",
+        proposal,
+        proposalStatus: "salvo",
+        savedRecord: { table: "expenses", id: "exp-1" },
+      },
+      {
+        id: "m3",
+        role: "bino",
+        text: "E esse outro?",
+        createdAt: "2026-12-15T00:02:00.000Z",
+        proposal: { ...proposal, idempotencyKey: "44444444-4444-4444-8444-444444444444" },
+        proposalStatus: "salvando",
+      },
+      {
+        id: "m4",
+        role: "bino",
+        text: "Cartão torto guardado",
+        createdAt: "2026-12-15T00:03:00.000Z",
+        proposal: { ...proposal, value: -1 },
+        proposalStatus: "pendente",
+      },
+      {
+        id: "m5",
+        role: "bino",
+        text: "Resultado desconhecido guardado",
+        createdAt: "2026-12-15T00:04:00.000Z",
+        proposal: {
+          ...proposal,
+          idempotencyKey: "66666666-6666-4666-8666-666666666666",
+        },
+        proposalStatus: "erro",
+        proposalUncertain: true,
+        proposalError: "Não sei se esse lançamento chegou.",
+      },
+    );
+    saveBinoConversations("conta-a", [chat]);
+    const [saved] = listBinoConversations("conta-a");
+    expect(saved.messages[1]).toMatchObject({
+      proposal,
+      proposalStatus: "salvo",
+      savedRecord: { table: "expenses", id: "exp-1" },
+    });
+    expect(saved.messages[2].proposalStatus).toBe("erro");
+    expect(saved.messages[2].proposalUncertain).toBe(true);
+    expect(saved.messages[2].proposalError).toContain("não lança duas vezes");
+    // Cartão restaurado inválido some em vez de falhar sempre.
+    expect(saved.messages[3].proposal).toBeUndefined();
+    expect(saved.messages[3].proposalStatus).toBeUndefined();
+    // Desconhecido continua desconhecido ao reabrir.
+    expect(saved.messages[4].proposalStatus).toBe("erro");
+    expect(saved.messages[4].proposalUncertain).toBe(true);
+  });
+});
+
+describe("revisores PR #312: recusa definitiva, desfazer idempotente e conversa torta", () => {
+  const proposal: BinoProposal = {
+    kind: "despesa",
+    idempotencyKey: "55555555-5555-4555-8555-555555555555",
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Osório → São Paulo",
+    value: 85,
+    category: "alimentacao",
+    categoryLabel: "Alimentação",
+    date: "2026-12-15",
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("recusa definitiva mostra o motivo em frase própria, sem erro genérico", async () => {
+    const casos: Array<[string, RegExp]> = [
+      ["viagem_encerrada", /viagem já foi encerrada/i],
+      ["viagem_nao_encontrada", /Não achei essa viagem/i],
+      ["valor_invalido", /valor não serve pra lançar/i],
+      ["categoria_invalida", /categoria não existe no app/i],
+    ];
+    for (const [reasonCode, frase] of casos) {
+      invokeMock.mockResolvedValue({
+        data: { ok: false, reason: "detalhe interno", reasonCode },
+        error: null,
+      });
+      const erro = await confirmBinoProposal(proposal).catch(
+        (error_: unknown) => error_,
+      );
+      expect(erro).toBeInstanceOf(BinoChatError);
+      expect((erro as BinoChatError).message).toMatch(frase);
+      expect((erro as BinoChatError).message).not.toMatch(/Tenta de novo em alguns minutos/);
+      expect(isDefinitiveBinoProposalError(erro)).toBe(true);
+    }
+    // Erro passageiro não é definitivo: retry continua fazendo sentido.
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "x", reasonCode: "falha_ao_salvar" },
+      error: null,
+    });
+    const passageiro = await confirmBinoProposal(proposal).catch(
+      (error_: unknown) => error_,
+    );
+    expect(isDefinitiveBinoProposalError(passageiro)).toBe(false);
+  });
+
+  it("desfazer registro que já não existe é sucesso, não erro preso", async () => {
+    // Servidor antigo devolvia 404 registro_nao_encontrado.
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "não achei", reasonCode: "registro_nao_encontrado" },
+      error: null,
+    });
+    await expect(
+      undoBinoRecord({ table: "expenses", id: "exp-1" }),
+    ).resolves.toBeUndefined();
+    // Servidor novo devolve ok com alreadyUndone.
+    invokeMock.mockResolvedValue({
+      data: { ok: true, alreadyUndone: true },
+      error: null,
+    });
+    await expect(
+      undoBinoRecord({ table: "expenses", id: "exp-1" }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("mensagem null ou não-objeto guardada não quebra as conversas", () => {
+    localStorage.setItem(
+      "bino-chats:v1:conta-a",
+      JSON.stringify([
+        {
+          id: "chat-1",
+          title: "Teste",
+          createdAt: "2026-12-15T00:00:00.000Z",
+          updatedAt: "2026-12-15T00:01:00.000Z",
+          messages: [
+            null,
+            "texto solto",
+            42,
+            { id: "m1", role: "user", text: "Oi", createdAt: "2026-12-15T00:00:00.000Z" },
+            {
+              id: "m2",
+              role: "bino",
+              text: "Não lancei.",
+              createdAt: "2026-12-15T00:01:00.000Z",
+              proposal,
+              proposalStatus: "recusado",
+              proposalError: "Essa viagem já foi encerrada, então não lancei nada nela.",
+            },
+          ],
+        },
+      ]),
+    );
+    const [chat] = listBinoConversations("conta-a");
+    expect(chat.messages).toHaveLength(2);
+    expect(chat.messages[1]).toMatchObject({
+      proposalStatus: "recusado",
+      proposalError: expect.stringContaining("viagem já foi encerrada"),
+    });
   });
 });
