@@ -129,6 +129,36 @@ describe("Space PX — feed (Fase 4)", () => {
     expect(await screen.findByText("Boa dica")).toBeInTheDocument();
   });
 
+  it("salva post e apaga o próprio", async () => {
+    postsMock.fetchFeedPosts.mockResolvedValue([{ ...feedPost, author_id: "eu" }]);
+    postsMock.deleteOwnPost.mockResolvedValue(true);
+    render(<SpacePXHomePage />);
+    await screen.findByText("Posto bom no km 10");
+    fireEvent.click(screen.getByRole("button", { name: /Salvar/ }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Salvo/ })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Apagar meu post" }));
+    await waitFor(() => expect(screen.queryByText("Posto bom no km 10")).not.toBeInTheDocument());
+  });
+
+  it("erro ao carregar mostra tentar de novo", async () => {
+    postsMock.fetchFeedPosts.mockRejectedValueOnce(new Error("falha"));
+    render(<SpacePXHomePage />);
+    expect(await screen.findByText(/Não consegui carregar o feed/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" }));
+    expect(await screen.findByText("Posto bom no km 10")).toBeInTheDocument();
+  });
+
+  it("filtro seguidas sem seguir nenhuma orienta", async () => {
+    communitiesMock.fetchMyFollowedCommunityIds.mockResolvedValue(new Set());
+    postsMock.fetchFeedPosts.mockResolvedValue([]);
+    render(<SpacePXHomePage />);
+    await screen.findByText("Nenhum post por aqui ainda");
+    fireEvent.click(screen.getByRole("button", { name: "Comunidades que sigo" }));
+    expect(
+      await screen.findByText("Você ainda não segue nenhuma comunidade"),
+    ).toBeInTheDocument();
+  });
+
   it("feed vazio convida a postar, sem tela em branco", async () => {
     postsMock.fetchFeedPosts.mockResolvedValue([]);
     render(<SpacePXHomePage />);

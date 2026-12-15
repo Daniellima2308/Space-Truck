@@ -64,7 +64,10 @@ const SpacePXHomePage = () => {
   const postingRef = useRef(false);
   const pendingPostRef = useRef<{ id: string; fingerprint: string } | null>(null);
 
-  const [busyPostId, setBusyPostId] = useState<string | null>(null);
+  const [busyPostIds, setBusyPostIds] = useState<Set<string>>(new Set());
+  const [feedLimit, setFeedLimit] = useState(30);
+  const loadSeqRef = useRef(0);
+  const commentsSeqRef = useRef(0);
   const [openCommentsId, setOpenCommentsId] = useState<string | null>(null);
   const [comments, setComments] = useState<FeedComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
@@ -82,6 +85,7 @@ const SpacePXHomePage = () => {
 
   const load = useCallback(async () => {
     if (!userId) return;
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     setLoadError(false);
     try {
@@ -89,7 +93,7 @@ const SpacePXHomePage = () => {
         fetchCommunities(),
         fetchMyFollowedCommunityIds(userId),
       ]);
-      if (activeUserRef.current !== userId) return;
+      if (activeUserRef.current !== userId || loadSeqRef.current !== seq) return;
       setCommunities(allCommunities);
       setFollowedIds(followed);
       setComposerCommunityId((current) =>
@@ -104,15 +108,17 @@ const SpacePXHomePage = () => {
         userId,
         filter === "seguidas" ? [...followed] : null,
         names,
+        undefined,
+        feedLimit,
       );
-      if (activeUserRef.current !== userId) return;
+      if (activeUserRef.current !== userId || loadSeqRef.current !== seq) return;
       setPosts(feed);
     } catch {
-      if (activeUserRef.current === userId) setLoadError(true);
+      if (activeUserRef.current === userId && loadSeqRef.current === seq) setLoadError(true);
     } finally {
-      if (activeUserRef.current === userId) setLoading(false);
+      if (activeUserRef.current === userId && loadSeqRef.current === seq) setLoading(false);
     }
-  }, [userId, filter]);
+  }, [userId, filter, feedLimit]);
 
   useEffect(() => {
     void load();
@@ -162,8 +168,8 @@ const SpacePXHomePage = () => {
     );
 
   const handleReaction = async (post: FeedPost) => {
-    if (!userId || busyPostId) return;
-    setBusyPostId(post.id);
+    if (!userId || busyPostIds.has(post.id)) return;
+    setBusyPostIds((cur) => new Set(cur).add(post.id));
     try {
       const reacted = await toggleReaction(userId, post, post.reactedByMe);
       patchPost(post.id, {
@@ -176,13 +182,13 @@ const SpacePXHomePage = () => {
     } catch {
       toast({ title: "Não consegui registrar tua reação. Tenta de novo." });
     } finally {
-      setBusyPostId(null);
+      setBusyPostIds((cur) => { const next = new Set(cur); next.delete(post.id); return next; });
     }
   };
 
   const handleSave = async (post: FeedPost) => {
-    if (!userId || busyPostId) return;
-    setBusyPostId(post.id);
+    if (!userId || busyPostIds.has(post.id)) return;
+    setBusyPostIds((cur) => new Set(cur).add(post.id));
     try {
       const saved = await toggleSave(userId, post.id, post.savedByMe);
       patchPost(post.id, { savedByMe: saved });
@@ -190,13 +196,13 @@ const SpacePXHomePage = () => {
     } catch {
       toast({ title: "Não consegui salvar agora. Tenta de novo." });
     } finally {
-      setBusyPostId(null);
+      setBusyPostIds((cur) => { const next = new Set(cur); next.delete(post.id); return next; });
     }
   };
 
   const handleDelete = async (post: FeedPost) => {
-    if (!userId || busyPostId) return;
-    setBusyPostId(post.id);
+    if (!userId || busyPostIds.has(post.id)) return;
+    setBusyPostIds((cur) => new Set(cur).add(post.id));
     try {
       await deleteOwnPost(userId, post.id);
       setPosts((current) => current.filter((item) => item.id !== post.id));
@@ -204,27 +210,31 @@ const SpacePXHomePage = () => {
     } catch {
       toast({ title: "Não consegui apagar agora. Tenta de novo." });
     } finally {
-      setBusyPostId(null);
+      setBusyPostIds((cur) => { const next = new Set(cur); next.delete(post.id); return next; });
     }
   };
 
   const handleToggleComments = async (post: FeedPost) => {
     if (openCommentsId === post.id) {
+      commentsSeqRef.current += 1;
       setOpenCommentsId(null);
       return;
     }
+    const seq = ++commentsSeqRef.current;
     setOpenCommentsId(post.id);
     setComments([]);
     setCommentBody("");
     setCommentsLoading(true);
     try {
       const loaded = await fetchComments(post.id);
+      if (commentsSeqRef.current !== seq) return;
       setComments(loaded);
     } catch {
+      if (commentsSeqRef.current !== seq) return;
       toast({ title: "Não consegui carregar os comentários. Tenta de novo." });
       setOpenCommentsId(null);
     } finally {
-      setCommentsLoading(false);
+      if (commentsSeqRef.current === seq) setCommentsLoading(false);
     }
   };
 
@@ -238,7 +248,7 @@ const SpacePXHomePage = () => {
     setCommentSending(true);
     try {
       const created = await addComment(userId, post.id, commentBody);
-      setComments((current) => [
+      if (openCommentsId === post.id) setComments((current) => [
         ...current,
         { ...created, authorName: "Você" },
       ]);
@@ -392,7 +402,7 @@ const SpacePXHomePage = () => {
                   <button
                     type="button"
                     aria-label="Apagar meu post"
-                    disabled={busyPostId === post.id}
+                    disabled={busyPostIds.has(post.id)}
                     onClick={() => void handleDelete(post)}
                     className="min-h-11 min-w-11 rounded-xl text-muted-foreground"
                   >
@@ -405,7 +415,7 @@ const SpacePXHomePage = () => {
                 <button
                   type="button"
                   aria-pressed={post.reactedByMe}
-                  disabled={busyPostId === post.id}
+                  disabled={busyPostIds.has(post.id)}
                   onClick={() => void handleReaction(post)}
                   className={`flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-bold ${
                     post.reactedByMe
@@ -431,7 +441,7 @@ const SpacePXHomePage = () => {
                 <button
                   type="button"
                   aria-pressed={post.savedByMe}
-                  disabled={busyPostId === post.id}
+                  disabled={busyPostIds.has(post.id)}
                   onClick={() => void handleSave(post)}
                   className={`flex min-h-11 items-center gap-2 rounded-full border px-4 text-sm font-bold ${
                     post.savedByMe
@@ -491,6 +501,15 @@ const SpacePXHomePage = () => {
             </li>
           ))}
         </ul>
+      )}
+      {!loading && !loadError && posts.length >= feedLimit && (
+        <button
+          type="button"
+          onClick={() => setFeedLimit((current) => current + 30)}
+          className="mx-4 mt-4 min-h-11 w-[calc(100%-2rem)] rounded-xl border border-border bg-background font-bold"
+        >
+          Carregar posts mais antigos
+        </button>
       )}
     </div>
   );

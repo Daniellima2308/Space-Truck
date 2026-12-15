@@ -159,3 +159,36 @@ describe("escrever", () => {
     await expect(toggleSave("eu", "post-1", false, db)).resolves.toBe(true);
   });
 });
+
+describe("comentários e apagar", () => {
+  it("busca comentários, adiciona e apaga o próprio post", async () => {
+    const { fetchComments, addComment, deleteOwnPost } = await import("./posts");
+    const comment = {
+      id: "c1", post_id: "post-1", author_id: "autor-1", body: "boa",
+      audio_url: null, created_at: "2026-12-14T10:00:00.000Z", deleted_at: null,
+    };
+    const list = fakeDb({
+      space_px_comments: { data: [comment] },
+      space_px_profiles: { data: [{ user_id: "autor-1", display_name: "Daniel", nickname: null }] },
+    });
+    const loaded = await fetchComments("post-1", list.db);
+    expect(loaded[0].authorName).toBe("Daniel");
+
+    const add = fakeDb({ space_px_comments: { data: comment } });
+    await expect(addComment("eu", "post-1", "  boa  ", add.db)).resolves.toMatchObject({ id: "c1" });
+    expect(add.calls[0].values).toMatchObject({ body: "boa", author_id: "eu" });
+
+    const del = fakeDb({ space_px_posts: { data: [{ id: "post-1" }] } });
+    await expect(deleteOwnPost("eu", "post-1", del.db)).resolves.toBe(true);
+    expect(del.calls[0].op).toBe("update");
+  });
+
+  it("erro do banco vira exceção simples, sem SQL na mensagem", async () => {
+    const { db } = fakeDb({
+      space_px_posts: { error: { message: 'relation "space_px_posts" does not exist' } },
+    });
+    await expect(fetchFeedPosts("eu", null, new Map(), db)).rejects.toThrow(
+      "Falha ao carregar o feed do Space PX",
+    );
+  });
+});

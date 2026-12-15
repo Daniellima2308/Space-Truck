@@ -90,6 +90,7 @@ export async function fetchFeedPosts(
   communityIds: string[] | null,
   communityNames: Map<string, string>,
   db: SpacePxDb = defaultDb,
+  limit: number = FEED_PAGE_SIZE,
 ): Promise<FeedPost[]> {
   if (communityIds !== null && communityIds.length === 0) return [];
   let query = db
@@ -98,7 +99,7 @@ export async function fetchFeedPosts(
     .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
-    .limit(FEED_PAGE_SIZE);
+    .limit(limit);
   if (communityIds !== null) query = query.in("community_id", communityIds);
   const { data: posts, error } = await query;
   if (error || !posts) fail("Falha ao carregar o feed do Space PX", error);
@@ -292,8 +293,8 @@ export async function fetchComments(
     .select("id, post_id, author_id, body, audio_url, created_at, deleted_at")
     .eq("post_id", postId)
     .is("deleted_at", null)
-    .order("created_at", { ascending: true })
-    .order("id", { ascending: true })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
     .limit(200);
   if (error || !comments) fail("Falha ao carregar comentários do Space PX", error);
   if (comments.length === 0) return [];
@@ -310,7 +311,7 @@ export async function fetchComments(
   for (const profile of profiles.data ?? []) {
     nameByAuthor.set(profile.user_id, profile.nickname || profile.display_name);
   }
-  return comments.map((comment) => ({
+  return [...comments].reverse().map((comment) => ({
     ...comment,
     authorName: nameByAuthor.get(comment.author_id) ?? "Caminhoneiro",
   }));
