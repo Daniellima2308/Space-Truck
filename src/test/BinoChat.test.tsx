@@ -15,6 +15,8 @@ const authMock = vi.hoisted(() => ({
 const callBinoChatMock = vi.hoisted(() => vi.fn());
 const callBinoChatWithProposalMock = vi.hoisted(() => vi.fn());
 const callBinoAudioMock = vi.hoisted(() => vi.fn());
+const callBinoImageMock = vi.hoisted(() => vi.fn());
+const compressBinoImageMock = vi.hoisted(() => vi.fn());
 const confirmBinoProposalMock = vi.hoisted(() => vi.fn());
 const undoBinoRecordMock = vi.hoisted(() => vi.fn());
 
@@ -38,6 +40,8 @@ vi.mock("@/lib/binoChat", async (importOriginal) => {
     callBinoChat: callBinoChatMock,
     callBinoChatWithProposal: callBinoChatWithProposalMock,
     callBinoAudio: callBinoAudioMock,
+    callBinoImage: callBinoImageMock,
+    compressBinoImage: compressBinoImageMock,
     confirmBinoProposal: confirmBinoProposalMock,
     undoBinoRecord: undoBinoRecordMock,
   };
@@ -49,6 +53,7 @@ vi.mock("@/lib/icons", () => ({
   ),
   iconAlertTriangle: {},
   iconArrowLeft: {},
+  iconCamera: {},
   iconChevronLeft: {},
   iconChevronRight: {},
   iconChevronDown: {},
@@ -58,6 +63,7 @@ vi.mock("@/lib/icons", () => ({
   iconCopyOutline: {},
   iconFuel: {},
   iconHistory: {},
+  iconImage: {},
   iconLoader2: {},
   iconMessageCircle: {},
   iconPlay: {}, iconPause: {}, iconMic: {},
@@ -75,6 +81,7 @@ vi.mock("@/lib/icons", () => ({
   iconThumbsUp: {},
   iconThumbsUpOutline: {},
   iconTrash2: {},
+  iconVolume2: {},
   iconX: {},
 }));
 
@@ -468,10 +475,18 @@ describe("chat do Bino", () => {
     expect(screen.getByText(/Qwen3.5-2B/i)).toBeInTheDocument();
     expect(screen.getByText(/0,62 GB/i)).toBeInTheDocument();
 
+    // A memória lista o que está guardado neste celular.
+    expect(
+      screen.getByRole("heading", { name: "O que eu guardo de ti" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Ainda não tenho memória no servidor/i)).toBeInTheDocument();
+    expect(screen.getByTestId("bino-memory-item")).toHaveTextContent("Tem blitz na BR-101?");
+    expect(screen.getByTestId("bino-memory-item")).toHaveTextContent("1 mensagem");
+
     fireEvent.click(screen.getByTestId("bino-chat-clear"));
     fireEvent.click(screen.getByTestId("bino-chat-clear-confirm"));
 
-    expect(screen.getByText(/Nenhuma conversa ainda/i)).toBeInTheDocument();
+    expect(screen.getByTestId("bino-memory-empty")).toBeInTheDocument();
     expect(localStorage.getItem("bino-chats:v1:conta-a")).toBeNull();
   });
 });
@@ -3563,6 +3578,29 @@ describe("cobertura do chat do Bino", () => {
   it("ações da resposta: copiar, gostei, refazer e mais curta", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
+    const speak = vi.fn();
+    const cancelSpeech = vi.fn();
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak,
+        cancel: cancelSpeech,
+        getVoices: () => [{ lang: "pt-BR", name: "Voz BR" }],
+      },
+    });
+    class UtteranceMock {
+      lang = "";
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public text: string) {}
+    }
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      configurable: true,
+      value: UtteranceMock,
+    });
+    // O componente lê o construtor global, igual ao navegador.
+    vi.stubGlobal("SpeechSynthesisUtterance", UtteranceMock);
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
@@ -3580,6 +3618,19 @@ describe("cobertura do chat do Bino", () => {
     );
     expect(await screen.findByText("Resposta copiada")).toBeInTheDocument();
     expect(copies[copies.length - 1]).toHaveAttribute("aria-label", "Copiado");
+
+    const listens = screen.getAllByTestId("bino-action-listen");
+    const listen = listens[listens.length - 1];
+    fireEvent.click(listen);
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(speak.mock.calls[0][0].text).toBe(
+      "Pode deixar, vou te ajudar com esse frete.",
+    );
+    expect(speak.mock.calls[0][0].lang).toBe("pt-BR");
+    expect(listen).toHaveAttribute("aria-label", "Parar de ouvir");
+    fireEvent.click(listen);
+    expect(cancelSpeech).toHaveBeenCalled();
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
 
     const likes = screen.getAllByTestId("bino-action-like");
     fireEvent.click(likes[likes.length - 1]);
@@ -4080,6 +4131,779 @@ describe("cartão de lançamento do Bino", () => {
     });
     expect(await within(sameCard).findByText(/Tá lançado/i)).toBeInTheDocument();
     expect(within(sameCard).getByTestId("bino-proposal-value")).toHaveTextContent(/85,00/);
+  });
+
+});
+
+describe("foto e memória do Bino", () => {
+  const compressed = {
+    payload: { data: "AAAA", mimeType: "image/jpeg" as const },
+    dataUrl: "data:image/jpeg;base64,AAAA",
+    width: 1280,
+    height: 960,
+    bytes: 120_000,
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    authMock.user = { id: "conta-a" };
+    callBinoChatMock.mockReset();
+    callBinoChatMock.mockResolvedValue("Pode deixar.");
+    callBinoImageMock.mockReset();
+    callBinoImageMock.mockResolvedValue({ reply: "Olhei a foto: é o painel." });
+    compressBinoImageMock.mockReset();
+    compressBinoImageMock.mockResolvedValue(compressed);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  const openNewChat = () => {
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+  };
+
+  const attachFromGallery = async () => {
+    fireEvent.click(screen.getByTestId("bino-chat-attach"));
+    expect(screen.getByTestId("bino-attach-menu")).toBeInTheDocument();
+    expect(screen.getByTestId("bino-attach-camera")).toBeInTheDocument();
+    const file = new File(["foto"], "painel.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByTestId("bino-image-gallery-input"), {
+      target: { files: [file] },
+    });
+    expect(await screen.findByTestId("bino-image-preview")).toBeInTheDocument();
+  };
+
+  it("anexa com prévia e aviso de privacidade, remove e envia com legenda", async () => {
+    openNewChat();
+    await attachFromGallery();
+    expect(
+      screen.getByText(/Evita foto com CPF, placa ou banco\. Mando a foto pro Google analisar\./i),
+    ).toBeInTheDocument();
+    expect(compressBinoImageMock).toHaveBeenCalledTimes(1);
+
+    // Remover antes de enviar não manda nada.
+    fireEvent.click(screen.getByTestId("bino-image-remove"));
+    expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+    expect(callBinoImageMock).not.toHaveBeenCalled();
+
+    await attachFromGallery();
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Que luz é essa?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledWith(
+      compressed.payload,
+      "Que luz é essa?",
+      [{ role: "bino", text: BINO_GREETING_FIRST }],
+      expect.any(AbortSignal),
+    );
+    // A bolha do usuário mostra a foto e a legenda; a prévia saiu.
+    expect(screen.getByTestId("bino-chat-image")).toHaveAttribute(
+      "src",
+      compressed.dataUrl,
+    );
+    expect(screen.getByText("Que luz é essa?")).toBeInTheDocument();
+    expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+    // Guardada neste celular junto da conversa.
+    await waitFor(() => {
+      expect(localStorage.getItem("bino-chats:v1:conta-a")).toContain(
+        "data:image/jpeg;base64,AAAA",
+      );
+    });
+  });
+
+  it("envia foto sem legenda e não mostra placeholder como texto", async () => {
+    openNewChat();
+    await attachFromGallery();
+    const send = screen.getByTestId("bino-chat-send");
+    expect(send).not.toBeDisabled();
+    fireEvent.click(send);
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledWith(
+      compressed.payload,
+      undefined,
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByTestId("bino-chat-image")).toBeInTheDocument();
+    expect(screen.queryByText("[Foto]")).not.toBeInTheDocument();
+  });
+
+  it("sem sinal, a foto entra na fila e envia sozinha quando o sinal volta", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    openNewChat();
+    await attachFromGallery();
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Olha esse painel" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    expect(await screen.findByTestId("bino-chat-image")).toBeInTheDocument();
+    expect(screen.getByText(/Aguardando sinal/i)).toBeInTheDocument();
+    expect(callBinoImageMock).not.toHaveBeenCalled();
+    const queue = JSON.parse(
+      localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+    ) as Array<{ text: string; image?: unknown }>;
+    expect(queue).toHaveLength(1);
+    expect(queue[0].text).toBe("Olha esse painel");
+    expect(queue[0].image).toEqual(compressed.payload);
+
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledWith(
+      compressed.payload,
+      "Olha esse painel",
+      expect.anything(),
+    );
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+      ).toEqual([]);
+    });
+  });
+
+  it("erro recuperável mantém a foto no Tentar de novo; terminal não oferece retry", async () => {
+    callBinoImageMock
+      .mockRejectedValueOnce(
+        new BinoChatError(
+          "Não consegui olhar tua foto agora. Tenta de novo em alguns minutos.",
+          "imagem_indisponivel",
+        ),
+      )
+      .mockResolvedValueOnce({ reply: "Agora consegui olhar." });
+    openNewChat();
+    await attachFromGallery();
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    const retry = await screen.findByTestId("bino-chat-retry");
+    fireEvent.click(retry);
+    expect(await screen.findByText("Agora consegui olhar.")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledTimes(2);
+    expect(callBinoImageMock.mock.calls[1][0]).toEqual(compressed.payload);
+  });
+
+  it("foto recusada de vez mostra o motivo sem Tentar de novo da mesma foto", async () => {
+    callBinoImageMock.mockRejectedValue(
+      new BinoChatError(
+        "Não consegui olhar essa foto. Tenta mandar de novo, com ela bem nítida.",
+        "imagem_invalida",
+      ),
+    );
+    openNewChat();
+    await attachFromGallery();
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(
+      await screen.findByText(/Não consegui olhar essa foto/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+    expect(screen.getByTestId("bino-chat-image")).toBeInTheDocument();
+  });
+
+  it("memória lista, renomeia e apaga item a item com confirmação", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:00:00.000Z" },
+          { id: "m2", role: "bino", text: "Tem sim.", createdAt: "2026-12-11T00:01:00.000Z" },
+        ],
+      },
+      {
+        id: "chat-2",
+        title: "Foto do painel",
+        createdAt: "2026-12-10T00:00:00.000Z",
+        updatedAt: "2026-12-10T00:01:00.000Z",
+        messages: [
+          {
+            id: "m3",
+            role: "user",
+            text: "[Foto]",
+            imageUrl: "data:image/jpeg;base64,AAAA",
+            imageAttached: true,
+            pending: true,
+            createdAt: "2026-12-10T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([
+        {
+          conversationId: "chat-2",
+          text: "[Foto]",
+          image: compressed.payload,
+          messageId: "m3",
+        },
+      ]),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Configurações do Bino/i }));
+
+    expect(
+      screen.getByRole("heading", { name: "O que eu guardo de ti" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/só neste celular/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ainda não tenho memória no servidor/i)).toBeInTheDocument();
+    const items = screen.getAllByTestId("bino-memory-item");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent("Tem blitz na BR-101?");
+    expect(items[0]).toHaveTextContent("2 mensagens");
+    expect(items[0]).toHaveTextContent("11/12/2026");
+    expect(items[1]).toHaveTextContent("Foto do painel");
+    expect(items[1]).toHaveTextContent("1 mensagem");
+    expect(items[1]).toHaveTextContent(/Guardada sem sinal/i);
+
+    // Renomear item a item.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Renomear conversa guardada Tem blitz/i }),
+    );
+    fireEvent.change(screen.getByTestId("bino-memory-rename-input"), {
+      target: { value: "Blitz na 101" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Salvar novo nome da conversa guardada/i }),
+    );
+    expect(await screen.findByText("Blitz na 101")).toBeInTheDocument();
+
+    // Cancelar apagar mantém; confirmar apaga conversa, foto e fila dela.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Apagar conversa guardada Foto do painel/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Cancelar apagar conversa guardada/i }),
+    );
+    expect(screen.getByText("Foto do painel")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Apagar conversa guardada Foto do painel/i }),
+    );
+    fireEvent.click(screen.getByTestId("bino-memory-delete-confirm"));
+    await waitFor(() => {
+      expect(screen.queryByText("Foto do painel")).not.toBeInTheDocument();
+    });
+    expect(
+      JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+    ).toEqual([]);
+    expect(localStorage.getItem("bino-chats:v1:conta-a")).not.toContain(
+      "data:image/jpeg",
+    );
+    expect(screen.getByText("Blitz na 101")).toBeInTheDocument();
+  });
+
+  it("miniatura também anexa e envia foto sem abrir a tela cheia", async () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+
+    fireEvent.click(await screen.findByTestId("bino-mini-attach"));
+    const file = new File(["foto"], "painel.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByTestId("bino-image-gallery-input"), {
+      target: { files: [file] },
+    });
+    expect(await screen.findByTestId("bino-image-preview")).toBeInTheDocument();
+    fireEvent.change(document.getElementById("bino-composer") as HTMLInputElement, {
+      target: { value: "Olha isso" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+
+    const mini = await screen.findByTestId("bino-mini");
+    expect(await within(mini).findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    expect(within(mini).getByTestId("bino-chat-image")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledWith(
+      compressed.payload,
+      "Olha isso",
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+    expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).not.toBeInTheDocument();
+  });
+
+  it("limite diário com foto recria o Tentar de novo ao reabrir, sem enviar sozinho", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Foto",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Foto]",
+            imageUrl: "data:image/jpeg;base64,AAAA",
+            imageAttached: true,
+            pending: true,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([
+        {
+          conversationId: "chat-1",
+          text: "[Foto]",
+          image: compressed.payload,
+          messageId: "m1",
+          manualOnly: true,
+        },
+      ]),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getAllByText("Foto")[0]);
+    // Não drena sozinho: só o botão manual, com a foto preservada.
+    expect(callBinoImageMock).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByTestId("bino-chat-retry"));
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledWith(
+      compressed.payload,
+      undefined,
+      expect.anything(),
+    );
+  });
+  it("'[Foto]' digitado sem anexo, guardado sem sinal, vai como texto quando o sinal volta", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    openNewChat();
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "[Foto]" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+
+    // Sem marcador de anexo na fila: é pergunta digitada, não foto.
+    const queue = JSON.parse(
+      localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
+    ) as Array<Record<string, unknown>>;
+    expect(queue).toHaveLength(1);
+    expect(queue[0].text).toBe("[Foto]");
+    expect(queue[0]).not.toHaveProperty("image");
+    expect(queue[0]).not.toHaveProperty("imageAttached");
+    expect(screen.getByText("[Foto]")).toBeInTheDocument();
+
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    fireEvent(window, new Event("online"));
+    expect(await screen.findByText("Pode deixar.")).toBeInTheDocument();
+    expect(callBinoChatMock).toHaveBeenCalledWith("[Foto]", expect.anything());
+    expect(callBinoImageMock).not.toHaveBeenCalled();
+    expect(
+      screen.queryByText(/Não consegui olhar essa foto/i),
+    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+      ).toEqual([]);
+    });
+  });
+
+  it("foto real sem bytes na fila avisa e não trava a pergunta de trás", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Foto do painel",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:03:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Foto]",
+            imageAttached: true,
+            pending: true,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+          {
+            id: "m2",
+            role: "user",
+            text: "Olha esse painel",
+            imageAttached: true,
+            pending: true,
+            createdAt: "2026-12-11T00:01:00.000Z",
+          },
+          {
+            id: "m3",
+            role: "user",
+            text: "E o diesel, tá caro?",
+            pending: true,
+            createdAt: "2026-12-11T00:02:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([
+        // Marcador no item da fila, bytes perdidos.
+        { conversationId: "chat-1", text: "[Foto]", imageAttached: true, messageId: "m1" },
+        // Item legado sem marcador: quem prova a foto é a bolha.
+        { conversationId: "chat-1", text: "Olha esse painel", messageId: "m2" },
+        { conversationId: "chat-1", text: "E o diesel, tá caro?", messageId: "m3" },
+      ]),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Foto do painel"));
+
+    // Avisa da foto, não manda placeholder/legenda como texto e a
+    // pergunta de trás drena na mesma volta.
+    expect(
+      await screen.findByText(/Não consegui olhar essa foto que ficou guardada/i),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Pode deixar.")).toBeInTheDocument();
+    expect(callBinoImageMock).not.toHaveBeenCalled();
+    expect(callBinoChatMock).toHaveBeenCalledTimes(1);
+    expect(callBinoChatMock).toHaveBeenCalledWith(
+      "E o diesel, tá caro?",
+      expect.anything(),
+    );
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+      ).toEqual([]);
+    });
+    expect(screen.queryByText(/Aguardando envio/i)).not.toBeInTheDocument();
+  });
+
+  it("foto legada na fila sem messageId drena e limpa a bolha pendente", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Foto antiga",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Foto]",
+            imageUrl: compressed.dataUrl,
+            imageAttached: true,
+            pending: true,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([
+        { conversationId: "chat-1", text: "[Foto]", image: compressed.payload },
+      ]),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Foto antiga"));
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledWith(
+      compressed.payload,
+      undefined,
+      expect.anything(),
+    );
+    expect(screen.queryByText(/Aguardando envio/i)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+      ).toEqual([]);
+    });
+  });
+
+  it("limite diário com foto sem bytes: Tentar de novo avisa em vez de mandar texto", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Foto",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Foto]",
+            imageAttached: true,
+            pending: true,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    localStorage.setItem(
+      "bino-chat-pendentes-v2:conta-a",
+      JSON.stringify([
+        {
+          conversationId: "chat-1",
+          text: "[Foto]",
+          imageAttached: true,
+          messageId: "m1",
+          manualOnly: true,
+        },
+      ]),
+    );
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getAllByText("Foto")[0]);
+    fireEvent.click(await screen.findByTestId("bino-chat-retry"));
+    expect(
+      await screen.findByText(/Não consegui olhar essa foto que ficou guardada/i),
+    ).toBeInTheDocument();
+    expect(callBinoImageMock).not.toHaveBeenCalled();
+    expect(callBinoChatMock).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("bino-chat-retry")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+      ).toEqual([]);
+    });
+  });
+
+  it("foto que não abre na compressão avisa em pt-BR e não anexa nada", async () => {
+    compressBinoImageMock.mockRejectedValue(
+      new BinoChatError(
+        "Não consegui abrir essa foto neste celular. Tenta uma em JPG ou PNG.",
+        "imagem_formato_nao_suportado",
+      ),
+    );
+    openNewChat();
+    fireEvent.click(screen.getByTestId("bino-chat-attach"));
+    const file = new File(["foto"], "painel.heic", { type: "image/heic" });
+    fireEvent.change(screen.getByTestId("bino-image-gallery-input"), {
+      target: { files: [file] },
+    });
+    expect(
+      (await screen.findAllByText(/Não consegui abrir essa foto/i)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+    expect(callBinoImageMock).not.toHaveBeenCalled();
+  });
+
+  it("menu de anexo: Escape fecha, câmera e galeria abrem o seletor certo", async () => {
+    openNewChat();
+    fireEvent.click(screen.getByTestId("bino-chat-attach"));
+    fireEvent.keyDown(screen.getByTestId("bino-attach-menu"), { key: "Escape" });
+    expect(screen.queryByTestId("bino-attach-menu")).not.toBeInTheDocument();
+
+    const galleryClick = vi.spyOn(
+      screen.getByTestId("bino-image-gallery-input"),
+      "click",
+    );
+    const cameraClick = vi.spyOn(
+      screen.getByTestId("bino-image-camera-input"),
+      "click",
+    );
+    fireEvent.click(screen.getByTestId("bino-chat-attach"));
+    fireEvent.click(screen.getByTestId("bino-attach-gallery"));
+    expect(galleryClick).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("bino-attach-camera"));
+    expect(cameraClick).toHaveBeenCalledTimes(1);
+
+    // Foto tirada na câmera entra na prévia igual à da galeria.
+    const file = new File(["foto"], "camera.jpg", { type: "image/jpeg" });
+    fireEvent.change(screen.getByTestId("bino-image-camera-input"), {
+      target: { files: [file] },
+    });
+    expect(await screen.findByTestId("bino-image-preview")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-image-remove"));
+    expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+  });
+
+  it("memória: renomear com Escape, cancelar e nome vazio não mudam o título", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:00:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Configurações do Bino/i }));
+
+    const rename = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: /Renomear conversa guardada Tem blitz/i }),
+      );
+    rename();
+    fireEvent.change(screen.getByTestId("bino-memory-rename-input"), {
+      target: { value: "Outro nome" },
+    });
+    fireEvent.keyDown(screen.getByTestId("bino-memory-rename-input"), {
+      key: "Escape",
+    });
+    expect(screen.queryByTestId("bino-memory-rename-input")).not.toBeInTheDocument();
+    expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
+
+    rename();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Cancelar renomear conversa guardada/i }),
+    );
+    expect(screen.queryByTestId("bino-memory-rename-input")).not.toBeInTheDocument();
+    expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
+
+    rename();
+    fireEvent.change(screen.getByTestId("bino-memory-rename-input"), {
+      target: { value: "   " },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Salvar novo nome da conversa guardada/i }),
+    );
+    expect(screen.queryByTestId("bino-memory-rename-input")).not.toBeInTheDocument();
+    expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
+    expect(localStorage.getItem("bino-chats:v1:conta-a")).toContain(
+      "Tem blitz na BR-101?",
+    );
+  });
+
+  it("sem espaço, a foto guardada é solta, o resto fica e o Bino avisa", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Foto do painel",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "Olha esse painel",
+            imageUrl: compressed.dataUrl,
+            imageAttached: true,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+          {
+            id: "m2",
+            role: "bino",
+            text: "A luz do óleo tá acesa.",
+            createdAt: "2026-12-11T00:01:00.000Z",
+          },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Foto do painel"));
+    expect(screen.getByTestId("bino-chat-image")).toBeInTheDocument();
+
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation((key: string, value: string) => {
+        if (value.includes("data:image")) throw new Error("QuotaExceededError");
+        return originalSetItem.call(localStorage, key, value);
+      });
+    try {
+      fireEvent.change(screen.getByTestId("bino-chat-input"), {
+        target: { value: "E agora?" },
+      });
+      fireEvent.click(screen.getByTestId("bino-chat-send"));
+      expect(await screen.findByText("Pode deixar.")).toBeInTheDocument();
+      expect(screen.getByTestId("bino-chat-image-dropped")).toHaveTextContent(
+        /A foto não coube no celular/i,
+      );
+      fireEvent.click(screen.getByRole("button", { name: /Entendi, fechar aviso/i }));
+      expect(screen.queryByTestId("bino-chat-image-dropped")).not.toBeInTheDocument();
+      const saved = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{
+        messages: Array<{ text: string; imageUrl?: string; imageAttached?: boolean }>;
+      }>;
+      expect(saved[0].messages.map((message) => message.text)).toContain(
+        "Olha esse painel",
+      );
+      expect(saved[0].messages.some((message) => message.imageUrl)).toBe(false);
+      expect(saved[0].messages[0].imageAttached).toBe(true);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("refazer resposta de foto: com foto guardada olha de novo; sem ela, pede outra", async () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Foto do painel",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          {
+            id: "m1",
+            role: "user",
+            text: "[Foto]",
+            imageUrl: compressed.dataUrl,
+            imageAttached: true,
+            createdAt: "2026-12-11T00:00:00.000Z",
+          },
+          { id: "m2", role: "bino", text: "É a luz do óleo.", createdAt: "2026-12-11T00:01:00.000Z" },
+        ],
+      },
+      {
+        id: "chat-2",
+        title: "Foto perdida",
+        createdAt: "2026-12-10T00:00:00.000Z",
+        updatedAt: "2026-12-10T00:01:00.000Z",
+        messages: [
+          {
+            id: "m3",
+            role: "user",
+            text: "[Foto]",
+            imageAttached: true,
+            createdAt: "2026-12-10T00:00:00.000Z",
+          },
+          { id: "m4", role: "bino", text: "Era a luz do óleo.", createdAt: "2026-12-10T00:01:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Foto do painel"));
+
+    const redo = async () => {
+      const menus = screen.getAllByTestId("bino-action-redo-menu");
+      fireEvent.click(menus[menus.length - 1]);
+      const redos = screen.getAllByTestId("bino-action-redo");
+      fireEvent.click(redos[redos.length - 1]);
+    };
+    await redo();
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledWith(
+      compressed.payload,
+      "(Refaz tua resposta, de outro jeito.)",
+      expect.anything(),
+      expect.any(AbortSignal),
+    );
+
+    // Volta pra lista e abre a conversa cuja foto não coube guardada.
+    fireEvent.click(screen.getByRole("button", { name: /Voltar/i }));
+    fireEvent.click(screen.getByText("Foto perdida"));
+    await redo();
+    expect(
+      await screen.findByText(/Não guardei essa foto neste celular/i),
+    ).toBeInTheDocument();
+    expect(callBinoImageMock).toHaveBeenCalledTimes(1);
+    expect(callBinoChatMock).not.toHaveBeenCalled();
   });
 
 });
