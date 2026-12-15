@@ -1374,6 +1374,10 @@ function mergeLaunchText(
     if (value !== null) {
       next.value = value;
       next.uncertainValue = undefined;
+    } else if (/\b(nao|nunca|errado|incorreto)\b/.test(normalized)) {
+      // Negação ("não é esse", "não está certo") nunca confirma o
+      // valor borrado: a coleta segue pedindo o valor certo.
+      return next;
     } else if (/\b(sim|isso|confirma|confirmo|certo|exato|e esse|eh esse)\b/.test(normalized)) {
       next.value = draft.uncertainValue;
       next.uncertainValue = undefined;

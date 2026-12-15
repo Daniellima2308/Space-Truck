@@ -3991,3 +3991,27 @@ Deno.test("foto: JSON truncado ou sem reply nunca vaza cru pro motorista", async
     restoreEnv();
   }
 });
+
+Deno.test("notinha: negar o valor borrado não confirma o candidato", () => {
+  const history = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+    },
+  ];
+  for (const negacao of ["não é esse", "não, esse valor não está certo"]) {
+    const flow = launchFlow(negacao, history);
+    assertEquals(flow.kind, "question");
+    if (flow.kind === "question") {
+      assertEquals(flow.draft.value, undefined);
+      assertEquals(flow.draft.uncertainValue, 700);
+    }
+  }
+  const corrigiu = launchFlow("não é esse, foi 650", history);
+  assertEquals(corrigiu.kind, "complete");
+  if (corrigiu.kind === "complete") {
+    assertEquals(corrigiu.draft.value, 650);
+  }
+});
