@@ -24,10 +24,13 @@ function readBinoAnimations(): Map<string, Buffer> {
     ? fs
         .readdirSync(BINO_ANIMACOES_B64_DIR)
         .sort()
-        .map(
-          (entry) =>
-            `${entry}:${fs.statSync(path.join(BINO_ANIMACOES_B64_DIR, entry)).mtimeMs}`,
-        )
+        .map((entry) => {
+          try {
+            return `${entry}:${fs.statSync(path.join(BINO_ANIMACOES_B64_DIR, entry)).mtimeMs}`;
+          } catch {
+            return `${entry}:missing`;
+          }
+        })
         .join("|")
     : "";
   if (binoAnimationsCache && stamp === binoAnimationsStamp) {

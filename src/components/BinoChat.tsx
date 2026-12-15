@@ -270,6 +270,26 @@ function BinoRecordingBar({
   );
 }
 
+
+/** Preferência de movimento reduzido, reativa: ligou no sistema, o
+ * WebP animado troca pelo pôster PNG sem esperar outro render. */
+function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, []);
+  return reduced;
+}
+
 /** Avatar do Bino: círculo verde-limão com a inicial, sobre o preto. */
 function BinoAvatar({
   size = "md",
@@ -283,9 +303,7 @@ function BinoAvatar({
     md: "h-12 min-w-12 text-xl",
     lg: "h-14 min-w-14 text-2xl",
   } as const;
-  const reducedMotion =
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = useReducedMotion();
   return (
     <img
       src={binoAnimationSrc(state, reducedMotion)}
@@ -313,6 +331,7 @@ function BinoStatusIndicator({
   phase: "thinking" | "thinking-long" | "typing";
 }) {
   const isTyping = phase === "typing";
+  const reducedMotion = useReducedMotion();
   const label =
     phase === "typing"
       ? "Digitando…"
@@ -328,8 +347,7 @@ function BinoStatusIndicator({
         <img
           src={binoAnimationSrc(
             isTyping ? "digitando" : "pensando",
-            typeof window !== "undefined" &&
-              window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+            reducedMotion,
           )}
           alt=""
           aria-hidden="true"
@@ -517,10 +535,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const medallionRef = useRef<HTMLButtonElement | null>(null);
   const hintBarRef = useRef<HTMLSpanElement | null>(null);
-  const reducedMotion =
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reducedMotion = useReducedMotion();
   const applySwipeFollow = (dx: number, dy: number) => {
     const follow = swipeFollow(dx, dy, reducedMotion);
     const wrap = wrapRef.current;
@@ -3334,10 +3349,30 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           <div
                             role="menu"
                             tabIndex={-1}
+                            ref={(node) => node?.focus()}
                             aria-label={`Opções da conversa ${displayTitle}`}
-                            className="absolute right-3 top-12 z-20 w-52 overflow-hidden rounded-2xl border border-border/60 bg-card py-1.5 shadow-xl"
+                            className="absolute right-3 top-12 z-20 w-52 overflow-hidden rounded-2xl border border-border/60 bg-card py-1.5 shadow-xl outline-none"
                             onKeyDown={(event) => {
-                              if (event.key === "Escape") setMenuChatId(null);
+                              if (event.key === "Escape") {
+                                event.stopPropagation();
+                                setMenuChatId(null);
+                              }
+                              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                                event.preventDefault();
+                                const items = Array.from(
+                                  event.currentTarget.querySelectorAll<HTMLButtonElement>(
+                                    '[role="menuitem"]',
+                                  ),
+                                );
+                                const index = items.indexOf(
+                                  document.activeElement as HTMLButtonElement,
+                                );
+                                const next =
+                                  event.key === "ArrowDown"
+                                    ? items[(index + 1) % items.length]
+                                    : items[(index - 1 + items.length) % items.length];
+                                next?.focus();
+                              }
                             }}
                           >
                             <button
@@ -3376,7 +3411,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                               value={renameValue}
                               onChange={(event) => setRenameValue(event.target.value)}
                               onKeyDown={(event) => {
-                                if (event.key === "Escape") setRenamingId(null);
+                                if (event.key === "Escape") {
+                                  event.stopPropagation();
+                                  setRenamingId(null);
+                                }
                               }}
                               aria-label="Novo nome da conversa"
                               autoFocus

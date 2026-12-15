@@ -3499,4 +3499,66 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(copies[copies.length - 1]);
     expect(await screen.findByText(/Não consegui copiar agora/i)).toBeInTheDocument();
   });
+
+  it("menu da conversa: setas navegam e Escape fecha só o menu", () => {
+    const seeded = [
+      {
+        id: "chat-1",
+        title: "Tem blitz na BR-101?",
+        createdAt: "2026-12-11T00:00:00.000Z",
+        updatedAt: "2026-12-11T00:01:00.000Z",
+        messages: [
+          { id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:00:00.000Z" },
+        ],
+      },
+    ];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    const menu = screen.getByRole("menu", { name: /Opções da conversa/i });
+    expect(document.activeElement).toBe(menu);
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /Renomear conversa/i }),
+    );
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /Excluir conversa/i }),
+    );
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(
+      screen.getByRole("menuitem", { name: /Renomear conversa/i }),
+    );
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+    expect(screen.queryByRole("menu", { name: /Opções da conversa/i })).toBeNull();
+    // O chat continua aberto: Escape local não fecha a janela inteira.
+    expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
+  });
+
+  it("movimento reduzido ligado no sistema troca o WebP pelo pôster", () => {
+    let listener: ((event: { matches: boolean }) => void) | undefined;
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_: string, cb: typeof listener) => {
+        listener = cb;
+      },
+      removeEventListener: () => undefined,
+    })) as typeof window.matchMedia;
+    try {
+      const { container } = render(<BinoChat />);
+      const img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toMatch(/\.webp$/);
+      act(() => listener?.({ matches: true }));
+      expect(container.querySelector("img")?.getAttribute("src")).toMatch(
+        /\.png$/,
+      );
+    } finally {
+      window.matchMedia = original;
+    }
+  });
 });
