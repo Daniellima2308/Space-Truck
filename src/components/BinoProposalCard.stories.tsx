@@ -166,3 +166,24 @@ export const Recusado: Story = {
     },
   },
 };
+
+export const NotinhaAbastecimento: Story = {
+  args: {
+    initial: {
+      ...baseMessage,
+      id: "story-cartao-8",
+      text:
+        "Li na notinha: abastecimento · R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nMontei o cartão com o que li na notinha. Confere aí embaixo e confirma se tiver certo — nada entra antes do teu toque. Se algo tiver errado, cancela e me fala o certo.",
+      proposal: {
+        kind: "abastecimento",
+        idempotencyKey: "55555555-5555-4555-8555-555555555555",
+        tripId: "11111111-1111-4111-8111-111111111111",
+        tripLabel: "Osório → São Paulo",
+        value: 700,
+        station: "Graal",
+        liters: 150,
+        date: "2026-12-14",
+      },
+    },
+  },
+};
