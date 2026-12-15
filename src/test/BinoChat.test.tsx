@@ -1408,6 +1408,19 @@ describe("cobertura do chat do Bino", () => {
         configurable: true,
         value: { getUserMedia },
       });
+      class FakeAudioContext {
+        createMediaStreamSource() { return { connect: vi.fn() }; }
+        createAnalyser() {
+          return {
+            fftSize: 0, frequencyBinCount: 128,
+            getByteTimeDomainData: (data: Uint8Array) => data.fill(200),
+          };
+        }
+        close() { return Promise.resolve(); }
+      }
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true, value: FakeAudioContext,
+      });
     };
 
     afterEach(() => {
