@@ -837,7 +837,10 @@ function validateBinoImage(
   // Tamanho decodificado aproximado a partir do base64.
   const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
   const decodedBytes = Math.floor((clean.length * 3) / 4) - padding;
-  if (decodedBytes <= 0) {
+  // Foto de verdade tem bem mais que a assinatura: arquivo truncado
+  // de poucos bytes (ex.: só o marcador JPEG) é recusado aqui, sem
+  // gastar cota do dia nem mandar lixo pro Gemini.
+  if (decodedBytes < 100) {
     return {
       ok: false,
       reason: "Não consegui ler essa foto. Tenta mandar de novo.",
