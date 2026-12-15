@@ -16,14 +16,10 @@ function Demo() {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   return (
-    <div className="flex gap-2">
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-lime-300 to-green-500 text-base font-black text-black">
-        B
-      </span>
-      <div className="flex max-w-[80%] flex-col">
-        <div className="rounded-3xl rounded-bl-md border border-border bg-card px-4 py-3 text-sm leading-relaxed text-foreground shadow-sm">
+    <div className="flex">
+      <div className="flex w-full flex-col">
+        <div className="text-[15px] leading-relaxed text-foreground">
           {message.text}
-          <p className="mt-1 text-right text-[10px] font-bold text-muted-foreground">23:41</p>
         </div>
         <BinoReplyActions
           message={message}

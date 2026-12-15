@@ -37,6 +37,7 @@ vi.mock("@/lib/icons", () => ({
   iconHistory: {},
   iconMessageCircle: {},
   iconMic: {},
+  iconMoreVertical: {},
   iconPencil: {},
   iconPlus: {},
   iconRefreshCw: {},
@@ -295,7 +296,10 @@ describe("chat do Bino", () => {
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -383,7 +387,10 @@ describe("cobertura do chat do Bino", () => {
     seedOneChat();
     openList();
     fireEvent.click(
-      screen.getByRole("button", { name: /Renomear conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Renomear conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.change(screen.getByTestId("bino-chat-rename-input"), {
       target: { value: "Blitz na 101" },
@@ -397,7 +404,10 @@ describe("cobertura do chat do Bino", () => {
     seedOneChat();
     openList();
     fireEvent.click(
-      screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.click(screen.getByRole("button", { name: /Cancelar exclusão/i }));
     expect(screen.getByText("Tem blitz na BR-101?")).toBeInTheDocument();
@@ -410,7 +420,10 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getByText("Tem sim, no km 120.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
     fireEvent.click(
-      screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+      screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+    );
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
     );
     fireEvent.click(
       screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -2239,7 +2252,10 @@ describe("cobertura do chat do Bino", () => {
       // Apaga a conversa antes de a leitura terminar.
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
-        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+        screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
       );
       fireEvent.click(
         screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -2398,7 +2414,10 @@ describe("cobertura do chat do Bino", () => {
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
-        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+        screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
       );
       fireEvent.click(
         screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
@@ -2889,7 +2908,10 @@ describe("cobertura do chat do Bino", () => {
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
-        screen.getByRole("button", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
+        screen.getByRole("button", { name: /Opções da conversa Tem blitz na BR-101\?/i }),
+      );
+      fireEvent.click(
+        screen.getByRole("menuitem", { name: /Excluir conversa Tem blitz na BR-101\?/i }),
       );
       fireEvent.click(
         screen.getByRole("button", { name: /Confirmar exclusão da conversa/i }),
