@@ -4775,7 +4775,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     legado que não casa com nenhuma bolha. */}
                 {((error &&
                   !failedSends.some(
-                    (entry) => entry.conversationId === active.id,
+                    (entry) =>
+                      entry.conversationId === active.id &&
+                      entry.error === error,
                   )) ||
                   failedSends.some(
                     (entry) =>
@@ -4836,7 +4838,20 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     <button
                       type="button"
                       aria-label="Fechar erro"
-                      onClick={clearError}
+                      onClick={() => {
+                        failedSends
+                          .filter(
+                            (entry) =>
+                              entry.conversationId === active.id &&
+                              !active.messages.some(
+                                (message) =>
+                                  message.id === entry.messageId ||
+                                  message.id === entry.bubbleId,
+                              ),
+                          )
+                          .forEach((entry) => discardFailedSend(entry));
+                        clearError();
+                      }}
                       className="mt-2 flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95"
                     >
                       <FontAwesomeIcon icon={iconX} className="h-4 w-4" />

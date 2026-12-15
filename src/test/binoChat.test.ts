@@ -14,6 +14,7 @@ import {
   createBinoConversation,
   deleteBinoConversation,
   displayBinoTitle,
+  formatBinoListDate,
   formatBinoWhen,
   isBinoGreetingOnly,
   drawBinoSuggestions,
@@ -248,6 +249,9 @@ describe("várias conversas do Bino", () => {
     };
     expect(displayBinoTitle(withGreeting)).toBe("Lança 300 de diesel");
     expect(formatBinoWhen(new Date(2026, 11, 15, 14, 32).toISOString(), new Date(2026, 11, 15, 18))).toBe("Hoje, 14:32");
+    expect(formatBinoListDate(new Date(2026, 11, 15, 14, 32).toISOString(), new Date(2026, 11, 15, 18))).toBe("14:32");
+    expect(formatBinoListDate(new Date(2026, 11, 14, 14, 32).toISOString(), new Date(2026, 11, 15, 18))).toBe("Ontem");
+    expect(formatBinoListDate(new Date(2026, 11, 11, 14, 32).toISOString(), new Date(2026, 11, 15, 18))).toBe("11/12");
   });
 
   it("data ou hora inválida não quebra o título nem a lista", () => {

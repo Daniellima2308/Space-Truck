@@ -6,7 +6,7 @@
 
 @layer base {
   /* App de cabine: pinça acidental não estoura o layout (vídeo 15/12). */
-  html, body { touch-action: manipulation; overscroll-behavior-y: none; }
+  html, body { touch-action: manipulation; overscroll-behavior-y: none; overflow-x: clip; }
   input, textarea, select { font-size: 16px; }
   :root {
     /* Fintech de Estrada — claro sol forte: #F5F6F4, limao #81F16C so acao/Bino */

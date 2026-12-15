@@ -184,6 +184,41 @@ describe("chat do Bino", () => {
     expect(callBinoChatMock).not.toHaveBeenCalled();
   });
 
+  it("menu da conversa fecha ao tocar fora", () => {
+    const seeded = [{
+      id: "chat-1", title: "Tem blitz na BR-101?",
+      createdAt: "2026-12-11T00:00:00.000Z", updatedAt: "2026-12-11T00:01:00.000Z",
+      messages: [{ id: "m1", role: "user", text: "Tem blitz na BR-101?", createdAt: "2026-12-11T00:00:00.000Z" }],
+    }];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Opções da conversa/i }));
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-chat-menu-backdrop"));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  });
+
+  it("bolha de áudio tem player próprio com transcrição e duração", () => {
+    const seeded = [{
+      id: "chat-1", title: "Áudio",
+      createdAt: "2026-12-11T00:00:00.000Z", updatedAt: "2026-12-11T00:01:00.000Z",
+      messages: [{
+        id: "m1", role: "user", text: "Lança 300 de diesel",
+        audioUrl: "data:audio/webm;base64,AAAA", audioDurationSeconds: 6,
+        createdAt: "2026-12-11T00:00:00.000Z",
+      }],
+    }];
+    localStorage.setItem("bino-chats:v1:conta-a", JSON.stringify(seeded));
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.click(screen.getByText("Áudio"));
+    expect(screen.getByRole("button", { name: /Ouvir o áudio/i })).toBeInTheDocument();
+    expect(screen.getByText(/Áudio • 0:06/)).toBeInTheDocument();
+    expect(screen.getByText("Lança 300 de diesel")).toBeInTheDocument();
+    expect(screen.getByTestId("bino-chat-audio")).not.toHaveAttribute("controls");
+  });
+
   it("quando a IA falha, mostra frase simples e nunca o erro técnico", async () => {
     callBinoChatMock.mockRejectedValue(
       new Error("Edge Function returned a non-2xx status code"),
