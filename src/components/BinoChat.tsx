@@ -77,7 +77,9 @@ import {
 } from "@/lib/binoChat";
 import {
   binoAnimationSrc,
+  pickBinoAnimation,
   type BinoAnimationState,
+  type BinoSituation,
 } from "@/lib/binoAnimations";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
 import {
@@ -211,9 +213,8 @@ function BinoRecordingBar({
         <div className="flex items-center gap-3">
           <span className="relative flex h-11 w-11 shrink-0 items-center justify-center">
             <span aria-hidden="true" className="bino-rec-ring absolute inset-0 rounded-full border-2 border-lime-400/70" />
-            <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full bg-lime-400 text-black">
-              <FontAwesomeIcon icon={iconMic} className="h-4 w-4" />
-            </span>
+            {/* Ouvindo de verdade: mão na orelha enquanto grava. */}
+            <BinoAvatar size="sm" situation="ouvindo" />
             <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 animate-pulse rounded-full bg-red-500 ring-2 ring-background" />
           </span>
           <div className="min-w-0 flex-1">
@@ -273,6 +274,13 @@ function BinoRecordingBar({
 
 /** Preferência de movimento reduzido, reativa: ligou no sistema, o
  * WebP animado troca pelo pôster PNG sem esperar outro render. */
+// Uma assinatura só pra todos os avatares: cada BinoAvatar ouvindo o
+// sistema por conta própria multiplicava listeners à toa.
+const reducedMotionListeners = new Set<(reduced: boolean) => void>();
+let reducedMotionQuery: MediaQueryList | null = null;
+function onReducedMotionChange(event: MediaQueryListEvent) {
+  reducedMotionListeners.forEach((listener) => listener(event.matches));
+}
 function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(
     () =>
@@ -282,33 +290,76 @@ function useReducedMotion(): boolean {
   );
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const query = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = (event: MediaQueryListEvent) => setReduced(event.matches);
-    query.addEventListener("change", onChange);
-    return () => query.removeEventListener("change", onChange);
+    if (!reducedMotionQuery) {
+      reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+      reducedMotionQuery.addEventListener("change", onReducedMotionChange);
+    }
+    reducedMotionListeners.add(setReduced);
+    return () => {
+      reducedMotionListeners.delete(setReduced);
+      if (reducedMotionListeners.size === 0 && reducedMotionQuery) {
+        reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
+        reducedMotionQuery = null;
+      }
+    };
   }, []);
   return reduced;
 }
 
-/** Avatar do Bino: círculo verde-limão com a inicial, sobre o preto. */
+/**
+ * Avatar do Bino animado. Quem chama diz a SITUAÇÃO (repouso,
+ * pensando, ouvindo, erro…), não o arquivo: a variante sai da lista
+ * da situação sem repetir a anterior, pra expressão casar com o que
+ * tá acontecendo sem enjoar um GIF só. `rotateMs` troca a variante
+ * de tempos em tempos (repouso do medalhão/cabeçalho); movimento
+ * reduzido mostra o pôster parado e não gira.
+ */
 function BinoAvatar({
   size = "md",
-  state = "idle",
+  situation = "repouso",
+  rotateMs,
 }: Readonly<{
   size?: "sm" | "md" | "lg";
-  state?: BinoAnimationState;
+  situation?: BinoSituation;
+  rotateMs?: number;
 }>) {
   const sizes = {
-    sm: "h-9 min-w-9 text-base",
-    md: "h-12 min-w-12 text-xl",
-    lg: "h-14 min-w-14 text-2xl",
+    sm: "h-9 min-w-9",
+    md: "h-12 min-w-12",
+    lg: "h-14 min-w-14",
   } as const;
   const reducedMotion = useReducedMotion();
+  const [state, setState] = useState<BinoAnimationState>(() =>
+    pickBinoAnimation(situation),
+  );
+  // Situação mudou (ex.: entrou em gravação): ajusta durante o
+  // render, sem nenhum frame com a expressão da situação anterior.
+  const [shownSituation, setShownSituation] = useState(situation);
+  if (shownSituation !== situation) {
+    setShownSituation(situation);
+    setState(pickBinoAnimation(situation, state));
+  }
+  const situationRef = useRef(situation);
+  situationRef.current = situation;
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  useEffect(() => {
+    if (!rotateMs || reducedMotion) return;
+    const timer = window.setInterval(
+      () =>
+        setState(
+          pickBinoAnimation(situationRef.current, stateRef.current),
+        ),
+      rotateMs,
+    );
+    return () => window.clearInterval(timer);
+  }, [rotateMs, reducedMotion]);
   return (
     <img
       src={binoAnimationSrc(state, reducedMotion)}
       alt=""
       aria-hidden="true"
+      data-bino-situation={situation}
       className={`rounded-full object-cover ring-1 ring-border ${sizes[size]}`}
     />
   );
@@ -331,7 +382,6 @@ function BinoStatusIndicator({
   phase: "thinking" | "thinking-long" | "typing";
 }) {
   const isTyping = phase === "typing";
-  const reducedMotion = useReducedMotion();
   const label =
     phase === "typing"
       ? "Digitando…"
@@ -344,15 +394,18 @@ function BinoStatusIndicator({
         {!isTyping && (
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-lime-400 opacity-40" />
         )}
-        <img
-          src={binoAnimationSrc(
-            isTyping ? "digitando" : "pensando",
-            reducedMotion,
-          )}
-          alt=""
-          aria-hidden="true"
-          className={`relative h-9 w-9 rounded-full object-cover ring-1 ring-border ${isTyping ? "animate-bounce" : ""}`}
-        />
+        <span className={`relative ${isTyping ? "animate-bounce" : ""}`}>
+          <BinoAvatar
+            size="sm"
+            situation={
+              isTyping
+                ? "digitando"
+                : phase === "thinking-long"
+                  ? "confuso"
+                  : "pensando"
+            }
+          />
+        </span>
       </span>
       <span className="flex items-center gap-2 py-2">
         <span className="text-[13px] font-medium text-muted-foreground">{label}</span>
@@ -619,6 +672,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
+  // Reação breve do avatar do cabeçalho ao que acabou de acontecer:
+  // copiou = sucesso, gostei = comemorando, não gostei = confuso.
+  // Volta sozinha pro repouso; nunca compete com gravação/erro.
+  const [reaction, setReaction] = useState<BinoSituation | null>(null);
+  const reactionTimerRef = useRef<number | null>(null);
+  const react = (situation: BinoSituation) => {
+    setReaction(situation);
+    if (reactionTimerRef.current) window.clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = window.setTimeout(() => setReaction(null), 2600);
+  };
   // Pedido em andamento que o botão Parar pode cancelar (envio direto
   // ou refazer). A pergunta nunca se perde: ela já está na conversa.
   const abortRef = useRef<AbortController | null>(null);
@@ -1792,6 +1855,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     try {
       await navigator.clipboard.writeText(stripBinoMarkdown(message.text));
       setCopiedMessageId(message.id);
+      react("sucesso");
       window.setTimeout(
         () =>
           setCopiedMessageId((current) =>
@@ -1806,6 +1870,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
   const rateReply = (messageId: string, feedback: "gostei" | "nao-gostei") => {
     if (!active) return;
+    const marking =
+      active.messages.find((message) => message.id === messageId)?.feedback !==
+      feedback;
+    if (marking) react(feedback === "gostei" ? "comemorando" : "confuso");
     updateConversation(active.id, (chat) => ({
       ...chat,
       messages: chat.messages.map((message) =>
@@ -2852,7 +2920,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               data-testid="bino-mini"
             >
               <div className="flex items-center gap-2">
-                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="sm" /></span>
+                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="sm" situation={recording ? "ouvindo" : reaction ?? (online ? "repouso" : "sem-sinal")} rotateMs={14000} /></span>
                 <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">
                   Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
                 </p>
@@ -2896,7 +2964,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 <div ref={miniEndRef} aria-hidden="true" />
                 {miniFailed && (
                   <div className="rounded-2xl bg-warning/10 p-3">
-                    <p className="text-xs font-bold text-foreground">{miniFailed.error ?? "Não consegui responder agora."}</p>
+                    <div className="flex items-center gap-2.5">
+                      <BinoAvatar size="sm" situation="erro" />
+                      <p className="text-xs font-bold text-foreground">{miniFailed.error ?? "Não consegui responder agora."}</p>
+                    </div>
                     <button type="button" onClick={() => void retrySend(miniFailed)}
                       className="mt-2 min-h-[44px] rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95">
                       Tentar de novo
@@ -2904,9 +2975,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   </div>
                 )}
                 {error && (!miniFailed || errorTitle === "Não consegui gravar o áudio") && (
-                  <div className="rounded-2xl bg-warning/10 p-3" role="alert">
-                    <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
-                    <p className="mt-0.5 text-xs font-semibold text-muted-foreground">{error}</p>
+                  <div className="flex items-center gap-2.5 rounded-2xl bg-warning/10 p-3" role="alert">
+                    <BinoAvatar size="sm" situation="erro" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
+                      <p className="mt-0.5 text-xs font-semibold text-muted-foreground">{error}</p>
+                    </div>
                   </div>
                 )}
               </div>
@@ -3121,7 +3195,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             data-dragging={dragMode || undefined}
             className={`relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card transition ${dragMode ? `cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-lime-400 ${reducedMotion ? "" : "scale-110"}` : "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 active:scale-[0.97]"}`}
           >
-            <img src={binoAnimationSrc("idle", reducedMotion)} alt="" className="h-14 w-14 rounded-full object-cover" />
+            {/* Repouso gira as variantes pra não enjoar; sem sinal,
+                ele fica sonolento junto com o pontinho âmbar. */}
+            <BinoAvatar
+              size="lg"
+              situation={online ? "repouso" : "sem-sinal"}
+              rotateMs={14000}
+            />
             {dragMode && (
               <span aria-live="polite" data-testid="bino-drag-hint" className={`bino-hint-pill-in pointer-events-none absolute -top-10 z-10 whitespace-nowrap rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg ${medallionOnLeft ? "left-0" : "right-0"}`}>
                 Arrasta pra onde quiser — solta pra deixar aqui
@@ -3171,7 +3251,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             {view === "list" && (
             <div className="px-5 pb-2 pt-5">
               <div className="flex items-center gap-3">
-                <BinoAvatar size="md" />
+                <BinoAvatar size="md" situation={online ? "repouso-perto" : "sem-sinal"} rotateMs={14000} />
                 <div className="min-w-0 flex-1">
                   <h2 className="text-xl font-bold leading-tight text-foreground">Bino</h2>
                   <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -3274,7 +3354,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 >
                   {visibleConversations.length === 0 && (
                     <div className="flex flex-col items-center px-6 py-10 text-center">
-                      <BinoAvatar size="lg" state="acenando" />
+                      <BinoAvatar size="lg" situation={searching ? "procurando" : "recepcao"} />
                       <p className="mt-3 text-sm font-bold text-foreground">
                         {searching ? "Nenhuma conversa com esse texto." : "Nenhuma conversa ainda."}
                       </p>
@@ -3568,7 +3648,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
-                  <BinoAvatar size="sm" />
+                  <BinoAvatar size="sm" situation={recording ? "ouvindo" : reaction ?? (online ? "repouso" : "sem-sinal")} rotateMs={14000} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[15px] font-semibold text-foreground">
                       {active ? displayBinoTitle(active) : "Conversa comigo"}
@@ -3610,8 +3690,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     <div
                       data-testid="bino-chat-offline"
                       role="status"
-                      className="rounded-2xl bg-amber-500/10 px-4 py-3"
+                      className="flex items-center gap-3 rounded-2xl bg-amber-500/10 px-4 py-3"
                     >
+                      <BinoAvatar size="sm" situation="sem-sinal" />
                       <p className="text-sm font-semibold text-foreground">
                         Sem sinal agora. Pode mandar que eu salvo e envio quando voltar.
                       </p>
@@ -3730,8 +3811,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   <div
                     role="alert"
                     data-testid="bino-chat-secondary-error"
-                    className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
+                    className="mx-5 mb-3 flex items-center gap-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
+                    <BinoAvatar size="sm" situation="aviso" />
                     <p className="text-sm font-semibold text-foreground">
                       {secondaryError}
                     </p>
@@ -3747,9 +3829,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     data-testid="bino-chat-error"
                     className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
-                    <p className="text-sm font-black text-foreground">
-                      {errorTitle ?? "Não consegui responder"}
-                    </p>
+                    <div className="flex items-center gap-3">
+                      <BinoAvatar size="sm" situation="erro" />
+                      <p className="text-sm font-black text-foreground">
+                        {errorTitle ?? "Não consegui responder"}
+                      </p>
+                    </div>
                     {error && (
                       <p className="mt-0.5 text-sm font-semibold text-foreground">{error}</p>
                     )}
@@ -3864,9 +3949,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     data-testid="bino-chat-storage-full"
                     className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
-                    <p className="text-sm font-black text-foreground">
-                      Não consegui salvar a conversa neste celular
-                    </p>
+                    <div className="flex items-center gap-3">
+                      <BinoAvatar size="sm" situation="aviso" />
+                      <p className="text-sm font-black text-foreground">
+                        Não consegui salvar a conversa neste celular
+                      </p>
+                    </div>
                     <p className="mt-0.5 text-sm font-semibold text-foreground">
                       O celular está sem espaço — o que tu escrever agora pode
                       se perder ao fechar o app. Libera espaço e tenta de novo.
@@ -3888,9 +3976,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     data-testid="bino-chat-audio-dropped"
                     className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
-                    <p className="text-sm font-black text-foreground">
-                      O áudio não coube no celular
-                    </p>
+                    <div className="flex items-center gap-3">
+                      <BinoAvatar size="sm" situation="aviso" />
+                      <p className="text-sm font-black text-foreground">
+                        O áudio não coube no celular
+                      </p>
+                    </div>
                     <p className="mt-0.5 text-sm font-semibold text-foreground">
                       Apaguei o áudio para o resto da conversa não se perder. O
                       texto continua salvo.
@@ -3909,11 +4000,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 {pendingCount > 0 && (
                   <div
                     data-testid="bino-chat-pending-notice"
-                    className="mx-5 mb-3 rounded-2xl bg-muted/60 px-4 py-3 text-xs font-medium text-muted-foreground"
+                    className="mx-5 mb-3 flex items-center gap-3 rounded-2xl bg-muted/60 px-4 py-3 text-xs font-medium text-muted-foreground"
                   >
-                    {flushing
+                    <BinoAvatar size="sm" situation="sem-sinal" />
+                    <span>{flushing
                       ? "Enviando tuas perguntas guardadas…"
-                      : `${BINO_PENDING_NOTICE} (${pendingCount} guardada${pendingCount === 1 ? "" : "s"})`}
+                      : `${BINO_PENDING_NOTICE} (${pendingCount} guardada${pendingCount === 1 ? "" : "s"})`}</span>
                   </div>
                 )}
 
@@ -3921,8 +4013,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     anteriores. Tocar manda a pergunta e sorteia outras 3. */}
                 <div
                   data-testid="bino-chat-suggestions"
-                  className="flex gap-2 overflow-x-auto px-5 pb-1 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                  className="flex items-center gap-2 overflow-x-auto px-5 pb-1 pt-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
+                  <span className="shrink-0" aria-hidden="true">
+                    <BinoAvatar size="sm" situation="dica" />
+                  </span>
                   {suggestions.map((suggestion) => (
                     <button
                       key={suggestion.label}
