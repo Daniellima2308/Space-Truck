@@ -756,11 +756,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     // Falha de refresh nunca vira falha do lançamento: o registro
     // já entrou (ou saiu) no servidor; a tela se acerta no próximo
     // carregamento.
-    try {
-      void appContext?.refreshData().catch(() => undefined);
-    } catch {
-      // Idem: refresh é reconciliação, não parte do lançamento.
-    }
+    void Promise.resolve()
+      .then(() => appContext?.refreshData())
+      .catch(() => undefined);
   };
   const userId = user?.id ?? null;
   const [open, setOpen] = useState(false);
