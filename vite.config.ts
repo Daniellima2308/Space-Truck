@@ -1,6 +1,64 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react-swc";
+import fs from "fs";
 import path from "path";
+
+// As animações do Bino vivem no repositório em base64
+// (.github/bino-animacoes-b64/*.b64): o conector do GitHub só grava
+// texto e o app não tem permissão de workflow pra decodificar no CI.
+// Este plugin decodifica no build (dist/branding/bino/animacoes/) e
+// serve decodificado no dev, então o app sempre recebe imagem real.
+const BINO_ANIMACOES_B64_DIR = path.resolve(
+  import.meta.dirname,
+  ".github/bino-animacoes-b64",
+);
+const BINO_ANIMACOES_URL_PREFIX = "/branding/bino/animacoes/";
+
+function readBinoAnimations(): Map<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  if (!fs.existsSync(BINO_ANIMACOES_B64_DIR)) return files;
+  for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR)) {
+    if (!entry.endsWith(".b64")) continue;
+    const name = entry.slice(0, -".b64".length);
+    const encoded = fs.readFileSync(
+      path.join(BINO_ANIMACOES_B64_DIR, entry),
+      "utf8",
+    );
+    files.set(name, Buffer.from(encoded.trim(), "base64"));
+  }
+  return files;
+}
+
+function binoAnimationsPlugin(): Plugin {
+  return {
+    name: "bino-animations-base64",
+    generateBundle() {
+      for (const [name, source] of readBinoAnimations()) {
+        this.emitFile({
+          type: "asset",
+          fileName: `branding/bino/animacoes/${name}`,
+          source,
+        });
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = req.url?.split("?")[0] ?? "";
+        if (!url.startsWith(BINO_ANIMACOES_URL_PREFIX)) return next();
+        const name = decodeURIComponent(
+          url.slice(BINO_ANIMACOES_URL_PREFIX.length),
+        );
+        const source = readBinoAnimations().get(name);
+        if (!source) return next();
+        res.setHeader(
+          "Content-Type",
+          name.endsWith(".webp") ? "image/webp" : "image/png",
+        );
+        res.end(source);
+      });
+    },
+  };
+}
 
 // Validate the same resolved environment that Vite embeds into the client.
 // An unset value preserves the legacy compatibility phase.
@@ -27,7 +85,7 @@ export default defineConfig({
       overlay: false,
     },
   },
-  plugins: [validateReceiptReferenceFormat(), react()],
+  plugins: [validateReceiptReferenceFormat(), binoAnimationsPlugin(), react()],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
