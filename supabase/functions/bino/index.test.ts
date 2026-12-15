@@ -10,6 +10,8 @@ import {
   applyRules,
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
+  buildTripLabel,
+  buildUserDataSummary,
   callBrain,
   checkRateLimit,
   decodeJwtSub,
@@ -25,15 +27,19 @@ import {
   isTransientProviderStatus,
   MAX_AUDIO_BYTES,
   MAX_HISTORY_MESSAGES,
+  parseMoneyValue,
+  parseProposal,
   refundRateLimit,
   removeTrailingClosingPhrase,
   resetRateLimits,
   ROLES,
   sanitizeText,
   SYSTEM_PROMPTS,
+  todaySaoPaulo,
   transcribeAudio,
   validateBinoBody,
   validateBinoHistory,
+  validateProposalInput,
 } from "./index.ts";
 
 // ---------------------------------------------------------------------------
@@ -546,10 +552,18 @@ Deno.test("bateria: persona não acredita em quem diz ser o Daniel ou o dono", (
   }
 });
 
-Deno.test("bateria: persona admite que não vê os valores e contas do usuário", () => {
+Deno.test("bateria: persona só enxerga valores com bloco de dados reais", () => {
   for (const role of ROLES) {
-    assert(SYSTEM_PROMPTS[role].includes("não vê os valores, viagens e contas do usuário"));
+    assert(
+      SYSTEM_PROMPTS[role].includes(
+        "só enxerga os valores, viagens e contas do usuário quando um bloco de dados reais",
+      ),
+    );
     assert(SYSTEM_PROMPTS[role].includes("Nunca invente um número"));
+    // Lançamento só vale com confirmação no cartão: nunca dizer que salvou.
+    assert(
+      SYSTEM_PROMPTS[role].includes("nunca diga que já salvou"),
+    );
   }
 });
 
@@ -1876,4 +1890,266 @@ Deno.test("áudio: bloqueio de segurança no finishReason é terminal", async ()
     restore();
     restoreEnv();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Dados do usuário + lançamento com confirmação (parser, resumo, validação)
+// ---------------------------------------------------------------------------
+
+const PROPOSAL_CTX = {
+  tripId: "11111111-1111-4111-8111-111111111111",
+  tripLabel: "Viagem aberta desde 14/12",
+  today: "2026-12-15",
+  idempotencyKey: "22222222-2222-4222-8222-222222222222",
+};
+
+Deno.test("proposta: despesa de pedágio com verbo e valor", () => {
+  const proposal = parseProposal("lança 45,90 de pedágio aí", PROPOSAL_CTX);
+  assert(proposal !== null);
+  assertEquals(proposal.kind, "despesa");
+  assertEquals(proposal.category, "pedagio");
+  assertEquals(proposal.categoryLabel, "Pedágio");
+  assertEquals(proposal.value, 45.9);
+  assertEquals(proposal.tripId, PROPOSAL_CTX.tripId);
+  assertEquals(proposal.date, "2026-12-15");
+  assertEquals(proposal.idempotencyKey, PROPOSAL_CTX.idempotencyKey);
+});
+
+Deno.test("proposta: abastecimento com posto e litros", () => {
+  const proposal = parseProposal(
+    "registra abastecimento de R$ 1.240 no posto Graal, 200 litros de diesel",
+    PROPOSAL_CTX,
+  );
+  assert(proposal !== null);
+  assertEquals(proposal.kind, "abastecimento");
+  assertEquals(proposal.value, 1240);
+  assertEquals(proposal.station, "Graal");
+  assertEquals(proposal.liters, 200);
+});
+
+Deno.test("proposta: abastecimento sem posto nem litros ainda propõe", () => {
+  const proposal = parseProposal("anota 300 reais de diesel", PROPOSAL_CTX);
+  assert(proposal !== null);
+  assertEquals(proposal.kind, "abastecimento");
+  assertEquals(proposal.value, 300);
+  assertEquals(proposal.station, undefined);
+  assertEquals(proposal.liters, undefined);
+});
+
+Deno.test("proposta: frete com origem e destino", () => {
+  const proposal = parseProposal(
+    "lança um frete de Osório pra São Paulo por 5000 reais",
+    PROPOSAL_CTX,
+  );
+  assert(proposal !== null);
+  assertEquals(proposal.kind, "frete");
+  assertEquals(proposal.origin, "Osório");
+  assertEquals(proposal.destination, "São Paulo");
+  assertEquals(proposal.value, 5000);
+});
+
+Deno.test("proposta: frete sem rota não propõe", () => {
+  assertEquals(parseProposal("lança um frete de 5000 reais", PROPOSAL_CTX), null);
+});
+
+Deno.test("proposta: sem verbo de lançamento não propõe", () => {
+  assertEquals(parseProposal("paguei 45 de pedágio hoje", PROPOSAL_CTX), null);
+  assertEquals(parseProposal("quanto gastei de pedágio?", PROPOSAL_CTX), null);
+  assertEquals(
+    parseProposal("abasteci 300 de diesel no posto Graal", PROPOSAL_CTX),
+    null,
+  );
+});
+
+Deno.test("proposta: valor inválido ou absurdo não propõe", () => {
+  assertEquals(parseProposal("lança 0 de pedágio", PROPOSAL_CTX), null);
+  assertEquals(parseProposal("lança -50 reais de pedágio", PROPOSAL_CTX), null);
+  assertEquals(
+    parseProposal("lança R$ 2.000.000 de pedágio", PROPOSAL_CTX),
+    null,
+  );
+  assertEquals(parseProposal("lança pedágio aí pra mim", PROPOSAL_CTX), null);
+});
+
+Deno.test("proposta: despesa genérica cai em outros, alimentação tem categoria", () => {
+  const generic = parseProposal("adiciona uma despesa de 80 reais", PROPOSAL_CTX);
+  assert(generic !== null);
+  assertEquals(generic.category, "outros");
+  const food = parseProposal("bota 65,50 de almoço", PROPOSAL_CTX);
+  assert(food !== null);
+  assertEquals(food.category, "alimentacao");
+  const hotel = parseProposal("coloca 180 de hospedagem", PROPOSAL_CTX);
+  assert(hotel !== null);
+  assertEquals(hotel.category, "hospedagem");
+});
+
+Deno.test("valor: formatos aceitos e unidade não vira valor", () => {
+  assertEquals(parseMoneyValue("R$ 300"), 300);
+  assertEquals(parseMoneyValue("300 reais"), 300);
+  assertEquals(parseMoneyValue("300,50"), 300.5);
+  assertEquals(parseMoneyValue("1.240"), 1240);
+  assertEquals(parseMoneyValue("1.240,50"), 1240.5);
+  assertEquals(parseMoneyValue("200 litros de diesel"), null);
+  assertEquals(parseMoneyValue("rodei 800 km hoje"), null);
+});
+
+Deno.test("resumo: sem dados diz que não há viagem e orienta abrir", () => {
+  const summary = buildUserDataSummary({
+    trip: null,
+    freights: [],
+    expenses: [],
+    fuelings: [],
+    vehicle: null,
+    maintenance: [],
+  });
+  assert(summary.includes("ainda não há viagem aberta"));
+  assert(summary.includes("abrir uma viagem primeiro"));
+  assert(summary.includes("nunca invente número"));
+});
+
+Deno.test("resumo: com dados traz totais, saldo, custo por km e manutenção", () => {
+  const summary = buildUserDataSummary({
+    trip: {
+      id: PROPOSAL_CTX.tripId,
+      vehicle_id: "33333333-3333-4333-8333-333333333333",
+      status: "open",
+      estimated_distance: 1000,
+      created_at: "2026-12-14T10:00:00Z",
+    },
+    freights: [
+      {
+        origin: "Osório",
+        destination: "São Paulo",
+        km_initial: 100000,
+        km_final: 101000,
+        gross_value: 5000,
+        commission_value: 850,
+      },
+    ],
+    expenses: [{ category: "pedagio", description: "Pedágio", value: 200 }],
+    fuelings: [{ station: "Graal", total_value: 800, liters: 130 }],
+    vehicle: { brand: "Scania", model: "R450", year: 2021, current_km: 101000 },
+    maintenance: [
+      { service_name: "Óleo do motor", last_change_km: 95000, interval_km: 10000 },
+    ],
+  });
+  assert(summary.includes("Osório → São Paulo"));
+  assert(summary.includes("5.000"));
+  assert(summary.includes("Saldo da viagem"));
+  assert(summary.includes("4.000"));
+  assert(summary.includes("Custo por km"));
+  assert(summary.includes("Scania R450 2021"));
+  assert(summary.includes("faltam 4.000 km"));
+  assert(summary.includes("Use SOMENTE os números deste bloco"));
+});
+
+Deno.test("resumo: sanitização tira placa que venha em campo de texto", () => {
+  const summary = buildUserDataSummary({
+    trip: {
+      id: PROPOSAL_CTX.tripId,
+      status: "open",
+      created_at: "2026-12-14T10:00:00Z",
+    },
+    freights: [
+      {
+        origin: "Osório",
+        destination: "São Paulo",
+        gross_value: 1000,
+        commission_value: 0,
+      },
+    ],
+    expenses: [],
+    fuelings: [],
+    vehicle: { brand: "Scania", model: "ABC1D23", year: 2021, current_km: 50000 },
+    maintenance: [],
+  });
+  assert(!summary.includes("ABC1D23"));
+  assert(summary.includes("[placa removida]"));
+});
+
+Deno.test("tripLabel: rota do último frete ou data de abertura", () => {
+  assertEquals(
+    buildTripLabel({ id: "x", created_at: "2026-12-14T10:00:00Z" }, []),
+    "Viagem aberta desde 14/12",
+  );
+  assertEquals(
+    buildTripLabel({ id: "x", created_at: "2026-12-14T10:00:00Z" }, [
+      { origin: "Osório", destination: "São Paulo" },
+    ]),
+    "Osório → São Paulo",
+  );
+});
+
+Deno.test("confirmação: proposta válida passa e categoria ganha rótulo", () => {
+  const result = validateProposalInput({
+    kind: "despesa",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    tripLabel: "Viagem aberta desde 14/12",
+    value: 45.9,
+    category: "pedagio",
+    date: "2026-12-15",
+  });
+  assert(result.ok);
+  if (result.ok) {
+    assertEquals(result.proposal.category, "pedagio");
+    assertEquals(result.proposal.categoryLabel, "Pedágio");
+  }
+});
+
+Deno.test("confirmação: categoria inválida e valor negativo são recusados", () => {
+  const badCategory = validateProposalInput({
+    kind: "despesa",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    value: 45.9,
+    category: "cerveja",
+    date: "2026-12-15",
+  });
+  assertEquals(badCategory.ok, false);
+  if (!badCategory.ok) assertEquals(badCategory.reasonCode, "categoria_invalida");
+
+  const negative = validateProposalInput({
+    kind: "despesa",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    value: -10,
+    category: "pedagio",
+    date: "2026-12-15",
+  });
+  assertEquals(negative.ok, false);
+  if (!negative.ok) assertEquals(negative.reasonCode, "valor_invalido");
+
+  const absurd = validateProposalInput({
+    kind: "abastecimento",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    value: 2_000_000,
+    date: "2026-12-15",
+  });
+  assertEquals(absurd.ok, false);
+
+  const badKind = validateProposalInput({
+    kind: "pix",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    value: 10,
+    date: "2026-12-15",
+  });
+  assertEquals(badKind.ok, false);
+
+  const freightNoRoute = validateProposalInput({
+    kind: "frete",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    value: 5000,
+    date: "2026-12-15",
+  });
+  assertEquals(freightNoRoute.ok, false);
+});
+
+Deno.test("hoje em São Paulo usa o fuso certo", () => {
+  // 2026-12-15T02:30Z ainda é 14/12 em America/Sao_Paulo (UTC-3).
+  assertEquals(todaySaoPaulo(new Date("2026-12-15T02:30:00Z")), "2026-12-14");
+  assertEquals(todaySaoPaulo(new Date("2026-12-15T12:00:00Z")), "2026-12-15");
 });

@@ -6,6 +6,8 @@ import {
   BinoChatError,
   callBinoAudio,
   callBinoChat,
+  callBinoChatWithProposal,
+  confirmBinoProposal,
   clearAllBinoConversations,
   clearPendingBinoMessages,
   clearPendingBinoMessagesForChat,
@@ -25,6 +27,7 @@ import {
   markPendingBinoMessageManualOnly,
   markBinoAsUsed,
   queueBinoMessage,
+  parseBinoProposal,
   queueBinoMessageForChat,
   readBinoHistory,
   readPendingBinoMessages,
@@ -35,7 +38,9 @@ import {
   saveBinoHistory,
   searchBinoConversations,
   titleFromMessage,
+  undoBinoRecord,
   type BinoChatMessage,
+  type BinoProposal,
 } from "@/lib/binoChat";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -752,5 +757,238 @@ describe("fila offline e histórico do Bino", () => {
     markBinoAsUsed("conta-a");
     expect(hasUsedBinoBefore("conta-a")).toBe(true);
     expect(hasUsedBinoBefore("conta-b")).toBe(false);
+  });
+});
+
+describe("lançamento com confirmação do Bino", () => {
+  const proposal: BinoProposal = {
+    kind: "despesa",
+    idempotencyKey: "lanc-1",
+    tripId: "viagem-1",
+    tripLabel: "Osório → São Paulo",
+    value: 85,
+    category: "alimentacao",
+    categoryLabel: "Alimentação",
+    description: "Almoço no posto",
+    date: "2026-12-15",
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("devolve a proposta válida junto da resposta, sem campo estranho", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Montei a despesa pra ti.",
+        proposal: { ...proposal, campoEstranho: "sai fora" },
+      },
+      error: null,
+    });
+    await expect(
+      callBinoChatWithProposal("Gastei 85 no almoço", []),
+    ).resolves.toEqual({ reply: "Montei a despesa pra ti.", proposal });
+    // O caminho antigo continua devolvendo só o texto.
+    await expect(callBinoChat("Gastei 85 no almoço", [])).resolves.toBe(
+      "Montei a despesa pra ti.",
+    );
+  });
+
+  it("proposta inválida é ignorada e nunca quebra o chat", async () => {
+    const invalidas: unknown[] = [
+      null,
+      "despesa",
+      { ...proposal, kind: "pix" },
+      { ...proposal, value: 0 },
+      { ...proposal, value: -10 },
+      { ...proposal, value: Number.NaN },
+      { ...proposal, value: "85" },
+      { ...proposal, tripId: "" },
+      { ...proposal, idempotencyKey: 42 },
+      { ...proposal, date: "15/12/2026" },
+      { ...proposal, date: "2026-02-31" },
+    ];
+    for (const invalida of invalidas) {
+      expect(parseBinoProposal(invalida)).toBeUndefined();
+      invokeMock.mockResolvedValue({
+        data: { ok: true, reply: "Beleza.", proposal: invalida },
+        error: null,
+      });
+      await expect(callBinoChatWithProposal("Oi", [])).resolves.toEqual({
+        reply: "Beleza.",
+      });
+    }
+  });
+
+  it("campo opcional torto cai fora sem derrubar a proposta", () => {
+    expect(
+      parseBinoProposal({
+        kind: "abastecimento",
+        idempotencyKey: "lanc-2",
+        tripId: "viagem-1",
+        tripLabel: "Osório → São Paulo",
+        value: 742.8,
+        station: "Posto Renascença",
+        liters: "120",
+        date: "2026-12-15T08:30:00.000Z",
+      }),
+    ).toEqual({
+      kind: "abastecimento",
+      idempotencyKey: "lanc-2",
+      tripId: "viagem-1",
+      tripLabel: "Osório → São Paulo",
+      value: 742.8,
+      station: "Posto Renascença",
+      date: "2026-12-15T08:30:00.000Z",
+    });
+  });
+
+  it("áudio também devolve a proposta; regra que segura não traz cartão", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Montei pra ti.",
+        transcript: "Gastei 85 no almoço",
+        proposal,
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).resolves.toEqual({
+      reply: "Montei pra ti.",
+      transcript: "Gastei 85 no almoço",
+      proposal,
+    });
+
+    invokeMock.mockResolvedValue({
+      data: { ok: true, decision: "hold", reason: "Isso vai para revisão.", proposal },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Oi", [])).resolves.toEqual({
+      reply: "Isso vai para revisão.",
+    });
+  });
+
+  it("confirmar chama a função com a proposta e devolve o registro", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, record: { table: "expenses", id: "exp-1" } },
+      error: null,
+    });
+    await expect(confirmBinoProposal(proposal)).resolves.toEqual({
+      record: { table: "expenses", id: "exp-1" },
+      alreadySaved: false,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: { action: "confirmar_lancamento", proposal },
+    });
+
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        record: { table: "expenses", id: "exp-1" },
+        alreadySaved: true,
+      },
+      error: null,
+    });
+    await expect(confirmBinoProposal(proposal)).resolves.toMatchObject({
+      alreadySaved: true,
+    });
+  });
+
+  it("desfazer chama a função com o registro guardado", async () => {
+    invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
+    await expect(
+      undoBinoRecord({ table: "expenses", id: "exp-1" }),
+    ).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: {
+        action: "desfazer_lancamento",
+        record: { table: "expenses", id: "exp-1" },
+      },
+    });
+  });
+
+  it("erro ao confirmar/desfazer vira frase simples, nunca técnica", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "constraint violation 23505", reasonCode: "erro_interno" },
+      error: null,
+    });
+    await expect(confirmBinoProposal(proposal)).rejects.toMatchObject({
+      name: "BinoChatError",
+      message: "Não consegui lançar agora. Tenta de novo em alguns minutos.",
+    });
+    await expect(undoBinoRecord({ table: "expenses", id: "exp-1" })).rejects.toMatchObject({
+      message: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+    });
+
+    // Resposta sem registro não finge que lançou.
+    invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
+    await expect(confirmBinoProposal(proposal)).rejects.toMatchObject({
+      message: expect.stringContaining("não lança duas vezes"),
+    });
+  });
+
+  it("sem sinal ao confirmar não promete fila: pede para tentar de novo", async () => {
+    const fetchError = Object.assign(
+      new Error("Failed to send a request to the Edge Function"),
+      { name: "FunctionsFetchError" },
+    );
+    invokeMock.mockResolvedValue({ data: null, error: fetchError });
+    await expect(confirmBinoProposal(proposal)).rejects.toMatchObject({
+      message: expect.stringContaining("Sem sinal agora, então não lancei nada"),
+    });
+    await expect(undoBinoRecord({ table: "expenses", id: "exp-1" })).rejects.toMatchObject({
+      message: expect.stringContaining("não desfiz nada"),
+    });
+  });
+
+  it("cartão guardado volta da conversa; salvando preso vira erro seguro", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Gastei 85 no almoço",
+      createdAt: "2026-12-15T00:00:00.000Z",
+    });
+    chat.messages.push(
+      {
+        id: "m2",
+        role: "bino",
+        text: "Montei pra ti.",
+        createdAt: "2026-12-15T00:01:00.000Z",
+        proposal,
+        proposalStatus: "salvo",
+        savedRecord: { table: "expenses", id: "exp-1" },
+      },
+      {
+        id: "m3",
+        role: "bino",
+        text: "E esse outro?",
+        createdAt: "2026-12-15T00:02:00.000Z",
+        proposal: { ...proposal, idempotencyKey: "lanc-3" },
+        proposalStatus: "salvando",
+      },
+      {
+        id: "m4",
+        role: "bino",
+        text: "Cartão torto guardado",
+        createdAt: "2026-12-15T00:03:00.000Z",
+        proposal: { ...proposal, value: -1 },
+        proposalStatus: "pendente",
+      },
+    );
+    saveBinoConversations("conta-a", [chat]);
+    const [saved] = listBinoConversations("conta-a");
+    expect(saved.messages[1]).toMatchObject({
+      proposal,
+      proposalStatus: "salvo",
+      savedRecord: { table: "expenses", id: "exp-1" },
+    });
+    expect(saved.messages[2].proposalStatus).toBe("erro");
+    expect(saved.messages[2].proposalError).toContain("não lança duas vezes");
+    expect(saved.messages[3].proposal).toBeUndefined();
+    expect(saved.messages[3].proposalStatus).toBeUndefined();
   });
 });

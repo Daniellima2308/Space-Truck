@@ -12,7 +12,10 @@ const authMock = vi.hoisted(() => ({
 }));
 
 const callBinoChatMock = vi.hoisted(() => vi.fn());
+const callBinoChatWithProposalMock = vi.hoisted(() => vi.fn());
 const callBinoAudioMock = vi.hoisted(() => vi.fn());
+const confirmBinoProposalMock = vi.hoisted(() => vi.fn());
+const undoBinoRecordMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/context/auth-context", () => ({
   useAuth: () => ({ user: authMock.user }),
@@ -20,26 +23,48 @@ vi.mock("@/context/auth-context", () => ({
 
 vi.mock("@/lib/binoChat", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/binoChat")>();
-  return { ...actual, callBinoChat: callBinoChatMock, callBinoAudio: callBinoAudioMock };
+  // Sem proposta por padrão: delega para o mock de texto que os
+  // testes já controlam. Os testes do cartão sobrescrevem.
+  callBinoChatWithProposalMock.mockImplementation(
+    async (text: string, history: unknown, signal?: AbortSignal) => ({
+      reply: signal
+        ? await callBinoChatMock(text, history, signal)
+        : await callBinoChatMock(text, history),
+    }),
+  );
+  return {
+    ...actual,
+    callBinoChat: callBinoChatMock,
+    callBinoChatWithProposal: callBinoChatWithProposalMock,
+    callBinoAudio: callBinoAudioMock,
+    confirmBinoProposal: confirmBinoProposalMock,
+    undoBinoRecord: undoBinoRecordMock,
+  };
 });
 
 vi.mock("@/lib/icons", () => ({
   FontAwesomeIcon: ({ className }: { className?: string }) => (
     <span aria-hidden="true" className={className} data-testid="bino-icon" />
   ),
+  iconAlertTriangle: {},
   iconArrowLeft: {},
   iconChevronLeft: {},
   iconChevronRight: {},
   iconChevronDown: {},
   iconCheck: {},
   iconChevronUp: {},
+  iconCircleCheck: {},
   iconCopyOutline: {},
+  iconFuel: {},
   iconHistory: {},
+  iconLoader2: {},
   iconMessageCircle: {},
   iconMic: {},
   iconPencil: {},
   iconPlus: {},
+  iconReceipt: {},
   iconRefreshCw: {},
+  iconRoute: {},
   iconSearch: {},
   iconSend: {},
   iconSettings: {},
@@ -3476,5 +3501,166 @@ describe("cobertura do chat do Bino", () => {
     const copies = screen.getAllByTestId("bino-action-copy");
     fireEvent.click(copies[copies.length - 1]);
     expect(await screen.findByText(/Não consegui copiar agora/i)).toBeInTheDocument();
+  });
+});
+
+describe("cartão de lançamento do Bino", () => {
+  const proposal = {
+    kind: "despesa" as const,
+    idempotencyKey: "lanc-1",
+    tripId: "viagem-1",
+    tripLabel: "Osório → São Paulo",
+    value: 85,
+    category: "alimentacao",
+    categoryLabel: "Alimentação",
+    description: "Almoço no posto",
+    date: "2026-12-15",
+  };
+
+  const sendAndGetCard = async () => {
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Gastei 85 no almoço" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    return screen.findByTestId("bino-proposal-card");
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    authMock.user = { id: "conta-a" };
+    callBinoChatWithProposalMock.mockReset();
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei a despesa pra ti. Confere aí:",
+      proposal,
+    });
+    confirmBinoProposalMock.mockReset();
+    confirmBinoProposalMock.mockResolvedValue({
+      record: { table: "expenses", id: "exp-1" },
+      alreadySaved: false,
+    });
+    undoBinoRecordMock.mockReset();
+    undoBinoRecordMock.mockResolvedValue(undefined);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    // Volta a delegação padrão para não vazar proposta pros outros testes.
+    callBinoChatWithProposalMock.mockReset();
+    callBinoChatWithProposalMock.mockImplementation(
+      async (text: string, history: unknown, signal?: AbortSignal) => ({
+        reply: signal
+          ? await callBinoChatMock(text, history, signal)
+          : await callBinoChatMock(text, history),
+      }),
+    );
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("mostra o cartão com valor, categoria, data e viagem", async () => {
+    const card = await sendAndGetCard();
+    expect(within(card).getByText("Lançar despesa")).toBeInTheDocument();
+    expect(within(card).getByTestId("bino-proposal-value")).toHaveTextContent(
+      /85,00/,
+    );
+    expect(within(card).getByText("Alimentação")).toBeInTheDocument();
+    expect(within(card).getByText("Almoço no posto")).toBeInTheDocument();
+    expect(within(card).getByText(/15 de dez\. de 2026/)).toBeInTheDocument();
+    expect(within(card).getByText("Osório → São Paulo")).toBeInTheDocument();
+    expect(
+      within(card).getByRole("button", { name: /Confirmar lançamento/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByRole("button", { name: /Cancelar lançamento/i }),
+    ).toBeInTheDocument();
+    // Nada foi lançado só por mostrar o cartão.
+    expect(confirmBinoProposalMock).not.toHaveBeenCalled();
+  });
+
+  it("confirmar lança, mostra Lançado com Desfazer, e desfazer volta", async () => {
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+
+    expect(
+      await within(card).findByText(/Tá lançado/i),
+    ).toBeInTheDocument();
+    expect(confirmBinoProposalMock).toHaveBeenCalledWith(proposal);
+    expect(
+      within(card).queryByTestId("bino-proposal-confirm"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId("bino-proposal-undo"));
+    expect(
+      await within(card).findByText(/^Desfeito$/i),
+    ).toBeInTheDocument();
+    expect(undoBinoRecordMock).toHaveBeenCalledWith({
+      table: "expenses",
+      id: "exp-1",
+    });
+  });
+
+  it("cancelar esmaece o cartão e não lança nada", async () => {
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-cancel"));
+
+    expect(
+      await within(card).findByText(/^Cancelado$/i),
+    ).toBeInTheDocument();
+    expect(card.className).toContain("opacity-60");
+    expect(confirmBinoProposalMock).not.toHaveBeenCalled();
+    expect(
+      within(card).queryByTestId("bino-proposal-confirm"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("erro ao confirmar mostra frase simples e tentar de novo lança", async () => {
+    confirmBinoProposalMock.mockRejectedValueOnce(
+      new BinoChatError("Não consegui lançar agora. Tenta de novo em alguns minutos."),
+    );
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+
+    expect(await within(card).findByTestId("bino-proposal-error")).toHaveTextContent(
+      /Não consegui lançar agora/i,
+    );
+    fireEvent.click(
+      within(card).getByRole("button", { name: /Tentar de novo lançar/i }),
+    );
+    expect(
+      await within(card).findByText(/Tá lançado/i),
+    ).toBeInTheDocument();
+    expect(confirmBinoProposalMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("confirmar sem sinal não enfileira: pede sinal no próprio cartão", async () => {
+    const card = await sendAndGetCard();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+
+    expect(await within(card).findByTestId("bino-proposal-error")).toHaveTextContent(
+      /Sem sinal agora, então não lancei nada/i,
+    );
+    expect(confirmBinoProposalMock).not.toHaveBeenCalled();
+  });
+
+  it("cartão salvo fica guardado na conversa com o registro", async () => {
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    await within(card).findByText(/Tá lançado/i);
+
+    await waitFor(() => {
+      const saved = JSON.parse(
+        localStorage.getItem("bino-chats:v1:conta-a") ?? "[]",
+      ) as Array<{ messages: Array<Record<string, unknown>> }>;
+      const withCard = saved
+        .flatMap((chat) => chat.messages)
+        .find((message) => message.proposal);
+      expect(withCard).toMatchObject({
+        proposalStatus: "salvo",
+        savedRecord: { table: "expenses", id: "exp-1" },
+      });
+    });
   });
 });
