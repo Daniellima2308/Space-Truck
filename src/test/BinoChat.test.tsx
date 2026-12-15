@@ -75,6 +75,7 @@ vi.mock("@/lib/icons", () => ({
   iconThumbsUp: {},
   iconThumbsUpOutline: {},
   iconTrash2: {},
+  iconVolume2: {},
   iconX: {},
 }));
 
@@ -3443,6 +3444,29 @@ describe("cobertura do chat do Bino", () => {
   it("ações da resposta: copiar, gostei, refazer e mais curta", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
+    const speak = vi.fn();
+    const cancelSpeech = vi.fn();
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak,
+        cancel: cancelSpeech,
+        getVoices: () => [{ lang: "pt-BR", name: "Voz BR" }],
+      },
+    });
+    class UtteranceMock {
+      lang = "";
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(public text: string) {}
+    }
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      configurable: true,
+      value: UtteranceMock,
+    });
+    // O componente lê o construtor global, igual ao navegador.
+    vi.stubGlobal("SpeechSynthesisUtterance", UtteranceMock);
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
@@ -3460,6 +3484,19 @@ describe("cobertura do chat do Bino", () => {
     );
     expect(await screen.findByText("Resposta copiada")).toBeInTheDocument();
     expect(copies[copies.length - 1]).toHaveAttribute("aria-label", "Copiado");
+
+    const listens = screen.getAllByTestId("bino-action-listen");
+    const listen = listens[listens.length - 1];
+    fireEvent.click(listen);
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(speak.mock.calls[0][0].text).toBe(
+      "Pode deixar, vou te ajudar com esse frete.",
+    );
+    expect(speak.mock.calls[0][0].lang).toBe("pt-BR");
+    expect(listen).toHaveAttribute("aria-label", "Parar de ouvir");
+    fireEvent.click(listen);
+    expect(cancelSpeech).toHaveBeenCalled();
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
 
     const likes = screen.getAllByTestId("bino-action-like");
     fireEvent.click(likes[likes.length - 1]);

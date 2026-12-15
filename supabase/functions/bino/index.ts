@@ -1064,6 +1064,319 @@ export function parseProposal(
   return null;
 }
 
+
+// ---------------------------------------------------------------------------
+// Coleta guiada de lançamento (vídeo de uso real, 2026-12-15)
+// ---------------------------------------------------------------------------
+// "Lança uma despesa" sem valor e "lança abastecida pra mim" caíam no
+// cérebro livre, que inventava menu e confundia registro antigo com
+// novo. Intenção de lançamento incompleta agora é determinística:
+// pergunta só o que falta, um pedaço por vez, aceita resposta em
+// pedaços e só então monta o mesmo cartão de confirmação. O estado é
+// reconstruído do histórico da própria conversa (a última pergunta de
+// coleta do Bino + as falas do usuário desde a intenção), sem guardar
+// nada novo no servidor e sem misturar usuários.
+
+export interface BinoLaunchDraft {
+  kind?: BinoProposalKind;
+  value?: number;
+  category?: ExpenseCategory;
+  description?: string;
+  station?: string;
+  stationSkipped?: boolean;
+  liters?: number;
+  litersSkipped?: boolean;
+  origin?: string;
+  destination?: string;
+  dateOffsetDays: number;
+}
+
+const LAUNCH_INTENT_PATTERN =
+  /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|abasteci|abastece|abastecer|abastecendo|abasteceu|abastecida|abastecido)\b/;
+const LAUNCH_QUESTION_PATTERN =
+  /^(como|onde|quando|quanto|qual|quais|por que|porque)\b/;
+const COLLECTION_CANCEL_PATTERN =
+  /\b(cancela|cancelar|deixa pra la|deixa para la|esquece isso|nao quero mais|para com isso)\b/;
+const SKIP_PATTERN =
+  /\b(nao sei|sem posto|nao lembro|tanto faz|pula|sem litros|nao anotei)\b/;
+
+export function isLaunchIntent(text: string): boolean {
+  const normalized = normalizeForRules(text);
+  if (LAUNCH_QUESTION_PATTERN.test(normalized)) return false;
+  if (!LAUNCH_INTENT_PATTERN.test(normalized)) return false;
+  // "lança" sozinho sem objeto nenhum não é intenção clara.
+  return /\b(despesa|gasto|frete|diesel|combustivel|abastec\w*|pedagio|alimentacao|almoco|janta|cafe|comida|lanche|hospedagem|hotel|pernoite|estacionamento|multa|manutencao|oficina|pneu|oleo|revisao)\b/
+    .test(normalized) || parseMoneyValue(text) !== null;
+}
+
+function draftDateOffset(normalized: string, current: number): number {
+  if (/\b(anteontem|antes de ontem)\b/.test(normalized)) return -2;
+  if (/\bontem\b/.test(normalized)) return -1;
+  if (/\bamanha\b/.test(normalized)) return 1;
+  if (/\bhoje\b/.test(normalized)) return 0;
+  return current;
+}
+
+function mergeLaunchText(
+  draft: BinoLaunchDraft,
+  text: string,
+  answering: boolean,
+): BinoLaunchDraft {
+  const normalized = normalizeForRules(text);
+  const next: BinoLaunchDraft = {
+    ...draft,
+    dateOffsetDays: draftDateOffset(normalized, draft.dateOffsetDays),
+  };
+
+  if (/\b(diesel|combustivel|abastec\w*)\b/.test(normalized)) {
+    next.kind = "abastecimento";
+  } else if (/\bfrete\b/.test(normalized)) {
+    next.kind = "frete";
+  } else if (
+    /\b(despesa|gasto)\b/.test(normalized) ||
+    EXPENSE_KEYWORDS.some(({ pattern }) => pattern.test(normalized))
+  ) {
+    next.kind = next.kind ?? "despesa";
+    if (next.kind === "despesa" || answering) next.kind = "despesa";
+  } else if (answering && !next.kind) {
+    if (/\babastecimento\b/.test(normalized)) next.kind = "abastecimento";
+    else if (/\bdespesa\b/.test(normalized)) next.kind = "despesa";
+  }
+
+  const pending = answering ? missingLaunchSlot(draft) : null;
+  const value = parseMoneyValue(text);
+  const explicitMoney = /r\$|\breais?\b/i.test(text);
+  let liters = extractLiters(text);
+  if (pending === "litros" && liters === undefined && value !== null) {
+    // Resposta seca à pergunta dos litros ("50") é volume, nunca
+    // sobrescreve o total já informado.
+    liters = value;
+  } else if (
+    value !== null &&
+    !(pending && pending !== "valor" && draft.value !== undefined && !explicitMoney)
+  ) {
+    next.value = value;
+  }
+  if (liters !== undefined) next.liters = liters;
+  const station = extractStation(text);
+  if (station) next.station = station;
+  const route = extractRoute(text);
+  if (route) {
+    next.origin = route.origin;
+    next.destination = route.destination;
+  }
+  for (const { category, pattern } of EXPENSE_KEYWORDS) {
+    if (pattern.test(normalized)) {
+      next.category = category;
+      break;
+    }
+  }
+
+  if (answering && SKIP_PATTERN.test(normalized)) {
+    // Dispensa vale só pro campo perguntado: "não sei" nos litros
+    // não pula o posto junto.
+    if (pending === "posto") next.stationSkipped = true;
+    if (pending === "litros") next.litersSkipped = true;
+  }
+
+  // Resposta livre ao que foi perguntado: posto, motivo ou rota sem
+  // palavra-chave ("Graal", "troca da correia", "Osório pra São Paulo"
+  // já sai no extractRoute; "de Osório" sozinho vira origem).
+  if (answering) {
+    const clean = sanitizeText(text).text.trim().slice(0, 80);
+    const plainValue = pending && pending !== "valor" && !explicitMoney ? null : value;
+    const plain = clean.replace(/^(foi|e|eh|no|na|em|de)\s+/i, "").trim();
+    if (
+      next.kind === "abastecimento" && !next.station && !next.stationSkipped &&
+      next.value !== undefined && next.liters !== undefined &&
+      plainValue === null && liters === undefined && plain.length >= 2 &&
+      !SKIP_PATTERN.test(normalized)
+    ) {
+      next.station = plain;
+    } else if (
+      next.kind === "despesa" && !next.category && next.value !== undefined &&
+      plainValue === null && plain.length >= 2 && !SKIP_PATTERN.test(normalized)
+    ) {
+      next.category = "outros";
+      next.description = plain;
+    } else if (next.kind === "frete" && !route) {
+      const from = normalized.match(/\bde\s+(.+)$/);
+      const to = normalized.match(/\b(?:pra|para|pro)\s+(.+)$/);
+      if (to && next.origin && !next.destination) {
+        next.destination = sanitizeText(to[1]).text.trim().slice(0, 80);
+      } else if (from && !next.origin) {
+        next.origin = sanitizeText(from[1]).text.trim().slice(0, 80);
+      } else if (
+        next.origin && !next.destination && plainValue === null && plain.length >= 2
+      ) {
+        next.destination = plain;
+      } else if (!next.origin && plainValue === null && plain.length >= 2) {
+        next.origin = plain;
+      }
+    }
+  }
+  return next;
+}
+
+export function missingLaunchSlot(
+  draft: BinoLaunchDraft,
+): "tipo" | "valor" | "motivo" | "litros" | "posto" | "origem" | "destino" | null {
+  if (!draft.kind) return "tipo";
+  if (draft.value === undefined) return "valor";
+  if (draft.kind === "despesa" && !draft.category) return "motivo";
+  if (draft.kind === "abastecimento") {
+    if (draft.liters === undefined && !draft.litersSkipped) return "litros";
+    if (!draft.station && !draft.stationSkipped) return "posto";
+  }
+  if (draft.kind === "frete") {
+    if (!draft.origin) return "origem";
+    if (!draft.destination) return "destino";
+  }
+  return null;
+}
+
+const COLLECTION_QUESTIONS: Record<string, string> = {
+  tipo: "Bora lançar. É despesa, abastecimento ou frete?",
+  valor_despesa: "Bora lançar essa despesa. Quanto foi?",
+  valor_abastecimento: "Bora lançar esse abastecimento. Quanto deu no total?",
+  valor_frete: "Bora lançar esse frete. Qual o valor dele?",
+  motivo: "Anotado o valor. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?",
+  litros: "Quantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
+  posto: "Em qual posto foi? Se não lembrar, fala \"não sei\" que eu sigo sem.",
+  origem: "De onde sai esse frete?",
+  destino: "E vai pra onde?",
+};
+
+export function collectionQuestion(draft: BinoLaunchDraft): string | null {
+  const missing = missingLaunchSlot(draft);
+  if (!missing) return null;
+  if (missing === "valor") {
+    return COLLECTION_QUESTIONS[`valor_${draft.kind}`];
+  }
+  return COLLECTION_QUESTIONS[missing];
+}
+
+function isCollectionQuestion(text: string): boolean {
+  return Object.values(COLLECTION_QUESTIONS).includes(text.trim());
+}
+
+export type LaunchFlowResult =
+  | { kind: "none" }
+  | { kind: "question"; reply: string; draft: BinoLaunchDraft }
+  | { kind: "cancelled"; reply: string }
+  | { kind: "complete"; draft: BinoLaunchDraft };
+
+/**
+ * Decide o fluxo de lançamento da mensagem atual. Só continua uma
+ * coleta se a última fala do Bino no histórico foi uma pergunta de
+ * coleta — conversa antiga ou assunto trocado nunca é sequestrado.
+ */
+export function launchFlow(
+  text: string,
+  history: BinoHistoryMessage[],
+): LaunchFlowResult {
+  const normalized = normalizeForRules(text);
+  const lastBino = [...history].reverse().find((m) => m.role === "bino");
+  const collecting = lastBino ? isCollectionQuestion(lastBino.text) : false;
+
+  if (collecting && COLLECTION_CANCEL_PATTERN.test(normalized)) {
+    return {
+      kind: "cancelled",
+      reply: "Beleza, cancelei esse lançamento. Nada foi lançado.",
+    };
+  }
+
+  if (!collecting && !isLaunchIntent(text)) return { kind: "none" };
+
+  let draft: BinoLaunchDraft = { dateOffsetDays: 0 };
+  if (collecting) {
+    // Reconstrói desde a intenção: falas do usuário após a última
+    // mensagem do Bino que não era pergunta de coleta.
+    const userTexts: string[] = [];
+    for (let i = history.length - 1; i >= 0; i -= 1) {
+      const message = history[i];
+      if (message.role === "bino" && !isCollectionQuestion(message.text)) {
+        break;
+      }
+      if (message.role === "user") userTexts.unshift(message.text);
+    }
+    for (const userText of userTexts) {
+      draft = mergeLaunchText(draft, userText, draft.kind !== undefined);
+    }
+    draft = mergeLaunchText(draft, text, true);
+  } else {
+    draft = mergeLaunchText(draft, text, false);
+  }
+
+  const question = collectionQuestion(draft);
+  if (question) return { kind: "question", reply: question, draft };
+  return { kind: "complete", draft };
+}
+
+export function proposalFromDraft(
+  draft: BinoLaunchDraft,
+  context: ProposalContext,
+): BinoProposal | null {
+  if (missingLaunchSlot(draft) || !draft.kind || draft.value === undefined) {
+    return null;
+  }
+  const today = context.today ?? todaySaoPaulo();
+  const [year, month, day] = today.split("-").map(Number);
+  const date = new Date(
+    Date.UTC(year, month - 1, day + draft.dateOffsetDays),
+  ).toISOString().slice(0, 10);
+  const base = {
+    idempotencyKey: context.idempotencyKey ?? crypto.randomUUID(),
+    tripId: context.tripId,
+    tripLabel: context.tripLabel,
+    value: draft.value,
+    date,
+  };
+  if (draft.kind === "despesa") {
+    const category = draft.category ?? "outros";
+    return {
+      ...base,
+      kind: "despesa",
+      category,
+      categoryLabel: EXPENSE_CATEGORY_LABELS[category],
+      description: draft.description,
+    };
+  }
+  if (draft.kind === "abastecimento") {
+    return {
+      ...base,
+      kind: "abastecimento",
+      station: draft.station,
+      liters: draft.liters,
+    };
+  }
+  return {
+    ...base,
+    kind: "frete",
+    origin: draft.origin,
+    destination: draft.destination,
+  };
+}
+
+// Comandos sobre o próprio chat: o vídeo mostrou "como cancelo o
+// envio?" caindo no cérebro livre, que não sabia do envio guardado.
+export function chatCommandReply(text: string): string | null {
+  const normalized = normalizeForRules(text);
+  if (
+    /\b(como|onde)\b.*\bcancel/.test(normalized) &&
+    /\b(envio|mensagem|audio|fila)\b/.test(normalized)
+  ) {
+    return "É o envio que ficou guardado esperando sinal. Nele, aqui na conversa, toca em \"Cancelar envio\" que ele sai da fila e não vai depois. Se ele já tiver ido, aí não tem o que cancelar.";
+  }
+  if (/^cancela(r)? (o |esse )?(envio|mensagem|audio)\b/.test(normalized)) {
+    return "Pra cancelar o envio guardado, toca em \"Cancelar envio\" nele, aqui na conversa. Eu não consigo cancelar por aqui sem tu tocar, pra não apagar mensagem tua por engano.";
+  }
+  if (/\b(reenvia|reenviar|manda de novo|envia de novo)\b/.test(normalized)) {
+    return "Se a mensagem tá guardada esperando sinal, ela vai sozinha quando o sinal voltar. Se apareceu erro nela, toca em \"Tentar de novo\" na própria mensagem.";
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Resumo dos dados reais (função pura a partir das linhas)
 // ---------------------------------------------------------------------------
@@ -1197,6 +1510,7 @@ export function buildUserDataSummary(data: BinoUserData): string {
     const balance = totalFreights - totalExpenses - totalFuelings;
 
     lines.push(`- ${buildTripLabel(data.trip, data.freights)} (viagem aberta).`);
+    lines.push("- Os totais abaixo são HISTÓRICO JÁ CONTABILIZADO nesta viagem, com data de quando entraram. Não são lançamento novo e não provam que um pedido novo já foi feito.");
     lines.push(
       `- Fretes da viagem: ${data.freights.length}, total ${formatBRL(totalFreights)}` +
         (totalCommissions > 0
@@ -1949,7 +2263,7 @@ export function isTransientProviderStatus(
   return status === 408 || status === 429 || (status >= 500 && status <= 599);
 }
 
-const BRAIN_TIMEOUT_MS = 20_000;
+const BRAIN_TIMEOUT_MS = 12_000;
 
 // ---------------------------------------------------------------------------
 // Persona v1 do Bino (aprovada pelo Daniel em 2026-12-10)
@@ -2012,7 +2326,7 @@ export const BINO_PERSONA_BASE =
   "os caminhos reais do mapa. " +
   "Nunca escreva caminho de código nem endereço de tela em formato técnico: " +
   "cite só o nome da tela e do botão, tipo 'Operação → Nova Viagem' ou 'Ferramentas → Análise de Frete'. " +
-  "Resposta curta e direta, no máximo 5 frases: nunca responda com lista numerada longa nem com " +
+  "Um assunto por resposta: se o usuário pediu um lançamento ou fez uma pergunta operacional, responda só aquilo — nunca emende alerta de manutenção, sermão ou outro assunto no meio. Alerta só quando ele perguntar ou quando for o assunto da conversa. Registro que já está no histórico da viagem já foi contabilizado: nunca trate lançamento antigo como se fosse o novo que ele está pedindo agora. Resposta curta e direta, no máximo 3 frases no chat (5 só se ele pedir detalhe): nunca responda com lista numerada longa nem com " +
   "passo a passo de 8 itens; se precisar de passos, no máximo 3, cada um numa frase curta.";
 
 // ---------------------------------------------------------------------------
@@ -2034,9 +2348,9 @@ export const BINO_APP_MAP =
   "Barra inferior: Início, Operação, Ferramentas, Histórico, Mais. " +
   "Início (/app): cartão da viagem em andamento se houver, botão Nova Viagem, Resumo com receita bruta, " +
   "receita líquida, despesas e comissões, e Histórico de viagens. NÃO há busca de fretes nem lista de cargas na tela inicial. " +
-  "Operação (/app/operation): viagens em andamento, Nova Viagem, Finalizar viagem, Gasto pessoal, Ver histórico. " +
+  "Operação (/app/operation): viagens em andamento, Nova Viagem, Finalizar viagem, Gasto pessoal (gasto pessoal fora da viagem, NÃO é despesa da viagem), Ver histórico. " +
   "Nova Viagem (/app/new-trip): cadastra a viagem. " +
-  "Detalhe da viagem (/app/trip/:id): abas de fretes, abastecimentos e despesas. " +
+  "Detalhe da viagem (/app/trip/:id): botão + Lançar gasto e abas Fretes, Abastecimentos e Despesas; despesa da viagem entra em Despesas → Adicionar despesa, abastecimento na aba Abastecimentos. " +
   "Fretes cadastrados ficam no detalhe da viagem, aba Fretes — não existe lista nem busca de fretes solta no app. " +
   "Não existe lista de fretes disponíveis por região, não existe botão 'Aceitar' para negociar frete, " +
   "não existe menu lateral e não existe aba 'Oficina' nem indicação de parceiros de oficina: " +
@@ -2056,7 +2370,7 @@ const SYSTEM_PROMPTS: Record<BinoRole, string> = {
     BINO_PERSONA_BASE +
     " " + BINO_APP_MAP +
     " Seu trabalho agora é conversar e ajudar com frete, rotas, contas, manutenção do caminhão e dúvidas do app. " +
-    "Respostas curtas: no máximo 5 frases, salvo quando o usuário pedir detalhe.",
+    "Respostas curtas: no máximo 3 frases, salvo quando o usuário pedir detalhe.",
   moderator:
     BINO_PERSONA_BASE +
     " Seu trabalho agora é julgar com frieza e justiça. " +
@@ -2642,7 +2956,7 @@ export interface TranscribeResult {
   definitive?: boolean;
 }
 
-const TRANSCRIBE_TIMEOUT_MS = 30_000;
+const TRANSCRIBE_TIMEOUT_MS = 20_000;
 export const NO_SPEECH_MARKER = "[sem fala]";
 
 export async function transcribeAudio(
@@ -3159,20 +3473,55 @@ async function handleRequest(req: Request): Promise<Response> {
   let prompt = sanitized.text;
   let proposal: BinoProposal | null = null;
   if (role === "chat") {
+    // Fluxos determinísticos primeiro: comando do próprio chat e
+    // coleta guiada de lançamento nunca caem no cérebro livre (era
+    // ele que inventava menu, sermão e confundia registro antigo).
+    // Resposta determinística de texto não consome o limite do dia;
+    // áudio já consumiu a transcrição, então não estorna.
+    const deterministic = (
+      reply: string,
+      extra: Record<string, unknown> = {},
+    ) => {
+      if (!audio) refundRateLimit(userId, role, rate.day);
+      logBino({ role, user_id: userId, decision: "allow", deterministic: true });
+      return jsonResponse({
+        ok: true,
+        decision: "allow",
+        role,
+        reply,
+        ...(transcript ? { transcript } : {}),
+        ...extra,
+      });
+    };
+
+    const commandReply = chatCommandReply(sanitized.text);
+    if (commandReply) return deterministic(commandReply);
+
+    const flow = launchFlow(sanitized.text, sanitizedHistory);
+    if (flow.kind === "cancelled") return deterministic(flow.reply);
+    if (flow.kind === "question") return deterministic(flow.reply);
+
     try {
       const userData = await fetchUserData(token, userId);
-      if (userData.trip) {
-        proposal = parseProposal(sanitized.text, {
+      if (flow.kind === "complete") {
+        if (!userData.trip) {
+          return deterministic(
+            "Pra eu lançar, precisa ter uma viagem aberta. Abre em Operação → Nova Viagem e me pede de novo que eu monto o cartão.",
+          );
+        }
+        proposal = proposalFromDraft(flow.draft, {
           tripId: userData.trip.id,
           tripLabel: buildTripLabel(userData.trip, userData.freights),
         });
+        if (proposal) {
+          return deterministic(
+            "Montei o lançamento pra ti. Confere o cartão aí embaixo e confirma se tiver certo — nada entra antes do teu toque.",
+            { proposal },
+          );
+        }
       }
       const summary = buildUserDataSummary(userData);
-      prompt = summary +
-        (proposal
-          ? "\nUm cartão de confirmação com o lançamento que o usuário pediu vai aparecer na tela dele: responda curto, peça pra ele conferir e confirmar no cartão, e NÃO diga que já salvou."
-          : "") +
-        `\n\nMensagem do usuário: ${sanitized.text}`;
+      prompt = summary + `\n\nMensagem do usuário: ${sanitized.text}`;
     } catch (error) {
       logBino({
         role,
@@ -3181,6 +3530,11 @@ async function handleRequest(req: Request): Promise<Response> {
         reason: "leitura_dados_falhou",
         error: error instanceof Error ? error.name : "unknown",
       });
+      if (flow.kind === "complete") {
+        return deterministic(
+          "Não consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço contigo.",
+        );
+      }
       proposal = null;
       prompt = sanitized.text;
     }

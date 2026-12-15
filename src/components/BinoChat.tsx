@@ -48,6 +48,7 @@ import {
   iconThumbsUp,
   iconThumbsUpOutline,
   iconTrash2,
+  iconVolume2,
   iconX,
 } from "@/lib/icons";
 import {
@@ -479,6 +480,36 @@ export function BinoReplyActions({
   onRegenerate: (mode: "refazer" | "mais-curta") => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const canSpeak =
+    typeof window !== "undefined" && "speechSynthesis" in window;
+  useEffect(
+    () => () => {
+      if (canSpeak) window.speechSynthesis.cancel();
+    },
+    [canSpeak],
+  );
+  const toggleSpeak = () => {
+    if (!canSpeak) return;
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(
+      stripBinoMarkdown(message.text),
+    );
+    utterance.lang = "pt-BR";
+    const voice = window.speechSynthesis
+      .getVoices()
+      .find((candidate) => candidate.lang.toLowerCase().startsWith("pt"));
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => setSpeaking(false);
+    utterance.onerror = () => setSpeaking(false);
+    setSpeaking(true);
+    window.speechSynthesis.speak(utterance);
+  };
   const base =
     "flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:bg-foreground/[0.06] hover:text-foreground active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-35";
   return (
@@ -522,6 +553,23 @@ export function BinoReplyActions({
           className="h-[18px] w-[18px]"
         />
       </button>
+      {canSpeak && (
+        <button
+          type="button"
+          data-testid="bino-action-listen"
+          aria-label={speaking ? "Parar de ouvir" : "Ouvir resposta"}
+          aria-pressed={speaking}
+          title={speaking ? "Parar" : "Ouvir"}
+          onClick={toggleSpeak}
+          className={`${base} ${speaking ? "text-primary-text hover:text-primary-text" : ""}`}
+        >
+          {speaking ? (
+            <span aria-hidden="true" className="block h-3.5 w-3.5 rounded-[3px] bg-current" />
+          ) : (
+            <FontAwesomeIcon icon={iconVolume2} className="h-[18px] w-[18px]" />
+          )}
+        </button>
+      )}
       <span className="relative">
         <button
           type="button"
@@ -2295,6 +2343,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         proposal.idempotencyKey,
       );
       refreshAppData();
+      // Lançamento confirmado: o Bino único do cabeçalho comemora.
+      react("comemorando");
     } catch (error_) {
       if (userIdRef.current !== ownerId) return;
       // Recusa definitiva: motivo na tela, sem "Tentar de novo"
