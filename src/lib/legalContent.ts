@@ -3,16 +3,16 @@
 // informação, fica o marcador [PREENCHER: ...] visível de propósito.
 
 export const LEGAL_PLACEHOLDERS = [
-  "[PREENCHER: razão social ou nome do responsável]",
-  "[PREENCHER: CNPJ ou CPF do responsável]",
+  "Isadora dos Anjos de Borba (proprietária, a confirmar com advogado)",
+  "CNPJ 00.000.000/0001-00 [PREENCHER: CNPJ real quando abrir a empresa]",
   "[PREENCHER: endereço completo]",
   "[PREENCHER: e-mail de contato]",
   "[PREENCHER: e-mail do encarregado de dados (DPO)]",
   "[PREENCHER: cidade e estado do foro]",
 ] as const;
 
-const RESPONSAVEL = "[PREENCHER: razão social ou nome do responsável]";
-const DOCUMENTO = "[PREENCHER: CNPJ ou CPF do responsável]";
+const RESPONSAVEL = "Isadora dos Anjos de Borba";
+const DOCUMENTO = "CNPJ 00.000.000/0001-00";
 const ENDERECO = "[PREENCHER: endereço completo]";
 const CONTATO = "[PREENCHER: e-mail de contato]";
 const DPO = "[PREENCHER: e-mail do encarregado de dados (DPO)]";
@@ -48,7 +48,7 @@ export const legalDocuments: LegalDocument[] = [
       {
         heading: "1. Quem oferece o Space Truck",
         paragraphs: [
-          `O Space Truck é oferecido por ${RESPONSAVEL}, documento ${DOCUMENTO}, com endereço em ${ENDERECO}. Contato: ${CONTATO}.`,
+          `O Space Truck é oferecido por ${RESPONSAVEL}, ${DOCUMENTO}, com endereço em ${ENDERECO}. Contato: ${CONTATO}.`,
           "Ao criar uma conta e usar o app, você concorda com estes Termos e com a Política de Privacidade. Se não concordar, não use o app.",
         ],
       },
@@ -116,7 +116,7 @@ export const legalDocuments: LegalDocument[] = [
       {
         heading: "1. Quem trata seus dados",
         paragraphs: [
-          `O responsável pelo tratamento dos dados (controlador) é ${RESPONSAVEL}, documento ${DOCUMENTO}, endereço ${ENDERECO}. Encarregado de dados (DPO): ${DPO}.`,
+          `O responsável pelo tratamento dos dados (controlador) é ${RESPONSAVEL}, ${DOCUMENTO}, endereço ${ENDERECO}. Encarregado de dados (DPO): ${DPO}.`,
           "Esta política segue a Lei Geral de Proteção de Dados (LGPD, Lei nº 13.709/2018).",
         ],
       },
