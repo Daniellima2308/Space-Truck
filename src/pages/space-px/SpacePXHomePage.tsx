@@ -68,6 +68,8 @@ const SpacePXHomePage = () => {
   const [feedLimit, setFeedLimit] = useState(30);
   const loadSeqRef = useRef(0);
   const commentsSeqRef = useRef(0);
+  const openCommentsRef = useRef<string | null>(null);
+  const pendingCommentRef = useRef<{ id: string; fingerprint: string } | null>(null);
   const [openCommentsId, setOpenCommentsId] = useState<string | null>(null);
   const [comments, setComments] = useState<FeedComment[]>([]);
   const [commentsLoading, setCommentsLoading] = useState(false);
@@ -79,6 +81,7 @@ const SpacePXHomePage = () => {
     activeUserRef.current = userId;
     setPosts([]);
     setOpenCommentsId(null);
+    openCommentsRef.current = null;
     setComposerBody("");
     pendingPostRef.current = null;
   }, [userId]);
@@ -217,10 +220,12 @@ const SpacePXHomePage = () => {
   const handleToggleComments = async (post: FeedPost) => {
     if (openCommentsId === post.id) {
       commentsSeqRef.current += 1;
+      openCommentsRef.current = null;
       setOpenCommentsId(null);
       return;
     }
     const seq = ++commentsSeqRef.current;
+    openCommentsRef.current = post.id;
     setOpenCommentsId(post.id);
     setComments([]);
     setCommentBody("");
@@ -232,6 +237,7 @@ const SpacePXHomePage = () => {
     } catch {
       if (commentsSeqRef.current !== seq) return;
       toast({ title: "Não consegui carregar os comentários. Tenta de novo." });
+      openCommentsRef.current = null;
       setOpenCommentsId(null);
     } finally {
       if (commentsSeqRef.current === seq) setCommentsLoading(false);
@@ -246,9 +252,14 @@ const SpacePXHomePage = () => {
       return;
     }
     setCommentSending(true);
+    const fingerprint = `${post.id}|${commentBody.trim()}`;
+    if (pendingCommentRef.current?.fingerprint !== fingerprint) {
+      pendingCommentRef.current = { id: createCommunityRequestId(), fingerprint };
+    }
     try {
-      const created = await addComment(userId, post.id, commentBody);
-      if (openCommentsId === post.id) setComments((current) => [
+      const created = await addComment(userId, post.id, commentBody, pendingCommentRef.current.id);
+      pendingCommentRef.current = null;
+      if (openCommentsRef.current === post.id) setComments((current) => [
         ...current,
         { ...created, authorName: "Você" },
       ]);

@@ -175,7 +175,7 @@ describe("comentários e apagar", () => {
     expect(loaded[0].authorName).toBe("Daniel");
 
     const add = fakeDb({ space_px_comments: { data: comment } });
-    await expect(addComment("eu", "post-1", "  boa  ", add.db)).resolves.toMatchObject({ id: "c1" });
+    await expect(addComment("eu", "post-1", "  boa  ", "c1", add.db)).resolves.toMatchObject({ id: "c1" });
     expect(add.calls[0].values).toMatchObject({ body: "boa", author_id: "eu" });
 
     const del = fakeDb({ space_px_posts: { data: [{ id: "post-1" }] } });
@@ -190,5 +190,30 @@ describe("comentários e apagar", () => {
     await expect(fetchFeedPosts("eu", null, new Map(), db)).rejects.toThrow(
       "Falha ao carregar o feed do Space PX",
     );
+  });
+});
+
+
+describe("retry idempotente", () => {
+  it("createPost com 23505 devolve o post já criado", async () => {
+    let calls = 0;
+    // Simula conflito no insert e sucesso na busca pelo id.
+    const conflict = {
+      from() {
+        const builder: Record<string, unknown> = {
+          insert: () => builder,
+          select: () => builder,
+          eq: () => builder,
+          single: async () =>
+            calls++ === 0
+              ? { data: null, error: { message: "duplicate", code: "23505" } }
+              : { data: post, error: null },
+        };
+        return builder;
+      },
+    };
+    await expect(
+      createPost("eu", { communityId: "comunidade-1", kind: "dica", body: "oi" }, "post-1", conflict as never),
+    ).resolves.toMatchObject({ id: "post-1" });
   });
 });

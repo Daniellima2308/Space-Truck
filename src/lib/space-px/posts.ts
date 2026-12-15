@@ -321,13 +321,25 @@ export async function addComment(
   userId: string,
   postId: string,
   body: string,
+  commentId: string,
   db: SpacePxDb = defaultDb,
 ): Promise<SpacePxComment> {
+  const columns = "id, post_id, author_id, body, audio_url, created_at, deleted_at";
   const { data, error } = await db
     .from<SpacePxComment>("space_px_comments")
-    .insert({ post_id: postId, author_id: userId, body: body.trim() })
-    .select("id, post_id, author_id, body, audio_url, created_at, deleted_at")
+    .insert({ id: commentId, post_id: postId, author_id: userId, body: body.trim() })
+    .select(columns)
     .single();
-  if (error || !data) fail("Falha ao comentar no Space PX", error);
-  return data;
+  if (!error && data) return data;
+  if (error?.code === "23505") {
+    const existing = await db
+      .from<SpacePxComment>("space_px_comments")
+      .select(columns)
+      .eq("id", commentId)
+      .eq("author_id", userId)
+      .single();
+    if (!existing.error && existing.data) return existing.data;
+    fail("Falha ao comentar no Space PX", existing.error ?? error);
+  }
+  fail("Falha ao comentar no Space PX", error);
 }
