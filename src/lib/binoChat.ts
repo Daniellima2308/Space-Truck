@@ -95,6 +95,21 @@ export interface BinoChatMessage {
    */
   audioUrl?: string;
   audioDurationSeconds?: number;
+  /**
+   * Foto que o usuário mandou, já comprimida neste celular
+   * (data:image/jpeg;base64,…). Fica guardada junto da conversa
+   * neste celular, com o mesmo cuidado de quota do áudio: se não
+   * couber, o save solta a foto e mantém legenda/resposta,
+   * avisando o usuário. A foto vai para a função `bino` e de lá
+   * para o Google analisar; o arquivo não é guardado no servidor.
+   */
+  imageUrl?: string;
+  /**
+   * Esta mensagem levou uma foto (mesmo que a foto em si não tenha
+   * cabido no celular). Sem isto, "[Foto]" sem imagem viraria
+   * pergunta digitada no histórico e a bolha perderia o sentido.
+   */
+  imageAttached?: boolean;
   /** Avaliação do motorista sobre esta resposta minha. Fica neste celular. */
   feedback?: "gostei" | "nao-gostei";
   /**
@@ -343,6 +358,36 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
   };
 }
 
+const BINO_IMAGE_DATA_URL_PATTERN =
+  /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+// Teto da foto comprimida guardada (data: infla ~1,3x): acima
+// disso não foi a nossa compressão que guardou — não confia.
+const MAX_IMAGE_DATA_URL_LENGTH = 2_800_000;
+
+export function isValidBinoImageDataUrl(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= MAX_IMAGE_DATA_URL_LENGTH &&
+    BINO_IMAGE_DATA_URL_PATTERN.test(value)
+  );
+}
+
+/**
+ * Foto relida do celular só vale se for data: de imagem nos
+ * formatos do contrato. Endereço blob:/http: ou base64 torto sai
+ * fora (a legenda e a resposta continuam) em vez de quebrar a
+ * bolha ou vazar para a tela um endereço que não é nosso.
+ */
+function sanitizeBinoImageFields(message: BinoChatMessage): BinoChatMessage {
+  if (!message.imageUrl && !message.imageAttached) return message;
+  if (isValidBinoImageDataUrl(message.imageUrl)) {
+    return { ...message, imageAttached: true };
+  }
+  const clean = { ...message, imageAttached: true };
+  delete clean.imageUrl;
+  return clean;
+}
+
 const HISTORY_PREFIX = "bino-chat-historico:";
 const PENDING_PREFIX = "bino-chat-pendentes:";
 const SEEN_PREFIX = "bino-chat-ja-usou:";
@@ -409,7 +454,8 @@ export function readBinoHistory(userId: string | null | undefined): BinoChatMess
         ((item as BinoChatMessage).role === "user" ||
           (item as BinoChatMessage).role === "bino"),
     )
-    .map(sanitizeBinoProposalFields);
+    .map(sanitizeBinoProposalFields)
+    .map(sanitizeBinoImageFields);
 }
 
 export function saveBinoHistory(
@@ -492,7 +538,11 @@ export function formatBinoTime(iso: string): string {
 export function displayBinoTitle(chat: BinoConversation): string {
   if (chat.title && chat.title !== "Conversa nova") return chat.title;
   const firstUser = chat.messages.find((message) => message.role === "user");
-  if (firstUser) return titleFromMessage(firstUser.text);
+  if (firstUser) {
+    return firstUser.text === "[Foto]" && firstUser.imageAttached
+      ? "Foto"
+      : titleFromMessage(firstUser.text);
+  }
   const date = formatBinoDate(chat.createdAt);
   return date ? `Conversa de ${date}` : "Conversa nova";
 }
@@ -503,9 +553,12 @@ export function createBinoConversation(
   const now = new Date().toISOString();
   return {
     id: newBinoConversationId(),
-    title: firstMessage && firstMessage.role === "user"
-      ? titleFromMessage(firstMessage.text)
-      : "Conversa nova",
+    title:
+      firstMessage && firstMessage.role === "user"
+        ? firstMessage.text === "[Foto]" && firstMessage.imageAttached
+          ? "Foto"
+          : titleFromMessage(firstMessage.text)
+        : "Conversa nova",
     createdAt: now,
     updatedAt: now,
     messages: firstMessage ? [firstMessage] : [],
@@ -536,7 +589,8 @@ export function listBinoConversations(
             ((item as BinoChatMessage).role === "user" ||
               (item as BinoChatMessage).role === "bino"),
         )
-        .map(sanitizeBinoProposalFields),
+        .map(sanitizeBinoProposalFields)
+        .map(sanitizeBinoImageFields),
     }));
   if (list.length > 0) return list;
   // Migração: quem já conversava numa conversa só não perde o histórico.
@@ -555,10 +609,12 @@ export function listBinoConversations(
 }
 
 export interface BinoSaveResult {
-  /** `false` quando nem sem o áudio o histórico coube no celular. */
+  /** `false` quando nem sem áudio/foto o histórico coube no celular. */
   ok: boolean;
   /** `true` quando algum áudio em data: foi descartado para salvar o resto. */
   audioDropped: boolean;
+  /** `true` quando alguma foto foi descartada para salvar o resto. */
+  imageDropped: boolean;
 }
 
 export function saveBinoConversations(
@@ -592,45 +648,66 @@ export function saveBinoConversations(
       ...chat,
       // Áudio em blob morre quando o app fecha: não guarda endereço
       // quebrado. Áudio em data: (curto) continua tocando depois.
-      messages: chat.messages.map((message) =>
-        message.audioUrl && !message.audioUrl.startsWith("data:")
-          ? { ...message, audioUrl: undefined }
-          : message,
-      ),
+      // Foto idem: só data: de imagem válido é guardado.
+      messages: chat.messages.map((message) => {
+        let clean = message;
+        if (clean.audioUrl && !clean.audioUrl.startsWith("data:")) {
+          clean = { ...clean, audioUrl: undefined };
+        }
+        if (clean.imageUrl && !isValidBinoImageDataUrl(clean.imageUrl)) {
+          clean = { ...clean, imageUrl: undefined, imageAttached: true };
+        }
+        return clean;
+      }),
     }));
   // Sem conversa nenhuma, não deixa um "[]" no celular: apagar tudo
   // apaga de verdade, e a leitura volta a ser lista vazia.
   if (sorted.length === 0) {
     try {
       localStorage.removeItem(scopedKey(CONVERSATIONS_PREFIX, userId));
-      return { ok: true, audioDropped: false };
+      return { ok: true, audioDropped: false, imageDropped: false };
     } catch {
       // Armazenamento indisponível: nada a apagar.
-      return { ok: false, audioDropped: false };
+      return { ok: false, audioDropped: false, imageDropped: false };
     }
   }
   const key = scopedKey(CONVERSATIONS_PREFIX, userId);
-  if (writeJsonArray(key, sorted)) return { ok: true, audioDropped: false };
-  // Não coube: áudio em data: é o culpado mais provável — um áudio
-  // curto já vira ~1,3x em base64 e todas as conversas ficam numa
-  // única chave (limite ~5 MB). Antes, o erro era engolido em silêncio
-  // e na tela parecia salvo, mas sumia ao fechar o app. Agora descarta
-  // só o áudio e tenta salvar o texto de novo, avisando quem chamou.
+  if (writeJsonArray(key, sorted)) {
+    return { ok: true, audioDropped: false, imageDropped: false };
+  }
+  // Não coube: foto e áudio em data: são os culpados prováveis —
+  // base64 infla ~1,3x e todas as conversas ficam numa única chave
+  // (limite ~5 MB). Antes, o erro era engolido em silêncio e na
+  // tela parecia salvo, mas sumia ao fechar o app. Agora solta
+  // primeiro a foto (maior), depois o áudio, mantendo legenda,
+  // transcrição e resposta — e avisa quem chamou o que caiu.
   const hadDataAudio = sorted.some((chat) =>
     chat.messages.some((message) => message.audioUrl?.startsWith("data:")),
   );
-  const withoutAudio = sorted.map((chat) => ({
-    ...chat,
-    messages: chat.messages.map((message) =>
-      message.audioUrl?.startsWith("data:")
-        ? { ...message, audioUrl: undefined }
-        : message,
-    ),
-  }));
-  if (writeJsonArray(key, withoutAudio)) {
-    return { ok: true, audioDropped: hadDataAudio };
+  const hadImage = sorted.some((chat) =>
+    chat.messages.some((message) => Boolean(message.imageUrl)),
+  );
+  const stripMedia = (dropAudio: boolean, dropImage: boolean) =>
+    sorted.map((chat) => ({
+      ...chat,
+      messages: chat.messages.map((message) => {
+        let clean = message;
+        if (dropAudio && clean.audioUrl?.startsWith("data:")) {
+          clean = { ...clean, audioUrl: undefined };
+        }
+        if (dropImage && clean.imageUrl) {
+          clean = { ...clean, imageUrl: undefined, imageAttached: true };
+        }
+        return clean;
+      }),
+    }));
+  if (hadImage && writeJsonArray(key, stripMedia(false, true))) {
+    return { ok: true, audioDropped: false, imageDropped: true };
   }
-  return { ok: false, audioDropped: hadDataAudio };
+  if (writeJsonArray(key, stripMedia(true, true))) {
+    return { ok: true, audioDropped: hadDataAudio, imageDropped: hadImage };
+  }
+  return { ok: false, audioDropped: hadDataAudio, imageDropped: hadImage };
 }
 
 export function deleteBinoConversation(
@@ -762,7 +839,13 @@ export function historyForBino(
     .filter(
       (message) =>
         !message.pending &&
-        // Só o placeholder do áudio sai; "[Áudio]" digitado é pergunta.
+        // Só os placeholders de áudio/foto saem; "[Áudio]"/"[Foto]"
+        // digitados são pergunta. A legenda da foto vai como texto.
+        !(
+          message.role === "user" &&
+          message.text === "[Foto]" &&
+          (message.imageAttached || message.imageUrl)
+        ) &&
         !(
           message.role === "user" &&
           message.text === "[Áudio]" &&
@@ -781,11 +864,60 @@ export interface BinoAudioPayload {
   mimeType: string;
 }
 
+export type BinoImageMimeType = "image/jpeg" | "image/png" | "image/webp";
+
+export interface BinoImagePayload {
+  /** Foto em base64, sem o prefixo data:. */
+  data: string;
+  mimeType: BinoImageMimeType;
+}
+
+const BINO_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+
+/**
+ * Confere a foto antes de mandar/guardar: formato do contrato,
+ * base64 de verdade e abaixo do teto. Foto torta não vai para a
+ * função nem para a fila — quem chama avisa em pt-BR.
+ */
+export function isValidBinoImagePayload(
+  image: BinoImagePayload | undefined | null,
+): image is BinoImagePayload {
+  return (
+    Boolean(image) &&
+    BINO_IMAGE_MIME_TYPES.has(image?.mimeType ?? "") &&
+    typeof image?.data === "string" &&
+    image.data.length > 0 &&
+    // base64 de ~1,9 MB de foto fica abaixo disto com folga.
+    image.data.length <= 2_700_000 &&
+    /^[A-Za-z0-9+/=]+$/.test(image.data)
+  );
+}
+
+/** Payload a partir da foto guardada na bolha (data:), para refazer. */
+export function binoImagePayloadFromDataUrl(
+  dataUrl: string | undefined,
+): BinoImagePayload | undefined {
+  if (!isValidBinoImageDataUrl(dataUrl)) return undefined;
+  const match = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(dataUrl);
+  if (!match) return undefined;
+  const payload: BinoImagePayload = {
+    mimeType: match[1] as BinoImageMimeType,
+    data: match[2],
+  };
+  return isValidBinoImagePayload(payload) ? payload : undefined;
+}
+
 export interface BinoPendingMessage {
   conversationId: string;
   text: string;
   /** Pergunta em áudio guardada sem sinal: o áudio vai junto na fila. */
   audio?: BinoAudioPayload;
+  /** Pergunta com foto guardada sem sinal: a foto vai junto na fila. */
+  image?: BinoImagePayload;
   /** Bolha dona desta pergunta: a transcrição entra só nela. */
   messageId?: string;
   /**
@@ -836,6 +968,8 @@ export function queueBinoMessageForChat(
     manualOnly?: boolean;
     /** Identidade legada preservada ao repor a entrada. */
     queueId?: string;
+    /** Foto comprimida que acompanha a legenda nesta entrada. */
+    image?: BinoImagePayload;
   },
 ): boolean {
   const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
@@ -847,6 +981,7 @@ export function queueBinoMessageForChat(
     conversationId,
     text,
     ...(audio ? { audio } : {}),
+    ...(options?.image ? { image: options.image } : {}),
     ...(messageId ? { messageId } : {}),
     ...(options?.queueId ? { queueId: options.queueId } : {}),
     ...(options?.manualOnly ? { manualOnly: true } : {}),
@@ -902,7 +1037,8 @@ export function removePendingBinoMessage(
         !item.messageId &&
         item.conversationId === sent.conversationId &&
         item.text === sent.text &&
-        item.audio?.data === sent.audio?.data,
+        item.audio?.data === sent.audio?.data &&
+        item.image?.data === sent.image?.data,
     );
   }
   if (index >= 0) current.splice(index, 1);
@@ -971,7 +1107,7 @@ export function listPendingBinoMessages(
       // falhar por falta de espaço, a próxima leitura gera o mesmo
       // id e o snapshot de ordem continua casando. Posição separa
       // perguntas iguais em lugares diferentes da fila.
-      const seed = `${item.conversationId}|${item.text}|${item.audio?.data ?? ""}`;
+      const seed = `${item.conversationId}|${item.text}|${item.audio?.data ?? ""}|${item.image?.data.length ?? 0}:${item.image?.data.slice(0, 64) ?? ""}`;
       let hash = 0;
       for (let i = 0; i < seed.length; i += 1) {
         hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
@@ -1036,6 +1172,24 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   }
   if (/audio_indisponivel/.test(haystack)) {
     return "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.";
+  }
+  if (/imagem_.*(muito_grande|tamanho|limite|exced)/.test(haystack)) {
+    return "Essa foto ficou grande demais pra mim. Manda uma menor ou tira outra.";
+  }
+  if (/imagem_formato_nao_suportado|imagem_tipo_nao_suportado/.test(haystack)) {
+    return "Não consigo abrir foto nesse formato. Manda em JPG ou PNG, por favor.";
+  }
+  if (/imagem_so_no_chat/.test(haystack)) {
+    return "Só consigo olhar foto aqui na nossa conversa. Manda ela por aqui.";
+  }
+  if (/imagem_configuracao/.test(haystack)) {
+    return "Não consegui olhar tua foto por um problema meu aqui. Me conta por texto o que tem nela.";
+  }
+  if (/imagem_indisponivel/.test(haystack)) {
+    return "Não consegui olhar tua foto agora. Tenta de novo em alguns minutos.";
+  }
+  if (/imagem_/.test(haystack)) {
+    return "Não consegui olhar essa foto. Tenta mandar de novo, com ela bem nítida.";
   }
   if (/ia_nao_configurada|ia_indisponivel|\b503\b/.test(haystack)) {
     return "Tô indisponível no momento. Tenta de novo em alguns minutos.";
@@ -1233,6 +1387,241 @@ export async function callBinoAudio(
     throw new BinoChatError(mapBinoChatError());
   }
   return proposal ? { reply, transcript, proposal } : { reply, transcript };
+}
+
+/**
+ * Envia uma foto para o Bino (papel "chat"), com legenda opcional:
+ * a função manda a foto para o Google analisar e devolve a resposta
+ * no mesmo formato de uma pergunta digitada (inclusive cartão de
+ * lançamento, quando eu montar um a partir da foto — ex.: nota de
+ * diesel). Mesmo login, mesmo limite diário. Erro vira
+ * BinoChatError em pt-BR simples (códigos imagem_* traduzidos).
+ */
+export async function callBinoImage(
+  image: BinoImagePayload,
+  caption: string | undefined,
+  history: Array<{ role: "user" | "bino"; text: string }> = [],
+  signal?: AbortSignal,
+): Promise<BinoChatResult> {
+  if (!isValidBinoImagePayload(image)) {
+    throw new BinoChatError(
+      "Não consegui olhar essa foto. Tenta mandar de novo, com ela bem nítida.",
+      "imagem_invalida",
+    );
+  }
+  const cleanCaption = caption?.trim();
+  const data = await invokeBino(
+    {
+      role: "chat",
+      ...(cleanCaption ? { message: cleanCaption } : {}),
+      image,
+      history,
+    },
+    signal,
+  );
+
+  if (data.decision === "reject" || data.decision === "hold") {
+    return { reply: data.reason ?? "Não consegui responder isso agora." };
+  }
+
+  const proposal = parseBinoProposal(data.proposal);
+  const reply = typeof data.reply === "string" ? data.reply.trim() : "";
+  if (!reply) {
+    if (proposal) {
+      return {
+        reply: "Montei o lançamento pra ti. Confere aí embaixo e confirma se tiver certo.",
+        proposal,
+      };
+    }
+    throw new BinoChatError(mapBinoChatError());
+  }
+  return proposal ? { reply, proposal } : { reply };
+}
+
+// ---------------------------------------------------------------------------
+// Compressão da foto neste celular, antes de enviar/guardar.
+// ---------------------------------------------------------------------------
+// Foto de câmera de Android vem com vários MB: mandar assim gasta
+// o sinal da estrada, estoura a quota do histórico e não melhora a
+// leitura. Reduz o lado maior para ~1280px e salva em JPEG ~0,8,
+// descendo qualidade/tamanho até ficar abaixo de 2 MB.
+
+export const BINO_IMAGE_MAX_DIMENSION = 1280;
+export const BINO_IMAGE_MAX_BYTES = 1_900_000;
+export const BINO_IMAGE_JPEG_QUALITY = 0.8;
+// Original absurdo nem tenta decodificar: travaria o celular fraco.
+const BINO_IMAGE_MAX_SOURCE_BYTES = 30_000_000;
+
+export function scaledImageDimensions(
+  width: number,
+  height: number,
+  maxDimension: number = BINO_IMAGE_MAX_DIMENSION,
+): { width: number; height: number } {
+  const safeWidth = Math.max(1, Math.round(width) || 1);
+  const safeHeight = Math.max(1, Math.round(height) || 1);
+  const longest = Math.max(safeWidth, safeHeight);
+  if (longest <= maxDimension) return { width: safeWidth, height: safeHeight };
+  const scale = maxDimension / longest;
+  return {
+    width: Math.max(1, Math.round(safeWidth * scale)),
+    height: Math.max(1, Math.round(safeHeight * scale)),
+  };
+}
+
+export interface BinoCompressedImage {
+  payload: BinoImagePayload;
+  /** A mesma foto em data:, para prévia e para guardar na bolha. */
+  dataUrl: string;
+  width: number;
+  height: number;
+  bytes: number;
+}
+
+async function decodeBinoImage(
+  file: Blob,
+): Promise<{ source: CanvasImageSource; width: number; height: number; close: () => void }> {
+  // createImageBitmap com orientação do EXIF: foto tirada deitada
+  // não chega virada. Navegador sem a opção cai no bitmap simples
+  // e, sem bitmap, no <img> clássico.
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file, {
+        imageOrientation: "from-image",
+      } as ImageBitmapOptions);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        close: () => bitmap.close(),
+      };
+    } catch {
+      try {
+        const bitmap = await createImageBitmap(file);
+        return {
+          source: bitmap,
+          width: bitmap.width,
+          height: bitmap.height,
+          close: () => bitmap.close(),
+        };
+      } catch {
+        // Cai para o <img> abaixo (ex.: HEIC que só ele abre).
+      }
+    }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error("decode"));
+      img.src = url;
+    });
+    return {
+      source: img,
+      width: img.naturalWidth,
+      height: img.naturalHeight,
+      close: () => URL.revokeObjectURL(url),
+    };
+  } catch (error_) {
+    URL.revokeObjectURL(url);
+    throw error_;
+  }
+}
+
+function canvasToJpegBlob(
+  canvas: HTMLCanvasElement,
+  quality: number,
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), "image/jpeg", quality);
+  });
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      typeof reader.result === "string"
+        ? resolve(reader.result)
+        : reject(new Error("read"));
+    reader.onerror = () => reject(new Error("read"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * Comprime a foto escolhida/tirada neste celular. Erro vira
+ * BinoChatError em pt-BR (nunca texto técnico): formato que o
+ * celular não abre, foto grande demais ou leitura que falhou.
+ */
+export async function compressBinoImage(
+  file: Blob,
+): Promise<BinoCompressedImage> {
+  if (file.type && !file.type.startsWith("image/")) {
+    throw new BinoChatError(
+      "Isso não parece uma foto. Escolhe uma foto da galeria ou tira uma agora.",
+      "imagem_formato_nao_suportado",
+    );
+  }
+  if (file.size > BINO_IMAGE_MAX_SOURCE_BYTES) {
+    throw new BinoChatError(
+      "Essa foto ficou grande demais pra mim. Manda uma menor ou tira outra.",
+      "imagem_muito_grande",
+    );
+  }
+  let decoded: Awaited<ReturnType<typeof decodeBinoImage>>;
+  try {
+    decoded = await decodeBinoImage(file);
+  } catch {
+    throw new BinoChatError(
+      "Não consegui abrir essa foto neste celular. Tenta uma em JPG ou PNG.",
+      "imagem_formato_nao_suportado",
+    );
+  }
+  try {
+    if (!decoded.width || !decoded.height) {
+      throw new BinoChatError(
+        "Não consegui abrir essa foto neste celular. Tenta uma em JPG ou PNG.",
+        "imagem_invalida",
+      );
+    }
+    let { width, height } = scaledImageDimensions(decoded.width, decoded.height);
+    const qualities = [BINO_IMAGE_JPEG_QUALITY, 0.72, 0.64, 0.56, 0.48];
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) break;
+      // Fundo branco: foto com transparência não vira preto no JPEG.
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, width, height);
+      context.drawImage(decoded.source, 0, 0, width, height);
+      const quality = qualities[Math.min(attempt, qualities.length - 1)];
+      const blob = await canvasToJpegBlob(canvas, quality);
+      if (blob && blob.size <= BINO_IMAGE_MAX_BYTES) {
+        const dataUrl = await blobToDataUrl(blob);
+        const payload: BinoImagePayload = {
+          data: dataUrl.slice(dataUrl.indexOf(",") + 1),
+          mimeType: "image/jpeg",
+        };
+        if (!isValidBinoImagePayload(payload)) break;
+        return { payload, dataUrl, width, height, bytes: blob.size };
+      }
+      // Ainda grande: esgotou a qualidade, encolhe e tenta de novo.
+      if (attempt >= qualities.length - 1) {
+        if (Math.max(width, height) <= 320) break;
+        width = Math.max(1, Math.round(width * 0.75));
+        height = Math.max(1, Math.round(height * 0.75));
+      }
+    }
+    throw new BinoChatError(
+      "Essa foto ficou grande demais pra mim. Manda uma menor ou tira outra.",
+      "imagem_muito_grande",
+    );
+  } finally {
+    decoded.close();
+  }
 }
 
 // ---------------------------------------------------------------------------
