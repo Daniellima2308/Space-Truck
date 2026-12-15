@@ -20,6 +20,7 @@ import {
   faArrowTrendDown,
   faArrowTrendUp,
   faBars,
+  faBookmark,
   faBarsProgress,
   faBell,
   faBug,
@@ -133,6 +134,8 @@ export const iconHistory = faClockRotateLeft;
 export const iconHome = faGrip;
 export const iconImage = faImage;
 export const iconInfo = faCircleInfo;
+export const iconBookmark = faBookmark;
+export const iconComment = faCommentDots;
 export const iconLightbulb = faLightbulb;
 export const iconLoader2 = faSpinner;
 export const iconLock = faLock;
@@ -168,6 +171,7 @@ export const iconShare2 = faShareNodes;
 export const iconShield = faShield;
 export const iconSparkles = faWandMagicSparkles;
 export const iconSun = faSun;
+export const iconTrash = faTrash;
 export const iconTrash2 = faTrash;
 export const iconTrendingDown = faArrowTrendDown;
 export const iconTrendingUp = faArrowTrendUp;
