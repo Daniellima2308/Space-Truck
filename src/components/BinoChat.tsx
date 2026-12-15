@@ -3942,6 +3942,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
       if (recordingRequestRef.current !== requestId) return;
+      // Recorder nem começou: não deixa o analisador rodando sozinho.
+      if (levelRafRef.current !== null) {
+        window.cancelAnimationFrame(levelRafRef.current);
+        levelRafRef.current = null;
+      }
+      void audioContextRef.current?.close().catch(() => undefined);
+      audioContextRef.current = null;
+      analyserActiveRef.current = false;
       showError("Não consegui gravar o áudio", "Não consegui acessar o microfone. Libera o microfone para o app e tenta de novo.");
     }
   };
@@ -4407,7 +4415,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     </span>
                   </div>
                 )}
-                {error && (!miniFailed || errorTitle === "Não consegui gravar o áudio") && (
+                {error && (!miniFailed || errorTitle === "Não consegui gravar o áudio" || errorTitle === "Não consegui descartar") && (
                   <div className="flex items-center gap-2.5 rounded-2xl bg-warning/10 p-3" role="alert">
                     <div className="min-w-0">
                       <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
@@ -5530,17 +5538,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     bloquear o campo de pergunta. "Pensando…" enquanto a
                     resposta não volta, "Digitando…" enquanto ela aparece
                     letra por letra na bolha. */}
-                {((sending && online) || typingMessageId) && (
+                {((sending && (online || canStop)) || typingMessageId) && (
                   <div className="flex items-center gap-2 px-4 pb-1" role="status" aria-live="polite">
-                    <BinoStatusIndicator
-                      phase={
-                        sending
-                          ? thinkingLong
-                            ? "thinking-long"
-                            : "thinking"
-                          : "typing"
-                      }
-                    />
+                    {!(sending && !online) && (
+                      <BinoStatusIndicator
+                        phase={
+                          sending
+                            ? thinkingLong
+                              ? "thinking-long"
+                              : "thinking"
+                            : "typing"
+                        }
+                      />
+                    )}
                     {sending && canStop && (
                       <button
                         type="button"
@@ -5741,6 +5751,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 {pendingCount > 0 && (
                   <div
                     data-testid="bino-chat-pending-notice"
+                    role="status"
+                    aria-live="polite"
                     className="mx-5 mb-3 flex items-center gap-3 rounded-2xl bg-muted/60 px-4 py-3 text-xs font-medium text-muted-foreground"
                   >
                     <span>{flushing

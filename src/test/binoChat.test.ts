@@ -250,6 +250,7 @@ describe("várias conversas do Bino", () => {
     expect(isBinoGreetingOnly("Opa eai")).toBe(true);
     expect(isBinoGreetingOnly("Blz")).toBe(true);
     expect(isBinoGreetingOnly("Opa, tem blitz?")).toBe(false);
+    expect(isBinoGreetingOnly("300")).toBe(false);
     const chat = createBinoConversation();
     const withGreeting = {
       ...chat,

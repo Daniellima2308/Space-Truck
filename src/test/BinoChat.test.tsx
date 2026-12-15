@@ -211,6 +211,10 @@ describe("chat do Bino", () => {
     fireEvent.click(screen.getByRole("button", { name: /Fechar erro/i }));
     await waitFor(() => {
       expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+      // Fechar o erro também tira a pergunta legada da fila guardada.
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+      ).toEqual([]);
     });
   });
 
