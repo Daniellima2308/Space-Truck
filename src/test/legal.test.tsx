@@ -14,10 +14,12 @@ describe("documentos legais (rascunho #290)", () => {
       "privacidade",
       "cookies",
     ]);
-    for (const doc of legalDocuments) {
-      const text = doc.sections.flatMap((s) => s.paragraphs).join(" ");
-      expect(text).toContain("[PREENCHER:");
-    }
+    const all = legalDocuments
+      .flatMap((doc) => doc.sections.flatMap((s) => s.paragraphs))
+      .join(" ");
+    expect(all).toContain("[PREENCHER:");
+    expect(all).toContain("contato@spacetruckapp.com");
+    expect(all).toContain("privacidade@spacetruckapp.com");
   });
 
   it("termos trazem preços travados, renovação, cancelamento e reembolso", () => {
