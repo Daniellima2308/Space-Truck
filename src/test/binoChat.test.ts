@@ -21,6 +21,7 @@ import {
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
+  isDefinitiveBinoProposalError,
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
@@ -990,5 +991,108 @@ describe("lançamento com confirmação do Bino", () => {
     expect(saved.messages[2].proposalError).toContain("não lança duas vezes");
     expect(saved.messages[3].proposal).toBeUndefined();
     expect(saved.messages[3].proposalStatus).toBeUndefined();
+  });
+});
+
+describe("revisores PR #312: recusa definitiva, desfazer idempotente e conversa torta", () => {
+  const proposal: BinoProposal = {
+    kind: "despesa",
+    idempotencyKey: "lanc-9",
+    tripId: "viagem-1",
+    tripLabel: "Osório → São Paulo",
+    value: 85,
+    category: "alimentacao",
+    categoryLabel: "Alimentação",
+    date: "2026-12-15",
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("recusa definitiva mostra o motivo em frase própria, sem erro genérico", async () => {
+    const casos: Array<[string, RegExp]> = [
+      ["viagem_encerrada", /viagem já foi encerrada/i],
+      ["viagem_nao_encontrada", /Não achei essa viagem/i],
+      ["valor_invalido", /valor não serve pra lançar/i],
+      ["categoria_invalida", /categoria não existe no app/i],
+    ];
+    for (const [reasonCode, frase] of casos) {
+      invokeMock.mockResolvedValue({
+        data: { ok: false, reason: "detalhe interno", reasonCode },
+        error: null,
+      });
+      const erro = await confirmBinoProposal(proposal).catch(
+        (error_: unknown) => error_,
+      );
+      expect(erro).toBeInstanceOf(BinoChatError);
+      expect((erro as BinoChatError).message).toMatch(frase);
+      expect((erro as BinoChatError).message).not.toMatch(/Tenta de novo em alguns minutos/);
+      expect(isDefinitiveBinoProposalError(erro)).toBe(true);
+    }
+    // Erro passageiro não é definitivo: retry continua fazendo sentido.
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "x", reasonCode: "falha_ao_salvar" },
+      error: null,
+    });
+    const passageiro = await confirmBinoProposal(proposal).catch(
+      (error_: unknown) => error_,
+    );
+    expect(isDefinitiveBinoProposalError(passageiro)).toBe(false);
+  });
+
+  it("desfazer registro que já não existe é sucesso, não erro preso", async () => {
+    // Servidor antigo devolvia 404 registro_nao_encontrado.
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "não achei", reasonCode: "registro_nao_encontrado" },
+      error: null,
+    });
+    await expect(
+      undoBinoRecord({ table: "expenses", id: "exp-1" }),
+    ).resolves.toBeUndefined();
+    // Servidor novo devolve ok com alreadyUndone.
+    invokeMock.mockResolvedValue({
+      data: { ok: true, alreadyUndone: true },
+      error: null,
+    });
+    await expect(
+      undoBinoRecord({ table: "expenses", id: "exp-1" }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("mensagem null ou não-objeto guardada não quebra as conversas", () => {
+    localStorage.setItem(
+      "bino-chats:v1:conta-a",
+      JSON.stringify([
+        {
+          id: "chat-1",
+          title: "Teste",
+          createdAt: "2026-12-15T00:00:00.000Z",
+          updatedAt: "2026-12-15T00:01:00.000Z",
+          messages: [
+            null,
+            "texto solto",
+            42,
+            { id: "m1", role: "user", text: "Oi", createdAt: "2026-12-15T00:00:00.000Z" },
+            {
+              id: "m2",
+              role: "bino",
+              text: "Não lancei.",
+              createdAt: "2026-12-15T00:01:00.000Z",
+              proposal,
+              proposalStatus: "recusado",
+              proposalError: "Essa viagem já foi encerrada, então não lancei nada nela.",
+            },
+          ],
+        },
+      ]),
+    );
+    const [chat] = listBinoConversations("conta-a");
+    expect(chat.messages).toHaveLength(2);
+    expect(chat.messages[1]).toMatchObject({
+      proposalStatus: "recusado",
+      proposalError: expect.stringContaining("viagem já foi encerrada"),
+    });
   });
 });

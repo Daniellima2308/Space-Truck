@@ -22,6 +22,10 @@ import {
   DEFAULT_OPENROUTER_MODEL,
   DEFAULT_OPENROUTER_MODEL_FALLBACK,
   endsWithClosingPhrase,
+  fetchUserData,
+  freightStatusForInsert,
+  handleConfirmLaunch,
+  handleUndoLaunch,
   hasSensitiveData,
   isAdminUserId,
   isTransientProviderStatus,
@@ -1955,10 +1959,31 @@ Deno.test("proposta: frete sem rota não propõe", () => {
 Deno.test("proposta: sem verbo de lançamento não propõe", () => {
   assertEquals(parseProposal("paguei 45 de pedágio hoje", PROPOSAL_CTX), null);
   assertEquals(parseProposal("quanto gastei de pedágio?", PROPOSAL_CTX), null);
-  assertEquals(
-    parseProposal("abasteci 300 de diesel no posto Graal", PROPOSAL_CTX),
-    null,
+});
+
+Deno.test("proposta: abasteci/abastecer também é verbo de lançamento", () => {
+  const proposal = parseProposal(
+    "abasteci 300 de diesel no posto Graal",
+    PROPOSAL_CTX,
   );
+  assert(proposal !== null);
+  assertEquals(proposal.kind, "abastecimento");
+  assertEquals(proposal.value, 300);
+  assertEquals(proposal.station, "Graal");
+  const infinitive = parseProposal("abastecer 250 reais de diesel", PROPOSAL_CTX);
+  assert(infinitive !== null);
+  assertEquals(infinitive.kind, "abastecimento");
+  assertEquals(infinitive.value, 250);
+});
+
+Deno.test("proposta: despesa não carrega a frase inteira como descrição", () => {
+  const proposal = parseProposal("lança 85 de alimentação", PROPOSAL_CTX);
+  assert(proposal !== null);
+  assertEquals(proposal.category, "alimentacao");
+  assertEquals(proposal.description, undefined);
+  const generic = parseProposal("adiciona uma despesa de 80 reais", PROPOSAL_CTX);
+  assert(generic !== null);
+  assertEquals(generic.description, undefined);
 });
 
 Deno.test("proposta: valor inválido ou absurdo não propõe", () => {
@@ -2094,6 +2119,8 @@ Deno.test("confirmação: proposta válida passa e categoria ganha rótulo", () 
   if (result.ok) {
     assertEquals(result.proposal.category, "pedagio");
     assertEquals(result.proposal.categoryLabel, "Pedágio");
+    // Sem descrição na proposta, o registro usa o rótulo da categoria.
+    assertEquals(result.proposal.description, "Pedágio");
   }
 });
 
@@ -2152,4 +2179,140 @@ Deno.test("hoje em São Paulo usa o fuso certo", () => {
   // 2026-12-15T02:30Z ainda é 14/12 em America/Sao_Paulo (UTC-3).
   assertEquals(todaySaoPaulo(new Date("2026-12-15T02:30:00Z")), "2026-12-14");
   assertEquals(todaySaoPaulo(new Date("2026-12-15T12:00:00Z")), "2026-12-15");
+});
+
+// ---------------------------------------------------------------------------
+// Revisores PR #312: handlers com PostgREST simulado (sem rede)
+// ---------------------------------------------------------------------------
+
+function setSupabaseEnv(): () => void {
+  const previous = new Map<string, string | undefined>();
+  for (const key of ["SUPABASE_URL", "SUPABASE_ANON_KEY"]) {
+    previous.set(key, Deno.env.get(key));
+  }
+  Deno.env.set("SUPABASE_URL", "https://exemplo.supabase.co");
+  Deno.env.set("SUPABASE_ANON_KEY", "chave-de-teste");
+  return () => {
+    for (const [key, value] of previous) {
+      if (value === undefined) Deno.env.delete(key);
+      else Deno.env.set(key, value);
+    }
+  };
+}
+
+function jsonOk(data: unknown): Response {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+Deno.test("desfazer: registro já apagado devolve ok (idempotente)", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "expenses?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleUndoLaunch("token-de-teste", "usuario-1", {
+      record: { table: "expenses", id: PROPOSAL_CTX.idempotencyKey },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.json(), { ok: true, alreadyUndone: true });
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("manutenção: consulta filtra pelo veículo da viagem", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const vehicleId = "33333333-3333-4333-8333-333333333333";
+  const { calls, restore } = stubFetch({
+    "maintenance_services?": () =>
+      jsonOk([{ service_name: "Óleo", last_change_km: 95000, interval_km: 10000 }]),
+    "trips?": () =>
+      jsonOk([{
+        id: PROPOSAL_CTX.tripId,
+        vehicle_id: vehicleId,
+        status: "open",
+        estimated_distance: 1000,
+        created_at: "2026-12-14T10:00:00Z",
+      }]),
+    "vehicles?": () =>
+      jsonOk([{ id: vehicleId, brand: "Scania", model: "R450", current_km: 101000 }]),
+    "freights?": () => jsonOk([]),
+    "expenses?": () => jsonOk([]),
+    "fuelings?": () => jsonOk([]),
+  });
+  try {
+    const data = await fetchUserData("token-de-teste", "usuario-1");
+    assertEquals(data.maintenance.length, 1);
+    const maintenanceCall = calls.find((call) =>
+      call.url.includes("maintenance_services?")
+    );
+    assert(maintenanceCall !== undefined);
+    assert(maintenanceCall.url.includes(`vehicle_id=eq.${vehicleId}`));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("frete: status de inserção segue a regra do app", () => {
+  assertEquals(freightStatusForInsert([]), "in_progress");
+  assertEquals(
+    freightStatusForInsert([{ status: "completed" }]),
+    "in_progress",
+  );
+  assertEquals(
+    freightStatusForInsert([{ status: "in_progress" }]),
+    "planned",
+  );
+  assertEquals(freightStatusForInsert([{ status: "planned" }]), "planned");
+});
+
+async function confirmFreightWithExisting(
+  existing: Array<{ status: string }>,
+): Promise<Record<string, unknown>> {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "bino_action_log": () => jsonOk([]),
+    "freights?select=status": () => jsonOk(existing),
+    "trips?": () =>
+      jsonOk([{ id: PROPOSAL_CTX.tripId, vehicle_id: null, status: "open" }]),
+    "/rest/v1/freights": () => jsonOk([{ id: PROPOSAL_CTX.idempotencyKey }]),
+  });
+  try {
+    const response = await handleConfirmLaunch("token-de-teste", "usuario-1", {
+      proposal: {
+        kind: "frete",
+        idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+        tripId: PROPOSAL_CTX.tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 5000,
+        origin: "Osório",
+        destination: "São Paulo",
+        date: "2026-12-15",
+      },
+    });
+    assertEquals(response.status, 200);
+    const insert = calls.find((call) => call.url.endsWith("/rest/v1/freights"));
+    assert(insert !== undefined);
+    return insert.body;
+  } finally {
+    restore();
+    restoreEnv();
+  }
+}
+
+Deno.test("frete: primeiro trecho entra in_progress, seguinte planned", async () => {
+  const first = await confirmFreightWithExisting([]);
+  assertEquals(first.status, "in_progress");
+  const next = await confirmFreightWithExisting([{ status: "in_progress" }]);
+  assertEquals(next.status, "planned");
+  const afterPlanned = await confirmFreightWithExisting([
+    { status: "completed" },
+    { status: "planned" },
+  ]);
+  assertEquals(afterPlanned.status, "planned");
 });

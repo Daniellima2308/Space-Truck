@@ -61,6 +61,10 @@ export type BinoProposalStatus =
   | "salvo"
   | "cancelado"
   | "desfeito"
+  // Recusa definitiva do servidor (viagem encerrada, valor inválido
+  // etc.): mostra o motivo e não oferece "Tentar de novo", porque
+  // repetir o mesmo lançamento recusaria de novo.
+  | "recusado"
   | "erro";
 
 /** Registro já lançado, para poder desfazer depois. */
@@ -247,6 +251,18 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalStatus: status,
       savedRecord: status === "desfeito" ? savedRecord : undefined,
       proposalError: undefined,
+    };
+  }
+  if (status === "recusado") {
+    return {
+      ...message,
+      proposal,
+      proposalStatus: "recusado",
+      savedRecord: undefined,
+      proposalError:
+        typeof message.proposalError === "string" && message.proposalError
+          ? message.proposalError
+          : "Não lancei esse registro. Me pede de novo do jeito certo, por favor.",
     };
   }
   if (status === "erro") {
@@ -465,7 +481,18 @@ export function listBinoConversations(
     )
     .map((chat) => ({
       ...chat,
-      messages: chat.messages.map(sanitizeBinoProposalFields),
+      // Mensagem torta guardada no celular (null, texto solto,
+      // número) sai fora em vez de quebrar o carregamento inteiro.
+      messages: chat.messages
+        .filter(
+          (item): item is BinoChatMessage =>
+            typeof item === "object" &&
+            item !== null &&
+            typeof (item as BinoChatMessage).text === "string" &&
+            ((item as BinoChatMessage).role === "user" ||
+              (item as BinoChatMessage).role === "bino"),
+        )
+        .map(sanitizeBinoProposalFields),
     }));
   if (list.length > 0) return list;
   // Migração: quem já conversava numa conversa só não perde o histórico.
@@ -988,6 +1015,8 @@ interface BinoChatResponse {
   /** Registro lançado ao confirmar; conferido antes de usar. */
   record?: unknown;
   alreadySaved?: boolean;
+  /** Desfazer de registro que já não existia: já estava desfeito. */
+  alreadyUndone?: boolean;
 }
 
 async function readErrorReasonCode(error: unknown): Promise<string | undefined> {
@@ -1172,6 +1201,30 @@ export async function callBinoAudio(
 export const BINO_PROPOSAL_OFFLINE_NOTICE =
   "Sem sinal agora, então não lancei nada. Confirma de novo quando o sinal voltar — se já tiver lançado, não lança duas vezes.";
 
+/**
+ * Recusas definitivas do servidor: repetir o mesmo lançamento
+ * recusaria de novo, então o cartão mostra o motivo em frase
+ * própria e não oferece "Tentar de novo".
+ */
+export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> = {
+  viagem_encerrada:
+    "Essa viagem já foi encerrada, então não lancei nada nela. Abre uma viagem nova e me pede de novo.",
+  viagem_nao_encontrada:
+    "Não achei essa viagem na tua conta, então não lancei nada. Abre a viagem e me pede de novo.",
+  valor_invalido:
+    "Esse valor não serve pra lançar, então não lancei nada. Me fala o valor certinho de novo.",
+  categoria_invalida:
+    "Essa categoria não existe no app, então não lancei nada. Me pede de novo falando o tipo do gasto.",
+};
+
+export function isDefinitiveBinoProposalError(error_: unknown): boolean {
+  return (
+    error_ instanceof BinoChatError &&
+    error_.reasonCode !== undefined &&
+    error_.reasonCode in BINO_PROPOSAL_DEFINITIVE_ERRORS
+  );
+}
+
 function mapBinoProposalError(
   error_: unknown,
   action: "confirmar" | "desfazer",
@@ -1185,6 +1238,15 @@ function mapBinoProposalError(
         action === "confirmar"
           ? BINO_PROPOSAL_OFFLINE_NOTICE
           : "Sem sinal agora, então não desfiz nada. Tenta de novo quando o sinal voltar.",
+      );
+    }
+    if (
+      error_.reasonCode !== undefined &&
+      error_.reasonCode in BINO_PROPOSAL_DEFINITIVE_ERRORS
+    ) {
+      return new BinoChatError(
+        BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode],
+        error_.reasonCode,
       );
     }
     if (
@@ -1253,6 +1315,14 @@ export async function undoBinoRecord(record: BinoSavedRecord): Promise<void> {
   try {
     data = await invokeBino({ action: "desfazer_lancamento", record: clean });
   } catch (error_) {
+    // Idempotente também no cliente: registro que já não existe
+    // (apagado na viagem) já está desfeito, não é erro preso.
+    if (
+      error_ instanceof BinoChatError &&
+      error_.reasonCode === "registro_nao_encontrado"
+    ) {
+      return;
+    }
     throw mapBinoProposalError(error_, "desfazer");
   }
   if (data.ok !== true) {

@@ -16,8 +16,9 @@
 // pesquisa — lupa, pequena e cinza — e nunca se confunde com o campo
 // de pergunta, que é grande e verde.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
+import { AppContext } from "@/context/app-context";
 import { useInRouterContext, useLocation } from "react-router-dom";
 import {
   FontAwesomeIcon,
@@ -53,7 +54,6 @@ import {
   BINO_PROPOSAL_OFFLINE_NOTICE,
   BinoChatError,
   callBinoAudio,
-  callBinoChat,
   callBinoChatWithProposal,
   confirmBinoProposal,
   clearAllBinoConversations,
@@ -68,6 +68,7 @@ import {
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
+  isDefinitiveBinoProposalError,
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
@@ -517,7 +518,8 @@ export function BinoProposalCard({
   const status = message.proposalStatus ?? "pendente";
   const copy = BINO_PROPOSAL_COPY[proposal.kind];
   const valueLabel = `${copy.sign} ${formatCurrency(proposal.value)}`;
-  const faded = status === "cancelado" || status === "desfeito";
+  const faded =
+    status === "cancelado" || status === "desfeito" || status === "recusado";
 
   const details: Array<{ label: string; value: string }> = [];
   if (proposal.kind === "frete") {
@@ -578,7 +580,9 @@ export function BinoProposalCard({
                 ? "Não lancei nada"
                 : status === "desfeito"
                   ? "Tirei da viagem"
-                  : "Confere antes de eu lançar"}
+                  : status === "recusado"
+                    ? "Não lancei nada"
+                    : "Confere antes de eu lançar"}
           </span>
         </p>
       </div>
@@ -608,7 +612,7 @@ export function BinoProposalCard({
         ))}
       </dl>
 
-      {(status === "erro" || status === "salvo") && message.proposalError && (
+      {(status === "erro" || status === "salvo" || status === "recusado") && message.proposalError && (
         <p
           role="alert"
           data-testid="bino-proposal-error"
@@ -712,6 +716,12 @@ export function BinoProposalCard({
           Desfeito
         </p>
       )}
+      {status === "recusado" && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
+          <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
+          Não lançado
+        </p>
+      )}
     </div>
   );
 }
@@ -728,6 +738,20 @@ function BinoChatRouted() {
 
 function BinoChatInner({ pathname }: { pathname: string }) {
   const { user } = useAuth();
+  // Reconcilia viagem/financeiro depois de confirmar/desfazer pelo
+  // cartão. useContext direto (sem useApp) porque fora do
+  // AppProvider — story, teste — o chat continua de pé sem refresh.
+  const appContext = useContext(AppContext);
+  const refreshAppData = () => {
+    // Falha de refresh nunca vira falha do lançamento: o registro
+    // já entrou (ou saiu) no servidor; a tela se acerta no próximo
+    // carregamento.
+    try {
+      void appContext?.refreshData().catch(() => undefined);
+    } catch {
+      // Idem: refresh é reconciliação, não parte do lançamento.
+    }
+  };
   const userId = user?.id ?? null;
   const [open, setOpen] = useState(false);
   // Medalhao do Bino, gestos do Daniel (2026-12-14): clique abre o
@@ -2080,7 +2104,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       message.proposalStatus === "salvando" ||
       message.proposalStatus === "salvo" ||
       message.proposalStatus === "cancelado" ||
-      message.proposalStatus === "desfeito"
+      message.proposalStatus === "desfeito" ||
+      message.proposalStatus === "recusado"
     ) {
       return;
     }
@@ -2106,10 +2131,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         savedRecord: record,
         proposalError: undefined,
       });
+      refreshAppData();
     } catch (error_) {
       if (userIdRef.current !== ownerId) return;
+      // Recusa definitiva: motivo na tela, sem "Tentar de novo"
+      // inútil. Erro passageiro continua com retry.
       patchProposalMessage(conversationId, message.id, {
-        proposalStatus: "erro",
+        proposalStatus: isDefinitiveBinoProposalError(error_)
+          ? "recusado"
+          : "erro",
         proposalError: friendlyBinoError(error_),
       });
     }
@@ -2155,6 +2185,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         proposalStatus: "desfeito",
         proposalError: undefined,
       });
+      refreshAppData();
     } catch (error_) {
       if (userIdRef.current !== ownerId) return;
       // Continua "salvo": o registro segue na viagem e o Desfazer
@@ -2196,7 +2227,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     abortRef.current = controller;
     setCanStop(true);
     try {
-      const reply = await callBinoChat(
+      const { reply, proposal } = await callBinoChatWithProposal(
         `${question.text}${instruction}`,
         historyForBino(prior),
         controller.signal,
@@ -2217,12 +2248,21 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             feedback: undefined,
             ...(keepCard
               ? {}
-              : {
-                  proposal: undefined,
-                  proposalStatus: undefined,
-                  savedRecord: undefined,
-                  proposalError: undefined,
-                }),
+              : proposal
+                ? {
+                    // A resposta refeita pode trazer cartão novo:
+                    // ele entra pendente no lugar do anterior.
+                    proposal,
+                    proposalStatus: "pendente" as const,
+                    savedRecord: undefined,
+                    proposalError: undefined,
+                  }
+                : {
+                    proposal: undefined,
+                    proposalStatus: undefined,
+                    savedRecord: undefined,
+                    proposalError: undefined,
+                  }),
           };
         }),
       }));

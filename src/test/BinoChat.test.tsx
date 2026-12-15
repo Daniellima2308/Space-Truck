@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BinoChat } from "@/components/BinoChat";
+import { AppContext, type AppContextType } from "@/context/app-context";
 import {
   BINO_GREETING_FIRST,
   BINO_PENDING_NOTICE,
@@ -3517,8 +3518,18 @@ describe("cartão de lançamento do Bino", () => {
     date: "2026-12-15",
   };
 
-  const sendAndGetCard = async () => {
-    render(<BinoChat />);
+  const sendAndGetCard = async (refreshData?: () => Promise<void>) => {
+    render(
+      refreshData ? (
+        <AppContext.Provider
+          value={{ refreshData } as unknown as AppContextType}
+        >
+          <BinoChat />
+        </AppContext.Provider>
+      ) : (
+        <BinoChat />
+      ),
+    );
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
       target: { value: "Gastei 85 no almoço" },
@@ -3662,5 +3673,60 @@ describe("cartão de lançamento do Bino", () => {
         savedRecord: { table: "expenses", id: "exp-1" },
       });
     });
+  });
+
+  it("recusa definitiva mostra o motivo e não oferece Tentar de novo", async () => {
+    confirmBinoProposalMock.mockRejectedValueOnce(
+      new BinoChatError(
+        "Essa viagem já foi encerrada, então não lancei nada nela. Abre uma viagem nova e me pede de novo.",
+        "viagem_encerrada",
+      ),
+    );
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+
+    expect(await within(card).findByTestId("bino-proposal-error")).toHaveTextContent(
+      /viagem já foi encerrada/i,
+    );
+    expect(await within(card).findByText(/^Não lançado$/i)).toBeInTheDocument();
+    expect(within(card).queryByTestId("bino-proposal-confirm")).not.toBeInTheDocument();
+    expect(within(card).queryByText(/Tentar de novo/i)).not.toBeInTheDocument();
+  });
+
+  it("confirmar e desfazer reconciliam o app; falha do refresh não derruba o lançamento", async () => {
+    const refreshData = vi
+      .fn()
+      .mockRejectedValue(new Error("refresh caiu"));
+    const card = await sendAndGetCard(refreshData);
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+
+    expect(await within(card).findByText(/Tá lançado/i)).toBeInTheDocument();
+    await waitFor(() => expect(refreshData).toHaveBeenCalledTimes(1));
+    expect(within(card).queryByTestId("bino-proposal-error")).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId("bino-proposal-undo"));
+    expect(await within(card).findByText(/^Desfeito$/i)).toBeInTheDocument();
+    await waitFor(() => expect(refreshData).toHaveBeenCalledTimes(2));
+  });
+
+  it("refazer a resposta traz o cartão novo da proposta refeita", async () => {
+    const card = await sendAndGetCard();
+    expect(within(card).getByTestId("bino-proposal-value")).toHaveTextContent(/85,00/);
+
+    callBinoChatWithProposalMock.mockResolvedValueOnce({
+      reply: "Refiz: montei de novo pra ti.",
+      proposal: { ...proposal, idempotencyKey: "lanc-2", value: 92 },
+    });
+    const menus = screen.getAllByTestId("bino-action-redo-menu");
+    fireEvent.click(menus[menus.length - 1]);
+    const redos = screen.getAllByTestId("bino-action-redo");
+    fireEvent.click(redos[redos.length - 1]);
+
+    expect(await screen.findByText("Refiz: montei de novo pra ti.")).toBeInTheDocument();
+    const newCard = await screen.findByTestId("bino-proposal-card");
+    expect(within(newCard).getByTestId("bino-proposal-value")).toHaveTextContent(/92,00/);
+    expect(
+      within(newCard).getByRole("button", { name: /Confirmar lançamento/i }),
+    ).toBeInTheDocument();
   });
 });

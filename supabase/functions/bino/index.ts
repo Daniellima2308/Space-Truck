@@ -898,7 +898,7 @@ export function parseMoneyValue(text: string): number | null {
 }
 
 const LAUNCH_VERB_PATTERN =
-  /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|poe)\b/;
+  /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|poe|abasteci|abastece|abastecer|abastecendo|abasteceu)\b/;
 
 const EXPENSE_KEYWORDS: Array<{ category: ExpenseCategory; pattern: RegExp }> = [
   { category: "pedagio", pattern: /\bpedagios?\b/ },
@@ -1006,7 +1006,9 @@ export function parseProposal(
         kind: "despesa",
         category,
         categoryLabel: EXPENSE_CATEGORY_LABELS[category],
-        description: sanitizeText(text.trim()).text.slice(0, 120),
+        // Sem description: a frase inteira do usuário não vira
+        // descrição do registro. Na confirmação, o servidor usa o
+        // rótulo da categoria como padrão.
       };
     }
   }
@@ -1025,7 +1027,6 @@ export function parseProposal(
       kind: "despesa",
       category: "outros",
       categoryLabel: EXPENSE_CATEGORY_LABELS.outros,
-      description: sanitizeText(text.trim()).text.slice(0, 120),
     };
   }
 
@@ -1300,7 +1301,15 @@ export async function fetchUserData(
     ? `vehicles?select=id,brand,model,year,current_km,default_commission_percent&id=eq.${encodeURIComponent(trip.vehicle_id)}&user_id=eq.${uid}&limit=1`
     : `vehicles?select=id,brand,model,year,current_km,default_commission_percent&user_id=eq.${uid}&limit=1`;
 
-  const [freights, expenses, fuelings, vehicles, maintenance] =
+  // O veículo vem primeiro: a manutenção é dele (vehicle_id), para o
+  // vencimento ser calculado com o km do caminhão certo — nunca
+  // serviços de todos os veículos com o km de um só.
+  const vehicles = rows<BinoVehicleRow>(
+    await postgrest(vehicleQuery, token),
+  );
+  const vehicle = vehicles[0] ?? null;
+
+  const [freights, expenses, fuelings, maintenance] =
     await Promise.all([
       trip
         ? postgrest(
@@ -1320,13 +1329,12 @@ export async function fetchUserData(
           token,
         ).then((result) => rows<BinoFuelingRow>(result))
         : Promise.resolve([] as BinoFuelingRow[]),
-      postgrest(vehicleQuery, token).then((result) =>
-        rows<BinoVehicleRow>(result)
-      ),
-      postgrest(
-        `maintenance_services?select=service_name,last_change_km,interval_km&user_id=eq.${uid}`,
-        token,
-      ).then((result) => rows<BinoMaintenanceRow>(result)),
+      vehicle?.id
+        ? postgrest(
+          `maintenance_services?select=service_name,last_change_km,interval_km&user_id=eq.${uid}&vehicle_id=eq.${encodeURIComponent(vehicle.id)}`,
+          token,
+        ).then((result) => rows<BinoMaintenanceRow>(result))
+        : Promise.resolve([] as BinoMaintenanceRow[]),
     ]);
 
   return {
@@ -1334,7 +1342,7 @@ export async function fetchUserData(
     freights,
     expenses,
     fuelings,
-    vehicle: vehicles[0] ?? null,
+    vehicle,
     maintenance,
   };
 }
@@ -1490,7 +1498,21 @@ function proposalSummary(proposal: BinoProposal): string {
   return `frete ${proposal.origin} → ${proposal.destination} ${formatBRL(proposal.value)}`;
 }
 
-async function handleConfirmLaunch(
+// Mesma regra do app (getFreightStatusForInsert): primeiro trecho da
+// viagem entra em andamento; já havendo trecho em andamento ou
+// planejado, o novo entra planejado. Só concluídos (ou nenhum) não
+// seguram o novo trecho.
+export function freightStatusForInsert(
+  existing: Array<{ status?: string | null }>,
+): "in_progress" | "planned" {
+  const hasActiveOrPlanned = existing.some(
+    (freight) =>
+      freight.status === "in_progress" || freight.status === "planned",
+  );
+  return hasActiveOrPlanned ? "planned" : "in_progress";
+}
+
+export async function handleConfirmLaunch(
   token: string,
   userId: string,
   body: Record<string, unknown>,
@@ -1578,6 +1600,15 @@ async function handleConfirmLaunch(
         date: proposal.date,
       };
     } else {
+      // Status igual ao fluxo do app: consulta os trechos que já
+      // existem na viagem antes de inserir (primeiro vira
+      // in_progress, os seguintes planned).
+      const existingFreights = rows<{ status?: string | null }>(
+        await postgrest(
+          `freights?select=status&trip_id=eq.${encodeURIComponent(proposal.tripId)}&user_id=eq.${encodeURIComponent(userId)}`,
+          token,
+        ),
+      );
       // Comissão padrão vem do perfil do veículo (default_commission_percent);
       // sem ela, 0 — nunca inventar percentual.
       const rawPercent = num(vehicle?.default_commission_percent);
@@ -1595,6 +1626,7 @@ async function handleConfirmLaunch(
         gross_value: proposal.value,
         commission_percent: commissionPercent,
         commission_value: round2(proposal.value * (commissionPercent / 100)),
+        status: freightStatusForInsert(existingFreights),
       };
     }
 
@@ -1687,7 +1719,7 @@ async function handleConfirmLaunch(
   }
 }
 
-async function handleUndoLaunch(
+export async function handleUndoLaunch(
   token: string,
   userId: string,
   body: Record<string, unknown>,
@@ -1746,14 +1778,10 @@ async function handleUndoLaunch(
     }
     const removed = Array.isArray(deleted.data) ? deleted.data : [];
     if (removed.length === 0) {
-      return jsonResponse(
-        {
-          ok: false,
-          reason: "Não achei esse lançamento na tua conta pra desfazer.",
-          reasonCode: "registro_nao_encontrado",
-        },
-        404,
-      );
+      // Desfazer é idempotente: registro que já não existe para o
+      // usuário (apagado na viagem, ou desfazer repetido) já está
+      // desfeito — sucesso, não erro preso no cartão.
+      return jsonResponse({ ok: true, alreadyUndone: true });
     }
     await logActionBestEffort(token, {
       user_id: userId,

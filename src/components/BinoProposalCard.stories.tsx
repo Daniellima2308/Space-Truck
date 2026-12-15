@@ -154,3 +154,15 @@ export const Cancelado: Story = {
     },
   },
 };
+
+export const Recusado: Story = {
+  args: {
+    initial: {
+      ...baseMessage,
+      id: "story-cartao-7",
+      proposalStatus: "recusado",
+      proposalError:
+        "Essa viagem já foi encerrada, então não lancei nada nela. Abre uma viagem nova e me pede de novo.",
+    },
+  },
+};
