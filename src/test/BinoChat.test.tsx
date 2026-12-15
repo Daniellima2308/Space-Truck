@@ -3682,6 +3682,34 @@ describe("cartão de lançamento do Bino", () => {
     expect(confirmBinoProposalMock).toHaveBeenCalledTimes(1);
   });
 
+  it("incerteza anterior não some se o retry falha por login", async () => {
+    confirmBinoProposalMock
+      .mockRejectedValueOnce(
+        new BinoChatError("Não sei se esse lançamento chegou."),
+      )
+      .mockRejectedValueOnce(
+        new BinoChatError(
+          "Entra na tua conta pra eu mexer nos teus lançamentos.",
+          "nao_autenticado",
+        ),
+      );
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    await within(card).findByTestId("bino-proposal-error");
+    expect(within(card).queryByTestId("bino-proposal-cancel")).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    expect(await within(card).findByTestId("bino-proposal-error")).toHaveTextContent(
+      /Entra na tua conta/i,
+    );
+    // A 1ª tentativa pode ter lançado: continua sem Cancelar.
+    expect(within(card).getByText(/Não sei se lançou/i)).toBeInTheDocument();
+    expect(within(card).queryByTestId("bino-proposal-cancel")).not.toBeInTheDocument();
+    expect(
+      within(card).getByRole("button", { name: /Tentar de novo lançar/i }),
+    ).toBeInTheDocument();
+  });
+
   it("cartão salvo fica guardado na conversa com o registro", async () => {
     const card = await sendAndGetCard();
     fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));

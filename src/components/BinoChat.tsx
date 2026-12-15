@@ -2177,20 +2177,33 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     } catch (error_) {
       if (userIdRef.current !== ownerId) return;
       // Recusa definitiva: motivo na tela, sem "Tentar de novo"
-      // inútil. Erro passageiro continua com retry.
+      // inútil. Erro passageiro continua com retry. Mas se uma
+      // tentativa anterior já ficou incerta, uma falha nova que não
+      // prova que nada gravou (ex.: login vencido no retry, viagem
+      // que fechou depois) NÃO limpa a incerteza: a primeira pode
+      // ter lançado. Só recusa de validação do próprio lançamento
+      // prova que nenhuma tentativa gravou.
+      const reasonCode =
+        error_ instanceof BinoChatError ? error_.reasonCode : undefined;
+      const provesNothingSaved =
+        reasonCode === "valor_invalido" ||
+        reasonCode === "categoria_invalida" ||
+        reasonCode === "proposta_invalida";
+      const stillUncertain =
+        isUncertainBinoProposalError(error_) ||
+        (message.proposalUncertain === true && !provesNothingSaved);
       patchProposalMessage(
         conversationId,
         message.id,
         {
-          proposalStatus: isDefinitiveBinoProposalError(error_)
-            ? "recusado"
-            : "erro",
+          proposalStatus:
+            isDefinitiveBinoProposalError(error_) && !stillUncertain
+              ? "recusado"
+              : "erro",
           // Falha depois do envio sem recusa do servidor: pode ter
           // lançado. O cartão perde o Cancelar e fica só com o
           // "Tentar de novo" idempotente.
-          proposalUncertain: isUncertainBinoProposalError(error_)
-            ? true
-            : undefined,
+          proposalUncertain: stillUncertain ? true : undefined,
           proposalError: friendlyBinoError(error_),
         },
         proposal.idempotencyKey,

@@ -2286,10 +2286,12 @@ async function confirmFreightWithExisting(
     "bino_action_log": () => jsonOk([]),
     // Checagem de confirmação repetida: ainda não existe registro.
     "freights?select=id": () => jsonOk([]),
-    "freights?select=status": () => jsonOk(existing),
     "trips?": () =>
       jsonOk([{ id: PROPOSAL_CTX.tripId, vehicle_id: null, status: "open" }]),
-    "/rest/v1/freights": () => jsonOk([{ id: PROPOSAL_CTX.idempotencyKey }]),
+    // Gravação transacional: o status do trecho é calculado no
+    // RPC sob o lock da viagem; aqui o stub devolve o outcome e
+    // o teste confere a linha enviada (status placeholder).
+    "rpc/bino_confirm_launch": () => jsonOk({ outcome: "inserted" }),
   });
   try {
     const response = await handleConfirmLaunch("token-de-teste", "usuario-1", {
@@ -2305,25 +2307,92 @@ async function confirmFreightWithExisting(
       },
     });
     assertEquals(response.status, 200);
-    const insert = calls.find((call) => call.url.endsWith("/rest/v1/freights"));
-    assert(insert !== undefined);
-    return insert.body;
+    const rpc = calls.find((call) =>
+      call.url.endsWith("/rest/v1/rpc/bino_confirm_launch")
+    );
+    assert(rpc !== undefined);
+    assertEquals(rpc.body.p_table, "freights");
+    const row = rpc.body.p_row as Record<string, unknown>;
+    // A regra de status continua espelhada no helper testado
+    // acima; quem grava é o RPC, com a mesma regra sob o lock.
+    assertEquals(
+      freightStatusForInsert(existing),
+      existing.some((f) =>
+        f.status === "in_progress" || f.status === "planned"
+      )
+        ? "planned"
+        : "in_progress",
+    );
+    return row;
   } finally {
     restore();
     restoreEnv();
   }
 }
 
-Deno.test("frete: primeiro trecho entra in_progress, seguinte planned", async () => {
+Deno.test("frete: confirmação grava pelo RPC transacional", async () => {
   const first = await confirmFreightWithExisting([]);
-  assertEquals(first.status, "in_progress");
-  const next = await confirmFreightWithExisting([{ status: "in_progress" }]);
-  assertEquals(next.status, "planned");
-  const afterPlanned = await confirmFreightWithExisting([
-    { status: "completed" },
-    { status: "planned" },
-  ]);
-  assertEquals(afterPlanned.status, "planned");
+  assertEquals(first.origin, "Osório");
+  assertEquals(first.destination, "São Paulo");
+  assertEquals(first.gross_value, 5000);
+});
+
+Deno.test("confirmar: RPC recusa viagem encerrada sem gravar", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "expenses?select=id": () => jsonOk([]),
+    "trips?": () =>
+      jsonOk([{ id: PROPOSAL_CTX.tripId, vehicle_id: null, status: "open" }]),
+    // A viagem fechou entre a leitura e a gravação: o RPC, com a
+    // linha travada, é quem decide — e recusa.
+    "rpc/bino_confirm_launch": () => jsonOk({ outcome: "trip_closed" }),
+  });
+  try {
+    const response = await handleConfirmLaunch("token-de-teste", "usuario-1", {
+      proposal: {
+        kind: "despesa",
+        idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+        tripId: PROPOSAL_CTX.tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 85,
+        category: "alimentacao",
+        date: "2026-12-15",
+      },
+    });
+    assertEquals(response.status, 409);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.reasonCode, "viagem_encerrada");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("sem viagem e com 2 caminhões, nenhum é escolhido no chute", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "trips?": () => jsonOk([]),
+    "vehicles?": () =>
+      jsonOk([
+        { id: "11111111-1111-4111-8111-111111111111", brand: "Scania", model: "R450", current_km: 101000 },
+        { id: "22222222-2222-4222-8222-222222222222", brand: "Volvo", model: "FH", current_km: 202000 },
+      ]),
+  });
+  try {
+    const data = await fetchUserData("token-de-teste", "usuario-1");
+    assertEquals(data.vehicle, null);
+    assertEquals(data.multipleVehicles, true);
+    assertEquals(data.maintenance.length, 0);
+    // Nem consulta manutenção de caminhão nenhum.
+    assert(!calls.some((call) => call.url.includes("maintenance_services?")));
+    const summary = buildUserDataSummary(data);
+    assert(summary.includes("mais de um caminhão"));
+    assert(!summary.includes("101.000"));
+    assert(!summary.includes("202.000"));
+  } finally {
+    restore();
+    restoreEnv();
+  }
 });
 
 Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inventa", () => {

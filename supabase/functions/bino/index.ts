@@ -1124,6 +1124,8 @@ export interface BinoUserData {
   fuelings: BinoFuelingRow[];
   vehicle: BinoVehicleRow | null;
   maintenance: BinoMaintenanceRow[];
+  /** Sem viagem aberta e com 2+ caminhões: nenhum é "o" caminhão. */
+  multipleVehicles?: boolean;
 }
 
 function num(value: number | string | null | undefined): number {
@@ -1155,7 +1157,10 @@ const DATA_BLOCK_INSTRUCTION =
 export function buildUserDataSummary(data: BinoUserData): string {
   const lines: string[] = [];
 
-  if (!data.trip && !data.vehicle && data.maintenance.length === 0) {
+  if (
+    !data.trip && !data.vehicle && data.maintenance.length === 0 &&
+    !data.multipleVehicles
+  ) {
     lines.push(
       "Dados reais do usuário: não achei viagem aberta nos recortes consultados (viagem aberta mais recente, veículo e manutenção). Isso NÃO quer dizer que o histórico esteja vazio — viagens encerradas e lançamentos antigos não entram nesses recortes; se ele falar deles, diga que não tem esse dado aqui.",
       "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro (Operação → Nova Viagem) — sem viagem aberta não dá para lançar.",
@@ -1231,6 +1236,12 @@ export function buildUserDataSummary(data: BinoUserData): string {
     );
     lines.push(
       "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro (Operação → Nova Viagem) — sem viagem aberta não dá para lançar.",
+    );
+  }
+
+  if (data.multipleVehicles && !data.vehicle) {
+    lines.push(
+      "- Tem mais de um caminhão cadastrado e nenhuma viagem aberta: não sei de qual caminhão ele está falando, então não afirmo km nem manutenção de nenhum. Se ele perguntar, peça pra abrir a viagem do caminhão certo.",
     );
   }
 
@@ -1340,9 +1351,12 @@ export async function fetchUserData(
   );
   const trip = trips[0] ?? null;
 
+  // Sem viagem aberta, busca 2: com um caminhão só ele é o dele;
+  // com dois ou mais, nenhum é escolhido no chute (km/manutenção
+  // do caminhão errado é número errado com cara de certo).
   const vehicleQuery = trip?.vehicle_id
     ? `vehicles?select=id,brand,model,year,current_km,default_commission_percent&id=eq.${encodeURIComponent(trip.vehicle_id)}&user_id=eq.${uid}&limit=1`
-    : `vehicles?select=id,brand,model,year,current_km,default_commission_percent&user_id=eq.${uid}&limit=1`;
+    : `vehicles?select=id,brand,model,year,current_km,default_commission_percent&user_id=eq.${uid}&limit=2`;
 
   // O veículo vem primeiro: a manutenção é dele (vehicle_id), para o
   // vencimento ser calculado com o km do caminhão certo — nunca
@@ -1350,7 +1364,8 @@ export async function fetchUserData(
   const vehicles = rows<BinoVehicleRow>(
     await postgrest(vehicleQuery, token),
   );
-  const vehicle = vehicles[0] ?? null;
+  const multipleVehicles = !trip?.vehicle_id && vehicles.length > 1;
+  const vehicle = multipleVehicles ? null : vehicles[0] ?? null;
 
   const [freights, expenses, fuelings, maintenance] =
     await Promise.all([
@@ -1387,6 +1402,7 @@ export async function fetchUserData(
     fuelings,
     vehicle,
     maintenance,
+    multipleVehicles,
   };
 }
 
@@ -1674,15 +1690,9 @@ export async function handleConfirmLaunch(
         date: proposal.date,
       };
     } else {
-      // Status igual ao fluxo do app: consulta os trechos que já
-      // existem na viagem antes de inserir (primeiro vira
-      // in_progress, os seguintes planned).
-      const existingFreights = rows<{ status?: string | null }>(
-        await postgrest(
-          `freights?select=status&trip_id=eq.${encodeURIComponent(proposal.tripId)}&user_id=eq.${encodeURIComponent(userId)}`,
-          token,
-        ),
-      );
+      // O status do trecho é calculado dentro do RPC, com a viagem
+      // travada (primeiro vira in_progress, seguintes planned) —
+      // consultar aqui fora abriria corrida entre dois confirms.
       // Comissão padrão vem do perfil do veículo (default_commission_percent);
       // sem ela, 0 — nunca inventar percentual.
       const rawPercent = num(vehicle?.default_commission_percent);
@@ -1700,33 +1710,50 @@ export async function handleConfirmLaunch(
         gross_value: proposal.value,
         commission_percent: commissionPercent,
         commission_value: round2(proposal.value * (commissionPercent / 100)),
-        status: freightStatusForInsert(existingFreights),
+        status: "planned",
       };
     }
 
-    const inserted = await postgrest(table, token, {
+    // Gravação transacional (RPC bino_confirm_launch): trava a
+    // linha da viagem, confere aberta e insere na mesma transação.
+    // Encerrar a viagem em outra aba serializa com isto — ou o
+    // lançamento entra com a viagem aberta, ou é recusado; nunca
+    // entra depois do encerramento. Repetição exata devolve
+    // alreadySaved mesmo com a viagem já fechada.
+    const inserted = await postgrest("rpc/bino_confirm_launch", token, {
       method: "POST",
-      body: row,
-      prefer: "return=representation",
+      body: { p_table: table, p_row: row },
     });
+    const outcome = (inserted.data as { outcome?: string } | null)?.outcome;
 
-    if (inserted.status === 409) {
-      // Idempotência: o id já existe (confirmação repetida). Se o registro
-      // é do próprio usuário, devolve como já salvo; senão, conflito seco
-      // sem vazar nada de outra conta.
-      const existing = rows<{ id: string }>(
-        await postgrest(
-          `${table}?select=id&id=eq.${encodeURIComponent(proposal.idempotencyKey)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
-          token,
-        ),
+    if (outcome === "already_saved") {
+      return jsonResponse({
+        ok: true,
+        record: { table, id: proposal.idempotencyKey },
+        alreadySaved: true,
+      });
+    }
+    if (outcome === "trip_not_found") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Não achei essa viagem na tua conta. Abre a viagem e tenta de novo.",
+          reasonCode: "viagem_nao_encontrada",
+        },
+        404,
       );
-      if (existing[0]) {
-        return jsonResponse({
-          ok: true,
-          record: { table, id: existing[0].id },
-          alreadySaved: true,
-        });
-      }
+    }
+    if (outcome === "trip_closed") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Essa viagem já foi encerrada, não dá pra lançar nela.",
+          reasonCode: "viagem_encerrada",
+        },
+        409,
+      );
+    }
+    if (outcome === "conflict") {
       return jsonResponse(
         {
           ok: false,
@@ -1736,8 +1763,7 @@ export async function handleConfirmLaunch(
         409,
       );
     }
-
-    if (inserted.status < 200 || inserted.status >= 300) {
+    if (inserted.status < 200 || inserted.status >= 300 || outcome !== "inserted") {
       logBino({
         user_id: userId,
         decision: "error",
