@@ -6,16 +6,16 @@ export const LEGAL_PLACEHOLDERS = [
   "Isadora dos Anjos de Borba (proprietária, a confirmar com advogado)",
   "CNPJ 00.000.000/0001-00 [PREENCHER: CNPJ real quando abrir a empresa]",
   "[PREENCHER: endereço completo]",
-  "[PREENCHER: e-mail de contato]",
-  "[PREENCHER: e-mail do encarregado de dados (DPO)]",
+  "contato@spacetruckapp.com (a ativar o redirecionamento antes do lançamento)",
+  "privacidade@spacetruckapp.com (a ativar o redirecionamento antes do lançamento)",
   "[PREENCHER: cidade e estado do foro]",
 ] as const;
 
 const RESPONSAVEL = "Isadora dos Anjos de Borba";
 const DOCUMENTO = "CNPJ 00.000.000/0001-00";
 const ENDERECO = "[PREENCHER: endereço completo]";
-const CONTATO = "[PREENCHER: e-mail de contato]";
-const DPO = "[PREENCHER: e-mail do encarregado de dados (DPO)]";
+const CONTATO = "contato@spacetruckapp.com";
+const DPO = "privacidade@spacetruckapp.com";
 const FORO = "[PREENCHER: cidade e estado do foro]";
 
 export type LegalSection = { heading: string; paragraphs: string[] };
