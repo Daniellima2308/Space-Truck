@@ -4241,7 +4241,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
-                  <BinoAvatar size="md" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error), reaction, online })} rotateMs={14000} />
+                  <BinoAvatar size="md" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error) || failedSends.some((entry) => entry.conversationId === active.id), reaction, online })} rotateMs={14000} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-semibold leading-tight text-foreground">
                       Bino
