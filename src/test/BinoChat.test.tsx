@@ -287,6 +287,10 @@ describe("chat do Bino", () => {
       /Não consegui te responder agora/i,
     );
     expect(screen.queryByText(/non-2xx/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-chat-discard-failed"));
+    await waitFor(() => {
+      expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
+    });
   });
 
   it("sem login, não chama a função e pede login", () => {
