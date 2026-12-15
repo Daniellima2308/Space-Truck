@@ -193,8 +193,9 @@ export default function MorePage() {
         {/* Sobre */}
         <SectionBlock title="Sobre">
           <MenuItem icon={iconInfo} label="Sobre o Space Truck" subtitle="Gestão inteligente de frota" disabled />
-          <MenuItem icon={iconFileText} label="Termos de Uso" subtitle="Em breve" disabled />
-          <MenuItem icon={iconShield} label="Política de Privacidade" subtitle="Em breve" disabled />
+          <MenuItem icon={iconFileText} label="Termos de Uso" onClick={() => navigate("/termos")} />
+          <MenuItem icon={iconShield} label="Política de Privacidade" onClick={() => navigate("/privacidade")} />
+          <MenuItem icon={iconShield} label="Política de Cookies" onClick={() => navigate("/cookies")} />
           <div className="px-4 py-3 flex items-center gap-3">
             <div className="w-5 h-5 shrink-0" />
             <span className="text-xs text-muted-foreground/60 font-mono">v1.0.0</span>

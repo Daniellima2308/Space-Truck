@@ -8,6 +8,8 @@ export type HelpTopicCategory =
   | "account"
   | "receivable";
 
+import { CANCELLATION_TEXT, PLAN_PRICES, REFUND_POLICY_TEXT } from "@/lib/legalContent";
+
 export type HelpTopic = {
   id: string;
   title: string;
@@ -120,5 +122,34 @@ export const helpTopics: HelpTopic[] = [
       "Atualize o status quando receber.",
       "Use essa área como controle, não como substituto do comprovante oficial.",
     ],
+  ),
+
+  createHelpTopic(
+    "planos-precos",
+    "Planos, preços e renovação",
+    "Preço total antes de pagar e como a renovação funciona.",
+    "account",
+    [
+      ...PLAN_PRICES.map(
+        (plan) =>
+          `${plan.name}: mensal ${plan.monthly}; anual ${plan.yearly}; vitalício ${plan.lifetime}.`,
+      ),
+      "O preço total aparece antes do pagamento, separado por Pix e cartão.",
+      "Assinatura mensal e anual renova automaticamente até você cancelar. Vitalício é pagamento único e não renova.",
+    ],
+  ),
+  createHelpTopic(
+    "cancelar-assinatura",
+    "Como cancelar a assinatura",
+    "Cancelar é tão fácil quanto assinar, sem falar com ninguém.",
+    "account",
+    [CANCELLATION_TEXT],
+  ),
+  createHelpTopic(
+    "reembolso",
+    "Reembolso em até 7 dias",
+    "Reembolso total em 7 dias corridos da compra, sem explicar o motivo.",
+    "account",
+    [REFUND_POLICY_TEXT],
   ),
 ];
