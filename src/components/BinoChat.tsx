@@ -3349,7 +3349,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           <div
                             role="menu"
                             tabIndex={-1}
-                            ref={(node) => node?.focus()}
+                            ref={(node) => {
+                              if (node && !node.contains(document.activeElement)) {
+                                node.focus();
+                              }
+                            }}
                             aria-label={`Opções da conversa ${displayTitle}`}
                             className="absolute right-3 top-12 z-20 w-52 overflow-hidden rounded-2xl border border-border/60 bg-card py-1.5 shadow-xl outline-none"
                             onKeyDown={(event) => {

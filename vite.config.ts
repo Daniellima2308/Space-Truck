@@ -38,16 +38,23 @@ function readBinoAnimations(): Map<string, Buffer> {
   }
   binoAnimationsStamp = stamp;
   const files = new Map<string, Buffer>();
-  if (fs.existsSync(BINO_ANIMACOES_B64_DIR)) {
-    for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR).sort()) {
-      if (!entry.endsWith(".b64")) continue;
-      const name = entry.slice(0, -".b64".length);
-      const encoded = fs.readFileSync(
-        path.join(BINO_ANIMACOES_B64_DIR, entry),
-        "utf8",
-      );
-      files.set(name, Buffer.from(encoded.trim(), "base64"));
+  try {
+    if (fs.existsSync(BINO_ANIMACOES_B64_DIR)) {
+      for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR).sort()) {
+        if (!entry.endsWith(".b64")) continue;
+        const name = entry.slice(0, -".b64".length);
+        const encoded = fs.readFileSync(
+          path.join(BINO_ANIMACOES_B64_DIR, entry),
+          "utf8",
+        );
+        files.set(name, Buffer.from(encoded.trim(), "base64"));
+      }
     }
+  } catch {
+    // Arquivo sumiu no meio da leitura (dev): reaproveita o cache
+    // anterior em vez de derrubar a requisição/build.
+    if (binoAnimationsCache) return binoAnimationsCache;
+    throw new Error("Não consegui ler as animações do Bino em base64.");
   }
   binoAnimationsCache = files;
   return files;
