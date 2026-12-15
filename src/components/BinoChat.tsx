@@ -27,11 +27,13 @@ import {
   iconChevronLeft,
   iconChevronRight,
   iconAlertTriangle,
+  iconCamera,
   iconCheck,
   iconChevronUp,
   iconCircleCheck,
   iconCopyOutline,
   iconFuel,
+  iconImage,
   iconLoader2,
   iconMic,
   iconMoreVertical,
@@ -56,8 +58,11 @@ import {
   BINO_PROPOSAL_OFFLINE_NOTICE,
   BINO_PROPOSAL_UNKNOWN_NOTICE,
   BinoChatError,
+  binoImagePayloadFromDataUrl,
   callBinoAudio,
   callBinoChatWithProposal,
+  callBinoImage,
+  compressBinoImage,
   confirmBinoProposal,
   clearAllBinoConversations,
   countPendingBinoMessages,
@@ -85,6 +90,8 @@ import {
   undoBinoRecord,
   type BinoAudioPayload,
   type BinoChatMessage,
+  type BinoCompressedImage,
+  type BinoImagePayload,
   type BinoConversation,
   type BinoSuggestion,
 } from "@/lib/binoChat";
@@ -162,6 +169,28 @@ function isTerminalAudioError(error_: unknown): boolean {
   );
 }
 
+// Idem para foto: reenviar a mesma foto não resolve formato
+// inválido/grande demais/configuração. Indisponível e limite
+// diário NÃO são terminais: ganham "Tentar de novo" com a foto.
+const TERMINAL_IMAGE_CODES = new Set([
+  "imagem_configuracao",
+  "imagem_invalida",
+  "imagem_muito_grande",
+  "imagem_formato_nao_suportado",
+  "imagem_so_no_chat",
+]);
+
+function isTerminalImageError(error_: unknown): boolean {
+  return (
+    error_ instanceof BinoChatError &&
+    TERMINAL_IMAGE_CODES.has(error_.reasonCode ?? "")
+  );
+}
+
+function isTerminalAttachmentError(error_: unknown): boolean {
+  return isTerminalAudioError(error_) || isTerminalImageError(error_);
+}
+
 const OFFLINE_OPTIONS = [
   { name: "Leve", model: "Gemma 3 1B", size: "0,62 GB", hint: "Celular mais fraco" },
   { name: "Equilibrada", model: "Qwen3.5-2B", size: "1,27 GB", hint: "Recomendada para a maioria" },
@@ -177,6 +206,16 @@ const OFFLINE_OPTIONS = [
 // espaço o save descarta o áudio e avisa (ver saveBinoConversations).
 const MAX_AUDIO_SECONDS = 60;
 const MAX_AUDIO_DATA_URL_BYTES = 100_000;
+
+function formatMemoryDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
 
 function formatAudioTime(totalSeconds: number): string {
   const minutes = Math.floor(totalSeconds / 60);
@@ -996,7 +1035,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const gestureHandledRef = useRef(false);
   // Fila, nunca slot único: enviar de novo enquanto o Bino responde
   // não pode sobrescrever a pergunta anterior (Codex/Gitar, PR #304).
-  const pendingSendsRef = useRef<Array<{ text: string; conversationId: string; userId: string | null }>>([]);
+  const pendingSendsRef = useRef<
+    Array<{
+      text: string;
+      conversationId: string;
+      userId: string | null;
+      image?: BinoCompressedImage;
+    }>
+  >([]);
   useEffect(() => {
     const onFocusIn = (e: FocusEvent) => {
       const t = e.target as HTMLElement | null;
@@ -1026,6 +1072,22 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [menuChatId, setMenuChatId] = useState<string | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const [input, setInput] = useState("");
+  // Foto anexada esperando envio, com prévia e remover. Presa à
+  // conversa onde foi anexada ("mini" = caixinha antes da conversa
+  // existir): trocar de conversa não manda a foto na conversa
+  // errada, e voltar encontra a prévia onde ela estava.
+  const [attachedImage, setAttachedImage] = useState<{
+    image: BinoCompressedImage;
+    conversationId: string;
+  } | null>(null);
+  const [imageProcessing, setImageProcessing] = useState(false);
+  const [attachMenuFor, setAttachMenuFor] = useState<"chat" | "mini" | null>(
+    null,
+  );
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  // Para onde o arquivo escolhido vai: conversa aberta ou miniatura.
+  const attachTargetRef = useRef<string>("mini");
   const [sending, setSending] = useState(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   // Cartões desfazendo agora, por mensagem: o estado guardado
@@ -1104,6 +1166,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     history: Array<{ role: "user" | "bino"; text: string }>;
     /** Quando a pergunta foi um áudio, o retry reenvia o mesmo áudio. */
     audio?: BinoAudioPayload;
+    /** Quando a pergunta levou foto, o retry reenvia a mesma foto. */
+    image?: BinoImagePayload;
+    /** Foto real sem os bytes aqui: retry avisa, não manda como texto. */
+    imageAttached?: boolean;
     messageId?: string;
     /**
      * Itens que já estavam na fila quando o envio original começou.
@@ -1139,6 +1205,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           text: item.text,
           history: [],
           audio: item.audio,
+          image: item.image,
+          imageAttached: Boolean(item.imageAttached || item.image),
           messageId: item.messageId ?? item.queueId,
           // Posição original reconstruída da fila gravada: sem o
           // snapshot, o retry tratava quem estava atrás como
@@ -1193,7 +1261,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const failedIdentity = useCallback(
     (entry: FailedSend) =>
       entry.messageId ??
-      `${entry.conversationId}|${entry.text}|${entry.audio?.data ?? ""}`,
+      `${entry.conversationId}|${entry.text}|${entry.audio?.data ?? ""}|${entry.image?.data.length ?? 0}:${entry.image?.data.slice(0, 64) ?? ""}`,
     [],
   );
   const upsertFailedSend = useCallback(
@@ -1262,6 +1330,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // áudio, sem reaparecer a cada salvamento (o id fica marcado).
   const [audioDroppedNotice, setAudioDroppedNotice] = useState(false);
   const notifiedAudioIdsRef = useRef<Set<string>>(new Set());
+  const [imageDroppedNotice, setImageDroppedNotice] = useState(false);
+  const notifiedImageIdsRef = useRef<Set<string>>(new Set());
   // Celular sem espaço nenhum: avisa uma vez por episódio — se o save
   // voltar a funcionar, o aviso pode aparecer de novo numa próxima vez.
   const [storageFullNotice, setStorageFullNotice] = useState(false);
@@ -1287,6 +1357,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setMiniOutgoing([]);
     pendingSendsRef.current = [];
     setComposerText("");
+    setAttachedImage(null);
+    setAttachMenuFor(null);
     setView("list");
     setSearch("");
     // Gravação é da conta anterior: a tela não mostra mais os
@@ -1352,6 +1424,18 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       return;
     }
     storageFullNotifiedRef.current = false;
+    if (result.imageDropped) {
+      const imageIds = conversations.flatMap((chat) =>
+        chat.messages
+          .filter((message) => Boolean(message.imageUrl))
+          .map((message) => message.id),
+      );
+      const freshImages = imageIds.filter(
+        (id) => !notifiedImageIdsRef.current.has(id),
+      );
+      freshImages.forEach((id) => notifiedImageIdsRef.current.add(id));
+      if (freshImages.length > 0) setImageDroppedNotice(true);
+    }
     if (result.audioDropped) {
       const dataAudioIds = conversations.flatMap((chat) =>
         chat.messages
@@ -1454,13 +1538,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     [updateConversation],
   );
 
-  // Guarda o áudio na fila offline; se não couber no celular, avisa
-  // e deixa o "Tentar de novo" com o mesmo áudio.
-  const queueAudioOrFail = useCallback(
+  // Guarda áudio/foto na fila offline; se não couber no celular,
+  // avisa e deixa o "Tentar de novo" com o mesmo arquivo — a
+  // pergunta nunca some em silêncio prometendo envio automático.
+  const queueAttachmentOrFail = useCallback(
     (
       conversationId: string,
       messageId: string,
-      audio: BinoAudioPayload,
+      text: string,
+      attachment: { audio?: BinoAudioPayload; image?: BinoImagePayload },
       history: Array<{ role: "user" | "bino"; text: string }>,
       pendingWhenQueued: boolean,
       queuedBeforeMessageIds?: ReadonlySet<string>,
@@ -1480,10 +1566,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       const queued = queueBinoMessageForChat(
         userId,
         conversationId,
-        "[Áudio]",
-        audio,
+        text,
+        attachment.audio,
         messageId,
-        { queuedBeforeMessageIds: positionBefore },
+        {
+          queuedBeforeMessageIds: positionBefore,
+          ...(attachment.image ? { image: attachment.image } : {}),
+        },
       );
       setPendingCount(countPendingBinoMessages(userId));
       setMessagePending(
@@ -1494,9 +1583,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       if (!queued) {
         upsertFailedSend({
           conversationId,
-          text: "[Áudio]",
+          text,
           history,
-          audio,
+          audio: attachment.audio,
+          image: attachment.image,
+          imageAttached: Boolean(attachment.image),
           messageId,
           queuedBeforeMessageIds: [...positionBefore],
           error: QUEUE_FULL_NOTICE,
@@ -1505,6 +1596,27 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       return queued;
     },
     [userId, setMessagePending, upsertFailedSend],
+  );
+
+  const queueAudioOrFail = useCallback(
+    (
+      conversationId: string,
+      messageId: string,
+      audio: BinoAudioPayload,
+      history: Array<{ role: "user" | "bino"; text: string }>,
+      pendingWhenQueued: boolean,
+      queuedBeforeMessageIds?: ReadonlySet<string>,
+    ): boolean =>
+      queueAttachmentOrFail(
+        conversationId,
+        messageId,
+        "[Áudio]",
+        { audio },
+        history,
+        pendingWhenQueued,
+        queuedBeforeMessageIds,
+      ),
+    [queueAttachmentOrFail],
   );
 
   // A resposta está demorando: avisa que pode ser a troca de provedor.
@@ -1735,12 +1847,69 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               (!item.messageId &&
                 !entry.messageId &&
                 entry.text === item.text &&
-                entry.audio?.data === item.audio?.data);
+                entry.audio?.data === item.audio?.data &&
+                entry.image?.data === item.image?.data);
             return !sameItem;
           }),
         );
       try {
-        if (item.audio) {
+        if (item.image) {
+          const caption = item.text === "[Foto]" ? undefined : item.text;
+          const { reply, proposal } = await callBinoImage(
+            item.image,
+            caption,
+            historyWithDelivered(item.conversationId, ownMessages),
+          );
+          if (
+            item.messageId &&
+            chat.messages.some((message) => message.id === item.messageId)
+          ) {
+            setMessagePending(item.conversationId, item.messageId, false);
+          } else {
+            updateConversation(item.conversationId, (entry) => {
+              const index = entry.messages.findIndex(
+                (message) => message.pending && message.imageAttached,
+              );
+              return {
+                ...entry,
+                messages: entry.messages.map((message, i) =>
+                  i === index ? { ...message, pending: false } : message,
+                ),
+              };
+            });
+          }
+          const replyId = appendReply(item.conversationId, reply, proposal);
+          rememberDelivery(
+            item.conversationId,
+            item.text,
+            item.messageId ??
+              chat.messages.find(
+                (message) => message.pending && message.imageAttached,
+              )?.id,
+            reply,
+            replyId,
+          );
+        } else if (
+          !item.audio &&
+          (item.imageAttached ||
+            chat.messages.some(
+              (message) =>
+                message.id === item.messageId &&
+                (message.imageAttached || message.imageUrl),
+            ))
+        ) {
+          // Foto real guardada torta/sem os bytes: mandar o
+          // placeholder (ou só a legenda) como pergunta seria
+          // mentira. Sai da fila com aviso e a bolha continua na
+          // conversa para ele mandar de novo. "[Foto]" digitado,
+          // sem marcador de anexo, cai no ramo de texto abaixo.
+          showError(
+            "Não consegui responder",
+            "Não consegui olhar essa foto que ficou guardada. Manda ela de novo pra mim.",
+          );
+          clearOwnFailedSend();
+          setMessagePending(item.conversationId, item.messageId, false);
+        } else if (item.audio) {
           const result = await callBinoAudio(
             item.audio,
             historyWithDelivered(item.conversationId, ownMessages),
@@ -1808,7 +1977,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         }
       } catch (error_) {
         const friendly = friendlyBinoError(error_);
-        if (isTerminalAudioError(error_)) {
+        if (isTerminalAttachmentError(error_)) {
           // Terminal: sai da fila para não travar as seguintes e a
           // bolha fica na conversa, sem pendente preso nem retry.
           showError("Não consegui responder", friendly);
@@ -1851,6 +2020,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             text: item.text,
             history: historyWithDelivered(item.conversationId, ownMessages),
             audio: item.audio,
+            image: item.image,
+            imageAttached: Boolean(item.imageAttached || item.image),
             messageId: item.messageId ?? item.queueId,
             queuedBeforeMessageIds: beforeIds,
             error: friendly,
@@ -2029,20 +2200,44 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     clearError();
   };
 
-  const sendMessage = async (rawText: string) => {
-    const text = rawText.trim();
+  const sendMessage = async (
+    rawText: string,
+    image?: BinoCompressedImage,
+    options?: { fromComposer?: boolean },
+  ): Promise<boolean> => {
+    const caption = rawText.trim();
+    // Com foto, a legenda é opcional; sem foto, texto vazio não vai.
     // Drenagem da fila em andamento conta como envio (flushPending
     // marca sending), mas a trava pelo ref vale já no mesmo instante,
     // antes de a tela atualizar: pergunta nova não fura a fila.
-    if (!text || sending || flushingRef.current || !active || !userId) return;
+    if (
+      (!caption && !image) ||
+      sending ||
+      flushingRef.current ||
+      !active ||
+      !userId
+    ) {
+      return false;
+    }
+    const text = caption || "[Foto]";
 
     setError(null);
     setErrorTitle(null);
     setSecondaryError(null);
     secondaryErrorForRef.current = null;
-    setInput("");
-    // Ao enviar, o teclado fecha.
-    inputRef.current?.blur();
+    if (options?.fromComposer !== false) {
+      setInput("");
+      // Ao enviar, o teclado fecha.
+      inputRef.current?.blur();
+    }
+    // A prévia sai do composer só quando o envio foi aceito — e só
+    // a foto que foi enviada, nunca um anexo de outra conversa.
+    if (image) {
+      setAttachedImage((current) =>
+        current?.image.payload.data === image.payload.data ? null : current,
+      );
+      setAttachMenuFor(null);
+    }
     const priorMessages = active.messages;
     const transitionsAtSendStart = onlineTransitionsRef.current;
     // Fila ou retry aguardando nesta conversa: entra atrás, em
@@ -2053,12 +2248,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         failedSendsRef.current.some(
           (entry) => entry.conversationId === active.id,
         ));
-    const userMessage = newMessage("user", text, !online || queueBehind);
+    const userMessage: BinoChatMessage = {
+      ...newMessage("user", text, !online || queueBehind),
+      ...(image
+        ? { imageUrl: image.dataUrl, imageAttached: true }
+        : {}),
+    };
     updateConversation(active.id, (chat) => ({
       ...chat,
       title: chat.messages.some((message) => message.role === "user")
         ? chat.title
-        : titleFromMessage(text),
+        : caption
+          ? titleFromMessage(caption)
+          : "Foto",
       messages: [...chat.messages, userMessage],
     }));
 
@@ -2070,11 +2272,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         text,
         undefined,
         userMessage.id,
+        image ? { image: image.payload } : undefined,
       );
       setPendingCount(countPendingBinoMessages(userId));
       if (!queued) {
         // Não coube guardar: não promete envio automático — avisa e
-        // deixa o "Tentar de novo" com a pergunta.
+        // deixa o "Tentar de novo" com a pergunta (e a foto junto).
         updateConversation(active.id, (chat) => ({
           ...chat,
           messages: chat.messages.map((message) =>
@@ -2087,6 +2290,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           conversationId: active.id,
           text,
           history: historyForBino(priorMessages),
+          image: image?.payload,
+          imageAttached: Boolean(image),
           messageId: userMessage.id,
           queuedBeforeMessageIds: [...queuedBeforeQueue],
           error: QUEUE_FULL_NOTICE,
@@ -2099,7 +2304,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         // sim poderia ser resposta perdida e cota em dobro.)
         flushQueueIfOnline();
       }
-      return;
+      return true;
     }
 
     const queuedBefore = queuedMessageIds(active.id);
@@ -2109,13 +2314,20 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     setCanStop(true);
     try {
       // O Bino lembra da conversa: o histórico vai junto.
-      const { reply, proposal } = await callBinoChatWithProposal(
-        text,
-        historyForBino(priorMessages),
-        controller.signal,
-      );
+      const { reply, proposal } = image
+        ? await callBinoImage(
+            image.payload,
+            caption || undefined,
+            historyForBino(priorMessages),
+            controller.signal,
+          )
+        : await callBinoChatWithProposal(
+            text,
+            historyForBino(priorMessages),
+            controller.signal,
+          );
       const replyId = appendReply(active.id, reply, proposal);
-      // Áudio guardado atrás deste envio sai agora, com contexto.
+      // Pergunta guardada atrás deste envio sai agora, com contexto.
       if (typeof navigator !== "undefined" && navigator.onLine) {
         void flushPending({
           conversationId: active.id,
@@ -2136,7 +2348,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           text,
           undefined,
           userMessage.id,
-          { queuedBeforeMessageIds: queuedBefore },
+          {
+            queuedBeforeMessageIds: queuedBefore,
+            ...(image ? { image: image.payload } : {}),
+          },
         );
         setPendingCount(countPendingBinoMessages(userId));
         if (queued) {
@@ -2181,15 +2396,23 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             conversationId: active.id,
             text,
             history: historyForBino(priorMessages),
+            image: image?.payload,
+            imageAttached: Boolean(image),
             messageId: userMessage.id,
             queuedBeforeMessageIds: [...queuedBefore],
             error: QUEUE_FULL_NOTICE,
           });
         }
+      } else if (isTerminalImageError(error_)) {
+        // Foto que o servidor recusou de vez: sem "Tentar de novo"
+        // da mesma foto; a bolha continua e o que estava atrás
+        // drena no fim do envio.
+        showError("Não consegui responder", friendly);
+        flushDeferredRef.current = {};
       } else {
         // Inclui limite diário (429): nunca enfileira para reenvio
         // automático — fica só o "Tentar de novo" manual desta
-        // mensagem, sem apagar retry de outra.
+        // mensagem (com a foto), sem apagar retry de outra.
         flushDeferredRef.current = {
           excludeConversationId: active.id,
           queuedBeforeMessageIds: [...queuedBefore],
@@ -2198,6 +2421,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           conversationId: active.id,
           text,
           history: historyForBino(priorMessages),
+          image: image?.payload,
+          imageAttached: Boolean(image),
           messageId: userMessage.id,
           queuedBeforeMessageIds: [...queuedBefore],
           error: friendly,
@@ -2210,6 +2435,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       }
       endDirectSending();
     }
+    return true;
   };
 
   // Parar: cancela o pedido em andamento e libera a tela. A pergunta
@@ -2482,6 +2708,17 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       .reverse()
       .find((entry) => entry.role === "user");
     if (!question) return;
+    const questionImage = question.imageAttached
+      ? binoImagePayloadFromDataUrl(question.imageUrl)
+      : undefined;
+    if (question.imageAttached && !questionImage) {
+      // A foto não coube guardada neste celular: refazer só com o
+      // texto fingiria que eu olhei de novo. Peço a foto outra vez.
+      setError(
+        "Não guardei essa foto neste celular, então não consigo refazer olhando pra ela. Manda a foto de novo pra mim.",
+      );
+      return;
+    }
     const prior = active.messages.slice(
       0,
       active.messages.findIndex((entry) => entry.id === question.id),
@@ -2495,11 +2732,22 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     abortRef.current = controller;
     setCanStop(true);
     try {
-      const { reply, proposal } = await callBinoChatWithProposal(
-        `${question.text}${instruction}`,
-        historyForBino(prior),
-        controller.signal,
-      );
+      const questionCaption =
+        question.text === "[Foto]" && question.imageAttached
+          ? ""
+          : question.text;
+      const { reply, proposal } = questionImage
+        ? await callBinoImage(
+            questionImage,
+            `${questionCaption}${instruction}`.trim(),
+            historyForBino(prior),
+            controller.signal,
+          )
+        : await callBinoChatWithProposal(
+            `${question.text}${instruction}`,
+            historyForBino(prior),
+            controller.signal,
+          );
       updateConversation(active.id, (chat) => ({
         ...chat,
         messages: chat.messages.map((entry) => {
@@ -2609,7 +2857,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               message.pending &&
               (failedSend.audio
                 ? Boolean(message.audioUrl)
-                : message.text === failedSend.text),
+                : failedSend.image || failedSend.imageAttached
+                  ? Boolean(message.imageAttached)
+                  : message.text === failedSend.text),
           )?.id);
     if (ownQueued) {
       // Sem confirmar a remoção gravada, NÃO envia: a entrada
@@ -2643,6 +2893,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           queuedBeforeMessageIds: queuedBefore,
           manualOnly,
           queueId: ownQueued.queueId,
+          ...(failedSend.image ? { image: failedSend.image } : {}),
+          ...(failedSend.imageAttached ? { imageAttached: true } : {}),
         },
       );
       setPendingCount(countPendingBinoMessages(userId));
@@ -2665,7 +2917,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         failedSend.text,
         failedSend.audio,
         failedSend.messageId,
-        { queuedBeforeMessageIds: queuedBefore },
+        {
+          queuedBeforeMessageIds: queuedBefore,
+          ...(failedSend.image ? { image: failedSend.image } : {}),
+          ...(failedSend.imageAttached ? { imageAttached: true } : {}),
+        },
       );
       setPendingCount(countPendingBinoMessages(userId));
       if (queued) {
@@ -2698,6 +2954,21 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       }
       return;
     }
+    if (!failedSend.image && !failedSend.audio && failedSend.imageAttached) {
+      // Foto real cujos bytes se perderam: reenviar "[Foto]"/legenda
+      // como texto fingiria que eu olhei. Avisa, limpa o retry e
+      // libera quem estava atrás na fila.
+      showError(
+        "Não consegui responder",
+        "Não consegui olhar essa foto que ficou guardada. Manda ela de novo pra mim.",
+      );
+      removeFailedSend(failedSend.messageId);
+      setMessagePending(failedSend.conversationId, bubbleId, false);
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        void flushPending();
+      }
+      return;
+    }
     // Histórico recalculado na hora do retry, sem a própria bolha,
     // sem pendentes e sem bolhas de outros retries aguardando.
     const otherFailedIds = new Set(
@@ -2717,7 +2988,22 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     beginDirectSending();
     try {
       let seed: DeliveredSeed;
-      if (failedSend.audio) {
+      if (failedSend.image) {
+        const { reply, proposal } = await callBinoImage(
+          failedSend.image,
+          failedSend.text === "[Foto]" ? undefined : failedSend.text,
+          retryHistory,
+        );
+        setMessagePending(failedSend.conversationId, bubbleId, false);
+        const replyId = appendReply(failedSend.conversationId, reply, proposal);
+        seed = {
+          conversationId: failedSend.conversationId,
+          userText: failedSend.text,
+          userMessageId: bubbleId ?? failedSend.messageId,
+          replyText: reply,
+          replyId,
+        };
+      } else if (failedSend.audio) {
         const result = await callBinoAudio(failedSend.audio, retryHistory);
         applyTranscript(failedSend.conversationId, bubbleId, result.transcript);
         setMessagePending(failedSend.conversationId, bubbleId, false);
@@ -2762,7 +3048,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           failedSend.text,
           failedSend.audio,
           failedSend.messageId,
-          { queuedBeforeMessageIds: queuedBefore },
+          {
+            queuedBeforeMessageIds: queuedBefore,
+            ...(failedSend.image ? { image: failedSend.image } : {}),
+            ...(failedSend.imageAttached ? { imageAttached: true } : {}),
+          },
         );
         setPendingCount(countPendingBinoMessages(userId));
         if (!queued) {
@@ -2800,7 +3090,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           };
         }
         flushQueueIfOnline(transitionsAtSendStart);
-      } else if (isTerminalAudioError(error_)) {
+      } else if (isTerminalAttachmentError(error_)) {
         // Definitivo: sem "Tentar de novo" do mesmo arquivo; o que
         // estava atrás drena no fim, respeitando outros retries.
         removeFailedSend(failedSend.messageId);
@@ -2833,7 +3123,41 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
   const handleSubmit = (event?: React.FormEvent<HTMLFormElement>) => {
     event?.preventDefault();
-    void sendMessage(input);
+    const attached =
+      attachedImage && active && attachedImage.conversationId === active.id
+        ? attachedImage.image
+        : undefined;
+    void sendMessage(input, attached);
+  };
+
+  // Escolheu/tir ou a foto: comprime neste celular e mostra a
+  // prévia no composer. Nada é enviado ainda — só no toque de
+  // enviar, com a legenda que estiver no campo.
+  const handleImageFile = async (file: File | undefined) => {
+    if (!file || !userId) return;
+    const targetConversationId = attachTargetRef.current;
+    const ownerId = userId;
+    setAttachMenuFor(null);
+    setImageProcessing(true);
+    try {
+      const image = await compressBinoImage(file);
+      // Trocou de conta ou apagou a conversa enquanto comprimia:
+      // a foto não aparece na conta/conversa errada.
+      if (userIdRef.current !== ownerId) return;
+      if (deletedConversationIdsRef.current.has(targetConversationId)) return;
+      setAttachedImage({ image, conversationId: targetConversationId });
+      clearError();
+    } catch (error_) {
+      if (userIdRef.current !== ownerId) return;
+      showError("Não consegui abrir essa foto", friendlyBinoError(error_));
+    } finally {
+      setImageProcessing(false);
+    }
+  };
+
+  const openAttachMenu = (surfaceKind: "chat" | "mini", conversationId: string) => {
+    attachTargetRef.current = conversationId;
+    setAttachMenuFor((current) => (current === surfaceKind ? null : surfaceKind));
   };
 
   const stopRecordingTracks = useCallback(() => {
@@ -3351,6 +3675,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     deleteBinoConversation(userId, conversationId);
     setConversations((current) => current.filter((chat) => chat.id !== conversationId));
     setConfirmDeleteId(null);
+    // A fila dela saiu junto (foto inclusa): contador e prévia
+    // anexada acompanham, sem foto órfã esperando envio.
+    setPendingCount(countPendingBinoMessages(userId));
+    setAttachedImage((current) =>
+      current?.conversationId === conversationId ? null : current,
+    );
+    if (miniId === conversationId) setMiniId(null);
     // A conversa apagada leva os retries dela junto.
     setFailedSends((current) =>
       current.filter((entry) => entry.conversationId !== conversationId),
@@ -3367,7 +3698,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     );
     if (activeId === conversationId) {
       setActiveId(null);
-      setView("list");
+      // Apagando pela memória (configurações), continua lá vendo a
+      // lista atualizada; apagando a conversa aberta, volta à lista.
+      if (view === "chat") setView("list");
     }
   };
 
@@ -3381,15 +3714,25 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     clearAllBinoConversations(userId);
     setConversations([]);
     setActiveId(null);
+    setMiniId(null);
     setPendingCount(0);
     setConfirmClearAll(false);
+    setConfirmDeleteId(null);
+    setRenamingId(null);
+    setMenuChatId(null);
+    setAttachedImage(null);
+    setAttachMenuFor(null);
+    setInput("");
+    setComposerText("");
+    setSearch("");
     // Apagar tudo leva os retries em memória junto (inclusive os
     // áudios guardados neles).
     setFailedSends([]);
     pendingSendsRef.current = [];
     setMiniOutgoing([]);
     clearError();
-    setView("list");
+    // Fica onde estava (memória nas configurações mostra o vazio
+    // honesto); a lista de recentes também já nasce vazia.
   };
 
   // Caixa de digitar (deslizar pro lado): enviar envia de verdade na
@@ -3410,8 +3753,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     if (index < 0) return;
     const [item] = pendingSendsRef.current.splice(index, 1);
     setMiniOutgoing((current) => current.filter((_, at) => at !== index));
-    const text = item.text;
-    void sendMessage(text);
+    void sendMessage(item.text, item.image, { fromComposer: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, active, sending, flushing, miniSendTick]);
 
@@ -3473,11 +3815,109 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       );
     }
     setComposerText("");
+    setAttachedImage((current) =>
+      current &&
+      (current.conversationId === "mini" || current.conversationId === miniId)
+        ? { ...current, conversationId: miniId }
+        : current,
+    );
+    setAttachMenuFor(null);
     setActiveId(miniId);
     setView("chat");
     setOpen(true);
     if (online) void flushPending();
   };
+
+  // Menu do anexo (padrão Gemini): tirar foto agora ou escolher da
+  // galeria. Fica no fluxo, acima do composer — sem avatar novo,
+  // o cabeçalho continua sendo o único Bino da tela.
+  const renderAttachMenu = (surfaceKind: "chat" | "mini") =>
+    attachMenuFor === surfaceKind ? (
+      <div
+        role="menu"
+        aria-label="Anexar foto"
+        data-testid="bino-attach-menu"
+        className="bino-pop-in overflow-hidden rounded-[1.5rem] border border-border/60 bg-card p-1.5 shadow-2xl"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
+            setAttachMenuFor(null);
+          }
+        }}
+      >
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="bino-attach-camera"
+          onClick={() => cameraInputRef.current?.click()}
+          className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-sm font-bold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <FontAwesomeIcon icon={iconCamera} className="h-5 w-5 text-muted-foreground" />
+          Tirar foto
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="bino-attach-gallery"
+          onClick={() => galleryInputRef.current?.click()}
+          className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-sm font-bold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          <FontAwesomeIcon icon={iconImage} className="h-5 w-5 text-muted-foreground" />
+          Escolher da galeria
+        </button>
+      </div>
+    ) : null;
+
+  // Prévia da foto anexada, com remover e o aviso de privacidade
+  // igual ao do áudio — antes de enviar, nunca depois.
+  const renderImagePreview = (conversationIds: string[]) => {
+    if (imageProcessing) {
+      return (
+        <p
+          role="status"
+          data-testid="bino-image-processing"
+          className="flex items-center gap-2 px-2 py-1 text-xs font-semibold text-muted-foreground"
+        >
+          <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" aria-hidden="true" />
+          Preparando tua foto…
+        </p>
+      );
+    }
+    if (!attachedImage || !conversationIds.includes(attachedImage.conversationId)) {
+      return null;
+    }
+    return (
+      <div data-testid="bino-image-preview" className="px-1 pb-1">
+        <div className="flex items-center gap-3">
+          <img
+            src={attachedImage.image.dataUrl}
+            alt="Foto que tu vai me mandar"
+            className="h-16 w-16 shrink-0 rounded-2xl object-cover ring-1 ring-border"
+          />
+          <p className="min-w-0 flex-1 text-xs font-semibold leading-snug text-muted-foreground">
+            Foto pronta. Escreve uma legenda se quiser e toca em enviar.
+            <span className="mt-0.5 block font-normal">
+              Evita foto com CPF, placa ou banco. Mando a foto pro Google analisar.
+            </span>
+          </p>
+          <button
+            type="button"
+            data-testid="bino-image-remove"
+            aria-label="Remover a foto anexada"
+            onClick={() => setAttachedImage(null)}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const attachedForActive =
+    attachedImage && active && attachedImage.conversationId === active.id
+      ? attachedImage.image
+      : undefined;
 
   // Dica permanente de deslize: a setinha do lado aponta pro centro da
   // tela, conforme o lado onde o medalhão está parado.
@@ -3485,6 +3925,35 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
   return (
     <>
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        data-testid="bino-image-gallery-input"
+        aria-label="Escolher uma foto da galeria"
+        tabIndex={-1}
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          void handleImageFile(file);
+        }}
+      />
+      <input
+        ref={cameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        data-testid="bino-image-camera-input"
+        aria-label="Tirar uma foto agora"
+        tabIndex={-1}
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          void handleImageFile(file);
+        }}
+      />
       {!open && !formFocused && (medallionExpanded || composerOpen || miniOpen) && (
         <button
           type="button"
@@ -3557,12 +4026,30 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               <div className="mt-2 flex max-h-[46vh] flex-col gap-2 overflow-y-auto pr-0.5" aria-live="polite">
                 {miniMessages.map((message) =>
                   message.role === "user" ? (
-                    <p key={message.id} className="bino-bubble-user max-w-[88%] self-end rounded-[1.25rem] rounded-br-md bg-muted px-3.5 py-2 text-sm text-foreground">
-                      {message.text}
+                    <div key={message.id} className="bino-bubble-user max-w-[88%] self-end rounded-[1.25rem] rounded-br-md bg-muted px-3.5 py-2 text-sm text-foreground">
+                      {message.imageUrl ? (
+                        <img
+                          src={message.imageUrl}
+                          alt="Foto que tu me mandou"
+                          data-testid="bino-chat-image"
+                          className="mb-1.5 max-h-44 w-full rounded-2xl object-cover"
+                        />
+                      ) : message.imageAttached ? (
+                        <span className="mb-1 flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
+                          <FontAwesomeIcon icon={iconImage} className="h-4 w-4" aria-hidden="true" />
+                          Foto enviada
+                        </span>
+                      ) : null}
+                      {!(
+                        message.text === "[Foto]" &&
+                        (message.imageAttached || message.imageUrl)
+                      ) && (
+                        <p className="whitespace-pre-wrap break-words">{message.text}</p>
+                      )}
                       {message.pending && (
                         <span className="mt-0.5 block text-[11px] font-bold opacity-70">Aguardando sinal</span>
                       )}
-                    </p>
+                    </div>
                   ) : (
                     <div key={message.id} className="flex w-full flex-col items-start">
                       <button type="button" onClick={expandMini}
@@ -3629,12 +4116,21 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             </div>
           )}
           {composerOpen && !recording && (
+            <div style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] flex-col gap-2">
+              {renderAttachMenu("mini")}
+              {renderImagePreview([miniId ?? "mini", "mini"])}
             <form
-              style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] bino-composer-in items-center gap-1 rounded-[1.75rem] border border-border/60 bg-card p-1.5 shadow-2xl"
+              className="flex w-full bino-composer-in items-center gap-1 rounded-[1.75rem] border border-border/60 bg-card p-1.5 shadow-2xl"
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = composerText.trim();
-                if (!text) return;
+                const attached =
+                  attachedImage &&
+                  (attachedImage.conversationId === "mini" ||
+                    attachedImage.conversationId === miniId)
+                    ? attachedImage.image
+                    : undefined;
+                if (!text && !attached) return;
                 setComposerText("");
                 // Ao enviar, o teclado fecha (caixinha e miniatura).
                 (document.getElementById("bino-composer") as HTMLInputElement | null)?.blur();
@@ -3651,8 +4147,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   text,
                   conversationId: targetId as string,
                   userId,
+                  ...(attached ? { image: attached } : {}),
                 });
-                setMiniOutgoing((current) => [...current, text]);
+                // A foto já entrou na fila da miniatura: a prévia
+                // sai para não parecer que ainda dá pra remover.
+                if (attached) setAttachedImage(null);
+                setAttachMenuFor(null);
+                setMiniOutgoing((current) => [
+                  ...current,
+                  text || "Foto",
+                ]);
                 setMiniSendTick((tick) => tick + 1);
                 surfaceEvent("send");
               }}
@@ -3662,12 +4166,25 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 className="flex h-11 w-10 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95">
                 <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
               </button>
+              <button type="button" data-testid="bino-mini-attach" aria-label="Anexar uma foto pra mim"
+                aria-haspopup="menu" aria-expanded={attachMenuFor === "mini"}
+                disabled={!userId || imageProcessing}
+                onClick={() => openAttachMenu("mini", miniId ?? "mini")}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+                <FontAwesomeIcon icon={imageProcessing ? iconLoader2 : iconPlus} className={`h-5 w-5 ${imageProcessing ? "animate-spin" : ""}`} />
+              </button>
               <label htmlFor="bino-composer" className="sr-only">Fala ou digita pra mim</label>
               <input
                 id="bino-composer"
                 value={composerText}
                 onChange={(event) => setComposerText(event.target.value)}
-                placeholder="Fala ou digita pra mim…"
+                placeholder={
+                  attachedImage &&
+                  (attachedImage.conversationId === "mini" ||
+                    attachedImage.conversationId === miniId)
+                    ? "Legenda (opcional)…"
+                    : "Fala ou digita pra mim…"
+                }
                 className="h-11 min-w-0 flex-1 rounded-full bg-muted/70 px-4 text-[15px] text-foreground outline-none transition focus:bg-muted placeholder:text-muted-foreground"
               />
               <button type="button" data-testid="bino-mini-mic" aria-label="Gravar áudio pro Bino"
@@ -3676,10 +4193,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
               </button>
               <button type="submit" aria-label="Enviar pro Bino"
-                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition active:scale-90 ${composerText.trim() ? "bino-send-ready" : "opacity-70"}`}>
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition active:scale-90 ${composerText.trim() || (attachedImage && (attachedImage.conversationId === "mini" || attachedImage.conversationId === miniId)) ? "bino-send-ready" : "opacity-70"}`}>
                 <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
               </button>
             </form>
+            </div>
           )}
           {gestureHint && (
             <p aria-live="polite" className="bino-hint-pill-in relative overflow-hidden rounded-full bg-card px-3 py-1.5 text-xs font-bold text-foreground shadow-lg">
@@ -4210,7 +4728,214 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   </button>
                 </div>
 
-                <section className="mt-2">
+                <section className="mt-2" aria-label="O que eu guardo de ti">
+                  <h3 className="text-base font-bold text-foreground">
+                    O que eu guardo de ti
+                  </h3>
+                  <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                    Hoje eu guardo nossas conversas só neste celular — é daqui
+                    que eu lembro do que a gente conversou. Ainda não tenho
+                    memória no servidor: se tu trocar de celular ou apagar
+                    aqui, eu não consigo recuperar. Fotos e áudios que
+                    couberam ficam junto da conversa, também só neste celular.
+                  </p>
+                  {pendingCount > 0 && (
+                    <p className="mt-2 text-xs font-semibold text-muted-foreground">
+                      {pendingCount === 1
+                        ? "Tem 1 pergunta guardada esperando sinal pra eu enviar."
+                        : `Tem ${pendingCount} perguntas guardadas esperando sinal pra eu enviar.`}
+                    </p>
+                  )}
+
+                  {conversations.length === 0 ? (
+                    <p
+                      data-testid="bino-memory-empty"
+                      className="mt-4 rounded-2xl bg-muted/60 px-4 py-3 text-sm font-semibold text-muted-foreground"
+                    >
+                      Ainda não guardei nenhuma conversa neste celular.
+                    </p>
+                  ) : (
+                    <ul className="mt-2 divide-y divide-border/60">
+                      {conversations.map((chat) => {
+                        const memoryTitle = displayBinoTitle(chat);
+                        const messageCount = chat.messages.length;
+                        const hasPending = chat.messages.some(
+                          (message) => message.pending,
+                        );
+                        return (
+                          <li key={chat.id} data-testid="bino-memory-item" className="py-2">
+                            <div className="flex items-center gap-1">
+                              <div className="min-w-0 flex-1 px-1 py-1">
+                                <p className="truncate text-[15px] font-semibold text-foreground">
+                                  {memoryTitle}
+                                </p>
+                                <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-muted-foreground">
+                                  <span>{formatMemoryDate(chat.updatedAt)}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    {messageCount === 1
+                                      ? "1 mensagem"
+                                      : `${messageCount} mensagens`}
+                                  </span>
+                                  {hasPending && (
+                                    <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                                      Guardada sem sinal
+                                    </span>
+                                  )}
+                                </p>
+                              </div>
+                              {renamingId !== chat.id && confirmDeleteId !== chat.id && (
+                                <>
+                                  <button
+                                    type="button"
+                                    data-testid="bino-memory-rename"
+                                    aria-label={`Renomear conversa guardada ${memoryTitle}`}
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      setRenamingId(chat.id);
+                                      setRenameValue(memoryTitle);
+                                    }}
+                                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                  >
+                                    <FontAwesomeIcon icon={iconPencil} className="h-4 w-4" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="bino-memory-delete"
+                                    aria-label={`Apagar conversa guardada ${memoryTitle}`}
+                                    onClick={() => {
+                                      setRenamingId(null);
+                                      setConfirmDeleteId(chat.id);
+                                    }}
+                                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                  >
+                                    <FontAwesomeIcon icon={iconTrash2} className="h-4 w-4" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                            {renamingId === chat.id && (
+                              <div className="flex items-center gap-2 px-1 pb-2 pt-1">
+                                <input
+                                  data-testid="bino-memory-rename-input"
+                                  value={renameValue}
+                                  onChange={(event) => setRenameValue(event.target.value)}
+                                  onKeyDown={(event) => {
+                                    if (event.key === "Escape") {
+                                      event.stopPropagation();
+                                      setRenamingId(null);
+                                    }
+                                  }}
+                                  aria-label="Novo nome da conversa guardada"
+                                  autoFocus
+                                  className="h-11 min-w-0 flex-1 rounded-full bg-muted/70 px-4 text-[15px] text-foreground outline-none transition focus:bg-muted focus:ring-2 focus:ring-primary"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label="Salvar novo nome da conversa guardada"
+                                  onClick={() => {
+                                    const clean = renameValue
+                                      .replace(/\s+/g, " ")
+                                      .trim()
+                                      .slice(0, 60);
+                                    if (clean) {
+                                      renameBinoConversation(userId, chat.id, clean);
+                                      setConversations((current) =>
+                                        current.map((entry) =>
+                                          entry.id === chat.id
+                                            ? {
+                                                ...entry,
+                                                title: clean,
+                                                updatedAt: new Date().toISOString(),
+                                              }
+                                            : entry,
+                                        ),
+                                      );
+                                    }
+                                    setRenamingId(null);
+                                  }}
+                                  className="flex h-11 shrink-0 items-center justify-center rounded-full bg-lime-400 px-5 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95"
+                                >
+                                  Salvar
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Cancelar renomear conversa guardada"
+                                  onClick={() => setRenamingId(null)}
+                                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] active:scale-95"
+                                >
+                                  <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
+                                </button>
+                              </div>
+                            )}
+                            {confirmDeleteId === chat.id && (
+                              <div className="flex items-center gap-2 px-1 pb-2 pt-1">
+                                <p className="min-w-0 flex-1 text-sm text-muted-foreground">
+                                  Apagar esta conversa deste celular? Não dá pra desfazer.
+                                </p>
+                                <button
+                                  type="button"
+                                  data-testid="bino-memory-delete-confirm"
+                                  aria-label={`Confirmar apagar conversa guardada ${memoryTitle}`}
+                                  onClick={() => handleDelete(chat.id)}
+                                  className="flex h-11 shrink-0 items-center justify-center rounded-full bg-destructive px-5 text-sm font-bold text-destructive-foreground transition active:scale-95"
+                                >
+                                  Apagar
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label="Cancelar apagar conversa guardada"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="flex h-11 shrink-0 items-center justify-center rounded-full bg-muted px-5 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-95"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+
+                  {conversations.length > 0 &&
+                    (confirmClearAll ? (
+                      <span className="mt-4 flex gap-2">
+                        <button
+                          type="button"
+                          data-testid="bino-chat-clear-confirm"
+                          onClick={handleClearAll}
+                          className="flex h-12 flex-1 items-center justify-center rounded-full bg-destructive px-4 text-sm font-bold text-destructive-foreground transition active:scale-[0.98]"
+                        >
+                          Apagar tudo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearAll(false)}
+                          className="flex h-12 flex-1 items-center justify-center rounded-full bg-muted px-4 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
+                        >
+                          Cancelar
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="bino-chat-clear"
+                        onClick={() => setConfirmClearAll(true)}
+                        className="mt-4 flex h-12 w-full items-center justify-center rounded-full bg-destructive/10 px-4 text-sm font-bold text-destructive transition hover:bg-destructive/15 active:scale-[0.98]"
+                      >
+                        Apagar tudo que eu guardo de ti
+                      </button>
+                    ))}
+                  {confirmClearAll && conversations.length > 0 && (
+                    <p className="mt-2 text-xs font-semibold text-muted-foreground">
+                      Isso apaga todas as conversas, fotos, áudios e perguntas
+                      guardadas neste celular. Não dá pra desfazer.
+                    </p>
+                  )}
+                </section>
+
+                <section className="mt-8 border-t border-border/60 pt-6">
                   <h3 className="text-base font-bold text-foreground">IA offline</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
                     A IA offline ainda não chegou. Quando chegar, tu escolhe uma vez se quer
@@ -4238,41 +4963,6 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     Baixar gasta espaço e internet — o ideal é baixar no Wi-Fi. Celular fraco
                     pode ficar lento com a versão forte.
                   </p>
-                </section>
-
-                <section className="mt-8 border-t border-border/60 pt-6">
-                  <h3 className="text-base font-bold text-foreground">Apagar conversas</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Eu guardo nossas conversas só neste celular. Apagar apaga tudo e não dá pra desfazer.
-                  </p>
-                  {confirmClearAll ? (
-                    <span className="mt-3 flex gap-2">
-                      <button
-                        type="button"
-                        data-testid="bino-chat-clear-confirm"
-                        onClick={handleClearAll}
-                        className="flex h-12 flex-1 items-center justify-center rounded-full bg-destructive px-4 text-sm font-bold text-destructive-foreground transition active:scale-[0.98]"
-                      >
-                        Apagar tudo
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmClearAll(false)}
-                        className="flex h-12 flex-1 items-center justify-center rounded-full bg-muted px-4 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
-                      >
-                        Cancelar
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      data-testid="bino-chat-clear"
-                      onClick={() => setConfirmClearAll(true)}
-                      className="mt-4 flex h-12 w-full items-center justify-center rounded-full bg-destructive/10 px-4 text-sm font-bold text-destructive transition hover:bg-destructive/15 active:scale-[0.98]"
-                    >
-                      Apagar todas as conversas
-                    </button>
-                  )}
                 </section>
               </div>
             )}
@@ -4370,6 +5060,30 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                               )
                             }
                           />
+                        ) : message.imageAttached ? (
+                          <span className="block">
+                            {message.imageUrl ? (
+                              <img
+                                src={message.imageUrl}
+                                alt="Foto que tu me mandou"
+                                data-testid="bino-chat-image"
+                                className="max-h-72 w-full rounded-[1.1rem] object-cover"
+                              />
+                            ) : (
+                              <span className="flex items-center gap-2 text-sm font-bold text-muted-foreground">
+                                <FontAwesomeIcon icon={iconImage} className="h-5 w-5" aria-hidden="true" />
+                                Foto enviada
+                                <span className="text-[11px] font-medium">
+                                  (não coube guardar neste celular)
+                                </span>
+                              </span>
+                            )}
+                            {message.text !== "[Foto]" && (
+                              <span className="mt-1.5 block whitespace-pre-wrap break-words">
+                                {message.text}
+                              </span>
+                            )}
+                          </span>
                         ) : message.audioUrl ? (
                           <span className="block">
                             <audio
@@ -4574,7 +5288,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                                     message.pending &&
                                     (entry.audio
                                       ? Boolean(message.audioUrl)
-                                      : message.text === entry.text),
+                                      : entry.image
+                                        ? Boolean(message.imageAttached)
+                                        : message.text === entry.text),
                                 )?.id,
                             false,
                           ),
@@ -4648,6 +5364,32 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   </div>
                 )}
 
+                {imageDroppedNotice && (
+                  <div
+                    role="status"
+                    data-testid="bino-chat-image-dropped"
+                    className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
+                  >
+                    <div className="flex items-center gap-3">
+                      <p className="text-sm font-black text-foreground">
+                        A foto não coube no celular
+                      </p>
+                    </div>
+                    <p className="mt-0.5 text-sm font-semibold text-foreground">
+                      Soltei a foto para o resto da conversa não se perder. A
+                      legenda e a minha resposta continuam salvas.
+                    </p>
+                    <button
+                      type="button"
+                      aria-label="Entendi, fechar aviso"
+                      onClick={() => setImageDroppedNotice(false)}
+                      className="mt-2 flex h-11 items-center justify-center rounded-full bg-muted px-5 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
+                    >
+                      Entendi
+                    </button>
+                  </div>
+                )}
+
                 {pendingCount > 0 && (
                   <div
                     data-testid="bino-chat-pending-notice"
@@ -4661,7 +5403,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
 
                 {/* Sugestões sorteadas: 3 por vez, sem repetir as 3
                     anteriores. Tocar manda a pergunta e sorteia outras 3. */}
-                {!messages.some((message) => message.role === "user") && !sending && !recording && (
+                {!messages.some((message) => message.role === "user") && !sending && !recording && !attachedForActive && (
                 <div
                   data-testid="bino-chat-suggestions"
                   className="flex flex-wrap items-center gap-2 px-5 pb-1 pt-2"
@@ -4713,7 +5455,22 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       onCancel={cancelRecording}
                     />
                   ) : (
+                  <>
+                  {renderAttachMenu("chat")}
+                  {renderImagePreview(active ? [active.id] : [])}
                   <div className="flex items-end gap-1 rounded-[1.75rem] bg-muted/70 px-2 py-1.5 transition focus-within:bg-muted focus-within:ring-2 focus-within:ring-primary/50">
+                    <button
+                      type="button"
+                      data-testid="bino-chat-attach"
+                      aria-label="Anexar uma foto pra mim"
+                      aria-haspopup="menu"
+                      aria-expanded={attachMenuFor === "chat"}
+                      disabled={!userId || imageProcessing}
+                      onClick={() => active && openAttachMenu("chat", active.id)}
+                      className="flex h-11 min-w-11 items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.97] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <FontAwesomeIcon icon={imageProcessing ? iconLoader2 : iconPlus} className={`h-5 w-5 ${imageProcessing ? "animate-spin" : ""}`} />
+                    </button>
                     <button
                       type="button"
                       data-testid="bino-chat-mic"
@@ -4733,10 +5490,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       onKeyDown={(event) => {
                         if (event.key === "Enter" && !event.shiftKey) {
                           event.preventDefault();
-                          void sendMessage(input);
+                          void sendMessage(input, attachedForActive);
                         }
                       }}
-                      placeholder="Fala ou digita pra mim…"
+                      placeholder={
+                        attachedForActive
+                          ? "Legenda (opcional)…"
+                          : "Fala ou digita pra mim…"
+                      }
                       rows={1}
                       // O campo nunca trava enquanto o Bino responde: dá
                       // para ir digitando a próxima pergunta. Só sem login
@@ -4747,13 +5508,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     <button
                       type="submit"
                       data-testid="bino-chat-send"
-                      disabled={sending || !userId || input.trim().length === 0}
+                      disabled={
+                        sending ||
+                        imageProcessing ||
+                        !userId ||
+                        (input.trim().length === 0 && !attachedForActive)
+                      }
                       aria-label="Enviar pergunta pra mim"
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition hover:bg-lime-300 active:scale-95 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60"
                     >
                       <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
                     </button>
                   </div>
+                  </>
                   )}
                 </form>
               </>

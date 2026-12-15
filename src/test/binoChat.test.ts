@@ -6,6 +6,11 @@ import {
   BinoChatError,
   callBinoAudio,
   callBinoChat,
+  binoImagePayloadFromDataUrl,
+  callBinoImage,
+  compressBinoImage,
+  isValidBinoImagePayload,
+  scaledImageDimensions,
   callBinoChatWithProposal,
   confirmBinoProposal,
   clearAllBinoConversations,
@@ -82,6 +87,13 @@ describe("erros do chat do Bino", () => {
     expect(mapBinoChatError("audio_indisponivel")).toContain("Não consegui ouvir");
     expect(mapBinoChatError("audio_configuracao")).toContain("Tenta digitar a pergunta");
     expect(mapBinoChatError("limite_diario")).not.toContain("429");
+    expect(mapBinoChatError("imagem_invalida")).toContain("Não consegui olhar essa foto");
+    expect(mapBinoChatError("imagem_muito_grande")).toContain("grande demais pra mim");
+    expect(mapBinoChatError("imagem_formato_nao_suportado")).toContain("JPG ou PNG");
+    expect(mapBinoChatError("imagem_indisponivel")).toContain("Não consegui olhar tua foto agora");
+    expect(mapBinoChatError("imagem_configuracao")).toContain("problema meu aqui");
+    expect(mapBinoChatError("imagem_so_no_chat")).toContain("aqui na nossa conversa");
+    expect(mapBinoChatError("imagem_qualquer_coisa")).toContain("Não consegui olhar essa foto");
   });
 });
 
@@ -303,6 +315,7 @@ describe("várias conversas do Bino", () => {
       expect(saveBinoConversations("conta-a", [chat])).toEqual({
         ok: true,
         audioDropped: true,
+        imageDropped: false,
       });
       const saved = listBinoConversations("conta-a");
       expect(saved).toHaveLength(1);
@@ -330,6 +343,7 @@ describe("várias conversas do Bino", () => {
       expect(saveBinoConversations("conta-a", [chat])).toEqual({
         ok: false,
         audioDropped: true,
+        imageDropped: false,
       });
       expect(listBinoConversations("conta-a")).toEqual([]);
     } finally {
@@ -349,6 +363,7 @@ describe("várias conversas do Bino", () => {
     expect(saveBinoConversations("conta-a", [chat])).toEqual({
       ok: true,
       audioDropped: false,
+      imageDropped: false,
     });
     expect(listBinoConversations("conta-a")[0].messages[0].audioUrl).toBe(
       "data:audio/webm;base64,AAAA",
@@ -1156,4 +1171,477 @@ describe("revisores PR #312: recusa definitiva, desfazer idempotente e conversa 
       proposalError: expect.stringContaining("viagem já foi encerrada"),
     });
   });
+});
+
+describe("foto do Bino (função bino)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("manda foto com legenda no contrato combinado e devolve a resposta", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Vi a nota: foram 180 litros." },
+      error: null,
+    });
+    const result = await callBinoImage(
+      { data: "AAAA", mimeType: "image/jpeg" },
+      "Quanto foi esse diesel?",
+      [{ role: "bino", text: "Opa, e aí?" }],
+    );
+    expect(result.reply).toContain("180 litros");
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: {
+        role: "chat",
+        message: "Quanto foi esse diesel?",
+        image: { data: "AAAA", mimeType: "image/jpeg" },
+        history: [{ role: "bino", text: "Opa, e aí?" }],
+      },
+      signal: undefined,
+    });
+  });
+
+  it("sem legenda, não manda message vazia", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Olhei a foto." },
+      error: null,
+    });
+    await callBinoImage({ data: "AAAA", mimeType: "image/png" }, "  ", []);
+    const body = invokeMock.mock.calls[0][1].body as Record<string, unknown>;
+    expect(body).not.toHaveProperty("message");
+    expect(body.image).toEqual({ data: "AAAA", mimeType: "image/png" });
+  });
+
+  it("foto torta nem chama a função e erro imagem_* vira pt-BR", async () => {
+    await expect(
+      callBinoImage(
+        { data: "não é base64!", mimeType: "image/jpeg" },
+        undefined,
+        [],
+      ),
+    ).rejects.toMatchObject({ reasonCode: "imagem_invalida" });
+    expect(invokeMock).not.toHaveBeenCalled();
+
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reasonCode: "imagem_muito_grande" },
+      error: null,
+    });
+    await expect(
+      callBinoImage({ data: "AAAA", mimeType: "image/webp" }, undefined, []),
+    ).rejects.toThrow(/grande demais pra mim/);
+  });
+
+  it("fila offline guarda a foto com a legenda e apagar a conversa apaga os dois", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "Olha esse painel", undefined, "m1", {
+      image: { data: "AAAA", mimeType: "image/jpeg" },
+    });
+    expect(listPendingBinoMessages("conta-a")).toEqual([
+      expect.objectContaining({
+        conversationId: "chat-1",
+        text: "Olha esse painel",
+        image: { data: "AAAA", mimeType: "image/jpeg" },
+      }),
+    ]);
+    deleteBinoConversation("conta-a", "chat-1");
+    expect(listPendingBinoMessages("conta-a")).toEqual([]);
+  });
+
+  it("sem espaço, solta a foto e mantém legenda e resposta, avisando", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Olha esse painel",
+      imageUrl: "data:image/jpeg;base64,AAAA",
+      imageAttached: true,
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    chat.messages.push({
+      id: "m2",
+      role: "bino",
+      text: "A luz do óleo tá acesa.",
+      createdAt: "2026-12-11T00:01:00.000Z",
+    });
+    const originalSetItem = Storage.prototype.setItem;
+    const setItemSpy = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation((key: string, value: string) => {
+        if (value.includes("data:image")) throw new Error("QuotaExceededError");
+        return originalSetItem.call(localStorage, key, value);
+      });
+    try {
+      expect(saveBinoConversations("conta-a", [chat])).toEqual({
+        ok: true,
+        audioDropped: false,
+        imageDropped: true,
+      });
+      const saved = listBinoConversations("conta-a");
+      expect(saved[0].messages[0].text).toBe("Olha esse painel");
+      expect(saved[0].messages[0].imageUrl).toBeUndefined();
+      expect(saved[0].messages[0].imageAttached).toBe(true);
+      expect(saved[0].messages[1].text).toContain("luz do óleo");
+    } finally {
+      setItemSpy.mockRestore();
+    }
+  });
+
+  it("com espaço, a foto comprimida continua guardada na conversa", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "[Foto]",
+      imageUrl: "data:image/jpeg;base64,AAAA",
+      imageAttached: true,
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect(saveBinoConversations("conta-a", [chat])).toEqual({
+      ok: true,
+      audioDropped: false,
+      imageDropped: false,
+    });
+    const saved = listBinoConversations("conta-a");
+    expect(saved[0].messages[0].imageUrl).toBe("data:image/jpeg;base64,AAAA");
+    expect(displayBinoTitle({ ...saved[0], title: "Conversa nova" })).toBe("Foto");
+  });
+
+  it("foto guardada torta é descartada ao reler, sem quebrar a conversa", () => {
+    localStorage.setItem(
+      "bino-chats:v1:conta-a",
+      JSON.stringify([
+        {
+          id: "chat-1",
+          title: "Foto",
+          createdAt: "2026-12-11T00:00:00.000Z",
+          updatedAt: "2026-12-11T00:00:00.000Z",
+          messages: [
+            {
+              id: "m1",
+              role: "user",
+              text: "[Foto]",
+              imageUrl: "https://exemplo.com/foto.jpg",
+              imageAttached: true,
+              createdAt: "2026-12-11T00:00:00.000Z",
+            },
+          ],
+        },
+      ]),
+    );
+    const saved = listBinoConversations("conta-a");
+    expect(saved[0].messages[0].imageUrl).toBeUndefined();
+    expect(saved[0].messages[0].imageAttached).toBe(true);
+  });
+
+  it("histórico leva a legenda e nunca o placeholder da foto", () => {
+    const history = historyForBino([
+      {
+        id: "m1",
+        role: "user",
+        text: "[Foto]",
+        imageAttached: true,
+        createdAt: "2026-12-11T00:00:00.000Z",
+      },
+      {
+        id: "m2",
+        role: "user",
+        text: "E esse painel aqui?",
+        imageAttached: true,
+        createdAt: "2026-12-11T00:01:00.000Z",
+      },
+      {
+        id: "m3",
+        role: "user",
+        text: "[Foto]",
+        createdAt: "2026-12-11T00:02:00.000Z",
+      },
+    ]);
+    expect(history).toEqual([
+      { role: "user", text: "E esse painel aqui?" },
+      { role: "user", text: "[Foto]" },
+    ]);
+  });
+
+  it("reduz o lado maior para 1280px mantendo a proporção", () => {
+    expect(scaledImageDimensions(4000, 3000)).toEqual({ width: 1280, height: 960 });
+    expect(scaledImageDimensions(3000, 4000)).toEqual({ width: 960, height: 1280 });
+    expect(scaledImageDimensions(800, 600)).toEqual({ width: 800, height: 600 });
+  });
+
+  it("comprime no celular para JPEG abaixo do teto", async () => {
+    const close = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockResolvedValue({ width: 4000, height: 3000, close }),
+    );
+    const context = { fillStyle: "", fillRect: vi.fn(), drawImage: vi.fn() };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => context,
+      toBlob: (callback: (blob: Blob | null) => void, type?: string) =>
+        callback(new Blob(["foto-comprimida"], { type: type ?? "image/jpeg" })),
+    };
+    const createElement = vi
+      .spyOn(document, "createElement")
+      .mockImplementation(((tag: string) =>
+        tag === "canvas"
+          ? canvas
+          : document.createElementNS("http://www.w3.org/1999/xhtml", tag)) as typeof document.createElement);
+    try {
+      const result = await compressBinoImage(
+        new Blob(["original"], { type: "image/jpeg" }),
+      );
+      expect(result.width).toBe(1280);
+      expect(result.height).toBe(960);
+      expect(result.payload.mimeType).toBe("image/jpeg");
+      expect(result.dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+      expect(result.bytes).toBeLessThan(2_000_000);
+      expect(close).toHaveBeenCalled();
+    } finally {
+      createElement.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("arquivo que não é foto e foto absurda são recusados em pt-BR", async () => {
+    await expect(
+      compressBinoImage(new Blob(["texto"], { type: "text/plain" })),
+    ).rejects.toThrow(/não parece uma foto/);
+    const huge = new Blob(["x"], { type: "image/jpeg" });
+    Object.defineProperty(huge, "size", { value: 40_000_000 });
+    await expect(compressBinoImage(huge)).rejects.toThrow(/grande demais pra mim/);
+  });
+  it("fila marca foto de verdade e '[Foto]' digitado fica sem marcador", () => {
+    queueBinoMessageForChat("conta-a", "chat-1", "[Foto]", undefined, "m1", {
+      image: { data: "AAAA", mimeType: "image/jpeg" },
+    });
+    queueBinoMessageForChat("conta-a", "chat-1", "[Foto]", undefined, "m2");
+    // Bytes perdidos depois: o marcador sobrevive sem a foto.
+    queueBinoMessageForChat("conta-a", "chat-1", "Olha esse painel", undefined, "m3", {
+      imageAttached: true,
+    });
+    const queue = listPendingBinoMessages("conta-a");
+    expect(queue[0].imageAttached).toBe(true);
+    expect(queue[1].imageAttached).toBeUndefined();
+    expect(queue[1].image).toBeUndefined();
+    expect(queue[2].imageAttached).toBe(true);
+    expect(queue[2].image).toBeUndefined();
+  });
+
+  it("regra que segura a foto devolve o motivo; proposta sem texto monta o cartão", async () => {
+    invokeMock.mockResolvedValueOnce({
+      data: { ok: true, decision: "hold", reason: "Essa foto eu não consigo olhar." },
+      error: null,
+    });
+    await expect(
+      callBinoImage({ data: "AAAA", mimeType: "image/jpeg" }, undefined, []),
+    ).resolves.toEqual({ reply: "Essa foto eu não consigo olhar." });
+
+    invokeMock.mockResolvedValueOnce({ data: { ok: true, decision: "reject" }, error: null });
+    await expect(
+      callBinoImage({ data: "AAAA", mimeType: "image/jpeg" }, undefined, []),
+    ).resolves.toEqual({ reply: "Não consegui responder isso agora." });
+
+    const proposal = {
+      kind: "despesa",
+      idempotencyKey: "22222222-2222-4222-8222-222222222222",
+      tripId: "11111111-1111-4111-8111-111111111111",
+      tripLabel: "Osório → São Paulo",
+      value: 85,
+      category: "alimentacao",
+      categoryLabel: "Alimentação",
+      description: "Almoço no posto",
+      date: "2026-12-15",
+    };
+    invokeMock.mockResolvedValueOnce({ data: { ok: true, proposal }, error: null });
+    const comCartao = await callBinoImage(
+      { data: "AAAA", mimeType: "image/jpeg" },
+      "Lança isso pra mim",
+      [],
+    );
+    expect(comCartao.reply).toContain("Montei o lançamento pra ti");
+    expect(comCartao.proposal).toEqual(proposal);
+
+    invokeMock.mockResolvedValueOnce({ data: { ok: true, reply: "   " }, error: null });
+    await expect(
+      callBinoImage({ data: "AAAA", mimeType: "image/jpeg" }, undefined, []),
+    ).rejects.toThrow(/Não consegui te responder agora/);
+  });
+
+  it("erros imagem_* viram frases simples, um para cada código", () => {
+    expect(mapBinoChatError("imagem_muito_grande")).toContain("grande demais");
+    expect(mapBinoChatError("imagem_formato_nao_suportado")).toContain("JPG ou PNG");
+    expect(mapBinoChatError("imagem_tipo_nao_suportado")).toContain("JPG ou PNG");
+    expect(mapBinoChatError("imagem_so_no_chat")).toContain("aqui na nossa conversa");
+    expect(mapBinoChatError("imagem_configuracao")).toContain("problema meu aqui");
+    expect(mapBinoChatError("imagem_indisponivel")).toContain("Tenta de novo em alguns minutos");
+    expect(mapBinoChatError("imagem_invalida")).toContain("bem nítida");
+  });
+
+  it("payload da foto guardada só volta se a foto for válida de verdade", () => {
+    expect(binoImagePayloadFromDataUrl("data:image/png;base64,AAAA")).toEqual({
+      data: "AAAA",
+      mimeType: "image/png",
+    });
+    expect(binoImagePayloadFromDataUrl(undefined)).toBeUndefined();
+    expect(binoImagePayloadFromDataUrl("https://exemplo.com/foto.jpg")).toBeUndefined();
+    expect(binoImagePayloadFromDataUrl("data:image/gif;base64,AAAA")).toBeUndefined();
+    expect(isValidBinoImagePayload({ data: "AAAA", mimeType: "image/webp" })).toBe(true);
+    expect(isValidBinoImagePayload({ data: "", mimeType: "image/jpeg" })).toBe(false);
+    expect(isValidBinoImagePayload({ data: "não base64!", mimeType: "image/jpeg" })).toBe(false);
+    expect(
+      isValidBinoImagePayload({
+        data: "AAAA",
+        mimeType: "image/gif" as "image/jpeg",
+      }),
+    ).toBe(false);
+    expect(isValidBinoImagePayload(undefined)).toBe(false);
+    expect(isValidBinoImagePayload(null)).toBe(false);
+  });
+
+  it("foto com endereço inválido é solta ao salvar, mantendo o marcador", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "[Foto]",
+      imageUrl: "blob:https://exemplo.com/123",
+      createdAt: "2026-12-11T00:00:00.000Z",
+    });
+    expect(saveBinoConversations("conta-a", [chat]).ok).toBe(true);
+    const saved = listBinoConversations("conta-a");
+    expect(saved[0].messages[0].imageUrl).toBeUndefined();
+    expect(saved[0].messages[0].imageAttached).toBe(true);
+  });
+
+  const mockCanvas = (blob: Blob | null) => {
+    const context = { fillStyle: "", fillRect: vi.fn(), drawImage: vi.fn() };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: () => context,
+      toBlob: (callback: (result: Blob | null) => void, type?: string) =>
+        callback(blob ?? new Blob(["foto"], { type: type ?? "image/jpeg" })),
+    };
+    const spy = vi
+      .spyOn(document, "createElement")
+      .mockImplementation(((tag: string) =>
+        tag === "canvas"
+          ? canvas
+          : document.createElementNS(
+              "http://www.w3.org/1999/xhtml",
+              tag,
+            )) as typeof document.createElement);
+    return { context, spy };
+  };
+
+  it("sem createImageBitmap, comprime pelo <img> clássico e revoga o endereço", async () => {
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockRejectedValue(new Error("sem bitmap")),
+    );
+    const createObjectURL = vi.fn(() => "blob:foto");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: createObjectURL,
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: revokeObjectURL,
+    });
+    class ImageMock {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 2560;
+      naturalHeight = 1920;
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", ImageMock);
+    const { context, spy } = mockCanvas(null);
+    try {
+      const result = await compressBinoImage(
+        new Blob(["original"], { type: "image/jpeg" }),
+      );
+      expect(result.width).toBe(1280);
+      expect(result.height).toBe(960);
+      expect(context.drawImage).toHaveBeenCalled();
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:foto");
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("foto que nem o bitmap nem o <img> abrem vira erro de formato em pt-BR", async () => {
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockRejectedValue(new Error("sem bitmap")),
+    );
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", {
+      configurable: true,
+      value: vi.fn(() => "blob:foto"),
+    });
+    Object.defineProperty(URL, "revokeObjectURL", {
+      configurable: true,
+      value: revokeObjectURL,
+    });
+    class ImageMock {
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      naturalWidth = 0;
+      naturalHeight = 0;
+      set src(_value: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    vi.stubGlobal("Image", ImageMock);
+    try {
+      await expect(
+        compressBinoImage(new Blob(["original"], { type: "image/heic" })),
+      ).rejects.toMatchObject({ reasonCode: "imagem_formato_nao_suportado" });
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:foto");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("bitmap sem tamanho é foto inválida e o recurso é fechado", async () => {
+    const close = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockResolvedValue({ width: 0, height: 0, close }),
+    );
+    try {
+      await expect(
+        compressBinoImage(new Blob(["original"], { type: "image/jpeg" })),
+      ).rejects.toMatchObject({ reasonCode: "imagem_invalida" });
+      expect(close).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("foto que não desce do teto encolhe até desistir com erro de tamanho", async () => {
+    const close = vi.fn();
+    vi.stubGlobal(
+      "createImageBitmap",
+      vi.fn().mockResolvedValue({ width: 4000, height: 3000, close }),
+    );
+    const huge = new Blob(["foto"], { type: "image/jpeg" });
+    Object.defineProperty(huge, "size", { value: 3_000_000 });
+    const { context, spy } = mockCanvas(huge);
+    try {
+      await expect(
+        compressBinoImage(new Blob(["original"], { type: "image/jpeg" })),
+      ).rejects.toMatchObject({ reasonCode: "imagem_muito_grande" });
+      // Tentou várias qualidades/tamanhos antes de desistir.
+      expect(context.drawImage.mock.calls.length).toBeGreaterThan(5);
+      expect(close).toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
 });
