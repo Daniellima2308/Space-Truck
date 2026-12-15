@@ -2181,14 +2181,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       // tentativa anterior já ficou incerta, uma falha nova que não
       // prova que nada gravou (ex.: login vencido no retry, viagem
       // que fechou depois) NÃO limpa a incerteza: a primeira pode
-      // ter lançado. Só recusa de validação do próprio lançamento
-      // prova que nenhuma tentativa gravou.
+      // ter lançado. Provam que nada gravou: recusa de validação
+      // do próprio lançamento e as recusas do RPC de viagem
+      // encerrada/não encontrada — ele só as devolve quando não
+      // existe registro com esse id (se tivesse gravado, a
+      // repetição devolveria already_saved).
       const reasonCode =
         error_ instanceof BinoChatError ? error_.reasonCode : undefined;
       const provesNothingSaved =
         reasonCode === "valor_invalido" ||
         reasonCode === "categoria_invalida" ||
-        reasonCode === "proposta_invalida";
+        reasonCode === "proposta_invalida" ||
+        reasonCode === "viagem_encerrada" ||
+        reasonCode === "viagem_nao_encontrada";
       const stillUncertain =
         isUncertainBinoProposalError(error_) ||
         (message.proposalUncertain === true && !provesNothingSaved);

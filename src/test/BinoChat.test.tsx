@@ -3710,6 +3710,30 @@ describe("cartão de lançamento do Bino", () => {
     ).toBeInTheDocument();
   });
 
+  it("incerteza anterior se resolve quando o retry prova que nada gravou", async () => {
+    confirmBinoProposalMock
+      .mockRejectedValueOnce(
+        new BinoChatError("Não sei se esse lançamento chegou."),
+      )
+      .mockRejectedValueOnce(
+        new BinoChatError(
+          "Essa viagem já foi encerrada, então não lancei nada nela. Abre uma viagem nova e me pede de novo.",
+          "viagem_encerrada",
+        ),
+      );
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    await within(card).findByTestId("bino-proposal-error");
+    expect(within(card).queryByTestId("bino-proposal-cancel")).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    // O servidor provou que não existe registro: cartão recusado,
+    // sem ficar preso em "não sei se lançou".
+    expect(await within(card).findByText(/^Não lançado$/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Não sei se lançou/i)).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("bino-proposal-confirm")).not.toBeInTheDocument();
+  });
+
   it("cartão salvo fica guardado na conversa com o registro", async () => {
     const card = await sendAndGetCard();
     fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
