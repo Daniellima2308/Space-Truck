@@ -864,7 +864,8 @@ export function parseMoneyValue(text: string): number | null {
     const before = text.slice(Math.max(0, match.index - 8), match.index);
     const after = text.slice(match.index + token.length, match.index + token.length + 14);
     // Unidade depois do número: é litros/km/tempo, não dinheiro.
-    if (/^\s*(litros?|km|dias?|horas?|minutos?|%|por\s*cento)\b/i.test(after)) {
+    // "120 L" é volume, nunca valor — inclusive colado ("120L").
+    if (/^\s*(litros?|l|km|dias?|horas?|minutos?|%|por\s*cento)\b/i.test(after)) {
       continue;
     }
     // Parte de data ("14/12") ou de km ditado ("km 150000"): não é valor.
@@ -920,7 +921,7 @@ const EXPENSE_KEYWORDS: Array<{ category: ExpenseCategory; pattern: RegExp }> = 
 
 function extractStation(text: string): string | undefined {
   const match = text.match(
-    /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+\d+(?:[.,]\d+)?\s*litros|\s*$|[,.;])/i,
+    /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s*$|[,.;])/i,
   );
   if (!match) return undefined;
   const station = sanitizeText(match[1])
@@ -931,10 +932,14 @@ function extractStation(text: string): string | undefined {
 }
 
 function extractLiters(text: string): number | undefined {
-  const match = text.match(/(\d+(?:[.,]\d+)?)\s*litros?\b/i);
+  // "200 litros", "120 L" e "120L" são o mesmo volume.
+  const match = text.match(
+    /(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:litros?|l)\b/i,
+  );
   if (!match) return undefined;
-  const liters = Number(match[1].replace(",", "."));
-  return Number.isFinite(liters) && liters > 0 && liters <= 10_000
+  const liters = Number(match[1].replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(liters) && liters > 0 && liters <= 10_000 &&
+      round2(liters) > 0
     ? round2(liters)
     : undefined;
 }
@@ -949,18 +954,39 @@ function extractRoute(
     const clean = (value: string) =>
       sanitizeText(value)
         .text.replace(/\s+(por|de)?\s*(r\$\s*)?[\d.,]+\s*(reais)?$/i, "")
+        .replace(/\s+(ontem|hoje)$/i, "")
         .trim()
         .slice(0, 80);
-    const origin = clean(match[1]);
+    // "frete de 5000 de Osório pra São Paulo": o valor vem antes da
+    // rota e a primeira captura junta os dois ("5000 de Osório").
+    // Tira o valor da frente e fica só a origem de verdade.
+    const origin = clean(match[1]).replace(
+      /^(?:r\$\s*)?[\d.,]+\s*(?:reais\s+)?de\s+/i,
+      "",
+    );
     const destination = clean(match[2]);
-    // "frete de 5000 de Osório pra SP": a primeira origem começa com
-    // número (é o valor) — tenta a próxima ocorrência.
     if (/^\d/.test(origin)) continue;
     if (origin.length >= 2 && destination.length >= 2) {
       return { origin, destination };
     }
   }
   return undefined;
+}
+
+// Data do cartão: "ontem" (e "anteontem"/"antes de ontem") na frase
+// volta o dia a partir de hoje em America/Sao_Paulo; sem data
+// explícita, hoje. A conta é em UTC sobre o YYYY-MM-DD já no fuso
+// certo, então mês/ano viram sem erro.
+function proposalDate(normalized: string, today: string): string {
+  const daysBack = /\b(anteontem|antes de ontem)\b/.test(normalized)
+    ? 2
+    : /\bontem\b/.test(normalized)
+    ? 1
+    : 0;
+  if (daysBack === 0) return today;
+  const [year, month, day] = today.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day - daysBack));
+  return date.toISOString().slice(0, 10);
 }
 
 export interface ProposalContext {
@@ -987,7 +1013,7 @@ export function parseProposal(
     tripId: context.tripId,
     tripLabel: context.tripLabel,
     value,
-    date: context.today ?? todaySaoPaulo(),
+    date: proposalDate(normalized, context.today ?? todaySaoPaulo()),
   };
 
   if (/\b(diesel|abastec\w*|combustivel)\b/.test(normalized)) {
@@ -1064,6 +1090,8 @@ export interface BinoExpenseRow {
 export interface BinoFuelingRow {
   station?: string | null;
   total_value?: number | string | null;
+  /** Parte do abastecimento rateada para esta viagem, quando houver. */
+  allocated_value?: number | string | null;
   liters?: number | string | null;
   date?: string | null;
 }
@@ -1124,7 +1152,7 @@ export function buildUserDataSummary(data: BinoUserData): string {
 
   if (!data.trip && !data.vehicle && data.maintenance.length === 0) {
     lines.push(
-      "Dados reais do usuário: ainda não há viagem aberta nem dados lançados no app.",
+      "Dados reais do usuário: não achei viagem aberta nos recortes consultados (viagem aberta mais recente, veículo e manutenção). Isso NÃO quer dizer que o histórico esteja vazio — viagens encerradas e lançamentos antigos não entram nesses recortes; se ele falar deles, diga que não tem esse dado aqui.",
       "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro (Operação → Nova Viagem) — sem viagem aberta não dá para lançar.",
       DATA_BLOCK_INSTRUCTION,
     );
@@ -1146,8 +1174,10 @@ export function buildUserDataSummary(data: BinoUserData): string {
       (sum, expense) => sum + num(expense.value),
       0,
     );
+    // Rateio manda: o que conta para ESTA viagem é o allocated_value
+    // quando ele existe; total_value é o abastecimento inteiro.
     const totalFuelings = data.fuelings.reduce(
-      (sum, fueling) => sum + num(fueling.total_value),
+      (sum, fueling) => sum + num(fueling.allocated_value ?? fueling.total_value),
       0,
     );
     const totalLiters = data.fuelings.reduce(
@@ -1191,7 +1221,9 @@ export function buildUserDataSummary(data: BinoUserData): string {
       );
     }
   } else {
-    lines.push("- Nenhuma viagem aberta no momento.");
+    lines.push(
+      "- Não achei viagem aberta nos recortes consultados; isso não quer dizer que o histórico esteja vazio (viagens encerradas não entram aqui).",
+    );
     lines.push(
       "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro (Operação → Nova Viagem) — sem viagem aberta não dá para lançar.",
     );
@@ -1281,7 +1313,13 @@ function rows<T>(result: PostgrestResult): T[] {
   if (result.status < 200 || result.status >= 300) {
     throw new Error(`postgrest_${result.status}`);
   }
-  return Array.isArray(result.data) ? (result.data as T[]) : [];
+  // Corpo que não é lista (JSON inválido vira null, objeto de erro
+  // com 200 etc.) é falha de leitura, não "nenhum registro": quem
+  // chama cai no fallback sem dados em vez de afirmar lista vazia.
+  if (!Array.isArray(result.data)) {
+    throw new Error("postgrest_invalid_body");
+  }
+  return result.data as T[];
 }
 
 export async function fetchUserData(
@@ -1325,7 +1363,7 @@ export async function fetchUserData(
         : Promise.resolve([] as BinoExpenseRow[]),
       trip
         ? postgrest(
-          `fuelings?select=station,total_value,liters,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `fuelings?select=station,total_value,allocated_value,liters,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoFuelingRow>(result))
         : Promise.resolve([] as BinoFuelingRow[]),
@@ -1386,6 +1424,20 @@ function cleanOptionalText(
   return clean.length > 0 ? clean : undefined;
 }
 
+// YYYY-MM-DD que existe no calendário: 2026-02-30 não passa, mesmo
+// o Date.parse "ajeitando" a data para março.
+function isRealCalendarDate(date: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day;
+}
+
 export function validateProposalInput(value: unknown): ValidateProposalResult {
   const invalid = (reason: string, reasonCode: string): ValidateProposalResult => ({
     ok: false,
@@ -1413,15 +1465,14 @@ export function validateProposalInput(value: unknown): ValidateProposalResult {
   const proposalValue = record.value;
   if (
     typeof proposalValue !== "number" || !Number.isFinite(proposalValue) ||
-    proposalValue <= 0 || proposalValue > MAX_PROPOSAL_VALUE
+    proposalValue <= 0 || proposalValue > MAX_PROPOSAL_VALUE ||
+    // 0,001 arredonda pra zero centavos: não é valor lançável.
+    round2(proposalValue) <= 0
   ) {
     return invalid("Valor inválido para esse lançamento.", "valor_invalido");
   }
   const date = record.date;
-  if (
-    typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-    Number.isNaN(Date.parse(`${date}T12:00:00Z`))
-  ) {
+  if (typeof date !== "string" || !isRealCalendarDate(date)) {
     return invalid("Data inválida para esse lançamento.", "proposta_invalida");
   }
 
@@ -1455,7 +1506,7 @@ export function validateProposalInput(value: unknown): ValidateProposalResult {
       const liters = record.liters;
       if (
         typeof liters !== "number" || !Number.isFinite(liters) ||
-        liters <= 0 || liters > 10_000
+        liters <= 0 || liters > 10_000 || round2(liters) <= 0
       ) {
         return invalid("Quantidade de litros inválida.", "valor_invalido");
       }
@@ -1528,6 +1579,24 @@ export async function handleConfirmLaunch(
   const table = proposalTable(proposal.kind);
 
   try {
+    // Confirmação repetida primeiro: se o registro com essa
+    // idempotencyKey já existe e é do usuário, devolve alreadySaved
+    // antes de exigir viagem aberta — recupera a confirmação cuja
+    // resposta se perdeu mesmo se a viagem fechou depois.
+    const already = rows<{ id: string }>(
+      await postgrest(
+        `${table}?select=id&id=eq.${encodeURIComponent(proposal.idempotencyKey)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+        token,
+      ),
+    );
+    if (already[0]) {
+      return jsonResponse({
+        ok: true,
+        record: { table, id: already[0].id },
+        alreadySaved: true,
+      });
+    }
+
     // A viagem precisa existir, ser do usuário e estar aberta. A inserção
     // com o JWT já impõe a RLS, mas conferir antes dá erro claro e barra
     // lançamento em viagem encerrada ou de outra conta.

@@ -3508,8 +3508,8 @@ describe("cobertura do chat do Bino", () => {
 describe("cartão de lançamento do Bino", () => {
   const proposal = {
     kind: "despesa" as const,
-    idempotencyKey: "lanc-1",
-    tripId: "viagem-1",
+    idempotencyKey: "22222222-2222-4222-8222-222222222222",
+    tripId: "11111111-1111-4111-8111-111111111111",
     tripLabel: "Osório → São Paulo",
     value: 85,
     category: "alimentacao",
@@ -3628,14 +3628,19 @@ describe("cartão de lançamento do Bino", () => {
 
   it("erro ao confirmar mostra frase simples e tentar de novo lança", async () => {
     confirmBinoProposalMock.mockRejectedValueOnce(
-      new BinoChatError("Não consegui lançar agora. Tenta de novo em alguns minutos."),
+      new BinoChatError(
+        "Não sei se esse lançamento chegou. Toca em tentar de novo — se já tiver lançado, não lança duas vezes.",
+      ),
     );
     const card = await sendAndGetCard();
     fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
 
     expect(await within(card).findByTestId("bino-proposal-error")).toHaveTextContent(
-      /Não consegui lançar agora/i,
+      /Não sei se esse lançamento chegou/i,
     );
+    // Resultado desconhecido: sem Cancelar afirmando que não lançou.
+    expect(within(card).queryByTestId("bino-proposal-cancel")).not.toBeInTheDocument();
+    expect(within(card).getByText(/Não sei se lançou/i)).toBeInTheDocument();
     fireEvent.click(
       within(card).getByRole("button", { name: /Tentar de novo lançar/i }),
     );
@@ -3654,6 +3659,27 @@ describe("cartão de lançamento do Bino", () => {
       /Sem sinal agora, então não lancei nada/i,
     );
     expect(confirmBinoProposalMock).not.toHaveBeenCalled();
+    // Antes do 1º envio nada foi mandado: cancelar continua normal.
+    fireEvent.click(within(card).getByTestId("bino-proposal-cancel"));
+    expect(await within(card).findByText(/^Cancelado$/i)).toBeInTheDocument();
+  });
+
+  it("desconhecido não vira \"não lancei\" quando o sinal cai no tentar de novo", async () => {
+    confirmBinoProposalMock.mockRejectedValueOnce(
+      new BinoChatError("Não sei se esse lançamento chegou."),
+    );
+    const card = await sendAndGetCard();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    await within(card).findByTestId("bino-proposal-error");
+    expect(within(card).queryByTestId("bino-proposal-cancel")).not.toBeInTheDocument();
+
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    expect(await within(card).findByTestId("bino-proposal-error")).toHaveTextContent(
+      /Não sei se esse lançamento chegou/i,
+    );
+    expect(within(card).queryByTestId("bino-proposal-cancel")).not.toBeInTheDocument();
+    expect(confirmBinoProposalMock).toHaveBeenCalledTimes(1);
   });
 
   it("cartão salvo fica guardado na conversa com o registro", async () => {
@@ -3715,7 +3741,7 @@ describe("cartão de lançamento do Bino", () => {
 
     callBinoChatWithProposalMock.mockResolvedValueOnce({
       reply: "Refiz: montei de novo pra ti.",
-      proposal: { ...proposal, idempotencyKey: "lanc-2", value: 92 },
+      proposal: { ...proposal, idempotencyKey: "33333333-3333-4333-8333-333333333333", value: 92 },
     });
     const menus = screen.getAllByTestId("bino-action-redo-menu");
     fireEvent.click(menus[menus.length - 1]);
@@ -3729,4 +3755,55 @@ describe("cartão de lançamento do Bino", () => {
       within(newCard).getByRole("button", { name: /Confirmar lançamento/i }),
     ).toBeInTheDocument();
   });
+  it("refazer durante o salvamento não troca o cartão; sucesso marca a proposta certa", async () => {
+    const card = await sendAndGetCard();
+    expect(within(card).getByTestId("bino-proposal-value")).toHaveTextContent(/85,00/);
+
+    // Refazer começa e fica pendente…
+    let resolveRedo: (value: unknown) => void = () => {};
+    callBinoChatWithProposalMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveRedo = resolve; }),
+    );
+    const menus = screen.getAllByTestId("bino-action-redo-menu");
+    fireEvent.click(menus[menus.length - 1]);
+    const redos = screen.getAllByTestId("bino-action-redo");
+    fireEvent.click(redos[redos.length - 1]);
+
+    // …e enquanto ele voa, o motorista confirma o cartão original,
+    // que também fica salvando.
+    let resolveConfirm: (value: unknown) => void = () => {};
+    confirmBinoProposalMock.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveConfirm = resolve; }),
+    );
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    expect(await within(card).findByText(/Lançando/i)).toBeInTheDocument();
+
+    // A resposta refeita chega com outro cartão: o em salvamento
+    // fica, não é trocado pela proposta nova.
+    await act(async () => {
+      resolveRedo({
+        reply: "Refiz: montei de novo pra ti.",
+        proposal: {
+          ...proposal,
+          idempotencyKey: "33333333-3333-4333-8333-333333333333",
+          value: 92,
+        },
+      });
+    });
+    expect(await screen.findByText("Refiz: montei de novo pra ti.")).toBeInTheDocument();
+    const sameCard = await screen.findByTestId("bino-proposal-card");
+    expect(within(sameCard).getByTestId("bino-proposal-value")).toHaveTextContent(/85,00/);
+    expect(within(sameCard).getByText(/Lançando/i)).toBeInTheDocument();
+
+    // O sucesso do confirmar marca ESTA proposta (85) como salva.
+    await act(async () => {
+      resolveConfirm({
+        record: { table: "expenses", id: "exp-1" },
+        alreadySaved: false,
+      });
+    });
+    expect(await within(sameCard).findByText(/Tá lançado/i)).toBeInTheDocument();
+    expect(within(sameCard).getByTestId("bino-proposal-value")).toHaveTextContent(/85,00/);
+  });
+
 });

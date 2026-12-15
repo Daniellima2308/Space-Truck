@@ -52,6 +52,7 @@ import {
 import {
   BINO_PENDING_NOTICE,
   BINO_PROPOSAL_OFFLINE_NOTICE,
+  BINO_PROPOSAL_UNKNOWN_NOTICE,
   BinoChatError,
   callBinoAudio,
   callBinoChatWithProposal,
@@ -69,6 +70,7 @@ import {
   hasUsedBinoBefore,
   historyForBino,
   isDefinitiveBinoProposalError,
+  isUncertainBinoProposalError,
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
@@ -520,6 +522,10 @@ export function BinoProposalCard({
   const valueLabel = `${copy.sign} ${formatCurrency(proposal.value)}`;
   const faded =
     status === "cancelado" || status === "desfeito" || status === "recusado";
+  // Confirmação enviada sem resposta: pode ter lançado. Sem
+  // Cancelar (cancelar afirmaria "não lancei nada"); só tentar de
+  // novo, que a idempotência torna seguro.
+  const uncertain = status === "erro" && message.proposalUncertain === true;
 
   const details: Array<{ label: string; value: string }> = [];
   if (proposal.kind === "frete") {
@@ -582,7 +588,9 @@ export function BinoProposalCard({
                   ? "Tirei da viagem"
                   : status === "recusado"
                     ? "Não lancei nada"
-                    : "Confere antes de eu lançar"}
+                    : uncertain
+                      ? "Não sei se lançou"
+                      : "Confere antes de eu lançar"}
           </span>
         </p>
       </div>
@@ -658,16 +666,18 @@ export function BinoProposalCard({
               </>
             )}
           </button>
-          <button
-            type="button"
-            data-testid="bino-proposal-cancel"
-            aria-label="Cancelar lançamento"
-            disabled={status === "salvando"}
-            onClick={onCancel}
-            className={ghostButton}
-          >
-            Cancelar
-          </button>
+          {!uncertain && (
+            <button
+              type="button"
+              data-testid="bino-proposal-cancel"
+              aria-label="Cancelar lançamento"
+              disabled={status === "salvando"}
+              onClick={onCancel}
+              className={ghostButton}
+            >
+              Cancelar
+            </button>
+          )}
         </div>
       )}
 
@@ -2085,11 +2095,19 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     conversationId: string,
     messageId: string,
     patch: Partial<BinoChatMessage>,
+    // Identidade do cartão que gerou o patch: se a resposta foi
+    // refeita e o cartão trocou no meio, o patch antigo (ex.: o
+    // sucesso de um confirmar) nunca marca a proposta nova.
+    expectedIdempotencyKey?: string,
   ) => {
     updateConversation(conversationId, (chat) => ({
       ...chat,
       messages: chat.messages.map((message) =>
-        message.id === messageId ? { ...message, ...patch } : message,
+        message.id === messageId &&
+        (expectedIdempotencyKey === undefined ||
+          message.proposal?.idempotencyKey === expectedIdempotencyKey)
+          ? { ...message, ...patch }
+          : message,
       ),
     }));
   };
@@ -2110,52 +2128,97 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       return;
     }
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      patchProposalMessage(conversationId, message.id, {
-        proposalStatus: "erro",
-        proposalError: BINO_PROPOSAL_OFFLINE_NOTICE,
-      });
+      // Nada foi enviado agora. Se uma tentativa anterior já tinha
+      // resultado desconhecido, ele continua desconhecido — não
+      // vira "não lancei nada" só porque o sinal caiu de novo.
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        message.proposalUncertain
+          ? {
+              proposalStatus: "erro",
+              proposalUncertain: true,
+              proposalError: BINO_PROPOSAL_UNKNOWN_NOTICE,
+            }
+          : {
+              proposalStatus: "erro",
+              proposalUncertain: undefined,
+              proposalError: BINO_PROPOSAL_OFFLINE_NOTICE,
+            },
+        proposal.idempotencyKey,
+      );
       return;
     }
     const ownerId = userId;
-    patchProposalMessage(conversationId, message.id, {
-      proposalStatus: "salvando",
-      proposalError: undefined,
-    });
+    patchProposalMessage(
+      conversationId,
+      message.id,
+      {
+        proposalStatus: "salvando",
+        proposalError: undefined,
+      },
+      proposal.idempotencyKey,
+    );
     try {
       const { record } = await confirmBinoProposal(proposal);
       // Trocou de conta no meio: o lançamento foi da conta que
       // confirmou, mas o cartão dela não entra na conversa da nova.
       if (userIdRef.current !== ownerId) return;
-      patchProposalMessage(conversationId, message.id, {
-        proposalStatus: "salvo",
-        savedRecord: record,
-        proposalError: undefined,
-      });
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalStatus: "salvo",
+          proposalUncertain: undefined,
+          savedRecord: record,
+          proposalError: undefined,
+        },
+        proposal.idempotencyKey,
+      );
       refreshAppData();
     } catch (error_) {
       if (userIdRef.current !== ownerId) return;
       // Recusa definitiva: motivo na tela, sem "Tentar de novo"
       // inútil. Erro passageiro continua com retry.
-      patchProposalMessage(conversationId, message.id, {
-        proposalStatus: isDefinitiveBinoProposalError(error_)
-          ? "recusado"
-          : "erro",
-        proposalError: friendlyBinoError(error_),
-      });
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalStatus: isDefinitiveBinoProposalError(error_)
+            ? "recusado"
+            : "erro",
+          // Falha depois do envio sem recusa do servidor: pode ter
+          // lançado. O cartão perde o Cancelar e fica só com o
+          // "Tentar de novo" idempotente.
+          proposalUncertain: isUncertainBinoProposalError(error_)
+            ? true
+            : undefined,
+          proposalError: friendlyBinoError(error_),
+        },
+        proposal.idempotencyKey,
+      );
     }
   };
 
   const cancelProposal = (conversationId: string, message: BinoChatMessage) => {
     if (
       message.proposalStatus === "salvando" ||
-      message.proposalStatus === "salvo"
+      message.proposalStatus === "salvo" ||
+      // Resultado desconhecido não se cancela: pode ter lançado.
+      message.proposalUncertain
     ) {
       return;
     }
-    patchProposalMessage(conversationId, message.id, {
-      proposalStatus: "cancelado",
-      proposalError: undefined,
-    });
+    patchProposalMessage(
+      conversationId,
+      message.id,
+      {
+        proposalStatus: "cancelado",
+        proposalUncertain: undefined,
+        proposalError: undefined,
+      },
+      message.proposal?.idempotencyKey,
+    );
   };
 
   const undoProposal = async (
@@ -2170,10 +2233,17 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       return;
     }
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      patchProposalMessage(conversationId, message.id, {
-        proposalError:
-          "Sem sinal agora, então não desfiz nada. Tenta de novo quando o sinal voltar.",
-      });
+      // Antes do envio dá para afirmar; falha depois de enviar usa
+      // a frase de resultado desconhecido da lib.
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalError:
+            "Sem sinal agora, então não desfiz nada. Tenta de novo quando o sinal voltar.",
+        },
+        message.proposal?.idempotencyKey,
+      );
       return;
     }
     const ownerId = userId;
@@ -2181,18 +2251,29 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     try {
       await undoBinoRecord(message.savedRecord);
       if (userIdRef.current !== ownerId) return;
-      patchProposalMessage(conversationId, message.id, {
-        proposalStatus: "desfeito",
-        proposalError: undefined,
-      });
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalStatus: "desfeito",
+          proposalUncertain: undefined,
+          proposalError: undefined,
+        },
+        message.proposal?.idempotencyKey,
+      );
       refreshAppData();
     } catch (error_) {
       if (userIdRef.current !== ownerId) return;
       // Continua "salvo": o registro segue na viagem e o Desfazer
       // continua ali para tentar de novo.
-      patchProposalMessage(conversationId, message.id, {
-        proposalError: friendlyBinoError(error_),
-      });
+      patchProposalMessage(
+        conversationId,
+        message.id,
+        {
+          proposalError: friendlyBinoError(error_),
+        },
+        message.proposal?.idempotencyKey,
+      );
     } finally {
       setUndoingProposalIds((current) => {
         const next = new Set(current);
@@ -2238,10 +2319,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           if (entry.id !== message.id) return entry;
           // Resposta refeita não carrega cartão pendente da versão
           // anterior (o texto novo pode dizer outra coisa); cartão
-          // já lançado continua, porque o registro existe de verdade.
+          // já lançado, em salvamento ou com resultado desconhecido
+          // continua, porque o registro existe (ou pode existir) de
+          // verdade — trocar agora perderia o Desfazer ou marcaria
+          // a proposta nova com o destino da antiga.
           const keepCard =
             entry.proposalStatus === "salvo" ||
-            entry.proposalStatus === "desfeito";
+            entry.proposalStatus === "desfeito" ||
+            entry.proposalStatus === "salvando" ||
+            (entry.proposalStatus === "erro" &&
+              entry.proposalUncertain === true);
           return {
             ...entry,
             text: reply,
@@ -2254,12 +2341,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     // ele entra pendente no lugar do anterior.
                     proposal,
                     proposalStatus: "pendente" as const,
+                    proposalUncertain: undefined,
                     savedRecord: undefined,
                     proposalError: undefined,
                   }
                 : {
                     proposal: undefined,
                     proposalStatus: undefined,
+                    proposalUncertain: undefined,
                     savedRecord: undefined,
                     proposalError: undefined,
                   }),
@@ -4047,7 +4136,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         <BinoReplyActions
                           message={message}
                           copied={copiedMessageId === message.id}
-                          redoDisabled={sending || !online}
+                          redoDisabled={
+                            sending ||
+                            !online ||
+                            message.proposalStatus === "salvando"
+                          }
                           onCopy={() => void copyReply(message)}
                           onRate={(feedback) => rateReply(message.id, feedback)}
                           onRegenerate={(mode) => void regenerateReply(message, mode)}

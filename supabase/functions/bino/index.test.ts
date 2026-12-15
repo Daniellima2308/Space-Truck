@@ -2015,6 +2015,9 @@ Deno.test("valor: formatos aceitos e unidade não vira valor", () => {
   assertEquals(parseMoneyValue("1.240"), 1240);
   assertEquals(parseMoneyValue("1.240,50"), 1240.5);
   assertEquals(parseMoneyValue("200 litros de diesel"), null);
+  // "120 L" é volume, não valor — com ou sem espaço.
+  assertEquals(parseMoneyValue("120 L"), null);
+  assertEquals(parseMoneyValue("120L"), null);
   assertEquals(parseMoneyValue("rodei 800 km hoje"), null);
 });
 
@@ -2027,7 +2030,11 @@ Deno.test("resumo: sem dados diz que não há viagem e orienta abrir", () => {
     vehicle: null,
     maintenance: [],
   });
-  assert(summary.includes("ainda não há viagem aberta"));
+  // Sem viagem aberta nos recortes consultados — nunca afirmar
+  // histórico vazio (viagens encerradas não foram consultadas).
+  assert(summary.includes("não achei viagem aberta nos recortes consultados"));
+  assert(summary.includes("NÃO quer dizer que o histórico esteja vazio"));
+  assert(!summary.includes("nem dados lançados"));
   assert(summary.includes("abrir uma viagem primeiro"));
   assert(summary.includes("nunca invente número"));
 });
@@ -2277,6 +2284,8 @@ async function confirmFreightWithExisting(
   const restoreEnv = setSupabaseEnv();
   const { calls, restore } = stubFetch({
     "bino_action_log": () => jsonOk([]),
+    // Checagem de confirmação repetida: ainda não existe registro.
+    "freights?select=id": () => jsonOk([]),
     "freights?select=status": () => jsonOk(existing),
     "trips?": () =>
       jsonOk([{ id: PROPOSAL_CTX.tripId, vehicle_id: null, status: "open" }]),
@@ -2315,4 +2324,220 @@ Deno.test("frete: primeiro trecho entra in_progress, seguinte planned", async ()
     { status: "planned" },
   ]);
   assertEquals(afterPlanned.status, "planned");
+});
+
+Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inventa", () => {
+  const proposal = parseProposal(
+    "registra abastecimento de 120 L de diesel por 600 reais",
+    PROPOSAL_CTX,
+  );
+  assert(proposal !== null);
+  assertEquals(proposal.kind, "abastecimento");
+  assertEquals(proposal.value, 600);
+  assertEquals(proposal.liters, 120);
+
+  const colado = parseProposal(
+    "abasteci 120L de diesel, paguei 600 reais",
+    PROPOSAL_CTX,
+  );
+  assert(colado !== null);
+  assertEquals(colado.value, 600);
+  assertEquals(colado.liters, 120);
+
+  // Só volume, sem preço: nenhum valor inventado, nenhum cartão.
+  assertEquals(
+    parseProposal("registra abastecimento de 120 L de diesel", PROPOSAL_CTX),
+    null,
+  );
+});
+
+Deno.test("proposta: frete com valor antes da rota propõe a rota certa", () => {
+  const proposal = parseProposal(
+    "lança um frete de 5000 de Osório pra São Paulo",
+    PROPOSAL_CTX,
+  );
+  assert(proposal !== null);
+  assertEquals(proposal.kind, "frete");
+  assertEquals(proposal.origin, "Osório");
+  assertEquals(proposal.destination, "São Paulo");
+  assertEquals(proposal.value, 5000);
+
+  const comReais = parseProposal(
+    "lança um frete de R$ 5.000 reais de Osório pra São Paulo",
+    PROPOSAL_CTX,
+  );
+  assert(comReais !== null);
+  assertEquals(comReais.origin, "Osório");
+  assertEquals(comReais.destination, "São Paulo");
+  assertEquals(comReais.value, 5000);
+});
+
+Deno.test("proposta: ontem na frase vira a data de ontem; sem data, hoje", () => {
+  const ontem = parseProposal("lança 45,90 de pedágio ontem", PROPOSAL_CTX);
+  assert(ontem !== null);
+  assertEquals(ontem.date, "2026-12-14");
+
+  const hoje = parseProposal("lança 45,90 de pedágio", PROPOSAL_CTX);
+  assert(hoje !== null);
+  assertEquals(hoje.date, "2026-12-15");
+
+  // Virada de mês: 01/03 menos um dia é 28/02.
+  const virada = parseProposal("lança 45,90 de pedágio ontem", {
+    ...PROPOSAL_CTX,
+    today: "2026-03-01",
+  });
+  assert(virada !== null);
+  assertEquals(virada.date, "2026-02-28");
+
+  const anteontem = parseProposal(
+    "registra abastecimento de 300 reais de diesel anteontem",
+    PROPOSAL_CTX,
+  );
+  assert(anteontem !== null);
+  assertEquals(anteontem.date, "2026-12-13");
+});
+
+Deno.test("resumo: abastecimento rateado usa allocated_value nos totais", () => {
+  const summary = buildUserDataSummary({
+    trip: {
+      id: PROPOSAL_CTX.tripId,
+      status: "open",
+      estimated_distance: 1000,
+      created_at: "2026-12-14T10:00:00Z",
+    },
+    freights: [{
+      origin: "Osório",
+      destination: "São Paulo",
+      km_initial: 100000,
+      km_final: 101000,
+      gross_value: 5000,
+      commission_value: 850,
+    }],
+    expenses: [],
+    fuelings: [
+      // Inteiro 800, mas só 300 são desta viagem.
+      { station: "Graal", total_value: 800, allocated_value: 300, liters: 130 },
+      { station: "Outro", total_value: 200, allocated_value: null, liters: 30 },
+    ],
+    vehicle: null,
+    maintenance: [],
+  });
+  assert(summary.includes("Abastecimentos da viagem: 2, total R$\u00a0500,00") ||
+    summary.includes("total R$ 500,00"));
+  // Saldo e custo por km também usam o rateado: 5000 - 500 = 4500.
+  assert(summary.includes("4.500"));
+  assert(summary.includes("R$\u00a00,50 por km") || summary.includes("R$ 0,50 por km"));
+});
+
+Deno.test("leitura: corpo GET inválido/não-array é falha, não lista vazia", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { restore } = stubFetch({
+    // 200 com objeto em vez de lista.
+    "trips?": () => jsonOk({ erro: "corpo torto" }),
+  });
+  try {
+    let threw = false;
+    try {
+      await fetchUserData("token-de-teste", "usuario-1");
+    } catch {
+      threw = true;
+    }
+    assert(threw);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+
+  // JSON inválido (corpo que não parseia) idem.
+  const restoreEnv2 = setSupabaseEnv();
+  const stub2 = stubFetch({
+    "trips?": () =>
+      new Response("não é json", {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+  });
+  try {
+    let threw = false;
+    try {
+      await fetchUserData("token-de-teste", "usuario-1");
+    } catch {
+      threw = true;
+    }
+    assert(threw);
+  } finally {
+    stub2.restore();
+    restoreEnv2();
+  }
+});
+
+Deno.test("confirmação: data inexistente e valor que arredonda pra zero são recusados", () => {
+  const base = {
+    kind: "despesa",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    category: "pedagio",
+  };
+  assertEquals(
+    validateProposalInput({ ...base, value: 45.9, date: "2026-02-30" }).ok,
+    false,
+  );
+  assertEquals(
+    validateProposalInput({ ...base, value: 0.001, date: "2026-12-15" }).ok,
+    false,
+  );
+  const centavo = validateProposalInput({
+    ...base,
+    value: 0.01,
+    date: "2026-12-15",
+  });
+  assert(centavo.ok);
+  if (centavo.ok) assertEquals(centavo.proposal.value, 0.01);
+
+  const fuelBase = {
+    kind: "abastecimento",
+    idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+    tripId: PROPOSAL_CTX.tripId,
+    value: 600,
+    date: "2026-12-15",
+  };
+  assertEquals(
+    validateProposalInput({ ...fuelBase, liters: 0.001 }).ok,
+    false,
+  );
+  assert(validateProposalInput({ ...fuelBase, liters: 0.01 }).ok);
+});
+
+Deno.test("confirmar repetido devolve alreadySaved antes de exigir viagem aberta", async () => {
+  const restoreEnv = setSupabaseEnv();
+  // Só a consulta do registro existe no stub: se o handler for
+  // conferir a viagem (já encerrada/fechada depois), o fetch não
+  // esperado derruba e o teste falha.
+  const { calls, restore } = stubFetch({
+    "expenses?select=id": () => jsonOk([{ id: PROPOSAL_CTX.idempotencyKey }]),
+  });
+  try {
+    const response = await handleConfirmLaunch("token-de-teste", "usuario-1", {
+      proposal: {
+        kind: "despesa",
+        idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+        tripId: PROPOSAL_CTX.tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 85,
+        category: "alimentacao",
+        date: "2026-12-15",
+      },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.json(), {
+      ok: true,
+      record: { table: "expenses", id: PROPOSAL_CTX.idempotencyKey },
+      alreadySaved: true,
+    });
+    assertEquals(calls.length, 1);
+    assert(calls[0].url.includes("user_id=eq.usuario-1"));
+  } finally {
+    restore();
+    restoreEnv();
+  }
 });

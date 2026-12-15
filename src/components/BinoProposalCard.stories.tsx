@@ -10,8 +10,8 @@ const baseMessage: BinoChatMessage = {
   createdAt: new Date().toISOString(),
   proposal: {
     kind: "despesa",
-    idempotencyKey: "story-1",
-    tripId: "viagem-1",
+    idempotencyKey: "22222222-2222-4222-8222-222222222222",
+    tripId: "11111111-1111-4111-8111-111111111111",
     tripLabel: "Osório → São Paulo",
     value: 85,
     category: "alimentacao",
@@ -90,8 +90,8 @@ export const Abastecimento: Story = {
       text: "Anotei o abastecimento. Confere o posto e os litros:",
       proposal: {
         kind: "abastecimento",
-        idempotencyKey: "story-2",
-        tripId: "viagem-1",
+        idempotencyKey: "33333333-3333-4333-8333-333333333333",
+        tripId: "11111111-1111-4111-8111-111111111111",
         tripLabel: "Osório → São Paulo",
         value: 742.8,
         station: "Posto Renascença",
@@ -110,8 +110,8 @@ export const Frete: Story = {
       text: "Montei o frete dessa viagem. Confere a rota e o valor:",
       proposal: {
         kind: "frete",
-        idempotencyKey: "story-3",
-        tripId: "viagem-1",
+        idempotencyKey: "44444444-4444-4444-8444-444444444444",
+        tripId: "11111111-1111-4111-8111-111111111111",
         tripLabel: "Osório → São Paulo",
         value: 4500,
         origin: "Osório, RS",

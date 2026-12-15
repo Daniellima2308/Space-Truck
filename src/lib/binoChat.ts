@@ -51,7 +51,7 @@ export interface BinoProposal {
   liters?: number;
   origin?: string;
   destination?: string;
-  /** Data do lançamento, `AAAA-MM-DD` (pode vir com hora junto). */
+  /** Data do lançamento, só `AAAA-MM-DD` (mesmo formato do servidor). */
   date: string;
 }
 
@@ -105,6 +105,14 @@ export interface BinoChatMessage {
    */
   proposal?: BinoProposal;
   proposalStatus?: BinoProposalStatus;
+  /**
+   * A confirmação já foi enviada e o resultado é desconhecido (a
+   * resposta se perdeu): pode ter lançado. Nesse estado o cartão
+   * NÃO oferece Cancelar — só "Tentar de novo", que a
+   * idempotencyKey torna seguro. Antes do 1º envio, cancelar é
+   * normal porque nada foi mandado.
+   */
+  proposalUncertain?: boolean;
   savedRecord?: BinoSavedRecord;
   /** Frase simples do último erro do cartão, para mostrar de novo. */
   proposalError?: string;
@@ -123,8 +131,23 @@ function cleanProposalText(value: unknown, maxLength: number): string | undefine
   return clean.length > maxLength ? clean.slice(0, maxLength).trim() : clean;
 }
 
+// Mesmos limites do servidor (validateProposalInput): proposta fora
+// deles some aqui em vez de virar cartão que falha sempre ao confirmar.
+const BINO_PROPOSAL_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const BINO_PROPOSAL_MAX_VALUE = 1_000_000;
+export const BINO_PROPOSAL_MAX_LITERS = 10_000;
+
+/**
+ * Confirmação enviada sem resposta confiável: pode ter lançado.
+ * Nunca afirmar "não lancei nada" aqui — o caminho honesto é tentar
+ * de novo, porque a idempotencyKey impede lançar em dobro.
+ */
+export const BINO_PROPOSAL_UNKNOWN_NOTICE =
+  "Não sei se esse lançamento chegou. Toca em tentar de novo — se já tiver lançado, não lança duas vezes.";
+
 function isValidProposalDate(value: string): boolean {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return false;
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -158,24 +181,37 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   const value = data.value;
   if (
     !idempotencyKey ||
+    !BINO_PROPOSAL_UUID_PATTERN.test(idempotencyKey) ||
     !tripId ||
+    !BINO_PROPOSAL_UUID_PATTERN.test(tripId) ||
     !tripLabel ||
     !date ||
     !isValidProposalDate(date) ||
     typeof value !== "number" ||
     !Number.isFinite(value) ||
     value <= 0 ||
-    value > 999_999_999
+    value > BINO_PROPOSAL_MAX_VALUE ||
+    // Valor que arredonda pra zero centavos o servidor recusa.
+    Math.round(value * 100) <= 0
   ) {
     return undefined;
   }
-  const liters =
-    typeof data.liters === "number" &&
-    Number.isFinite(data.liters) &&
-    data.liters > 0 &&
-    data.liters <= 100_000
-      ? data.liters
-      : undefined;
+  // Litros presente mas fora do limite do servidor invalida a
+  // proposta inteira: descartar o campo em silêncio lançaria um
+  // abastecimento diferente do que o cartão mostrou.
+  let liters: number | undefined;
+  if (data.liters !== undefined && data.liters !== null) {
+    if (
+      typeof data.liters !== "number" ||
+      !Number.isFinite(data.liters) ||
+      data.liters <= 0 ||
+      data.liters > BINO_PROPOSAL_MAX_LITERS ||
+      Math.round(data.liters * 100) <= 0
+    ) {
+      return undefined;
+    }
+    liters = data.liters;
+  }
   const category = cleanProposalText(data.category, 80);
   const categoryLabel = cleanProposalText(data.categoryLabel, 80);
   const description = cleanProposalText(data.description, 240);
@@ -226,6 +262,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
     const clean = { ...message };
     delete clean.proposal;
     delete clean.proposalStatus;
+    delete clean.proposalUncertain;
     delete clean.savedRecord;
     delete clean.proposalError;
     return clean;
@@ -237,6 +274,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       ...message,
       proposal,
       proposalStatus: "salvo",
+      proposalUncertain: undefined,
       savedRecord,
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
@@ -249,6 +287,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       ...message,
       proposal,
       proposalStatus: status,
+      proposalUncertain: undefined,
       savedRecord: status === "desfeito" ? savedRecord : undefined,
       proposalError: undefined,
     };
@@ -258,6 +297,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       ...message,
       proposal,
       proposalStatus: "recusado",
+      proposalUncertain: undefined,
       savedRecord: undefined,
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
@@ -270,6 +310,9 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       ...message,
       proposal,
       proposalStatus: "erro",
+      // Resultado desconhecido continua desconhecido depois de
+      // reabrir o app: sem Cancelar, só tentar de novo.
+      proposalUncertain: message.proposalUncertain === true ? true : undefined,
       savedRecord: undefined,
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
@@ -285,15 +328,16 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       ...message,
       proposal,
       proposalStatus: "erro",
+      proposalUncertain: true,
       savedRecord: undefined,
-      proposalError:
-        "Não sei se esse lançamento chegou. Toca em tentar de novo — se já tiver lançado, não lança duas vezes.",
+      proposalError: BINO_PROPOSAL_UNKNOWN_NOTICE,
     };
   }
   return {
     ...message,
     proposal,
     proposalStatus: "pendente",
+    proposalUncertain: undefined,
     savedRecord: undefined,
     proposalError: undefined,
   };
@@ -1198,8 +1242,11 @@ export async function callBinoAudio(
 // erro e espera o motorista tocar de novo. Dinheiro não se lança
 // sozinho depois, sem ele ver.
 
+// Só vale ANTES do envio (celular já sem sinal, nada foi mandado):
+// aí sim dá para afirmar que não lançou. Falha depois de enviar é
+// resultado desconhecido (BINO_PROPOSAL_UNKNOWN_NOTICE).
 export const BINO_PROPOSAL_OFFLINE_NOTICE =
-  "Sem sinal agora, então não lancei nada. Confirma de novo quando o sinal voltar — se já tiver lançado, não lança duas vezes.";
+  "Sem sinal agora, então não lancei nada. Confirma de novo quando o sinal voltar.";
 
 /**
  * Recusas definitivas do servidor: repetir o mesmo lançamento
@@ -1216,6 +1263,26 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
   categoria_invalida:
     "Essa categoria não existe no app, então não lancei nada. Me pede de novo falando o tipo do gasto.",
 };
+
+/**
+ * Falha depois do envio sem recusa definitiva do servidor: o
+ * lançamento pode ter entrado e a resposta se perdido. O cartão
+ * fica sem Cancelar e só oferece tentar de novo. Recusa definitiva
+ * e falta de login são respostas do servidor — nada foi lançado.
+ */
+export function isUncertainBinoProposalError(error_: unknown): boolean {
+  if (isDefinitiveBinoProposalError(error_)) return false;
+  if (
+    error_ instanceof BinoChatError &&
+    (error_.reasonCode === "nao_autenticado" ||
+      error_.reasonCode === "token_invalido" ||
+      // Proposta torta nem chegou a ser enviada.
+      error_.reasonCode === "proposta_invalida")
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export function isDefinitiveBinoProposalError(error_: unknown): boolean {
   return (
@@ -1234,10 +1301,12 @@ function mapBinoProposalError(
     // da fila de perguntas, que aqui seria mentira (nada foi
     // guardado). A idempotencyKey torna o novo toque seguro.
     if (error_.message === BINO_PENDING_NOTICE) {
+      // A chamada já tinha sido enviada: o resultado é desconhecido,
+      // pode ter gravado/desfeito. Não afirmar o contrário.
       return new BinoChatError(
         action === "confirmar"
-          ? BINO_PROPOSAL_OFFLINE_NOTICE
-          : "Sem sinal agora, então não desfiz nada. Tenta de novo quando o sinal voltar.",
+          ? BINO_PROPOSAL_UNKNOWN_NOTICE
+          : "Sem sinal agora e não sei se desfiz. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada.",
       );
     }
     if (
@@ -1261,8 +1330,8 @@ function mapBinoProposalError(
   }
   return new BinoChatError(
     action === "confirmar"
-      ? "Não consegui lançar agora. Tenta de novo em alguns minutos."
-      : "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+      ? BINO_PROPOSAL_UNKNOWN_NOTICE
+      : "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     error_ instanceof BinoChatError ? error_.reasonCode : undefined,
   );
 }
@@ -1286,6 +1355,7 @@ export async function confirmBinoProposal(
   if (!clean) {
     throw new BinoChatError(
       "Esse lançamento veio torto e eu não lancei nada. Me pede de novo, por favor.",
+      "proposta_invalida",
     );
   }
   let data: BinoChatResponse;
@@ -1296,9 +1366,7 @@ export async function confirmBinoProposal(
   }
   const record = parseBinoSavedRecord(data.record);
   if (data.ok !== true || !record) {
-    throw new BinoChatError(
-      "Não consegui confirmar o lançamento. Tenta de novo em alguns minutos — se já tiver lançado, não lança duas vezes.",
-    );
+    throw new BinoChatError(BINO_PROPOSAL_UNKNOWN_NOTICE);
   }
   return { record, alreadySaved: data.alreadySaved === true };
 }
@@ -1327,7 +1395,7 @@ export async function undoBinoRecord(record: BinoSavedRecord): Promise<void> {
   }
   if (data.ok !== true) {
     throw new BinoChatError(
-      "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+      "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     );
   }
 }

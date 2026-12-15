@@ -22,6 +22,7 @@ import {
   hasUsedBinoBefore,
   historyForBino,
   isDefinitiveBinoProposalError,
+  isUncertainBinoProposalError,
   listBinoConversations,
   listPendingBinoMessages,
   mapBinoChatError,
@@ -764,8 +765,8 @@ describe("fila offline e histórico do Bino", () => {
 describe("lançamento com confirmação do Bino", () => {
   const proposal: BinoProposal = {
     kind: "despesa",
-    idempotencyKey: "lanc-1",
-    tripId: "viagem-1",
+    idempotencyKey: "22222222-2222-4222-8222-222222222222",
+    tripId: "11111111-1111-4111-8111-111111111111",
     tripLabel: "Osório → São Paulo",
     value: 85,
     category: "alimentacao",
@@ -810,6 +811,18 @@ describe("lançamento com confirmação do Bino", () => {
       { ...proposal, idempotencyKey: 42 },
       { ...proposal, date: "15/12/2026" },
       { ...proposal, date: "2026-02-31" },
+      // Alinhado ao servidor: data só YYYY-MM-DD de calendário,
+      // valor até 1 milhão e sem arredondar pra zero, UUIDs de
+      // verdade e litros dentro do limite.
+      { ...proposal, date: "2026-02-30" },
+      { ...proposal, date: "2026-12-15T08:30:00.000Z" },
+      { ...proposal, value: 1_000_001 },
+      { ...proposal, value: 0.001 },
+      { ...proposal, idempotencyKey: "lanc-1" },
+      { ...proposal, tripId: "viagem-1" },
+      { ...proposal, kind: "abastecimento", liters: 10_001 },
+      { ...proposal, kind: "abastecimento", liters: 0.001 },
+      { ...proposal, kind: "abastecimento", liters: "120" },
     ];
     for (const invalida of invalidas) {
       expect(parseBinoProposal(invalida)).toBeUndefined();
@@ -823,27 +836,32 @@ describe("lançamento com confirmação do Bino", () => {
     }
   });
 
-  it("campo opcional torto cai fora sem derrubar a proposta", () => {
+  it("litros dentro do limite ficam; fora dele a proposta some", () => {
     expect(
       parseBinoProposal({
         kind: "abastecimento",
-        idempotencyKey: "lanc-2",
-        tripId: "viagem-1",
+        idempotencyKey: "33333333-3333-4333-8333-333333333333",
+        tripId: "11111111-1111-4111-8111-111111111111",
         tripLabel: "Osório → São Paulo",
         value: 742.8,
         station: "Posto Renascença",
-        liters: "120",
-        date: "2026-12-15T08:30:00.000Z",
+        liters: 120,
+        date: "2026-12-15",
       }),
     ).toEqual({
       kind: "abastecimento",
-      idempotencyKey: "lanc-2",
-      tripId: "viagem-1",
+      idempotencyKey: "33333333-3333-4333-8333-333333333333",
+      tripId: "11111111-1111-4111-8111-111111111111",
       tripLabel: "Osório → São Paulo",
       value: 742.8,
       station: "Posto Renascença",
-      date: "2026-12-15T08:30:00.000Z",
+      liters: 120,
+      date: "2026-12-15",
     });
+    // No teto do servidor passa; acima, some em vez de falhar sempre.
+    expect(
+      parseBinoProposal({ ...proposal, value: 1_000_000 }),
+    ).toMatchObject({ value: 1_000_000 });
   });
 
   it("áudio também devolve a proposta; regra que segura não traz cartão", async () => {
@@ -917,12 +935,14 @@ describe("lançamento com confirmação do Bino", () => {
       data: { ok: false, reason: "constraint violation 23505", reasonCode: "erro_interno" },
       error: null,
     });
+    // Falha depois do envio é resultado desconhecido: nunca afirma
+    // que não lançou/não desfez.
     await expect(confirmBinoProposal(proposal)).rejects.toMatchObject({
       name: "BinoChatError",
-      message: "Não consegui lançar agora. Tenta de novo em alguns minutos.",
+      message: expect.stringContaining("Não sei se esse lançamento chegou"),
     });
     await expect(undoBinoRecord({ table: "expenses", id: "exp-1" })).rejects.toMatchObject({
-      message: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+      message: expect.stringContaining("Não sei se desfiz"),
     });
 
     // Resposta sem registro não finge que lançou.
@@ -932,18 +952,41 @@ describe("lançamento com confirmação do Bino", () => {
     });
   });
 
-  it("sem sinal ao confirmar não promete fila: pede para tentar de novo", async () => {
+  it("rede caindo depois do envio é resultado desconhecido, sem afirmar que não lançou", async () => {
     const fetchError = Object.assign(
       new Error("Failed to send a request to the Edge Function"),
       { name: "FunctionsFetchError" },
     );
     invokeMock.mockResolvedValue({ data: null, error: fetchError });
-    await expect(confirmBinoProposal(proposal)).rejects.toMatchObject({
-      message: expect.stringContaining("Sem sinal agora, então não lancei nada"),
-    });
-    await expect(undoBinoRecord({ table: "expenses", id: "exp-1" })).rejects.toMatchObject({
-      message: expect.stringContaining("não desfiz nada"),
-    });
+    const confirmError = await confirmBinoProposal(proposal).catch(
+      (error_: unknown) => error_,
+    );
+    expect((confirmError as BinoChatError).message).toContain(
+      "Não sei se esse lançamento chegou",
+    );
+    expect((confirmError as BinoChatError).message).not.toContain(
+      "não lancei nada",
+    );
+    expect(isUncertainBinoProposalError(confirmError)).toBe(true);
+
+    const undoError = await undoBinoRecord({ table: "expenses", id: "exp-1" })
+      .catch((error_: unknown) => error_);
+    expect((undoError as BinoChatError).message).toContain("não sei se desfiz");
+    expect((undoError as BinoChatError).message).not.toContain(
+      "não desfiz nada",
+    );
+    expect(isUncertainBinoProposalError(undoError)).toBe(true);
+
+    // Recusa definitiva e falta de login são resposta do servidor:
+    // nada foi lançado, resultado não é desconhecido.
+    expect(
+      isUncertainBinoProposalError(
+        new BinoChatError("x", "viagem_encerrada"),
+      ),
+    ).toBe(false);
+    expect(
+      isUncertainBinoProposalError(new BinoChatError("x", "nao_autenticado")),
+    ).toBe(false);
   });
 
   it("cartão guardado volta da conversa; salvando preso vira erro seguro", () => {
@@ -968,7 +1011,7 @@ describe("lançamento com confirmação do Bino", () => {
         role: "bino",
         text: "E esse outro?",
         createdAt: "2026-12-15T00:02:00.000Z",
-        proposal: { ...proposal, idempotencyKey: "lanc-3" },
+        proposal: { ...proposal, idempotencyKey: "44444444-4444-4444-8444-444444444444" },
         proposalStatus: "salvando",
       },
       {
@@ -979,6 +1022,19 @@ describe("lançamento com confirmação do Bino", () => {
         proposal: { ...proposal, value: -1 },
         proposalStatus: "pendente",
       },
+      {
+        id: "m5",
+        role: "bino",
+        text: "Resultado desconhecido guardado",
+        createdAt: "2026-12-15T00:04:00.000Z",
+        proposal: {
+          ...proposal,
+          idempotencyKey: "66666666-6666-4666-8666-666666666666",
+        },
+        proposalStatus: "erro",
+        proposalUncertain: true,
+        proposalError: "Não sei se esse lançamento chegou.",
+      },
     );
     saveBinoConversations("conta-a", [chat]);
     const [saved] = listBinoConversations("conta-a");
@@ -988,17 +1044,22 @@ describe("lançamento com confirmação do Bino", () => {
       savedRecord: { table: "expenses", id: "exp-1" },
     });
     expect(saved.messages[2].proposalStatus).toBe("erro");
+    expect(saved.messages[2].proposalUncertain).toBe(true);
     expect(saved.messages[2].proposalError).toContain("não lança duas vezes");
+    // Cartão restaurado inválido some em vez de falhar sempre.
     expect(saved.messages[3].proposal).toBeUndefined();
     expect(saved.messages[3].proposalStatus).toBeUndefined();
+    // Desconhecido continua desconhecido ao reabrir.
+    expect(saved.messages[4].proposalStatus).toBe("erro");
+    expect(saved.messages[4].proposalUncertain).toBe(true);
   });
 });
 
 describe("revisores PR #312: recusa definitiva, desfazer idempotente e conversa torta", () => {
   const proposal: BinoProposal = {
     kind: "despesa",
-    idempotencyKey: "lanc-9",
-    tripId: "viagem-1",
+    idempotencyKey: "55555555-5555-4555-8555-555555555555",
+    tripId: "11111111-1111-4111-8111-111111111111",
     tripLabel: "Osório → São Paulo",
     value: 85,
     category: "alimentacao",
