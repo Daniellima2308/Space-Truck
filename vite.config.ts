@@ -16,9 +16,24 @@ const BINO_ANIMACOES_B64_DIR = path.resolve(
 const BINO_ANIMACOES_URL_PREFIX = "/branding/bino/animacoes/";
 
 let binoAnimationsCache: Map<string, Buffer> | undefined;
+let binoAnimationsStamp = "";
 
 function readBinoAnimations(): Map<string, Buffer> {
-  if (binoAnimationsCache) return binoAnimationsCache;
+  // Invalida se a pasta mudar (arquivo novo/editado no dev sem reiniciar).
+  const stamp = fs.existsSync(BINO_ANIMACOES_B64_DIR)
+    ? fs
+        .readdirSync(BINO_ANIMACOES_B64_DIR)
+        .sort()
+        .map(
+          (entry) =>
+            `${entry}:${fs.statSync(path.join(BINO_ANIMACOES_B64_DIR, entry)).mtimeMs}`,
+        )
+        .join("|")
+    : "";
+  if (binoAnimationsCache && stamp === binoAnimationsStamp) {
+    return binoAnimationsCache;
+  }
+  binoAnimationsStamp = stamp;
   const files = new Map<string, Buffer>();
   if (fs.existsSync(BINO_ANIMACOES_B64_DIR)) {
     for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR).sort()) {

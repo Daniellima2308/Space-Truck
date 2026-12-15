@@ -3048,7 +3048,7 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Resumo geral/i })).toBeTruthy();
   });
 
@@ -3198,9 +3198,9 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 540 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     fireEvent.click(screen.getByTestId("bino-dismiss"));
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
     expect(screen.getByTestId("bino-hint-up")).toBeTruthy();
   });
 
@@ -3227,11 +3227,11 @@ describe("cobertura do chat do Bino", () => {
     };
     swipeUp();
     fireEvent.click(screen.getByRole("button", { name: /Fechar opções rápidas/i }));
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
     swipeUp();
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     swipeUp();
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
   });
 
   it("dica durante o gesto diz fechar quando soltar vai fechar", () => {
@@ -3243,11 +3243,11 @@ describe("cobertura do chat do Bino", () => {
       if (release) fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
     };
     swipeUp(true);
-    expect(screen.getByRole("group", { name: /Opções rápidas/i })).toBeTruthy();
+    expect(screen.getByRole("region", { name: /Opções rápidas/i })).toBeTruthy();
     swipeUp(false);
     expect(screen.getByText(/Solta pra fechar as opções/i)).toBeTruthy();
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 520 }));
-    expect(screen.queryByRole("group", { name: /Opções rápidas/i })).toBeNull();
+    expect(screen.queryByRole("region", { name: /Opções rápidas/i })).toBeNull();
   });
 
   it("cancelar o deslize: X e repetir pro lado fecham a caixa de digitar", () => {

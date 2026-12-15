@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { MemoryRouter } from "react-router-dom";
 import type { User } from "@supabase/supabase-js";
@@ -68,16 +68,18 @@ function Demo() {
     }, 50);
     return () => clearTimeout(timer);
   }, []);
+  const authValue = useMemo(
+    () => ({
+      user: { id: "conta-story" } as User,
+      session: null,
+      loading: false,
+      signOut: async () => undefined,
+    }),
+    [],
+  );
   return (
     <MemoryRouter>
-      <AuthContext.Provider
-        value={{
-          user: { id: "conta-story" } as User,
-          session: null,
-          loading: false,
-          signOut: async () => undefined,
-        }}
-      >
+      <AuthContext.Provider value={authValue}>
         <div className="min-h-[80vh]">
           <BinoChat />
         </div>

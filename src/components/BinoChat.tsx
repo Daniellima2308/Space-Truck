@@ -274,10 +274,10 @@ function BinoRecordingBar({
 function BinoAvatar({
   size = "md",
   state = "idle",
-}: {
+}: Readonly<{
   size?: "sm" | "md" | "lg";
   state?: BinoAnimationState;
-}) {
+}>) {
   const sizes = {
     sm: "h-9 min-w-9 text-base",
     md: "h-12 min-w-12 text-xl",
@@ -2804,7 +2804,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           {medallionExpanded && (() => {
             const ctx = binoScreenContext(pathname);
             return (
-              <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[1.5rem] border border-border/60 bg-card p-4 shadow-2xl" role="group" aria-label="Opções rápidas do Bino nesta tela">
+              <section style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[1.5rem] border border-border/60 bg-card p-4 shadow-2xl" aria-label="Opções rápidas do Bino nesta tela">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="text-[15px] font-bold text-foreground">{ctx.title}</p>
@@ -2825,7 +2825,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     </button>
                   ))}
                 </div>
-              </div>
+              </section>
             );
           })()}
           {miniOpen && (
@@ -3333,6 +3333,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         {menuChatId === chat.id && (
                           <div
                             role="menu"
+                            tabIndex={-1}
                             aria-label={`Opções da conversa ${displayTitle}`}
                             className="absolute right-3 top-12 z-20 w-52 overflow-hidden rounded-2xl border border-border/60 bg-card py-1.5 shadow-xl"
                             onKeyDown={(event) => {
