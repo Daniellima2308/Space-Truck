@@ -1168,6 +1168,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     audio?: BinoAudioPayload;
     /** Quando a pergunta levou foto, o retry reenvia a mesma foto. */
     image?: BinoImagePayload;
+    /** Foto real sem os bytes aqui: retry avisa, não manda como texto. */
+    imageAttached?: boolean;
     messageId?: string;
     /**
      * Itens que já estavam na fila quando o envio original começou.
@@ -1204,6 +1206,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           history: [],
           audio: item.audio,
           image: item.image,
+          imageAttached: Boolean(item.imageAttached || item.image),
           messageId: item.messageId ?? item.queueId,
           // Posição original reconstruída da fila gravada: sem o
           // snapshot, o retry tratava quem estava atrás como
@@ -1584,6 +1587,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           history,
           audio: attachment.audio,
           image: attachment.image,
+          imageAttached: Boolean(attachment.image),
           messageId,
           queuedBeforeMessageIds: [...positionBefore],
           error: QUEUE_FULL_NOTICE,
@@ -1885,10 +1889,20 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             reply,
             replyId,
           );
-        } else if (item.text === "[Foto]" && !item.audio) {
-          // Foto guardada torta/sem os bytes: mandar o placeholder
-          // como pergunta seria mentira. Sai da fila com aviso e a
-          // bolha continua na conversa para ele mandar de novo.
+        } else if (
+          !item.audio &&
+          (item.imageAttached ||
+            chat.messages.some(
+              (message) =>
+                message.id === item.messageId &&
+                (message.imageAttached || message.imageUrl),
+            ))
+        ) {
+          // Foto real guardada torta/sem os bytes: mandar o
+          // placeholder (ou só a legenda) como pergunta seria
+          // mentira. Sai da fila com aviso e a bolha continua na
+          // conversa para ele mandar de novo. "[Foto]" digitado,
+          // sem marcador de anexo, cai no ramo de texto abaixo.
           showError(
             "Não consegui responder",
             "Não consegui olhar essa foto que ficou guardada. Manda ela de novo pra mim.",
@@ -2007,6 +2021,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             history: historyWithDelivered(item.conversationId, ownMessages),
             audio: item.audio,
             image: item.image,
+            imageAttached: Boolean(item.imageAttached || item.image),
             messageId: item.messageId ?? item.queueId,
             queuedBeforeMessageIds: beforeIds,
             error: friendly,
@@ -2276,6 +2291,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           text,
           history: historyForBino(priorMessages),
           image: image?.payload,
+          imageAttached: Boolean(image),
           messageId: userMessage.id,
           queuedBeforeMessageIds: [...queuedBeforeQueue],
           error: QUEUE_FULL_NOTICE,
@@ -2381,6 +2397,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             text,
             history: historyForBino(priorMessages),
             image: image?.payload,
+            imageAttached: Boolean(image),
             messageId: userMessage.id,
             queuedBeforeMessageIds: [...queuedBefore],
             error: QUEUE_FULL_NOTICE,
@@ -2405,6 +2422,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           text,
           history: historyForBino(priorMessages),
           image: image?.payload,
+          imageAttached: Boolean(image),
           messageId: userMessage.id,
           queuedBeforeMessageIds: [...queuedBefore],
           error: friendly,
@@ -2839,7 +2857,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               message.pending &&
               (failedSend.audio
                 ? Boolean(message.audioUrl)
-                : failedSend.image
+                : failedSend.image || failedSend.imageAttached
                   ? Boolean(message.imageAttached)
                   : message.text === failedSend.text),
           )?.id);
@@ -2876,6 +2894,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           manualOnly,
           queueId: ownQueued.queueId,
           ...(failedSend.image ? { image: failedSend.image } : {}),
+          ...(failedSend.imageAttached ? { imageAttached: true } : {}),
         },
       );
       setPendingCount(countPendingBinoMessages(userId));
@@ -2901,6 +2920,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         {
           queuedBeforeMessageIds: queuedBefore,
           ...(failedSend.image ? { image: failedSend.image } : {}),
+          ...(failedSend.imageAttached ? { imageAttached: true } : {}),
         },
       );
       setPendingCount(countPendingBinoMessages(userId));
@@ -2929,6 +2949,21 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       } else {
         upsertFailedSend({ ...failedSend, bubbleId, error: QUEUE_FULL_NOTICE });
       }
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        void flushPending();
+      }
+      return;
+    }
+    if (!failedSend.image && !failedSend.audio && failedSend.imageAttached) {
+      // Foto real cujos bytes se perderam: reenviar "[Foto]"/legenda
+      // como texto fingiria que eu olhei. Avisa, limpa o retry e
+      // libera quem estava atrás na fila.
+      showError(
+        "Não consegui responder",
+        "Não consegui olhar essa foto que ficou guardada. Manda ela de novo pra mim.",
+      );
+      removeFailedSend(failedSend.messageId);
+      setMessagePending(failedSend.conversationId, bubbleId, false);
       if (typeof navigator !== "undefined" && navigator.onLine) {
         void flushPending();
       }
@@ -3016,6 +3051,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           {
             queuedBeforeMessageIds: queuedBefore,
             ...(failedSend.image ? { image: failedSend.image } : {}),
+            ...(failedSend.imageAttached ? { imageAttached: true } : {}),
           },
         );
         setPendingCount(countPendingBinoMessages(userId));
@@ -4004,7 +4040,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           Foto enviada
                         </span>
                       ) : null}
-                      {message.text !== "[Foto]" && (
+                      {!(
+                        message.text === "[Foto]" &&
+                        (message.imageAttached || message.imageUrl)
+                      ) && (
                         <p className="whitespace-pre-wrap break-words">{message.text}</p>
                       )}
                       {message.pending && (

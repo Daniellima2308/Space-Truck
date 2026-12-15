@@ -918,6 +918,12 @@ export interface BinoPendingMessage {
   audio?: BinoAudioPayload;
   /** Pergunta com foto guardada sem sinal: a foto vai junto na fila. */
   image?: BinoImagePayload;
+  /**
+   * A pergunta levou foto de verdade (mesmo se os bytes se perderem
+   * depois). É o marcador que separa foto sem bytes de "[Foto]"
+   * digitado, igual ao áudio: sem marcador, é texto e vai como texto.
+   */
+  imageAttached?: boolean;
   /** Bolha dona desta pergunta: a transcrição entra só nela. */
   messageId?: string;
   /**
@@ -970,6 +976,8 @@ export function queueBinoMessageForChat(
     queueId?: string;
     /** Foto comprimida que acompanha a legenda nesta entrada. */
     image?: BinoImagePayload;
+    /** Foto real cujos bytes já não estão aqui: mantém o marcador. */
+    imageAttached?: boolean;
   },
 ): boolean {
   const pending = readJsonArray(scopedKey(PENDING_V2_PREFIX, userId)).filter(
@@ -982,6 +990,11 @@ export function queueBinoMessageForChat(
     text,
     ...(audio ? { audio } : {}),
     ...(options?.image ? { image: options.image } : {}),
+    // Marcador sempre que há foto (ou já havia): drenar sem bytes
+    // avisa em vez de mandar "[Foto]"/legenda como pergunta digitada.
+    ...(options?.image || options?.imageAttached
+      ? { imageAttached: true }
+      : {}),
     ...(messageId ? { messageId } : {}),
     ...(options?.queueId ? { queueId: options.queueId } : {}),
     ...(options?.manualOnly ? { manualOnly: true } : {}),
