@@ -4851,7 +4851,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       type="button"
                       aria-label="Fechar erro"
                       onClick={() => {
-                        failedSends
+                        if (
+                          failedSends
                           .filter(
                             (entry) =>
                               entry.conversationId === active.id &&
@@ -4861,8 +4862,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                                   message.id === entry.bubbleId,
                               ),
                           )
-                          .every((entry) => discardFailedSend(entry)) &&
+                          .every((entry) => discardFailedSend(entry))
+                        ) {
                           clearError();
+                        }
                       }}
                       className="mt-2 flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95"
                     >

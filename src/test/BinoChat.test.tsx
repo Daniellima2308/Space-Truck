@@ -217,6 +217,21 @@ describe("chat do Bino", () => {
     expect(screen.getByText(/Áudio • 0:06/)).toBeInTheDocument();
     expect(screen.getByText("Lança 300 de diesel")).toBeInTheDocument();
     expect(screen.getByTestId("bino-chat-audio")).not.toHaveAttribute("controls");
+    const audio = screen.getByTestId("bino-chat-audio") as HTMLAudioElement;
+    Object.defineProperty(audio, "duration", { value: 9, configurable: true });
+    fireEvent.loadedMetadata(audio);
+    expect(screen.getByText(/Áudio • 0:09/)).toBeInTheDocument();
+    const play = vi.fn().mockResolvedValue(undefined);
+    const pause = vi.fn();
+    audio.play = play; audio.pause = pause;
+    fireEvent.click(screen.getByRole("button", { name: /Ouvir o áudio/i }));
+    expect(play).toHaveBeenCalled();
+    Object.defineProperty(audio, "paused", { value: false, configurable: true });
+    fireEvent.play(audio);
+    fireEvent.click(screen.getByRole("button", { name: /Pausar o áudio/i }));
+    expect(pause).toHaveBeenCalled();
+    fireEvent.pause(audio);
+    fireEvent.ended(audio);
   });
 
   it("nova conversa reaproveita a vazia de saudação em vez de duplicar", () => {
