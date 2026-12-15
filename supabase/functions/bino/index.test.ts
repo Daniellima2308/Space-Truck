@@ -2349,6 +2349,14 @@ Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inv
     parseProposal("registra abastecimento de 120 L de diesel", PROPOSAL_CTX),
     null,
   );
+
+  // Ponto decimal não é milhar: "1.5 L" é 1,5 litro, nunca 15.
+  const decimal = parseProposal(
+    "abasteci 1.5 litros de diesel, paguei 10 reais",
+    PROPOSAL_CTX,
+  );
+  assert(decimal !== null);
+  assertEquals(decimal.liters, 1.5);
 });
 
 Deno.test("proposta: frete com valor antes da rota propõe a rota certa", () => {

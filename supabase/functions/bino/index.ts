@@ -937,7 +937,12 @@ function extractLiters(text: string): number | undefined {
     /(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)\s*(?:litros?|l)\b/i,
   );
   if (!match) return undefined;
-  const liters = Number(match[1].replace(/\./g, "").replace(",", "."));
+  const raw = match[1];
+  const isThousands = /^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(raw);
+  const normalized = isThousands
+    ? raw.replace(/\./g, "").replace(",", ".")
+    : raw.replace(",", ".");
+  const liters = Number(normalized);
   return Number.isFinite(liters) && liters > 0 && liters <= 10_000 &&
       round2(liters) > 0
     ? round2(liters)
