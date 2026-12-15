@@ -25,7 +25,9 @@ import {
   iconChevronDown,
   iconChevronLeft,
   iconChevronRight,
+  iconCheck,
   iconChevronUp,
+  iconCopyOutline,
   iconMic,
   iconPencil,
   iconPlus,
@@ -33,6 +35,10 @@ import {
   iconSearch,
   iconSend,
   iconSettings,
+  iconThumbsDown,
+  iconThumbsDownOutline,
+  iconThumbsUp,
+  iconThumbsUpOutline,
   iconTrash2,
   iconX,
 } from "@/lib/icons";
@@ -322,6 +328,128 @@ function BinoStatusIndicator({
             />
           ))}
         </span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Ações da resposta, no padrão dos chats de IA de verdade (Gemini):
+ * fileira discreta de ícones logo abaixo da bolha, sem caixa nem
+ * pílula de texto. O ícone é pequeno (18px), mas a área de toque é
+ * de 44px, pro dedão na estrada. Copiar vira um "check" verde por
+ * alguns segundos; gostei/não gostei preenchem quando ativos;
+ * refazer abre um menuzinho (refazer / mais curta), igual ao Gemini.
+ */
+export function BinoReplyActions({
+  message,
+  copied,
+  redoDisabled,
+  onCopy,
+  onRate,
+  onRegenerate,
+}: {
+  message: BinoChatMessage;
+  copied: boolean;
+  redoDisabled: boolean;
+  onCopy: () => void;
+  onRate: (feedback: "gostei" | "nao-gostei") => void;
+  onRegenerate: (mode: "refazer" | "mais-curta") => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const base =
+    "flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:bg-foreground/[0.06] hover:text-foreground active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-35";
+  return (
+    <div className="-ml-2.5 mt-0.5 flex items-center" role="group" aria-label="Ações da resposta">
+      <button
+        type="button"
+        data-testid="bino-action-copy"
+        aria-label={copied ? "Copiado" : "Copiar resposta"}
+        title={copied ? "Copiado" : "Copiar"}
+        onClick={onCopy}
+        className={`${base} ${copied ? "text-primary-text hover:text-primary-text" : ""}`}
+      >
+        <FontAwesomeIcon icon={copied ? iconCheck : iconCopyOutline} className="h-[18px] w-[18px]" />
+      </button>
+      <span className="sr-only" aria-live="polite">{copied ? "Resposta copiada" : ""}</span>
+      <button
+        type="button"
+        data-testid="bino-action-like"
+        aria-label="Gostei da resposta"
+        aria-pressed={message.feedback === "gostei"}
+        title="Gostei"
+        onClick={() => onRate("gostei")}
+        className={`${base} ${message.feedback === "gostei" ? "text-primary-text hover:text-primary-text" : ""}`}
+      >
+        <FontAwesomeIcon
+          icon={message.feedback === "gostei" ? iconThumbsUp : iconThumbsUpOutline}
+          className="h-[18px] w-[18px]"
+        />
+      </button>
+      <button
+        type="button"
+        data-testid="bino-action-dislike"
+        aria-label="Não gostei da resposta"
+        aria-pressed={message.feedback === "nao-gostei"}
+        title="Não gostei"
+        onClick={() => onRate("nao-gostei")}
+        className={`${base} ${message.feedback === "nao-gostei" ? "text-foreground" : ""}`}
+      >
+        <FontAwesomeIcon
+          icon={message.feedback === "nao-gostei" ? iconThumbsDown : iconThumbsDownOutline}
+          className="h-[18px] w-[18px]"
+        />
+      </button>
+      <span className="relative">
+        <button
+          type="button"
+          data-testid="bino-action-redo-menu"
+          aria-label="Refazer resposta"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          title="Refazer"
+          disabled={redoDisabled}
+          onClick={() => setMenuOpen((open) => !open)}
+          className={base}
+        >
+          <FontAwesomeIcon icon={iconRefreshCw} className="h-[18px] w-[18px]" />
+        </button>
+        {menuOpen && (
+          <>
+            <button
+              type="button"
+              aria-hidden="true"
+              tabIndex={-1}
+              className="fixed inset-0 z-10 cursor-default"
+              onClick={() => setMenuOpen(false)}
+            />
+            <span
+              role="menu"
+              className="absolute bottom-full left-0 z-20 mb-1 block w-44 overflow-hidden rounded-2xl border border-border bg-card py-1.5 shadow-xl"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="bino-action-redo"
+                onClick={() => { setMenuOpen(false); onRegenerate("refazer"); }}
+                className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:bg-foreground/[0.06]"
+              >
+                <FontAwesomeIcon icon={iconRefreshCw} className="h-4 w-4 text-muted-foreground" />
+                Refazer
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="bino-action-shorter"
+                onClick={() => { setMenuOpen(false); onRegenerate("mais-curta"); }}
+                className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:bg-foreground/[0.06]"
+              >
+                <FontAwesomeIcon icon={iconChevronUp} className="h-4 w-4 text-muted-foreground" />
+                Mais curta
+              </button>
+            </span>
+          </>
+        )}
       </span>
     </div>
   );
@@ -3391,8 +3519,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                       className={`flex gap-2 ${message.role === "user" ? "justify-end" : "justify-start"}`}
                     >
                       {message.role === "bino" && <BinoAvatar size="sm" />}
+                      <div className="flex max-w-[80%] flex-col">
                       <div
-                        className={`max-w-[80%] rounded-3xl px-4 py-3 text-sm leading-relaxed ${
+                        className={`rounded-3xl px-4 py-3 text-sm leading-relaxed ${
                           message.role === "user"
                             ? "rounded-br-md bg-gradient-to-br from-lime-400 to-green-500 font-semibold text-black shadow-sm"
                             : "rounded-bl-md border border-border bg-card text-foreground shadow-sm"
@@ -3441,62 +3570,17 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         >
                           {message.pending ? (online ? "Aguardando envio" : "Aguardando sinal") : formatBinoTime(message.createdAt)}
                         </p>
-                        {message.role === "bino" && (
-                          <div className="mt-1 flex flex-wrap gap-1">
-                            <button
-                              type="button"
-                              data-testid="bino-action-copy"
-                              onClick={() => void copyReply(message)}
-                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground"
-                            >
-                              {copiedMessageId === message.id ? "Copiado" : "Copiar"}
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="bino-action-like"
-                              aria-pressed={message.feedback === "gostei"}
-                              onClick={() => rateReply(message.id, "gostei")}
-                              className={`flex h-9 items-center rounded-full border px-3 text-[11px] font-bold ${
-                                message.feedback === "gostei"
-                                  ? "border-lime-500 bg-lime-500/15 text-foreground"
-                                  : "border-border text-muted-foreground"
-                              }`}
-                            >
-                              Gostei
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="bino-action-dislike"
-                              aria-pressed={message.feedback === "nao-gostei"}
-                              onClick={() => rateReply(message.id, "nao-gostei")}
-                              className={`flex h-9 items-center rounded-full border px-3 text-[11px] font-bold ${
-                                message.feedback === "nao-gostei"
-                                  ? "border-lime-500 bg-lime-500/15 text-foreground"
-                                  : "border-border text-muted-foreground"
-                              }`}
-                            >
-                              Não gostei
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="bino-action-redo"
-                              disabled={sending || !online}
-                              onClick={() => void regenerateReply(message, "refazer")}
-                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground disabled:opacity-50"
-                            >
-                              Refazer
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="bino-action-shorter"
-                              disabled={sending || !online}
-                              onClick={() => void regenerateReply(message, "mais-curta")}
-                              className="flex h-9 items-center rounded-full border border-border px-3 text-[11px] font-bold text-muted-foreground disabled:opacity-50"
-                            >
-                              Mais curta
-                            </button>
-                          </div>
-                        )}
+                      </div>
+                      {message.role === "bino" && (
+                        <BinoReplyActions
+                          message={message}
+                          copied={copiedMessageId === message.id}
+                          redoDisabled={sending || !online}
+                          onCopy={() => void copyReply(message)}
+                          onRate={(feedback) => rateReply(message.id, feedback)}
+                          onRegenerate={(mode) => void regenerateReply(message, mode)}
+                        />
+                      )}
                       </div>
                     </div>
                   ))}
@@ -3524,8 +3608,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         type="button"
                         data-testid="bino-action-stop"
                         onClick={stopGenerating}
-                        className="flex h-9 items-center rounded-full border border-border px-4 text-xs font-black text-foreground"
+                        aria-label="Parar de responder"
+                        className="flex h-11 items-center gap-2 rounded-full border border-border bg-card px-4 text-sm font-bold text-foreground shadow-sm transition-all duration-150 hover:bg-foreground/[0.06] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       >
+                        <span className="h-2.5 w-2.5 rounded-[3px] bg-foreground" aria-hidden="true" />
                         Parar
                       </button>
                     )}

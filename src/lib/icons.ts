@@ -83,6 +83,8 @@ import {
   faSun,
   faTableColumns,
   faTowerBroadcast,
+  faThumbsDown,
+  faThumbsUp,
   faTrash,
   faTriangleExclamation,
   faTruck,
@@ -171,6 +173,8 @@ export const iconShare2 = faShareNodes;
 export const iconShield = faShield;
 export const iconSparkles = faWandMagicSparkles;
 export const iconSun = faSun;
+export const iconThumbsDown = faThumbsDown;
+export const iconThumbsUp = faThumbsUp;
 export const iconTrash = faTrash;
 export const iconTrash2 = faTrash;
 export const iconTrendingDown = faArrowTrendDown;
@@ -186,3 +190,14 @@ export const iconWallet = faWallet;
 export const iconWrench = faWrench;
 export const iconX = faXmark;
 
+
+// ── Regular (outline) icons: ações discretas do chat, estilo Gemini ──
+import {
+  faCopy as faCopyRegular,
+  faThumbsDown as faThumbsDownRegular,
+  faThumbsUp as faThumbsUpRegular,
+} from "@fortawesome/free-regular-svg-icons";
+
+export const iconCopyOutline = faCopyRegular;
+export const iconThumbsDownOutline = faThumbsDownRegular;
+export const iconThumbsUpOutline = faThumbsUpRegular;

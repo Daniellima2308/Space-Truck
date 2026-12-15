@@ -31,7 +31,9 @@ vi.mock("@/lib/icons", () => ({
   iconChevronLeft: {},
   iconChevronRight: {},
   iconChevronDown: {},
+  iconCheck: {},
   iconChevronUp: {},
+  iconCopyOutline: {},
   iconHistory: {},
   iconMessageCircle: {},
   iconMic: {},
@@ -41,6 +43,10 @@ vi.mock("@/lib/icons", () => ({
   iconSearch: {},
   iconSend: {},
   iconSettings: {},
+  iconThumbsDown: {},
+  iconThumbsDownOutline: {},
+  iconThumbsUp: {},
+  iconThumbsUpOutline: {},
   iconTrash2: {},
   iconX: {},
 }));
@@ -3384,7 +3390,8 @@ describe("cobertura do chat do Bino", () => {
         "Pode deixar, vou te ajudar com esse frete.",
       ),
     );
-    expect(await screen.findByText("Copiado")).toBeInTheDocument();
+    expect(await screen.findByText("Resposta copiada")).toBeInTheDocument();
+    expect(copies[copies.length - 1]).toHaveAttribute("aria-label", "Copiado");
 
     const likes = screen.getAllByTestId("bino-action-like");
     fireEvent.click(likes[likes.length - 1]);
@@ -3397,6 +3404,8 @@ describe("cobertura do chat do Bino", () => {
     });
 
     callBinoChatMock.mockResolvedValueOnce("Resposta refeita, parceiro.");
+    const menus = screen.getAllByTestId("bino-action-redo-menu");
+    fireEvent.click(menus[menus.length - 1]);
     const redos = screen.getAllByTestId("bino-action-redo");
     fireEvent.click(redos[redos.length - 1]);
     expect(await screen.findByText("Resposta refeita, parceiro.")).toBeInTheDocument();
@@ -3407,6 +3416,8 @@ describe("cobertura do chat do Bino", () => {
     );
 
     callBinoChatMock.mockResolvedValueOnce("Curta.");
+    const menus2 = screen.getAllByTestId("bino-action-redo-menu");
+    fireEvent.click(menus2[menus2.length - 1]);
     const shorters = screen.getAllByTestId("bino-action-shorter");
     fireEvent.click(shorters[shorters.length - 1]);
     expect(await screen.findByText("Curta.")).toBeInTheDocument();
