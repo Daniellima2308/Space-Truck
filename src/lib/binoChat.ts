@@ -489,12 +489,77 @@ export function formatBinoTime(iso: string): string {
  * uma "Conversa nova" igual a todas as outras: usa o primeiro assunto
  * que o usuário escreveu e, sem assunto nenhum, a data da conversa.
  */
+/** Saudação sozinha não é assunto: "Opa eai" não pode virar título. */
+export function isBinoGreetingOnly(text: string): boolean {
+  const clean = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) return true;
+  const greetings = new Set([
+    "opa", "opa eai", "opa e ai", "eai", "e ai", "oi", "ola", "blz",
+    "beleza", "fala", "fala ai", "bom dia", "boa tarde", "boa noite",
+    "tudo bem", "tudo certo", "opa tudo bem", "oi bino", "opa bino",
+  ]);
+  return greetings.has(clean);
+}
+
+/** "Hoje, 14:32" / "Ontem, 09:10" / "11/12, 12:00" — pra diferenciar
+ * conversas do mesmo dia na lista. */
+export function formatBinoWhen(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const time = formatBinoTime(iso);
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, now)) return `Hoje, ${time}`;
+  if (sameDay(date, yesterday)) return `Ontem, ${time}`;
+  return `${formatBinoDate(iso)}, ${time}`;
+}
+
+/** Data curta da lista: hora hoje, "Ontem", senão dd/mm. */
+export function formatBinoListDate(iso: string, now = new Date()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (sameDay(date, now)) return formatBinoTime(iso);
+  if (sameDay(date, yesterday)) return "Ontem";
+  return formatBinoDate(iso);
+}
+
 export function displayBinoTitle(chat: BinoConversation): string {
-  if (chat.title && chat.title !== "Conversa nova") return chat.title;
-  const firstUser = chat.messages.find((message) => message.role === "user");
-  if (firstUser) return titleFromMessage(firstUser.text);
-  const date = formatBinoDate(chat.createdAt);
-  return date ? `Conversa de ${date}` : "Conversa nova";
+  if (
+    chat.title &&
+    chat.title !== "Conversa nova" &&
+    !isBinoGreetingOnly(chat.title)
+  ) {
+    return chat.title;
+  }
+  const subject = chat.messages.find(
+    (message) =>
+      message.role === "user" && !isBinoGreetingOnly(message.text),
+  );
+  if (subject) return titleFromMessage(subject.text);
+  const when = formatBinoWhen(chat.createdAt);
+  return when ? `Conversa de ${when}` : "Conversa nova";
+}
+
+/** Conversa só com a saudação do Bino (nenhuma pergunta ainda):
+ * reaproveitar em vez de empilhar duplicatas na lista. */
+export function isBinoEmptyGreetingChat(chat: BinoConversation): boolean {
+  return !chat.messages.some((message) => message.role === "user");
 }
 
 export function createBinoConversation(

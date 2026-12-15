@@ -14,6 +14,8 @@ import {
   createBinoConversation,
   deleteBinoConversation,
   displayBinoTitle,
+  formatBinoWhen,
+  isBinoGreetingOnly,
   drawBinoSuggestions,
   BINO_SUGGESTIONS,
   formatBinoDate,
@@ -219,7 +221,7 @@ describe("várias conversas do Bino", () => {
     // Data fixa na conversa: sem isso o teste só passava no dia 11/12.
     expect(
       displayBinoTitle({ ...chat, createdAt: new Date(2026, 11, 11, 12).toISOString() }),
-    ).toBe("Conversa de 11/12");
+    ).toBe("Conversa de 11/12, 12:00");
     const withSubject: typeof chat = {
       ...chat,
       messages: [
@@ -229,6 +231,23 @@ describe("várias conversas do Bino", () => {
     };
     expect(displayBinoTitle(withSubject)).toBe("Tem blitz na BR-101?");
     expect(formatBinoDate(new Date(2026, 11, 11, 12).toISOString())).toBe("11/12");
+  });
+
+  it("saudação sozinha não vira título; assunto real vence", () => {
+    expect(isBinoGreetingOnly("Opa eai")).toBe(true);
+    expect(isBinoGreetingOnly("Blz")).toBe(true);
+    expect(isBinoGreetingOnly("Opa, tem blitz?")).toBe(false);
+    const chat = createBinoConversation();
+    const withGreeting = {
+      ...chat,
+      title: "Opa eai",
+      messages: [
+        { id: "m1", role: "user" as const, text: "Opa eai", createdAt: "2026-12-11T00:00:00.000Z" },
+        { id: "m2", role: "user" as const, text: "Lança 300 de diesel", createdAt: "2026-12-11T00:01:00.000Z" },
+      ],
+    };
+    expect(displayBinoTitle(withGreeting)).toBe("Lança 300 de diesel");
+    expect(formatBinoWhen(new Date(2026, 11, 15, 14, 32).toISOString(), new Date(2026, 11, 15, 18))).toBe("Hoje, 14:32");
   });
 
   it("data ou hora inválida não quebra o título nem a lista", () => {

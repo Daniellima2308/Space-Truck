@@ -34,6 +34,8 @@ import {
   iconFuel,
   iconLoader2,
   iconMic,
+  iconPause,
+  iconPlay,
   iconMoreVertical,
   iconPencil,
   iconPlus,
@@ -59,13 +61,13 @@ import {
   callBinoChatWithProposal,
   confirmBinoProposal,
   clearAllBinoConversations,
-  countPendingBinoMessages,
   createBinoConversation,
   deleteBinoConversation,
   displayBinoTitle,
   drawBinoSuggestions,
   filterBinoConversations,
-  formatBinoDate,
+  formatBinoListDate,
+  isBinoEmptyGreetingChat,
   getBinoGreeting,
   hasUsedBinoBefore,
   historyForBino,
@@ -184,6 +186,90 @@ function formatAudioTime(totalSeconds: number): string {
 }
 
 /**
+ * Player de áudio da bolha, nosso: tocar/pausar, progresso e
+ * duração. O <audio controls> nativo trazia menu genérico de
+ * player (Baixar, Velocidade…) que não tem nada a ver com o app.
+ */
+function BinoAudioBubble({
+  src,
+  durationSeconds,
+  transcript,
+}: {
+  src: string;
+  durationSeconds: number;
+  transcript: string;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [realDuration, setRealDuration] = useState(durationSeconds);
+  const shownDuration =
+    Number.isFinite(realDuration) && realDuration > 0
+      ? Math.round(realDuration)
+      : durationSeconds;
+  return (
+    <span className="block min-w-[220px]">
+      <audio
+        ref={audioRef}
+        preload="metadata"
+        src={src}
+        data-testid="bino-chat-audio"
+        onLoadedMetadata={(event) => {
+          const d = event.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setRealDuration(d);
+        }}
+        onTimeUpdate={(event) => {
+          const el = event.currentTarget;
+          if (el.duration > 0) setProgress(el.currentTime / el.duration);
+        }}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setPlaying(false);
+          setProgress(0);
+        }}
+      />
+      <span className="flex items-center gap-2.5">
+        <button
+          type="button"
+          aria-label={playing ? "Pausar o áudio" : "Ouvir o áudio"}
+          onClick={() => {
+            const el = audioRef.current;
+            if (!el) return;
+            if (el.paused) void el.play().catch(() => undefined);
+            else el.pause();
+          }}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition hover:bg-lime-300 active:scale-95"
+        >
+          <FontAwesomeIcon icon={playing ? iconPause : iconPlay} className="h-4 w-4" />
+        </button>
+        <span className="min-w-0 flex-1">
+          <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-full bg-foreground/15">
+            <span
+              className="block h-full rounded-full bg-lime-500 transition-[width] duration-150 dark:bg-lime-400"
+              style={{ width: `${Math.round(progress * 100)}%` }}
+            />
+          </span>
+          <span className="mt-1 block text-[11px] font-medium tabular-nums text-muted-foreground">
+            Áudio • {formatAudioTime(shownDuration)}
+          </span>
+        </span>
+      </span>
+      <span
+        aria-live="polite"
+        className={
+          transcript !== "[Áudio]"
+            ? "mt-1.5 block whitespace-pre-wrap break-words"
+            : "sr-only"
+        }
+      >
+        {transcript !== "[Áudio]" ? transcript : ""}
+      </span>
+    </span>
+  );
+}
+
+/**
  * Barra de gravação premium (Daniel, 2026-12-14): grafite profundo,
  * anel verde-limão pulsando, onda de voz animada, tempo tabular e
  * progresso até o teto de 1 minuto — sem texto cortado. A mesma
@@ -191,12 +277,18 @@ function formatAudioTime(totalSeconds: number): string {
  */
 function BinoRecordingBar({
   seconds,
+  levels,
+  silent,
   onSend,
   onCancel,
   compact = false,
   showAvatar = false,
 }: {
   seconds: number;
+  /** Níveis reais do microfone (0..1), um por barrinha. */
+  levels?: number[];
+  /** Microfone aberto mas nada captado: avisa na hora. */
+  silent?: boolean;
   onSend: () => void;
   onCancel: () => void;
   compact?: boolean;
@@ -252,19 +344,23 @@ function BinoRecordingBar({
               </span>
             </div>
             <div aria-hidden="true" className="mt-1.5 flex h-4 items-center gap-[3px] overflow-hidden">
-              {[0.5, 0.9, 0.35, 1, 0.65, 0.85, 0.4, 0.95, 0.55, 0.75, 0.3, 0.9, 0.6, 1, 0.45, 0.8].map(
-                (height, index) => (
-                  <span
-                    key={index}
-                    className="bino-rec-bar w-[3px] shrink-0 rounded-full bg-lime-500 dark:bg-lime-400"
-                    style={{
-                      height: `${Math.round(height * 100)}%`,
-                      animationDelay: `${index * 0.09}s`,
-                    }}
-                  />
-                ),
-              )}
+              {(levels && levels.length > 0
+                ? levels
+                : [0.5, 0.9, 0.35, 1, 0.65, 0.85, 0.4, 0.95, 0.55, 0.75, 0.3, 0.9, 0.6, 1, 0.45, 0.8]
+              ).map((height, index) => (
+                <span
+                  key={index}
+                  data-testid="bino-rec-level"
+                  className={`w-[3px] shrink-0 rounded-full transition-[height] duration-100 ${silent ? "bg-amber-500" : "bg-lime-500 dark:bg-lime-400"}`}
+                  style={{ height: `${Math.max(12, Math.round(height * 100))}%` }}
+                />
+              ))}
             </div>
+            {silent && (
+              <p role="status" className="mt-1 text-[11px] font-bold text-amber-600 dark:text-amber-400">
+                Não tô ouvindo nada — chega mais perto do microfone.
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -1008,6 +1104,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // — a transcrição aparece na bolha, junto do player.
   const [recording, setRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [recordingLevels, setRecordingLevels] = useState<number[]>([]);
+  const [recordingSilent, setRecordingSilent] = useState(false);
+  const recordingStartedAtRef = useRef(0);
+  const recordingPeakRef = useRef(0);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const levelRafRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const recordingTimerRef = useRef<number | null>(null);
@@ -1221,10 +1323,28 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const [online, setOnline] = useState(
     typeof navigator === "undefined" ? true : navigator.onLine,
   );
-  const [pendingCount, setPendingCount] = useState(() =>
-    countPendingBinoMessages(userId),
+  const [pendingQueue, setPendingQueue] = useState(() =>
+    listPendingBinoMessages(userId),
   );
+  const pendingCount = pendingQueue.length;
+  const refreshPendingQueue = useCallback(
+    (ownerId: string | null = userId) => {
+      setPendingQueue(listPendingBinoMessages(ownerId));
+    },
+    [userId],
+  );
+  // Item sendo entregue agora: cancelar no meio removeria a entrada
+  // mas a chamada completaria e colaria a resposta.
+  const [deliveringMessageId, setDeliveringMessageId] = useState<string | null>(null);
   const [flushing, setFlushing] = useState(false);
+  // Uma fonte só de verdade pro sinal: reconcilia o estado com o
+  // navegador na hora de decidir (evento perdido não vira "sem
+  // sinal" fantasma nem drenagem offline).
+  const isOnlineNow = useCallback(() => {
+    const now = typeof navigator === "undefined" ? true : navigator.onLine;
+    setOnline(now);
+    return now;
+  }, []);
   // Conta de onde as conversas carregadas vieram: quando ela muda,
   // recarrega as conversas daquela conta (ajuste de estado durante a
   // renderização, padrão do React para "prop mudou" — sem useEffect).
@@ -1232,7 +1352,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   if (prevUserId !== userId) {
     setPrevUserId(userId);
     setConversations(listBinoConversations(userId));
-    setPendingCount(countPendingBinoMessages(userId));
+    refreshPendingQueue(userId);
     setActiveId(null);
     setSurface("idle");
     setMiniId(null);
@@ -1437,7 +1557,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         messageId,
         { queuedBeforeMessageIds: positionBefore },
       );
-      setPendingCount(countPendingBinoMessages(userId));
+      refreshPendingQueue(userId);
       setMessagePending(
         conversationId,
         messageId,
@@ -1456,7 +1576,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       }
       return queued;
     },
-    [userId, setMessagePending, upsertFailedSend],
+    [userId, setMessagePending, upsertFailedSend, refreshPendingQueue],
   );
 
   // A resposta está demorando: avisa que pode ser a troca de provedor.
@@ -1832,6 +1952,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           (entry) => !isBlocked(entry),
         );
         if (!item) break;
+        setDeliveringMessageId(item.messageId ?? item.queueId ?? null);
         // Falha recuperável/remover que não grava segura só esta
         // conversa nesta drenagem; as outras continuam.
         if (!(await deliver(item))) {
@@ -1839,10 +1960,11 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         }
       }
     } finally {
+      setDeliveringMessageId(null);
       flushingRef.current = false;
       setFlushing(false);
       endSending();
-      setPendingCount(countPendingBinoMessages(ownerId));
+      refreshPendingQueue(ownerId);
     }
   }, [
     userId,
@@ -1854,6 +1976,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     endSending,
     setFailedSends,
     upsertFailedSend,
+    refreshPendingQueue,
   ]);
 
   const flushPendingRef = useRef(flushPending);
@@ -1914,6 +2037,74 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // Já tem pergunta guardada desta conversa esperando (ex.: falha
   // temporária anterior)? Pergunta nova entra atrás dela, nunca
   // fura a ordem nem vai sem o histórico das guardadas.
+  // Cancelar uma pergunta guardada na fila (botão na própria
+  // bolha): sai da fila primeiro e só então a bolha some — se a
+  // remoção não gravar, nada muda e o aviso explica. Item em
+  // entrega não cancela (a resposta já está a caminho).
+  const cancelQueuedMessage = (conversationId: string, messageId: string) => {
+    if (!userId || deliveringMessageId === messageId) return;
+    const item = listPendingBinoMessages(userId).find(
+      (entry) =>
+        entry.conversationId === conversationId &&
+        (entry.messageId ?? entry.queueId) === messageId,
+    );
+    if (item && !removePendingBinoMessage(userId, item)) {
+      showError(
+        "Não consegui cancelar",
+        "Não consegui tirar essa pergunta da fila neste celular. Libera espaço e tenta de novo.",
+      );
+      return;
+    }
+    refreshPendingQueue(userId);
+    setFailedSends((current) =>
+      current.filter(
+        (entry) =>
+          !(
+            entry.conversationId === conversationId &&
+            (entry.messageId === messageId || entry.bubbleId === messageId)
+          ),
+      ),
+    );
+    updateConversation(conversationId, (chat) => ({
+      ...chat,
+      messages: chat.messages.filter((message) => message.id !== messageId),
+    }));
+    clearError();
+    if (isOnlineNow()) void flushPending();
+  };
+
+  // Apagar o erro de UMA bolha (inline, sem cartão agregado):
+  // mesmo descarte do X antigo, mas por mensagem.
+  const discardFailedSend = (entry: FailedSend) => {
+    if (userId && entry.messageId) {
+      const item = listPendingBinoMessages(userId).find(
+        (queued) =>
+          queued.conversationId === entry.conversationId &&
+          (queued.messageId ?? queued.queueId) === entry.messageId,
+      );
+      if (item && !removePendingBinoMessage(userId, item)) {
+        showError(
+          "Não consegui descartar",
+          "Não consegui tirar essa pergunta da fila neste celular. Libera espaço e tenta de novo.",
+        );
+        return;
+      }
+      refreshPendingQueue(userId);
+    }
+    const bubbleId =
+      entry.bubbleId ??
+      (entry.messageId &&
+      conversationsRef.current
+        .find((chat) => chat.id === entry.conversationId)
+        ?.messages.some((message) => message.id === entry.messageId)
+        ? entry.messageId
+        : undefined);
+    if (bubbleId) setMessagePending(entry.conversationId, bubbleId, false);
+    setFailedSends((current) => current.filter((item) => item !== entry));
+    clearError();
+    if (isOnlineNow()) void flushPending();
+  };
+
   const hasQueuedForConversation = (conversationId: string) =>
     Boolean(userId) &&
     listPendingBinoMessages(userId).some(
@@ -1939,6 +2130,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   }, [flushPending]);
 
   const startNewChat = () => {
+    // Conversa só com saudação não empilha: reaproveita a que já
+    // existe em vez de criar outra igual na lista (vídeo 15/12).
+    const empty = conversations.find(isBinoEmptyGreetingChat);
+    if (empty) {
+      setActiveId(empty.id);
+      setView("chat");
+      clearError();
+      return empty;
+    }
     const greeting = getBinoGreeting({
       online: typeof navigator === "undefined" ? true : navigator.onLine,
       hasChattedBefore: hasUsedBinoBefore(userId),
@@ -1961,7 +2161,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       drawBinoSuggestions(current.map((suggestion) => suggestion.label)),
     );
     // Com sinal, tenta enviar na hora as perguntas guardadas.
-    if (online) void flushPending();
+    if (isOnlineNow()) void flushPending();
     // Sem conversa nenhuma, abre direto um chat novo com a saudação.
     // Com conversas, mostra a lista de recentes primeiro.
     if (conversations.length === 0) {
@@ -1987,6 +2187,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     // marca sending), mas a trava pelo ref vale já no mesmo instante,
     // antes de a tela atualizar: pergunta nova não fura a fila.
     if (!text || sending || flushingRef.current || !active || !userId) return;
+    const onlineNow = isOnlineNow();
 
     setError(null);
     setErrorTitle(null);
@@ -2000,12 +2201,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     // Fila ou retry aguardando nesta conversa: entra atrás, em
     // ordem, sem apagar o retry de quem veio antes.
     const queueBehind =
-      online &&
+      onlineNow &&
       (hasQueuedForConversation(active.id) ||
         failedSendsRef.current.some(
           (entry) => entry.conversationId === active.id,
         ));
-    const userMessage = newMessage("user", text, !online || queueBehind);
+    const userMessage = newMessage("user", text, !onlineNow || queueBehind);
     updateConversation(active.id, (chat) => ({
       ...chat,
       title: chat.messages.some((message) => message.role === "user")
@@ -2014,7 +2215,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       messages: [...chat.messages, userMessage],
     }));
 
-    if (!online || queueBehind) {
+    if (!onlineNow || queueBehind) {
       const queuedBeforeQueue = queuedMessageIds(active.id);
       const queued = queueBinoMessageForChat(
         userId,
@@ -2023,7 +2224,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         undefined,
         userMessage.id,
       );
-      setPendingCount(countPendingBinoMessages(userId));
+      refreshPendingQueue(userId);
       if (!queued) {
         // Não coube guardar: não promete envio automático — avisa e
         // deixa o "Tentar de novo" com a pergunta.
@@ -2090,7 +2291,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           userMessage.id,
           { queuedBeforeMessageIds: queuedBefore },
         );
-        setPendingCount(countPendingBinoMessages(userId));
+        refreshPendingQueue(userId);
         if (queued) {
           updateConversation(active.id, (chat) => ({
             ...chat,
@@ -2511,6 +2712,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // o motorista da conversa onde ele está (nem da gravação dela).
   const retrySend = async (failedSend: FailedSend) => {
     if (sending || flushingRef.current || !userId) return;
+    isOnlineNow();
     // Retry mais antigo da mesma conversa primeiro: reenviar o de
     // trás antes inverteria a ordem das respostas.
     const earlier = failedSendsRef.current.find(
@@ -2566,7 +2768,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       // continuaria na fila e a drenagem enviaria de novo no
       // mesmo clique (resposta e cota em dobro).
       if (!removePendingBinoMessage(userId, ownQueued)) {
-        setPendingCount(countPendingBinoMessages(userId));
+        refreshPendingQueue(userId);
         upsertFailedSend({
           ...failedSend,
           error:
@@ -2574,7 +2776,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         });
         return;
       }
-      setPendingCount(countPendingBinoMessages(userId));
+      refreshPendingQueue(userId);
       setMessagePending(failedSend.conversationId, bubbleId, false);
     }
     // Entrada persistida assumida pelo retry: se falhar de novo,
@@ -2595,7 +2797,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           queueId: ownQueued.queueId,
         },
       );
-      setPendingCount(countPendingBinoMessages(userId));
+      refreshPendingQueue(userId);
     };
     const olderQueued = listPendingBinoMessages(userId).filter((item) => {
       const identity = item.messageId ?? item.queueId;
@@ -2617,7 +2819,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         failedSend.messageId,
         { queuedBeforeMessageIds: queuedBefore },
       );
-      setPendingCount(countPendingBinoMessages(userId));
+      refreshPendingQueue(userId);
       if (queued) {
         setMessagePending(failedSend.conversationId, bubbleId, true);
         removeFailedSend(failedSend.messageId);
@@ -2714,7 +2916,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
           failedSend.messageId,
           { queuedBeforeMessageIds: queuedBefore },
         );
-        setPendingCount(countPendingBinoMessages(userId));
+        refreshPendingQueue(userId);
         if (!queued) {
           upsertFailedSend({ ...failedSend, bubbleId, error: QUEUE_FULL_NOTICE });
           flushDeferredRef.current = {
@@ -2787,6 +2989,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   };
 
   const stopRecordingTracks = useCallback(() => {
+    if (levelRafRef.current !== null) {
+      window.cancelAnimationFrame(levelRafRef.current);
+      levelRafRef.current = null;
+    }
+    void audioContextRef.current?.close().catch(() => undefined);
+    audioContextRef.current = null;
+    setRecordingLevels([]);
+    setRecordingSilent(false);
     if (recordingTimerRef.current !== null) {
       window.clearInterval(recordingTimerRef.current);
       recordingTimerRef.current = null;
@@ -3000,7 +3210,24 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         chunks[0]?.type.split(";")[0] ||
         "audio/webm";
       const blob = new Blob(chunks, { type: mimeType });
-      const seconds = recordingSecondsRef.current;
+      const seconds = Math.max(
+        recordingSecondsRef.current,
+        recordingStartedAtRef.current
+          ? Math.round((Date.now() - recordingStartedAtRef.current) / 1000)
+          : 0,
+      );
+      if (seconds >= 2 && recordingPeakRef.current > 0 && recordingPeakRef.current < 0.02) {
+        if (
+          userIdRef.current === ownerId &&
+          !deletedConversationIdsRef.current.has(conversationId)
+        ) {
+          showError(
+            "Não ouvi fala nesse áudio",
+            "O microfone não captou tua voz e eu não enviei. Grava de novo mais perto ou escreve tua pergunta.",
+          );
+        }
+        return;
+      }
       if (blob.size === 0) {
         if (
           userIdRef.current === ownerId &&
@@ -3250,6 +3477,53 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       authorizedRecorderRef.current = null;
       recordingSecondsRef.current = 0;
       setRecordingSeconds(0);
+      recordingStartedAtRef.current = Date.now();
+      recordingPeakRef.current = 0;
+      setRecordingSilent(false);
+      // Onda ligada ao microfone de verdade: sem isso a barrinha
+      // dançava igual com silêncio e o motorista só descobria
+      // depois de enviar (vídeo 15/12).
+      try {
+        const AudioCtor =
+          window.AudioContext ??
+          (window as unknown as { webkitAudioContext?: typeof AudioContext })
+            .webkitAudioContext;
+        if (AudioCtor) {
+          const context = new AudioCtor();
+          audioContextRef.current = context;
+          const source = context.createMediaStreamSource(stream);
+          const analyser = context.createAnalyser();
+          analyser.fftSize = 256;
+          source.connect(analyser);
+          const data = new Uint8Array(analyser.frequencyBinCount);
+          let lastPaint = 0;
+          const paint = (now: number) => {
+            analyser.getByteTimeDomainData(data);
+            let sum = 0;
+            for (const value of data) {
+              const centered = (value - 128) / 128;
+              sum += centered * centered;
+            }
+            const rms = Math.sqrt(sum / data.length);
+            recordingPeakRef.current = Math.max(recordingPeakRef.current, rms);
+            if (now - lastPaint > 90) {
+              lastPaint = now;
+              const level = Math.min(1, rms * 4);
+              setRecordingLevels((current) =>
+                [...current.slice(-15), Math.max(0.08, level)],
+              );
+              setRecordingSilent(
+                Date.now() - recordingStartedAtRef.current > 2500 &&
+                  recordingPeakRef.current < 0.02,
+              );
+            }
+            levelRafRef.current = window.requestAnimationFrame(paint);
+          };
+          levelRafRef.current = window.requestAnimationFrame(paint);
+        }
+      } catch {
+        // Sem analisador a gravação continua; a onda vira decorativa.
+      }
       recorder.start();
       setRecording(true);
       recordingTimerRef.current = window.setInterval(() => {
@@ -3331,7 +3605,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     clearAllBinoConversations(userId);
     setConversations([]);
     setActiveId(null);
-    setPendingCount(0);
+    setPendingQueue([]);
     setConfirmClearAll(false);
     // Apagar tudo leva os retries em memória junto (inclusive os
     // áudios guardados neles).
@@ -3490,7 +3764,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               data-testid="bino-mini"
             >
               <div className="flex items-center gap-2">
-                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="md" situation={headerSituation({ recording, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} rotateMs={14000} /></span>
+                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} rotateMs={14000} /></span>
                 <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">
                   Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
                 </p>
@@ -3510,7 +3784,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     <p key={message.id} className="bino-bubble-user max-w-[88%] self-end rounded-[1.25rem] rounded-br-md bg-muted px-3.5 py-2 text-sm text-foreground">
                       {message.text}
                       {message.pending && (
-                        <span className="mt-0.5 block text-[11px] font-bold opacity-70">Aguardando sinal</span>
+                        <span className="mt-0.5 block text-[11px] font-bold opacity-70">{online ? "Aguardando envio" : "Aguardando sinal"}</span>
                       )}
                     </p>
                   ) : (
@@ -3538,7 +3812,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 {miniOutgoing.map((text, index) => (
                   <p key={`${index}-${text}`} className="bino-bubble-user max-w-[88%] self-end rounded-[1.25rem] rounded-br-md bg-muted px-3.5 py-2 text-sm text-foreground">{text}</p>
                 ))}
-                {(sending || miniOutgoing.length > 0) && !miniFailed && miniLast?.role !== "bino" && (
+                {online && (sending || miniOutgoing.length > 0) && !miniFailed && miniLast?.role !== "bino" && (
                   <BinoStatusIndicator phase={thinkingLong ? "thinking-long" : "thinking"} />
                 )}
                 {!online && miniLast?.role === "user" && miniLast.pending && (
@@ -3550,10 +3824,16 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     <div className="flex items-center gap-2.5">
                       <p className="text-xs font-bold text-foreground">{miniFailed.error ?? "Não consegui responder agora."}</p>
                     </div>
-                    <button type="button" onClick={() => void retrySend(miniFailed)}
-                      className="mt-2 min-h-[44px] rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95">
-                      Tentar de novo
-                    </button>
+                    <span className="mt-2 flex gap-2">
+                      <button type="button" onClick={() => void retrySend(miniFailed)}
+                        className="min-h-[44px] rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95">
+                        Tentar de novo
+                      </button>
+                      <button type="button" onClick={() => discardFailedSend(miniFailed)}
+                        className="min-h-[44px] rounded-full bg-muted px-4 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-95">
+                        Apagar
+                      </button>
+                    </span>
                   </div>
                 )}
                 {error && (!miniFailed || errorTitle === "Não consegui gravar o áudio") && (
@@ -3571,6 +3851,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[340px]">
               <BinoRecordingBar
                 seconds={recordingSeconds}
+                levels={recordingLevels}
+                silent={recordingSilent}
                 onSend={stopRecording}
                 onCancel={cancelRecording}
                 compact
@@ -3834,7 +4116,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             {view === "list" && (
             <div className="px-5 pb-2 pt-5">
               <div className="flex items-center gap-3">
-                <BinoAvatar size="md" situation={!online ? "sem-sinal" : visibleConversations.length === 0 ? (searching ? "procurando" : "recepcao") : "repouso-perto"} rotateMs={14000} />
+                <BinoAvatar size="lg" situation={!online ? "sem-sinal" : visibleConversations.length === 0 ? (searching ? "procurando" : "recepcao") : "repouso-perto"} rotateMs={14000} />
                 <div className="min-w-0 flex-1">
                   <h2 className="text-xl font-bold leading-tight text-foreground">Bino</h2>
                   <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -3933,6 +4215,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                 </p>
                 <div
                   data-testid="bino-chat-list"
+                  onScroll={() => setMenuChatId(null)}
                   className="mt-1 min-h-0 flex-1 overflow-y-auto pb-2"
                 >
                   {visibleConversations.length === 0 && (
@@ -3974,7 +4257,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                                 {displayTitle}
                               </span>
                               <span className="shrink-0 text-xs text-muted-foreground">
-                                {formatBinoDate(chat.updatedAt)}
+                                {formatBinoListDate(chat.updatedAt)}
                               </span>
                             </span>
                             <span className="mt-0.5 flex items-center gap-2">
@@ -4008,6 +4291,15 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           )}
                         </div>
                         {menuChatId === chat.id && (
+                          <>
+                          <button
+                            type="button"
+                            aria-hidden="true"
+                            tabIndex={-1}
+                            data-testid="bino-chat-menu-backdrop"
+                            className="fixed inset-0 z-10 cursor-default"
+                            onClick={() => setMenuChatId(null)}
+                          />
                           <div
                             role="menu"
                             tabIndex={-1}
@@ -4070,6 +4362,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                               Excluir
                             </button>
                           </div>
+                          </>
                         )}
                         {renamingId === chat.id && (
                           <div className="flex items-center gap-2 px-4 pb-3 pt-1">
@@ -4241,7 +4534,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
-                  <BinoAvatar size="md" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error) || failedSends.some((entry) => entry.conversationId === active.id), reaction, online })} rotateMs={14000} />
+                  <BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error) || failedSends.some((entry) => entry.conversationId === active.id), reaction, online })} rotateMs={14000} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-semibold leading-tight text-foreground">
                       Bino
@@ -4279,7 +4572,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   data-testid="bino-chat-messages"
                   className="max-h-[55vh] flex-1 space-y-5 overflow-y-auto px-5 py-4"
                 >
-                  {!online && (
+                  {!online && !sending && (
                     <div
                       data-testid="bino-chat-offline"
                       role="status"
@@ -4321,37 +4614,90 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                             }
                           />
                         ) : message.audioUrl ? (
-                          <span className="block">
-                            <audio
-                              controls
-                              preload="metadata"
-                              src={message.audioUrl}
-                              data-testid="bino-chat-audio"
-                              className="w-full"
-                            />
-                            <span className="mt-1 block text-[11px] font-medium text-muted-foreground">
-                              Áudio • {formatAudioTime(message.audioDurationSeconds ?? 0)}
-                            </span>
-                            <span
-                              aria-live="polite"
-                              className={
-                                message.text !== "[Áudio]"
-                                  ? "mt-0.5 block whitespace-pre-wrap break-words"
-                                  : "sr-only"
-                              }
-                            >
-                              {message.text !== "[Áudio]" ? message.text : ""}
-                            </span>
-                          </span>
+                          <BinoAudioBubble
+                            src={message.audioUrl}
+                            durationSeconds={message.audioDurationSeconds ?? 0}
+                            transcript={message.text}
+                          />
                         ) : (
                           <p className="whitespace-pre-wrap break-words">{message.text}</p>
                         )}
                         {message.role === "user" && message.pending && (
-                          <p className="mt-1 text-right text-[11px] text-muted-foreground">
-                            {online ? "Aguardando envio" : "Aguardando sinal"}
-                          </p>
+                          <span className="mt-1 flex items-center justify-end gap-2">
+                            <span className="text-[11px] text-muted-foreground">
+                              {deliveringMessageId === message.id
+                                ? "Enviando…"
+                                : online
+                                  ? "Aguardando envio"
+                                  : "Aguardando sinal"}
+                            </span>
+                            {deliveringMessageId !== message.id &&
+                              pendingQueue.some(
+                                (item) =>
+                                  item.conversationId === active.id &&
+                                  (item.messageId ?? item.queueId) ===
+                                    message.id,
+                              ) && (
+                                <button
+                                  type="button"
+                                  data-testid="bino-chat-cancel-queued"
+                                  onClick={() =>
+                                    cancelQueuedMessage(active.id, message.id)
+                                  }
+                                  className="flex min-h-11 items-center rounded-full bg-muted px-3 text-[11px] font-bold text-foreground transition hover:bg-muted/80 active:scale-95"
+                                >
+                                  Cancelar envio
+                                </button>
+                              )}
+                          </span>
                         )}
                       </div>
+                      {message.role === "user" &&
+                        failedSends
+                          .filter(
+                            (entry) =>
+                              entry.conversationId === active.id &&
+                              (entry.messageId === message.id ||
+                                entry.bubbleId === message.id),
+                          )
+                          .map((entry) => {
+                            const index = failedSends
+                              .filter((item) => item.conversationId === active.id)
+                              .indexOf(entry);
+                            return (
+                              <div
+                                key={entry.messageId ?? message.id}
+                                role="alert"
+                                data-testid="bino-chat-error"
+                                className="mt-2 rounded-2xl bg-warning/10 px-3.5 py-3"
+                              >
+                                <p className="text-sm font-semibold text-foreground">
+                                  {entry.error ?? error ?? "Não consegui responder agora."}
+                                </p>
+                                <span className="mt-2 flex gap-2">
+                                  <button
+                                    type="button"
+                                    data-testid="bino-chat-retry"
+                                    disabled={index > 0 || sending}
+                                    onClick={() => void retrySend(entry)}
+                                    className="flex min-h-11 flex-1 items-center justify-center rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-[0.98] disabled:opacity-50"
+                                  >
+                                    {index > 0
+                                      ? "Tentar de novo (depois da anterior)"
+                                      : "Tentar de novo"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    data-testid="bino-chat-discard-failed"
+                                    onClick={() => discardFailedSend(entry)}
+                                    className="flex min-h-11 items-center justify-center rounded-full bg-muted px-4 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
+                                  >
+                                    Apagar
+                                  </button>
+                                </span>
+                              </div>
+                            );
+                          })}
                       {message.role === "bino" && message.proposal && (
                         <BinoProposalCard
                           message={message}
@@ -4386,7 +4732,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     bloquear o campo de pergunta. "Pensando…" enquanto a
                     resposta não volta, "Digitando…" enquanto ela aparece
                     letra por letra na bolha. */}
-                {(sending || typingMessageId) && (
+                {((sending && online) || typingMessageId) && (
                   <div className="flex items-center gap-2 px-4 pb-1" role="status" aria-live="polite">
                     <BinoStatusIndicator
                       phase={
@@ -4424,121 +4770,73 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   </div>
                 )}
 
-                {(error ||
-                  failedSends.some(
+                {/* Erro com bolha mora na bolha (inline). Aqui só o
+                    erro sem bolha (microfone, copiar) e o retry
+                    legado que não casa com nenhuma bolha. */}
+                {((error &&
+                  !failedSends.some(
                     (entry) => entry.conversationId === active.id,
+                  )) ||
+                  failedSends.some(
+                    (entry) =>
+                      entry.conversationId === active.id &&
+                      !active.messages.some(
+                        (message) =>
+                          message.id === entry.messageId ||
+                          message.id === entry.bubbleId,
+                      ),
                   )) && (
                   <div
                     role="alert"
                     data-testid="bino-chat-error"
                     className="mx-5 mb-3 rounded-2xl bg-warning/10 px-4 py-3"
                   >
-                    <div className="flex items-center gap-3">
-                      <p className="text-sm font-black text-foreground">
-                        {errorTitle ?? "Não consegui responder"}
-                      </p>
-                    </div>
+                    <p className="text-sm font-black text-foreground">
+                      {errorTitle ?? "Não consegui responder"}
+                    </p>
                     {error && (
                       <p className="mt-0.5 text-sm font-semibold text-foreground">{error}</p>
                     )}
-                    {secondaryError && (
-                      <p
-                        data-testid="bino-chat-secondary-error"
-                        className="mt-1 text-sm font-semibold text-foreground"
-                      >
-                        {secondaryError}
-                      </p>
-                    )}
                     {failedSends
-                      .filter((entry) => entry.conversationId === active.id)
+                      .filter(
+                        (entry) =>
+                          entry.conversationId === active.id &&
+                          !active.messages.some(
+                            (message) =>
+                              message.id === entry.messageId ||
+                              message.id === entry.bubbleId,
+                          ),
+                      )
                       .map((entry, index) => (
                         <span key={entry.messageId ?? index} className="mt-2 block">
                           {entry.error && entry.error !== error && (
-                            <p className="text-sm font-semibold text-foreground">
-                              {entry.error}
-                            </p>
+                            <p className="text-sm font-semibold text-foreground">{entry.error}</p>
                           )}
+                          <span className="mt-2 flex gap-2">
                           <button
                             type="button"
                             data-testid="bino-chat-retry"
                             disabled={index > 0 || sending}
                             onClick={() => void retrySend(entry)}
-                            className="mt-2 flex h-11 w-full items-center justify-center rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-[0.98] disabled:opacity-50"
+                            className="flex min-h-11 flex-1 items-center justify-center rounded-full bg-lime-400 px-4 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-[0.98] disabled:opacity-50"
                           >
-                            {index > 0
-                              ? "Tentar de novo (depois da anterior)"
-                              : "Tentar de novo"}
+                            Tentar de novo
                           </button>
+                          <button
+                            type="button"
+                            data-testid="bino-chat-discard-failed"
+                            onClick={() => discardFailedSend(entry)}
+                            className="flex min-h-11 items-center justify-center rounded-full bg-muted px-4 text-sm font-bold text-foreground transition hover:bg-muted/80 active:scale-[0.98]"
+                          >
+                            Apagar
+                          </button>
+                          </span>
                         </span>
                       ))}
                     <button
                       type="button"
                       aria-label="Fechar erro"
-                      onClick={() => {
-                        // Fechar é o descarte explícito dos retries
-                        // desta conversa: a pergunta descartada sai
-                        // da fila ANTES de liberar a drenagem, senão
-                        // ela sai sozinha sem tocar em "Tentar de
-                        // novo" (limite diário incluso). Se a
-                        // remoção não gravar, o bloqueio fica.
-                        const discarded = failedSendsRef.current.filter(
-                          (entry) => entry.conversationId === active.id,
-                        );
-                        let removalFailed = false;
-                        if (userId) {
-                          for (const entry of discarded) {
-                            const queued = listPendingBinoMessages(
-                              userId,
-                            ).find(
-                              (item) =>
-                                item.conversationId === active.id &&
-                                (item.messageId ?? item.queueId) ===
-                                  entry.messageId,
-                            );
-                            if (
-                              queued &&
-                              !removePendingBinoMessage(userId, queued)
-                            ) {
-                              removalFailed = true;
-                            }
-                          }
-                          setPendingCount(countPendingBinoMessages(userId));
-                        }
-                        if (removalFailed) {
-                          showError(
-                            "Não consegui descartar",
-                            "Não consegui tirar essa pergunta da fila neste celular. Libera espaço e tenta de novo.",
-                          );
-                          return;
-                        }
-                        discarded.forEach((entry) =>
-                          setMessagePending(
-                            active.id,
-                            entry.messageId &&
-                              active.messages.some(
-                                (message) => message.id === entry.messageId,
-                              )
-                              ? entry.messageId
-                              : active.messages.find(
-                                  (message) =>
-                                    message.pending &&
-                                    (entry.audio
-                                      ? Boolean(message.audioUrl)
-                                      : message.text === entry.text),
-                                )?.id,
-                            false,
-                          ),
-                        );
-                        setFailedSends((current) =>
-                          current.filter(
-                            (entry) => entry.conversationId !== active.id,
-                          ),
-                        );
-                        clearError();
-                        if (discarded.length > 0 && online) {
-                          void flushPending();
-                        }
-                      }}
+                      onClick={clearError}
                       className="mt-2 flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95"
                     >
                       <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
@@ -4605,7 +4903,9 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   >
                     <span>{flushing
                       ? "Enviando tuas perguntas guardadas…"
-                      : `${BINO_PENDING_NOTICE} (${pendingCount} guardada${pendingCount === 1 ? "" : "s"})`}</span>
+                      : online
+                        ? `Pergunta guardada — envio assim que der. (${pendingCount} guardada${pendingCount === 1 ? "" : "s"})`
+                        : `${BINO_PENDING_NOTICE} (${pendingCount} guardada${pendingCount === 1 ? "" : "s"})`}</span>
                   </div>
                 )}
 
@@ -4628,7 +4928,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         );
                         void sendMessage(suggestion.prompt);
                       }}
-                      className="h-10 shrink-0 rounded-full bg-muted/70 px-4 text-[13px] font-medium text-foreground transition hover:bg-muted active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      className="h-11 shrink-0 rounded-full bg-muted/70 px-4 text-[13px] font-medium text-foreground transition hover:bg-muted active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       {suggestion.label}
                     </button>
@@ -4644,7 +4944,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         ),
                       )
                     }
-                    className="flex h-10 shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-4 text-[13px] font-medium text-foreground transition hover:bg-muted active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-muted/70 px-4 text-[13px] font-medium text-foreground transition hover:bg-muted active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <FontAwesomeIcon icon={iconRefreshCw} className="h-3.5 w-3.5" />
                     Mais
@@ -4659,6 +4959,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   {recording ? (
                     <BinoRecordingBar
                       seconds={recordingSeconds}
+                      levels={recordingLevels}
+                      silent={recordingSilent}
                       onSend={stopRecording}
                       onCancel={cancelRecording}
                     />

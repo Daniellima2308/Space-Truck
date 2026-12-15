@@ -60,7 +60,7 @@ vi.mock("@/lib/icons", () => ({
   iconHistory: {},
   iconLoader2: {},
   iconMessageCircle: {},
-  iconMic: {},
+  iconPlay: {}, iconPause: {}, iconMic: {},
   iconMoreVertical: {},
   iconPencil: {},
   iconPlus: {},
@@ -155,7 +155,7 @@ describe("chat do Bino", () => {
     // A pergunta aparece no título do chat e no balão da mensagem.
     expect(await screen.findAllByText("Tem blitz na BR-101?")).toHaveLength(1);
     expect(callBinoChatMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/Sem sinal/);
+    expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/guardada/i);
     expect(screen.getByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
     await waitFor(() => {
       const pending = JSON.parse(
@@ -163,6 +163,25 @@ describe("chat do Bino", () => {
       ) as Array<{ conversationId: string; text: string }>;
       expect(pending.map((item) => item.text)).toEqual(["Tem blitz na BR-101?"]);
     });
+  });
+
+  it("cancelar envio na fila tira a pergunta da bolha e da fila", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Tem blitz na BR-101?" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    const cancel = await screen.findByTestId("bino-chat-cancel-queued");
+    fireEvent.click(cancel);
+    await waitFor(() => {
+      expect(screen.queryByText("Tem blitz na BR-101?")).not.toBeInTheDocument();
+      expect(
+        JSON.parse(localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]"),
+      ).toEqual([]);
+    });
+    expect(callBinoChatMock).not.toHaveBeenCalled();
   });
 
   it("quando a IA falha, mostra frase simples e nunca o erro técnico", async () => {
@@ -518,7 +537,7 @@ describe("cobertura do chat do Bino", () => {
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
     expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
-    expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/Sem sinal/);
+    expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/guardada/i);
     await waitFor(() => {
       const pending = JSON.parse(
         localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
@@ -928,7 +947,7 @@ describe("cobertura do chat do Bino", () => {
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
-    expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("bino-chat-retry"));
     expect(
       await screen.findByText("Pode deixar, vou te ajudar com esse frete."),
@@ -1046,7 +1065,7 @@ describe("cobertura do chat do Bino", () => {
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
-    expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("bino-chat-retry"));
     await waitFor(() => {
       expect(callBinoChatMock).toHaveBeenCalledTimes(2);
@@ -1067,7 +1086,7 @@ describe("cobertura do chat do Bino", () => {
     });
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
-    expect(await screen.findByText("Não consegui responder")).toBeInTheDocument();
+    expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
     // Sem sinal de verdade: com sinal, a pergunta enfileirada drenaria
     // na hora em vez de ficar guardada.
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
@@ -1247,7 +1266,7 @@ describe("cobertura do chat do Bino", () => {
     }
   });
 
-  it("fechar o erro limpa a mensagem sem reenviar", async () => {
+  it("apagar o erro inline limpa a mensagem sem reenviar", async () => {
     callBinoChatMock.mockRejectedValue(new Error("503"));
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
@@ -1257,7 +1276,7 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
 
     expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Fechar erro/i }));
+    fireEvent.click(screen.getByTestId("bino-chat-discard-failed"));
     expect(screen.queryByTestId("bino-chat-error")).not.toBeInTheDocument();
     expect(callBinoChatMock).toHaveBeenCalledTimes(1);
   });
@@ -1399,7 +1418,7 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
       const bar = await screen.findByTestId("bino-chat-recording");
       // Barra premium: onda animada, tempo e teto, sem texto cortado.
-      expect(bar.querySelectorAll(".bino-rec-bar").length).toBeGreaterThan(8);
+      expect(bar.querySelectorAll("[data-testid=bino-rec-level]").length).toBeGreaterThan(8);
       expect(within(bar).getByText("0:00")).toBeInTheDocument();
       expect(within(bar).getByText("de 1:00")).toBeInTheDocument();
       expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
@@ -2780,12 +2799,9 @@ describe("cobertura do chat do Bino", () => {
       await waitFor(() =>
         expect(screen.getAllByTestId("bino-chat-retry")).toHaveLength(2),
       );
-      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
-        /já falou bastante comigo hoje/i,
-      );
-      expect(screen.getByTestId("bino-chat-error")).toHaveTextContent(
-        /Sem espaço neste celular/i,
-      );
+      const errors = screen.getAllByTestId("bino-chat-error");
+      expect(errors.some((el) => /já falou bastante comigo hoje/i.test(el.textContent ?? ""))).toBe(true);
+      expect(errors.some((el) => /Sem espaço neste celular/i.test(el.textContent ?? ""))).toBe(true);
       expect(callBinoAudioMock).not.toHaveBeenCalled();
     });
 
