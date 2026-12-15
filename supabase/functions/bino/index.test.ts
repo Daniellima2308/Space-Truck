@@ -2743,3 +2743,35 @@ Deno.test("prompt: um assunto por vez e mapa sem caminho inventado", () => {
   assert(BINO_APP_MAP.includes("NÃO é despesa da viagem"));
   assert(BINO_APP_MAP.includes("Despesas → Adicionar despesa"));
 });
+
+Deno.test("coleta: número seco nos litros não sobrescreve o total", () => {
+  const history = [
+    { role: "user" as const, text: "lança abastecimento de 300 reais" },
+    {
+      role: "bino" as const,
+      text: "Quantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
+    },
+  ];
+  const flow = launchFlow("50", history);
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assertEquals(flow.draft.value, 300);
+    assertEquals(flow.draft.liters, 50);
+  }
+});
+
+Deno.test("coleta: 'não sei' nos litros ainda pergunta o posto", () => {
+  const history = [
+    { role: "user" as const, text: "lança abastecimento de 300 reais" },
+    {
+      role: "bino" as const,
+      text: "Quantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
+    },
+  ];
+  const flow = launchFlow("não sei", history);
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assert(flow.reply.includes("posto"));
+    assertEquals(flow.draft.value, 300);
+  }
+});

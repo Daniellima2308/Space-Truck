@@ -1143,9 +1143,20 @@ function mergeLaunchText(
     else if (/\bdespesa\b/.test(normalized)) next.kind = "despesa";
   }
 
+  const pending = answering ? missingLaunchSlot(draft) : null;
   const value = parseMoneyValue(text);
-  if (value !== null) next.value = value;
-  const liters = extractLiters(text);
+  const explicitMoney = /r\$|\breais?\b/i.test(text);
+  let liters = extractLiters(text);
+  if (pending === "litros" && liters === undefined && value !== null) {
+    // Resposta seca à pergunta dos litros ("50") é volume, nunca
+    // sobrescreve o total já informado.
+    liters = value;
+  } else if (
+    value !== null &&
+    !(pending && pending !== "valor" && draft.value !== undefined && !explicitMoney)
+  ) {
+    next.value = value;
+  }
   if (liters !== undefined) next.liters = liters;
   const station = extractStation(text);
   if (station) next.station = station;
@@ -1162,12 +1173,10 @@ function mergeLaunchText(
   }
 
   if (answering && SKIP_PATTERN.test(normalized)) {
-    if (next.kind === "abastecimento" && !next.station) {
-      next.stationSkipped = true;
-    }
-    if (next.kind === "abastecimento" && next.liters === undefined) {
-      next.litersSkipped = true;
-    }
+    // Dispensa vale só pro campo perguntado: "não sei" nos litros
+    // não pula o posto junto.
+    if (pending === "posto") next.stationSkipped = true;
+    if (pending === "litros") next.litersSkipped = true;
   }
 
   // Resposta livre ao que foi perguntado: posto, motivo ou rota sem
@@ -1175,17 +1184,18 @@ function mergeLaunchText(
   // já sai no extractRoute; "de Osório" sozinho vira origem).
   if (answering) {
     const clean = sanitizeText(text).text.trim().slice(0, 80);
+    const plainValue = pending && pending !== "valor" && !explicitMoney ? null : value;
     const plain = clean.replace(/^(foi|e|eh|no|na|em|de)\s+/i, "").trim();
     if (
       next.kind === "abastecimento" && !next.station && !next.stationSkipped &&
       next.value !== undefined && next.liters !== undefined &&
-      value === null && liters === undefined && plain.length >= 2 &&
+      plainValue === null && liters === undefined && plain.length >= 2 &&
       !SKIP_PATTERN.test(normalized)
     ) {
       next.station = plain;
     } else if (
       next.kind === "despesa" && !next.category && next.value !== undefined &&
-      value === null && plain.length >= 2 && !SKIP_PATTERN.test(normalized)
+      plainValue === null && plain.length >= 2 && !SKIP_PATTERN.test(normalized)
     ) {
       next.category = "outros";
       next.description = plain;
@@ -1197,10 +1207,10 @@ function mergeLaunchText(
       } else if (from && !next.origin) {
         next.origin = sanitizeText(from[1]).text.trim().slice(0, 80);
       } else if (
-        next.origin && !next.destination && value === null && plain.length >= 2
+        next.origin && !next.destination && plainValue === null && plain.length >= 2
       ) {
         next.destination = plain;
-      } else if (!next.origin && value === null && plain.length >= 2) {
+      } else if (!next.origin && plainValue === null && plain.length >= 2) {
         next.origin = plain;
       }
     }
@@ -1356,7 +1366,7 @@ export function chatCommandReply(text: string): string | null {
     /\b(como|onde)\b.*\bcancel/.test(normalized) &&
     /\b(envio|mensagem|audio|fila)\b/.test(normalized)
   ) {
-    return "É o envio que ficou guardado esperando sinal. Toca em \"Cancelar envio\" nele, aqui na conversa, que ele sai da fila e não vai depois. Se ele já tiver ido, aí não tem o que cancelar.";
+    return "É o envio que ficou guardado esperando sinal. Nele, aqui na conversa, toca em \"Cancelar envio\" que ele sai da fila e não vai depois. Se ele já tiver ido, aí não tem o que cancelar.";
   }
   if (/^cancela(r)? (o |esse )?(envio|mensagem|audio)\b/.test(normalized)) {
     return "Pra cancelar o envio guardado, toca em \"Cancelar envio\" nele, aqui na conversa. Eu não consigo cancelar por aqui sem tu tocar, pra não apagar mensagem tua por engano.";
