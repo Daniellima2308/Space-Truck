@@ -1139,6 +1139,8 @@ function extractStation(text: string): string | undefined {
   if (!match) return undefined;
   const station = sanitizeText(match[1])
     .text.replace(/\s+(de\s+)?(diesel|combust[ií]vel)$/i, "")
+    .replace(/\s+(em|no dia|dia)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?$/i, "")
+    .replace(/\s+(hoje|ontem|anteontem)$/i, "")
     .trim()
     .slice(0, 80);
   return station.length > 0 ? station : undefined;
@@ -1352,6 +1354,22 @@ function mergeLaunchText(
     next.date = undefined;
     next.dateKnown = true;
   }
+  // Data explícita dita pelo usuário ("em 14/12/2025", legenda da
+  // foto inclusa) manda mais que a data lida na notinha.
+  const explicitDate = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+  if (explicitDate) {
+    const year = Number(
+      explicitDate[3].length === 2 ? `20${explicitDate[3]}` : explicitDate[3],
+    );
+    const iso = `${year}-${explicitDate[2].padStart(2, "0")}-${
+      explicitDate[1].padStart(2, "0")
+    }`;
+    if (isValidIsoDate(iso)) {
+      next.date = iso;
+      next.dateKnown = true;
+      next.dateOffsetDays = 0;
+    }
+  }
 
   if (/\b(diesel|combustivel|abastec\w*)\b/.test(normalized)) {
     next.kind = "abastecimento";
@@ -1369,30 +1387,47 @@ function mergeLaunchText(
   }
 
   const pending = answering ? missingLaunchSlot(draft) : null;
-  const value = parseMoneyValue(text);
+  // Número dentro do nome do posto ("posto BR 101") não é valor.
+  const stationEarly = extractStation(text);
+  const value = parseMoneyValue(
+    stationEarly ? text.replace(stationEarly, " ") : text,
+  );
+  const extraFields = () => {
+    // Campo dito junto da resposta ("foi 650 no posto Graal")
+    // não se perde: a coleta não pergunta de novo.
+    if (stationEarly) next.station = stationEarly;
+    const extraLiters = extractLiters(text);
+    if (extraLiters !== undefined) next.liters = extraLiters;
+  };
   if (answering && pending === "confirmar_valor") {
+    const negated = /^(nao|nunca)\b/.test(normalized) ||
+      /\b(nao|nunca)\s+(e|eh|esta|ta|foi|era)\b/.test(normalized) ||
+      /\b(errado|incorreto)\b/.test(normalized);
+    const doubleNegation =
+      /\b(nao|nunca)\s+(esta|ta|foi|e|eh)\s+(errado|incorreto)\b/
+        .test(normalized) ||
+      /\bnao tem erro\b/.test(normalized);
     if (value !== null) {
-      next.value = value;
-      next.uncertainValue = undefined;
-    } else if (
-      /^(sim|isso|confirma|confirmo|certo|exato|e esse|eh esse)\b/.test(normalized)
-    ) {
-      // Confirmação na frente manda, mesmo com "não" depois
-      // ("sim, o valor não está errado").
+      // Repetir o candidato negando ("não foi R$ 700") não aceita
+      // o valor rejeitado; valor diferente é correção ("foi 650").
+      if (!(negated && !doubleNegation && value === draft.uncertainValue)) {
+        next.value = value;
+        next.uncertainValue = undefined;
+      }
+    } else if (doubleNegation) {
+      // "sim, o valor não está errado" confirma.
       next.value = draft.uncertainValue;
       next.uncertainValue = undefined;
-    } else if (
-      /^(nao|nunca)\b/.test(normalized) ||
-      /\b(nao|nunca)\s+(e|eh|esta|ta|foi|era)\b/.test(normalized) ||
-      /\b(errado|incorreto)\b/.test(normalized)
-    ) {
-      // Negação ("não é esse", "não está certo") nunca confirma o
-      // valor borrado: a coleta segue pedindo o valor certo.
+    } else if (negated) {
+      // Negação ("não é esse", "isso não está certo") nunca
+      // confirma o valor borrado: segue pedindo o valor certo.
+      extraFields();
       return next;
     } else if (/\b(sim|isso|confirma|confirmo|certo|exato|e esse|eh esse)\b/.test(normalized)) {
       next.value = draft.uncertainValue;
       next.uncertainValue = undefined;
     }
+    extraFields();
     return next;
   }
   if (answering && pending === "data") {
@@ -1410,6 +1445,7 @@ function mergeLaunchText(
       next.date = undefined;
       next.dateKnown = true;
     }
+    extraFields();
     return next;
   }
   const explicitMoney = /r\$|\breais?\b/i.test(text);
@@ -1698,7 +1734,8 @@ function cleanReceiptText(value: unknown, max: number): string | undefined {
   // Se tinha CPF/placa/telefone dentro, o campo inteiro cai: dado
   // pessoal nunca vira posto/descrição do lançamento.
   if (sanitized.removed.length > 0) return undefined;
-  const clean = sanitized.text.replace(/\s+/g, " ").trim().slice(0, max);
+  const clean = sanitized.text.replace(/\s+/g, " ").replace(/·/g, "-")
+    .trim().slice(0, max);
   return clean.length >= 2 ? clean : undefined;
 }
 
@@ -1752,9 +1789,16 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
   ) {
     receipt.date = date;
   }
-  // Sem valor legível nem candidato incerto, não há lançamento:
+  // Notinha reconhecida sem total legível: coleta pergunta o
+  // valor, com o resto pré-preenchido. Sem nenhum campo lido,
   // segue como análise comum da foto.
-  if (receipt.value === undefined) return null;
+  if (
+    receipt.value === undefined &&
+    receipt.liters === undefined && !receipt.station &&
+    !receipt.category && !receipt.description && !receipt.date
+  ) {
+    return null;
+  }
   return receipt;
 }
 
@@ -1792,6 +1836,9 @@ export function receiptSummary(draft: BinoLaunchDraft): string {
   if (draft.value !== undefined) parts.push(formatBRL(draft.value));
   if (draft.uncertainValue !== undefined) {
     parts.push(`valor borrado, parece ${formatBRL(draft.uncertainValue)}`);
+  }
+  if (draft.value === undefined && draft.uncertainValue === undefined) {
+    parts.push("sem valor legível");
   }
   if (draft.kind === "abastecimento") {
     if (draft.liters !== undefined) {
@@ -1841,8 +1888,12 @@ export function parseReceiptSummary(text: string): BinoLaunchDraft | null {
       draft.uncertainValue = parseMoneyValue(uncertain[1]) ?? undefined;
       continue;
     }
+    if (part === "sem valor legível") continue;
     if (/^R\$/.test(part)) {
-      draft.value = parseMoneyValue(part) ?? undefined;
+      // Primeiro valor manda: descrição com "R$ x" não troca o total.
+      if (draft.value === undefined) {
+        draft.value = parseMoneyValue(part) ?? undefined;
+      }
       continue;
     }
     const liters = part.match(/^([\d.,]+) litros$/);
@@ -1873,7 +1924,10 @@ export function parseReceiptSummary(text: string): BinoLaunchDraft | null {
       draft.description = part.slice(0, 120);
     }
   }
-  if (draft.value === undefined && draft.uncertainValue === undefined) {
+  if (
+    draft.value === undefined && draft.uncertainValue === undefined &&
+    !parts.includes("sem valor legível")
+  ) {
     return null;
   }
   return draft;
@@ -4124,11 +4178,11 @@ export async function analyzeImage(
     if (typeof parsed.reply === "string" && parsed.reply.trim()) {
       reply = parsed.reply.trim();
       receipt = validateReceipt(parsed.receipt);
-    } else if (text.trim().startsWith("{")) {
+    } else if (/^[[{]/.test(text.trim())) {
       reply = "Não consegui ler a foto direito. Me manda de novo ou conta o que tem nela.";
     }
   } catch {
-    if (text.trim().startsWith("{")) {
+    if (/^[[{]/.test(text.trim())) {
       reply = "Não consegui ler a foto direito. Me manda de novo ou conta o que tem nela.";
     }
     // Texto puro: análise comum.
@@ -4441,9 +4495,11 @@ export async function handleRequest(req: Request): Promise<Response> {
       : launchFlow(sanitized.text, sanitizedHistory);
     if (flow.kind === "question" || flow.kind === "complete") {
       captionDraft = flow.draft;
-    } else if (image && !commandReply && flow.kind === "none") {
-      // Foto de notinha lança sozinha: correção na legenda ("foi
-      // R$ 650, não 700") vale mesmo sem verbo de lançamento.
+    }
+    if (image && !commandReply) {
+      // Foto nova: só a legenda ATUAL corrige a leitura ("foi
+      // R$ 650, não 700", mesmo sem verbo de lançamento). Rascunho
+      // reconstruído do histórico nunca vira legenda da foto nova.
       captionDraft = mergeLaunchText(
         { dateOffsetDays: 0 },
         sanitized.text,
@@ -4563,6 +4619,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     if (
       seen.receipt && !proposal && role === "chat" &&
       !chatCommand &&
+      !COLLECTION_CANCEL_PATTERN.test(normalizeForRules(sanitized.text)) &&
       !deterministicSuffix?.includes("cancelei esse lançamento")
     ) {
       const receiptDraft = draftFromReceipt(seen.receipt);
@@ -4595,11 +4652,11 @@ export async function handleRequest(req: Request): Promise<Response> {
       const question = collectionQuestion(draft);
       if (tripReadFailed) {
         deterministicSuffix =
-          `${summary}\n\nNão consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço contigo.`;
+          "Não consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço contigo.";
         brain.text = summary;
       } else if (!tripContext) {
         deterministicSuffix =
-          `${summary}\n\nPra eu lançar isso, precisa ter uma viagem aberta. Abre em Operação → Nova Viagem e me manda a foto de novo que eu monto o cartão.`;
+          "Pra eu lançar isso, precisa ter uma viagem aberta. Abre em Operação → Nova Viagem e me manda a foto de novo que eu monto o cartão.";
         brain.text = summary;
       } else if (question) {
         deterministicSuffix = question;
