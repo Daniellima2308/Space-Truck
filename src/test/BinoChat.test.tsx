@@ -224,7 +224,6 @@ describe("chat do Bino", () => {
       id: "chat-1", title: "Opa, e aí?",
       createdAt: "2026-12-11T00:00:00.000Z", updatedAt: "2026-12-11T00:01:00.000Z",
       messages: [
-        { id: "m1", role: "user", text: "Opa, e aí?", createdAt: "2026-12-11T00:00:00.000Z" },
         { id: "m2", role: "bino", text: "Opa, e aí? De volta na estrada?", createdAt: "2026-12-11T00:00:30.000Z" },
       ],
     }];
