@@ -53,6 +53,78 @@ export function binoAnimationSrc(
   return `${BASE}/${file}.${reducedMotion ? "png" : "webp"}`;
 }
 
+/**
+ * Situações do app e as variantes que expressam cada uma.
+ *
+ * A tabela veio de olhar os 22 GIFs frame a frame (2026-12-15), não
+ * do nome do arquivo — nome mente: o "pensando" 13 coça o boné e lê
+ * como continência, então pensando é o 11 (dedo na têmpora) e o 13
+ * virou "confuso". Cada situação é uma LISTA de variantes: o sorteio
+ * nunca repete a mesma em sequência, pra não enjoar um GIF só.
+ * GIF novo entra adicionando o estado em BINO_ANIMATIONS e a variante
+ * na situação certa aqui — nada mais muda.
+ */
+export const BINO_SITUATIONS = {
+  /** Medalhão e cabeçalhos em repouso: piscando, inclinando a cabeça. */
+  repouso: [
+    "idle",
+    "piscando",
+    "idle-neutro",
+    "inclinando-piscando",
+    "inclinando-cabeca",
+    "inclinando-cabeca-v2",
+  ],
+  /** Cabeçalho grande da lista: os closes, que leem bem maiores. */
+  "repouso-perto": ["idle-close", "idle-close-v2"],
+  /** Recepção: conversa vazia, primeira vez. */
+  recepcao: ["acenando"],
+  /** Busca sem resultado: olhando pro lado, procurando. */
+  procurando: ["virando-cabeca"],
+  /** Esperando a resposta voltar: dedo na têmpora. */
+  pensando: ["apontando-tempora"],
+  /** Demorou / deu ruim e ele tá confuso: coçando o boné. */
+  confuso: ["pensando"],
+  /** Resposta aparecendo letra por letra: mãos digitando. */
+  digitando: ["digitando"],
+  /** Gravando áudio: mão na orelha, ouvindo. */
+  ouvindo: ["ouvindo"],
+  /** Erro que surpreende: mãos nas bochechas, boca aberta. */
+  erro: ["surpreso", "pensando"],
+  /** Aviso de "não deu": dedo levantado de espera/negação. */
+  aviso: ["negando"],
+  /** Sem sinal / esperando a fila: piscando lento, sonolento. */
+  "sem-sinal": ["piscando-lento", "idle-neutro"],
+  /** Sugestões e dicas: dedo pra cima de "olha isso". */
+  dica: ["dedo-pra-cima"],
+  /** Deu certo: joinha e aceno de concordando. */
+  sucesso: ["joinha", "concordando"],
+  /** Gostei do motorista: comemorando e rindo. */
+  comemorando: ["comemorando", "rindo"],
+} as const satisfies Record<string, readonly BinoAnimationState[]>;
+
+export type BinoSituation = keyof typeof BINO_SITUATIONS;
+
+/** Última variante mostrada por situação, pra não repetir em sequência. */
+const lastPicked = new Map<BinoSituation, BinoAnimationState>();
+
+/**
+ * Sorteia a variante da situação sem repetir a anterior da mesma
+ * situação (com uma variante só, devolve ela). `random` injetável
+ * pra teste determinístico.
+ */
+export function pickBinoAnimation(
+  situation: BinoSituation,
+  random: () => number = Math.random,
+): BinoAnimationState {
+  const variants = BINO_SITUATIONS[situation];
+  const last = lastPicked.get(situation);
+  const pool =
+    variants.length > 1 ? variants.filter((state) => state !== last) : variants;
+  const picked = pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))];
+  lastPicked.set(situation, picked);
+  return picked;
+}
+
 /** Todos os arquivos do pacote, para o service worker baixar de uma vez. */
 export const BINO_ANIMATION_FILES: string[] = Object.values(
   BINO_ANIMATIONS,
