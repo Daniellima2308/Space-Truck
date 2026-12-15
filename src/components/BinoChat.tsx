@@ -284,7 +284,14 @@ function BinoAudioBubble({
           <FontAwesomeIcon icon={playing ? iconPause : iconPlay} className="h-4 w-4" />
         </button>
         <span className="min-w-0 flex-1">
-          <span aria-hidden="true" className="block h-1.5 overflow-hidden rounded-full bg-foreground/15">
+          <span
+            role="progressbar"
+            aria-label="Progresso do áudio"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progress * 100)}
+            className="block h-1.5 overflow-hidden rounded-full bg-foreground/15"
+          >
             <span
               className="block h-full rounded-full bg-lime-500 transition-[width] duration-150 dark:bg-lime-400"
               style={{ width: `${Math.round(progress * 100)}%` }}
@@ -2332,8 +2339,8 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     if (bubbleId) setMessagePending(entry.conversationId, bubbleId, false);
     setFailedSends((current) => current.filter((item) => item !== entry));
     clearError();
-    return true;
     if (isOnlineNow()) void flushPending();
+    return true;
   };
 
   const hasQueuedForConversation = (conversationId: string) =>
@@ -3878,11 +3885,14 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         if (AudioCtor) {
           const context = new AudioCtor();
           audioContextRef.current = context;
-        analyserActiveRef.current = true;
           const source = context.createMediaStreamSource(stream);
           const analyser = context.createAnalyser();
           analyser.fftSize = 256;
           source.connect(analyser);
+          // Só marca ativo depois de ligado de verdade: se a fiação
+          // falhar, a gravação não pode ser descartada como silêncio.
+          void context.resume().catch(() => undefined);
+          analyserActiveRef.current = true;
           const data = new Uint8Array(analyser.frequencyBinCount);
           let lastPaint = 0;
           const paint = (now: number) => {
@@ -3911,6 +3921,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         }
       } catch {
         // Sem analisador a gravação continua; a onda vira decorativa.
+        analyserActiveRef.current = false;
       }
       recorder.start();
       setRecording(true);

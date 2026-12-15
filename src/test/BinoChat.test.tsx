@@ -162,8 +162,10 @@ describe("chat do Bino", () => {
     // A pergunta aparece no título do chat e no balão da mensagem.
     expect(await screen.findAllByText("Tem blitz na BR-101?")).toHaveLength(1);
     expect(callBinoChatMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(/guardada/i);
-    expect(screen.getByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
+    expect(screen.getByTestId("bino-chat-pending-notice")).toHaveTextContent(
+      `${BINO_PENDING_NOTICE} (1 guardada)`,
+    );
+    expect(screen.getByText("Aguardando sinal")).toBeInTheDocument();
     await waitFor(() => {
       const pending = JSON.parse(
         localStorage.getItem("bino-chat-pendentes-v2:conta-a") ?? "[]",
