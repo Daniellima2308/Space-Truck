@@ -2634,7 +2634,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     </button>
                   </div>
                 )}
-                {error && (
+                {error && (!miniFailed || errorTitle === "Não consegui gravar o áudio") && (
                   <div className="rounded-[12px] border border-border bg-background p-2.5" role="alert">
                     <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
                     <p className="mt-0.5 text-xs font-semibold text-muted-foreground">{error}</p>
