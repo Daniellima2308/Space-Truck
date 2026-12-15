@@ -425,14 +425,16 @@ export function BinoReplyActions({
             />
             <span
               role="menu"
+              onKeyDown={(event) => { if (event.key === "Escape") setMenuOpen(false); }}
               className="absolute bottom-full left-0 z-20 mb-1 block w-44 overflow-hidden rounded-2xl border border-border bg-card py-1.5 shadow-xl"
             >
               <button
                 type="button"
                 role="menuitem"
                 data-testid="bino-action-redo"
+                disabled={redoDisabled}
                 onClick={() => { setMenuOpen(false); onRegenerate("refazer"); }}
-                className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:bg-foreground/[0.06]"
+                className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:bg-foreground/[0.06] disabled:pointer-events-none disabled:opacity-35"
               >
                 <FontAwesomeIcon icon={iconRefreshCw} className="h-4 w-4 text-muted-foreground" />
                 Refazer
@@ -441,8 +443,9 @@ export function BinoReplyActions({
                 type="button"
                 role="menuitem"
                 data-testid="bino-action-shorter"
+                disabled={redoDisabled}
                 onClick={() => { setMenuOpen(false); onRegenerate("mais-curta"); }}
-                className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:bg-foreground/[0.06]"
+                className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-sm font-semibold text-foreground transition-colors hover:bg-foreground/[0.06] focus-visible:outline-none focus-visible:bg-foreground/[0.06] disabled:pointer-events-none disabled:opacity-35"
               >
                 <FontAwesomeIcon icon={iconChevronUp} className="h-4 w-4 text-muted-foreground" />
                 Mais curta

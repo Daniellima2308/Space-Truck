@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { BinoReplyActions } from "@/components/BinoChat";
 import type { BinoChatMessage } from "@/lib/binoChat";
@@ -13,6 +13,8 @@ const baseMessage: BinoChatMessage = {
 function Demo() {
   const [message, setMessage] = useState(baseMessage);
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   return (
     <div className="flex gap-2">
       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-lime-300 to-green-500 text-base font-black text-black">
@@ -27,7 +29,7 @@ function Demo() {
           message={message}
           copied={copied}
           redoDisabled={false}
-          onCopy={() => { setCopied(true); setTimeout(() => setCopied(false), 2000); }}
+          onCopy={() => { setCopied(true); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setCopied(false), 2000); }}
           onRate={(feedback) =>
             setMessage((m) => ({ ...m, feedback: m.feedback === feedback ? undefined : feedback }))
           }
