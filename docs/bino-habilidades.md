@@ -131,7 +131,7 @@ curto sanitizado), para auditoria e para o usuário poder ver o que o
 Bino fez na conta dele. A escrita do log é **best effort**: se ela
 falhar, a ação do usuário não falha junto.
 
-A migration `20261216090000_bino_action_log_habilidades.sql` (nesta
+A migration `20261216091500_bino_action_log_habilidades.sql` (nesta
 mesma entrega) amplia os CHECKs do log para as ações novas
 (`abrir_viagem`, `desfazer_habilidade`) e a tabela `trips`, então o
 log dessas ações grava de verdade assim que ela aplica — continua
@@ -335,7 +335,7 @@ foto segue o caminho dela (análise e notinha).
 
 - **Ordem de deploy**: os RPCs `bino_open_trip`/`bino_undo_open_trip`
   (migration `20261216093000_bino_habilidades_rpc.sql`) e a ampliação
-  dos CHECKs do log (`20261216090000_bino_action_log_habilidades.sql`)
+  dos CHECKs do log (`20261216091500_bino_action_log_habilidades.sql`)
   precisam aplicar antes do deploy da função. Sem o RPC em produção,
   confirmar/desfazer habilidade responde 502 honesto — por desenho,
   sem fallback para gravação sem trava transacional.
