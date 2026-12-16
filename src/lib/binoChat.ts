@@ -49,6 +49,10 @@ export interface BinoProposal {
   description?: string;
   station?: string;
   liters?: number;
+  /** Abastecimento: true = tanque cheio, false = parcial. Ausente só em cartão antigo, que pergunta no cartão. */
+  fullTank?: boolean;
+  /** Km do painel no abastecimento. */
+  kmCurrent?: number;
   origin?: string;
   destination?: string;
   /** Data do lançamento, só `AAAA-MM-DD` (mesmo formato do servidor). */
@@ -237,6 +241,27 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
     }
     liters = data.liters;
   }
+  // Tanque presente mas não-booleano invalida; ausente em
+  // abastecimento é cartão antigo: o cartão pergunta e só
+  // confirma depois da escolha, nunca assume.
+  if (
+    data.fullTank !== undefined && data.fullTank !== null &&
+    typeof data.fullTank !== "boolean"
+  ) {
+    return undefined;
+  }
+  const fullTank = typeof data.fullTank === "boolean" ? data.fullTank : undefined;
+  if (
+    data.kmCurrent !== undefined && data.kmCurrent !== null &&
+    (typeof data.kmCurrent !== "number" ||
+      !Number.isFinite(data.kmCurrent) ||
+      data.kmCurrent <= 0 ||
+      data.kmCurrent > 9_999_999)
+  ) {
+    return undefined;
+  }
+  const kmCurrent =
+    typeof data.kmCurrent === "number" ? Math.round(data.kmCurrent) : undefined;
   const category = cleanProposalText(data.category, 80);
   const categoryLabel = cleanProposalText(data.categoryLabel, 80);
   const description = cleanProposalText(data.description, 240);
@@ -254,6 +279,8 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
     ...(description ? { description } : {}),
     ...(station ? { station } : {}),
     ...(liters !== undefined ? { liters } : {}),
+    ...(fullTank !== undefined ? { fullTank } : {}),
+    ...(kmCurrent !== undefined ? { kmCurrent } : {}),
     ...(origin ? { origin } : {}),
     ...(destination ? { destination } : {}),
     date,

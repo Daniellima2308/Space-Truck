@@ -1082,6 +1082,10 @@ export interface BinoProposal {
   description?: string;
   station?: string;
   liters?: number;
+  /** Abastecimento: true = tanque cheio, false = parcial. Nunca assumido. */
+  fullTank?: boolean;
+  /** Km do painel no abastecimento; fecha a média, nunca o salvo velho. */
+  kmCurrent?: number;
   origin?: string;
   destination?: string;
   /** YYYY-MM-DD (hoje em America/Sao_Paulo) — mesmo formato que o app grava. */
@@ -1216,6 +1220,55 @@ function extractExpenseCategory(
   return chosen?.category;
 }
 
+/**
+ * Tanque cheio ou parcial dito na fala. A média do app só fecha
+ * entre tanques cheios (full_tank), então isto nunca é assumido:
+ * sem dizer, a coleta pergunta. `answeringTank` = resposta direta à
+ * pergunta, onde "sim"/"não"/"cheio" sozinhos já respondem.
+ */
+export function extractFullTank(
+  normalized: string,
+  answeringTank = false,
+): boolean | undefined {
+  // Negação e parcial primeiro: "não foi tanque cheio" não é cheio.
+  if (
+    /\b(parcial|nao foi (tanque )?cheio|nao enchi|nao completei|sem encher|sem completar|nao encheu|meio tanque|so (coloquei|pus|botei) um pouco)\b/
+      .test(normalized)
+  ) return false;
+  if (
+    /\b(tanque cheio|tanque completo|enchi( o tanque)?|encher o tanque|completei o tanque|completar o tanque|foi cheio|encheu( o tanque)?|ate a boca)\b/
+      .test(normalized)
+  ) return true;
+  if (answeringTank) {
+    if (/^(sim|cheio|foi|isso|completo)\b/.test(normalized.trim())) return true;
+    // "não sei" não é resposta: segue perguntando, nunca assume.
+    if (/^(nao|parcial)$/.test(normalized.trim())) return false;
+  }
+  return undefined;
+}
+
+/** Km do painel dito na fala: "km 123456", "123.456 km" ou número seco na resposta. */
+export function extractKmCurrent(
+  text: string,
+  answeringKm = false,
+): number | undefined {
+  const parse = (raw: string) => {
+    const value = Number(raw.replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(value) && value > 0 && value <= 9_999_999
+      ? Math.round(value)
+      : undefined;
+  };
+  const explicit = text.match(
+    /\bkm\s*(?:atual\s*)?(?:de\s*)?(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i,
+  ) ?? text.match(/\b(\d{1,3}(?:\.\d{3})+|\d{3,7})\s*km\b/i);
+  if (explicit) return parse(explicit[1]);
+  if (answeringKm) {
+    const bare = text.trim().match(/^(?:foi|e|eh|ta|tava)?\s*(\d{1,3}(?:\.\d{3})+|\d{3,7})$/i);
+    if (bare) return parse(bare[1]);
+  }
+  return undefined;
+}
+
 function extractStation(text: string): string | undefined {
   const match = text.match(
     /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+r\$\s*\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s+\d+(?:[.,]\d+)?\s*reais?\b|\s*$|[,.;])/i,
@@ -1321,11 +1374,18 @@ export function parseProposal(
   };
 
   if (/\b(diesel|abastec\w*|combustivel)\b/.test(normalized)) {
+    const fullTank = extractFullTank(normalized);
+    const kmCurrent = extractKmCurrent(text);
+    // Sem tanque cheio/parcial e sem km do painel, não propõe:
+    // assumir qualquer um quebra a média. A coleta pergunta.
+    if (fullTank === undefined || kmCurrent === undefined) return null;
     return {
       ...base,
       kind: "abastecimento",
       station: extractStation(text),
       liters: extractLiters(text),
+      fullTank,
+      kmCurrent,
     };
   }
 
@@ -1389,6 +1449,9 @@ export interface BinoLaunchDraft {
   stationSkipped?: boolean;
   liters?: number;
   litersSkipped?: boolean;
+  /** true = tanque cheio, false = parcial; undefined = perguntar. */
+  fullTank?: boolean;
+  kmCurrent?: number;
   origin?: string;
   destination?: string;
   dateOffsetDays: number;
@@ -1490,6 +1553,8 @@ function mergeLaunchText(
   }
 
   const pending = answering ? missingLaunchSlot(draft) : null;
+  const fullTank = extractFullTank(normalized, pending === "tanque");
+  const kmCurrent = extractKmCurrent(text, pending === "km");
   // Número dentro do nome do posto ("posto BR 101") não é valor.
   const stationEarly = extractStation(text);
   const value = parseMoneyValue(
@@ -1501,6 +1566,8 @@ function mergeLaunchText(
     if (stationEarly) next.station = stationEarly;
     const extraLiters = extractLiters(text);
     if (extraLiters !== undefined) next.liters = extraLiters;
+    if (fullTank !== undefined) next.fullTank = fullTank;
+    if (kmCurrent !== undefined) next.kmCurrent = kmCurrent;
     if (
       applyExplicitValue && value !== null &&
       /r\$|\breais?\b/i.test(text)
@@ -1615,6 +1682,8 @@ function mergeLaunchText(
     next.value = value;
   }
   if (liters !== undefined) next.liters = liters;
+  if (fullTank !== undefined) next.fullTank = fullTank;
+  if (kmCurrent !== undefined) next.kmCurrent = kmCurrent;
   const station = extractStation(text);
   if (station) next.station = station;
   const route = extractRoute(text);
@@ -1645,7 +1714,7 @@ function mergeLaunchText(
     if (
       next.kind === "abastecimento" && !next.station && !next.stationSkipped &&
       next.value !== undefined && next.liters !== undefined &&
-      plainValue === null && liters === undefined && plain.length >= 2 &&
+      plainValue === null && liters === undefined && fullTank === undefined && kmCurrent === undefined && plain.length >= 2 &&
       !SKIP_PATTERN.test(normalized)
     ) {
       next.station = plain;
@@ -1676,7 +1745,7 @@ function mergeLaunchText(
 
 export function missingLaunchSlot(
   draft: BinoLaunchDraft,
-): "tipo" | "confirmar_valor" | "valor" | "motivo" | "litros" | "posto" | "origem" | "destino" | "data" | null {
+): "tipo" | "confirmar_valor" | "valor" | "motivo" | "litros" | "posto" | "tanque" | "km" | "origem" | "destino" | "data" | null {
   if (!draft.kind) return "tipo";
   if (draft.value === undefined && draft.uncertainValue !== undefined) {
     return "confirmar_valor";
@@ -1686,6 +1755,8 @@ export function missingLaunchSlot(
   if (draft.kind === "abastecimento") {
     if (draft.liters === undefined && !draft.litersSkipped) return "litros";
     if (!draft.station && !draft.stationSkipped) return "posto";
+    if (draft.fullTank === undefined) return "tanque";
+    if (draft.kmCurrent === undefined) return "km";
   }
   if (draft.kind === "frete") {
     if (!draft.origin) return "origem";
@@ -1703,6 +1774,8 @@ const COLLECTION_QUESTIONS: Record<string, string> = {
   motivo: "Anotado o valor. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?",
   litros: "Quantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
   posto: "Em qual posto foi? Se não lembrar, fala \"não sei\" que eu sigo sem.",
+  tanque: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+  km: "Qual o km do painel agora? É ele que fecha a média certinha.",
   origem: "De onde sai esse frete?",
   destino: "E vai pra onde?",
   data: "Que dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
@@ -1838,6 +1911,8 @@ export function proposalFromDraft(
       kind: "abastecimento",
       station: draft.station,
       liters: draft.liters,
+      fullTank: draft.fullTank,
+      kmCurrent: draft.kmCurrent,
     };
   }
   return {
@@ -1869,6 +1944,9 @@ export interface BinoReceipt {
   description?: string;
   /** YYYY-MM-DD legível na notinha. */
   date?: string;
+  /** Só quando a notinha indica de forma explícita; senão undefined. */
+  fullTank?: boolean;
+  kmCurrent?: number;
   /** Campos lidos com incerteza ("value", "liters", "station"...). */
   uncertainFields: string[];
 }
@@ -1916,7 +1994,7 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
     ? record.uncertainFields.filter(
       (field): field is string =>
         typeof field === "string" &&
-        ["value", "liters", "station", "category", "date"].includes(field),
+        ["value", "liters", "station", "category", "date", "fullTank", "kmCurrent"].includes(field),
     )
     : [];
   const receipt: BinoReceipt = { kind: record.kind, uncertainFields };
@@ -1928,6 +2006,23 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
     receipt.station = uncertainFields.includes("station")
       ? undefined
       : cleanReceiptText(record.station, 80);
+    // Tanque cheio/parcial só entra se a notinha indicar e a
+    // leitura não estiver incerta; nunca inferido por litros.
+    if (
+      typeof record.fullTank === "boolean" &&
+      !uncertainFields.includes("fullTank")
+    ) {
+      receipt.fullTank = record.fullTank;
+    }
+    if (
+      typeof record.kmCurrent === "number" &&
+      Number.isFinite(record.kmCurrent) &&
+      record.kmCurrent > 0 &&
+      record.kmCurrent <= 9_999_999 &&
+      !uncertainFields.includes("kmCurrent")
+    ) {
+      receipt.kmCurrent = Math.round(record.kmCurrent);
+    }
   } else {
     const category = typeof record.category === "string" &&
         (EXPENSE_CATEGORIES as readonly string[]).includes(record.category)
@@ -1968,6 +2063,8 @@ export function draftFromReceipt(receipt: BinoReceipt): BinoLaunchDraft {
     uncertainValue: uncertainValue ? receipt.value : undefined,
     liters: receipt.liters,
     station: receipt.station,
+    fullTank: receipt.fullTank,
+    kmCurrent: receipt.kmCurrent,
     category: receipt.category,
     description: receipt.description,
     date: receipt.date,
@@ -2002,6 +2099,12 @@ export function receiptSummary(draft: BinoLaunchDraft): string {
       parts.push(`${String(draft.liters).replace(".", ",")} litros`);
     }
     if (draft.station) parts.push(`posto ${draft.station}`);
+    if (draft.fullTank !== undefined) {
+      parts.push(draft.fullTank ? "tanque cheio" : "parcial");
+    }
+    if (draft.kmCurrent !== undefined) {
+      parts.push(`km ${draft.kmCurrent.toLocaleString("pt-BR")}`);
+    }
   } else {
     if (draft.category) {
       parts.push(EXPENSE_CATEGORY_LABELS[draft.category].toLowerCase());
@@ -2056,6 +2159,19 @@ export function parseReceiptSummary(text: string): BinoLaunchDraft | null {
     const liters = part.match(/^([\d.,]+) litros$/);
     if (liters) {
       draft.liters = extractLiters(`${liters[1]} litros`);
+      continue;
+    }
+    if (part === "tanque cheio" && kind === "abastecimento") {
+      draft.fullTank = true;
+      continue;
+    }
+    const kmPart = part.match(/^km ([\d.]+)$/);
+    if (kmPart && kind === "abastecimento") {
+      draft.kmCurrent = extractKmCurrent(part);
+      continue;
+    }
+    if (part === "parcial" && kind === "abastecimento") {
+      draft.fullTank = false;
       continue;
     }
     if (part.startsWith("posto ")) {
@@ -2144,6 +2260,8 @@ export interface BinoFuelingRow {
   allocated_value?: number | string | null;
   liters?: number | string | null;
   date?: string | null;
+  km_current?: number | string | null;
+  full_tank?: boolean | null;
 }
 
 export interface BinoVehicleRow {
@@ -2167,6 +2285,8 @@ export interface BinoUserData {
   freights: BinoFreightRow[];
   expenses: BinoExpenseRow[];
   fuelings: BinoFuelingRow[];
+  /** Histórico do veículo inteiro, pra capacidade/nível do tanque. */
+  vehicleFuelings?: BinoFuelingRow[];
   vehicle: BinoVehicleRow | null;
   maintenance: BinoMaintenanceRow[];
   /** Sem viagem aberta e com 2+ caminhões: nenhum é "o" caminhão. */
@@ -2384,6 +2504,159 @@ function rows<T>(result: PostgrestResult): T[] {
   return result.data as T[];
 }
 
+
+// ---------------------------------------------------------------------------
+// Nível estimado do tanque: litros pra encher agora ou daqui a X km.
+// Sem obrigação de atualizar km: sem km novo, a conta usa o último km
+// lançado, com a data. GPS fora, por decisão de Daniel.
+// ---------------------------------------------------------------------------
+
+export interface TankLevelQuestion {
+  currentKm?: number;
+  extraKm?: number;
+}
+
+function normalizeSpeech(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+}
+
+function parseKmNumber(raw: string): number | undefined {
+  const value = Number(raw.replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+export function parseTankLevelQuestion(
+  text: string,
+): TankLevelQuestion | null {
+  const speech = normalizeSpeech(text);
+  const extraMatch = speech.match(/daqui a\s*([\d.,]+)\s*km/);
+  const currentMatch =
+    speech.match(/(?:to|estou|tou) com\s*([\d.,]+)\s*km/) ??
+    speech.match(/km atual[^0-9]*([\d.,]+)/);
+  const asksLiters =
+    /quantos litros/.test(speech) ||
+    /litros (pra|para) encher/.test(speech) ||
+    /encher o tanque/.test(speech) ||
+    /nivel do tanque/.test(speech) ||
+    /autonomia/.test(speech) ||
+    /quantos km (ainda )?(roda|aguenta|da pra rodar)/.test(speech);
+  if (!asksLiters && !extraMatch) return null;
+  // "vou abastecer daqui a 150 km" sozinho já é a pergunta.
+  if (extraMatch && !asksLiters && !/abastec/.test(speech)) return null;
+  return {
+    currentKm: currentMatch ? parseKmNumber(currentMatch[1]) : undefined,
+    extraKm: extraMatch ? parseKmNumber(extraMatch[1]) : undefined,
+  };
+}
+
+const COMMON_TANK_SIZES = [
+  100, 120, 150, 180, 200, 210, 250, 275, 300, 320, 350, 375, 400, 450,
+  500, 600, 700, 800, 900, 1000,
+];
+
+export function buildTankLevelReply(
+  fuelings: BinoFuelingRow[],
+  question: TankLevelQuestion,
+): string {
+  const sorted = fuelings
+    .map((f) => ({
+      liters: num(f.liters),
+      km: num(f.km_current),
+      full: f.full_tank === true,
+      date: f.date ?? undefined,
+    }))
+    .filter((f) => f.liters > 0 && f.km > 0)
+    .sort((a, b) => a.km - b.km);
+  const closings = sorted.filter((f) => f.full);
+  const lastFull = closings[closings.length - 1];
+
+  // Média tanque a tanque, somando os parciais do trecho.
+  let lastFullKm: number | null = null;
+  let segmentLiters = 0;
+  let totalDistance = 0;
+  let totalLiters = 0;
+  const segmentAverages: number[] = [];
+  for (const fueling of sorted) {
+    if (lastFullKm != null) segmentLiters += fueling.liters;
+    if (fueling.full) {
+      if (lastFullKm != null && fueling.km > lastFullKm && segmentLiters > 0) {
+        totalDistance += fueling.km - lastFullKm;
+        totalLiters += segmentLiters;
+        segmentAverages.push((fueling.km - lastFullKm) / segmentLiters);
+      }
+      lastFullKm = fueling.km;
+      segmentLiters = 0;
+    }
+  }
+
+  if (!lastFull || totalLiters === 0) {
+    return "Ainda não tenho base pra estimar teu tanque: preciso de pelo menos dois enchimentos de tanque cheio lançados com o km do painel. Lança o próximo enchendo até a boca que eu começo a cravar a média e o nível pra ti.";
+  }
+
+  const floor = Math.max(...closings.map((f) => f.liters));
+  const capacity =
+    COMMON_TANK_SIZES.find((size) => size >= floor * 1.02) ??
+    Math.ceil((floor * 1.02) / 50) * 50;
+  const average = totalDistance / totalLiters;
+  const worst = Math.min(...segmentAverages);
+  const best = Math.max(...segmentAverages);
+  const lastFueling = sorted[sorted.length - 1];
+  const informedKm =
+    question.currentKm != null && question.currentKm >= lastFull.km
+      ? question.currentKm
+      : null;
+  const referenceKm = informedKm ?? lastFueling.km;
+  const addedAfterFull = sorted
+    .filter((f) => f.km > lastFull.km && f.km <= referenceKm)
+    .reduce((sum, f) => sum + f.liters, 0);
+  const remainingAt = (km: number, kmPerLiter: number) =>
+    Math.min(
+      capacity,
+      Math.max(
+        0,
+        capacity - Math.max(km - lastFull.km, 0) / kmPerLiter + addedAfterFull,
+      ),
+    );
+  const fmt = (value: number) =>
+    Math.round(value).toLocaleString("pt-BR");
+  const averageText = average.toFixed(1).replace(".", ",");
+
+  if (question.extraKm != null && question.extraKm > 0) {
+    const futureKm = referenceKm + question.extraKm;
+    const remaining = remainingAt(futureKm, average);
+    if (remaining <= 0) {
+      return `Daqui a ${fmt(question.extraKm)} km o tanque não chega pela tua média de ${averageText} km/l. Abastece antes pra não ficar na estrada.`;
+    }
+    const toFill = capacity - remaining;
+    const toFillLow = capacity - remainingAt(futureKm, best);
+    const toFillHigh = capacity - remainingAt(futureKm, worst);
+    const range =
+      Math.round(toFillLow) !== Math.round(toFillHigh)
+        ? `, entre ${fmt(toFillLow)} e ${fmt(toFillHigh)} pela tua média de ${averageText} km/l`
+        : `, pela tua média de ${averageText} km/l`;
+    const anchor = informedKm != null
+      ? `contando do km ${fmt(referenceKm)} que tu me passou`
+      : `contando do último km lançado (${fmt(referenceKm)}${lastFueling.date ? `, em ${lastFueling.date.split("-").reverse().join("/")}` : ""})`;
+    return `Daqui a ${fmt(question.extraKm)} km, ${anchor}, pra encher teu tanque de uns ${capacity} litros vão uns ${fmt(toFill)} litros${range}.`;
+  }
+
+  const remaining = remainingAt(referenceKm, average);
+  const toFill = capacity - remaining;
+  const toFillLow = capacity - remainingAt(referenceKm, best);
+  const toFillHigh = capacity - remainingAt(referenceKm, worst);
+  const range =
+    Math.round(toFillLow) !== Math.round(toFillHigh)
+      ? `, entre ${fmt(toFillLow)} e ${fmt(toFillHigh)}`
+      : "";
+  const anchor = informedKm != null
+    ? `no km ${fmt(referenceKm)} que tu me passou`
+    : `pelo último km lançado (${fmt(referenceKm)}${lastFueling.date ? `, em ${lastFueling.date.split("-").reverse().join("/")}` : ""})`;
+  return `Teu tanque é de uns ${capacity} litros. ${anchor[0].toUpperCase()}${anchor.slice(1)}, devem ter uns ${fmt(remaining)} litros nele, autonomia de uns ${fmt(remaining * average)} km. Pra encher agora vão uns ${fmt(toFill)} litros${range}, pela tua média de ${averageText} km/l.`;
+}
+
 export async function fetchUserData(
   token: string,
   userId: string,
@@ -2413,7 +2686,7 @@ export async function fetchUserData(
   const multipleVehicles = !trip?.vehicle_id && vehicles.length > 1;
   const vehicle = multipleVehicles ? null : vehicles[0] ?? null;
 
-  const [freights, expenses, fuelings, maintenance] =
+  const [freights, expenses, fuelings, maintenance, vehicleFuelings] =
     await Promise.all([
       trip
         ? postgrest(
@@ -2439,6 +2712,27 @@ export async function fetchUserData(
           token,
         ).then((result) => rows<BinoMaintenanceRow>(result))
         : Promise.resolve([] as BinoMaintenanceRow[]),
+      // Histórico do veículo inteiro (todas as viagens dele): é dele que
+      // saem capacidade estimada, média e nível do tanque.
+      vehicle?.id
+        ? (async () => {
+          const vehicleId = vehicle.id as string;
+          const vehicleTrips = rows<{ id: string }>(
+            await postgrest(
+              `trips?select=id&vehicle_id=eq.${encodeURIComponent(vehicleId)}&user_id=eq.${uid}`,
+              token,
+            ),
+          );
+          if (vehicleTrips.length === 0) return [] as BinoFuelingRow[];
+          const ids = vehicleTrips.map((t) => encodeURIComponent(t.id)).join(",");
+          return rows<BinoFuelingRow>(
+            await postgrest(
+              `fuelings?select=liters,date,km_current,full_tank&trip_id=in.(${ids})&user_id=eq.${uid}&order=km_current.asc`,
+              token,
+            ),
+          );
+        })()
+        : Promise.resolve([] as BinoFuelingRow[]),
     ]);
 
   return {
@@ -2446,6 +2740,7 @@ export async function fetchUserData(
     freights,
     expenses,
     fuelings,
+    vehicleFuelings,
     vehicle,
     maintenance,
     multipleVehicles,
@@ -2579,6 +2874,27 @@ export function validateProposalInput(value: unknown): ValidateProposalResult {
       }
       proposal.liters = round2(liters);
     }
+    // Sem tanque cheio/parcial não grava: assumir qualquer lado
+    // quebra a média. O cartão pergunta antes de confirmar.
+    if (typeof record.fullTank !== "boolean") {
+      return invalid(
+        "Foi tanque cheio ou parcial? Marca no cartão pra eu lançar certo.",
+        "proposta_invalida",
+      );
+    }
+    proposal.fullTank = record.fullTank;
+    if (
+      typeof record.kmCurrent !== "number" ||
+      !Number.isFinite(record.kmCurrent) ||
+      record.kmCurrent <= 0 ||
+      record.kmCurrent > 9_999_999
+    ) {
+      return invalid(
+        "Qual o km do painel? Marca no cartão pra média fechar certo.",
+        "proposta_invalida",
+      );
+    }
+    proposal.kmCurrent = Math.round(record.kmCurrent);
   }
 
   if (kind === "frete") {
@@ -2611,7 +2927,7 @@ function proposalSummary(proposal: BinoProposal): string {
     return `despesa ${proposal.categoryLabel ?? proposal.category} ${formatBRL(proposal.value)}`;
   }
   if (proposal.kind === "abastecimento") {
-    return `abastecimento ${formatBRL(proposal.value)}${proposal.station ? ` no posto ${proposal.station}` : ""}`;
+    return `abastecimento ${formatBRL(proposal.value)}${proposal.station ? ` no posto ${proposal.station}` : ""}${proposal.fullTank ? " (tanque cheio)" : " (parcial)"}`;
   }
   return `frete ${proposal.origin} → ${proposal.destination} ${formatBRL(proposal.value)}`;
 }
@@ -2730,8 +3046,8 @@ export async function handleConfirmLaunch(
         total_value: proposal.value,
         liters,
         price_per_liter: liters > 0 ? round2(proposal.value / liters) : 0,
-        km_current: currentKm,
-        full_tank: false,
+        km_current: proposal.kmCurrent,
+        full_tank: proposal.fullTank,
         average: 0,
         date: proposal.date,
       };
@@ -4038,7 +4354,10 @@ export function buildImagePrompt(options: AnalyzeImageOptions = {}): string {
     '"liters":litros em número ou null,"station":"nome do posto ou null",' +
     '"category":"manutencao"|"pedagio"|"estacionamento"|"alimentacao"|"hospedagem"|"multa"|"outros"|null,' +
     '"description":"descrição curta ou null","date":"YYYY-MM-DD ou null",' +
-    '"uncertainFields":["value"|"liters"|"station"|"category"|"date"]}. ' +
+    '"fullTank":true|false|null,"kmCurrent":km do odômetro em número ou null,' +
+    '"uncertainFields":["value"|"liters"|"station"|"category"|"date"|"fullTank"|"kmCurrent"]}. ' +
+    "fullTank: true só se a notinha indicar explicitamente tanque cheio/completo, " +
+    "false só se indicar parcial, senão null — nunca inferir por litros ou valor. " +
     "Campo ausente ou ilegível é null, nunca chute. Valor borrado ou dois valores " +
     "possíveis: value com o candidato mais provável e 'value' em uncertainFields. " +
     "Data só se estiver legível na notinha. Nunca coloque CPF, placa, telefone ou " +
@@ -4965,6 +5284,19 @@ export async function handleRequest(req: Request): Promise<Response> {
 
     try {
       const userData = await fetchUserData(token, userId);
+      const tankQuestion = !image && flow.kind === "none"
+        ? parseTankLevelQuestion(sanitized.text)
+        : null;
+      if (tankQuestion) {
+        if (userData.multipleVehicles) {
+          return deterministic(
+            "Tu tem mais de um caminhão cadastrado e nenhuma viagem aberta, então não sei de qual tanque tu tá falando. Abre a viagem do caminhão certo que eu calculo na hora.",
+          );
+        }
+        return deterministic(
+          buildTankLevelReply(userData.vehicleFuelings ?? [], tankQuestion),
+        );
+      }
       if (userData.trip) {
         tripContext = {
           tripId: userData.trip.id,
@@ -5087,6 +5419,12 @@ export async function handleRequest(req: Request): Promise<Response> {
         ...(captionDraft?.station
           ? { station: captionDraft.station }
           : {}),
+        ...(captionDraft?.fullTank !== undefined
+          ? { fullTank: captionDraft.fullTank }
+          : {}),
+        ...(captionDraft?.kmCurrent !== undefined
+          ? { kmCurrent: captionDraft.kmCurrent }
+          : {}),
         ...(captionDraft?.category
           ? { category: captionDraft.category }
           : {}),
@@ -5112,6 +5450,8 @@ export async function handleRequest(req: Request): Promise<Response> {
         if (draft.kind === "despesa") {
           draft.liters = undefined;
           draft.station = undefined;
+          draft.fullTank = undefined;
+          draft.kmCurrent = undefined;
           draft.description = undefined;
           draft.category = captionDraft.category;
         } else {
@@ -5119,6 +5459,8 @@ export async function handleRequest(req: Request): Promise<Response> {
           draft.description = undefined;
           draft.liters = captionDraft.liters;
           draft.station = captionDraft.station;
+          draft.fullTank = captionDraft.fullTank;
+          draft.kmCurrent = captionDraft.kmCurrent;
         }
       } else if (
         captionDraft?.category &&

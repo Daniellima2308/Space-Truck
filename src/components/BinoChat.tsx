@@ -19,6 +19,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import { AppContext } from "@/context/app-context";
+import { reprocessFuelingsForTrip } from "@/context/mutations/helpers";
 import { useInRouterContext, useLocation } from "react-router-dom";
 import {
   FontAwesomeIcon,
@@ -93,6 +94,7 @@ import {
   undoBinoRecord,
   type BinoAudioPayload,
   type BinoChatMessage,
+  type BinoProposal,
   type BinoCompressedImage,
   type BinoImagePayload,
   type BinoConversation,
@@ -972,11 +974,30 @@ export function BinoProposalCard({
   message: BinoChatMessage;
   /** Desfazer em andamento (o estado "salvo" continua na tela). */
   undoing?: boolean;
-  onConfirm: () => void;
+  onConfirm: (fullTank?: boolean, kmCurrent?: number) => void;
   onCancel: () => void;
   onUndo: () => void;
 }) {
   const proposal = message.proposal;
+  // Tanque cheio/parcial: vem marcado quando ele já disse (coleta,
+  // legenda ou notinha) e dá pra trocar no cartão; sem marcação
+  // (cartão antigo), só confirma depois de escolher — a média só
+  // fecha entre tanques cheios, então nunca assumo um lado.
+  const [fullTankChoice, setFullTankChoice] = useState<boolean | undefined>(
+    proposal?.fullTank,
+  );
+  useEffect(() => {
+    setFullTankChoice(proposal?.fullTank);
+    // Só troca de cartão reseta a escolha; trocar no cartão não.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal?.idempotencyKey]);
+  const [kmText, setKmText] = useState(
+    proposal?.kmCurrent ? String(proposal.kmCurrent) : "",
+  );
+  useEffect(() => {
+    setKmText(proposal?.kmCurrent ? String(proposal.kmCurrent) : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal?.idempotencyKey]);
   if (!proposal) return null;
   const status = message.proposalStatus ?? "pendente";
   const copy = BINO_PROPOSAL_COPY[proposal.kind];
@@ -987,6 +1008,12 @@ export function BinoProposalCard({
   // Cancelar (cancelar afirmaria "não lancei nada"); só tentar de
   // novo, que a idempotência torna seguro.
   const uncertain = status === "erro" && message.proposalUncertain === true;
+  const needsTankChoice =
+    proposal?.kind === "abastecimento" && fullTankChoice === undefined;
+  const kmValue = Number(kmText.replace(/\D/g, ""));
+  const needsKm =
+    proposal?.kind === "abastecimento" &&
+    !(kmValue > 0 && kmValue <= 9_999_999);
 
   const details: Array<{ label: string; value: string }> = [];
   if (proposal.kind === "frete") {
@@ -1007,6 +1034,22 @@ export function BinoProposalCard({
       details.push({
         label: "Litros",
         value: `${formatNumber(proposal.liters)} L · ${formatCurrency(proposal.value / proposal.liters)}/L`,
+      });
+    }
+    if (proposal.kmCurrent !== undefined && status !== "pendente" && status !== "erro") {
+      details.push({
+        label: "Km do painel",
+        value: proposal.kmCurrent.toLocaleString("pt-BR"),
+      });
+    }
+    if (
+      proposal.fullTank !== undefined &&
+      status !== "pendente" &&
+      status !== "erro"
+    ) {
+      details.push({
+        label: "Tanque",
+        value: proposal.fullTank ? "Cheio" : "Parcial",
       });
     }
   }
@@ -1081,6 +1124,67 @@ export function BinoProposalCard({
         ))}
       </dl>
 
+      {proposal.kind === "abastecimento" &&
+        (status === "pendente" || status === "erro" || status === "salvando") && (
+          <div className="mt-3 border-t border-border/60 pt-3">
+            <p className="text-sm font-bold text-foreground">
+              Foi tanque cheio?
+            </p>
+            <p className="text-xs font-semibold text-muted-foreground">
+              Isso decide se a média fecha.
+            </p>
+            <div
+              className="mt-2 grid grid-cols-2 gap-2"
+              role="group"
+              aria-label="Foi tanque cheio ou parcial?"
+            >
+              {(
+                [
+                  { value: true, label: "Tanque cheio" },
+                  { value: false, label: "Parcial" },
+                ] as const
+              ).map((option) => {
+                const selected = fullTankChoice === option.value;
+                return (
+                  <button
+                    key={option.label}
+                    type="button"
+                    data-testid={
+                      option.value
+                        ? "bino-proposal-tank-full"
+                        : "bino-proposal-tank-partial"
+                    }
+                    aria-pressed={selected}
+                    disabled={status === "salvando" || uncertain}
+                    onClick={() => setFullTankChoice(option.value)}
+                    className={`flex min-h-11 items-center justify-center rounded-full border px-3 text-sm font-bold transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50 ${
+                      selected
+                        ? "border-primary bg-primary/15 text-foreground"
+                        : "border-border text-muted-foreground hover:bg-foreground/[0.06]"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+            <label className="mt-3 block text-sm font-bold text-foreground">
+              Km do painel
+              <input
+                data-testid="bino-proposal-km"
+                inputMode="numeric"
+                value={kmText}
+                disabled={status === "salvando" || uncertain}
+                onChange={(event) =>
+                  setKmText(event.target.value.replace(/\D/g, "").slice(0, 7))
+                }
+                placeholder="Ex.: 123456"
+                className="mt-1.5 min-h-11 w-full rounded-xl border border-border bg-background px-3 text-base font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+              />
+            </label>
+          </div>
+        )}
+
       {(status === "erro" || status === "salvo" || status === "recusado") && message.proposalError && (
         <p
           role="alert"
@@ -1105,8 +1209,8 @@ export function BinoProposalCard({
                 ? `Tentar de novo lançar ${formatCurrency(proposal.value)}`
                 : `Confirmar lançamento de ${formatCurrency(proposal.value)}`
             }
-            disabled={status === "salvando"}
-            onClick={onConfirm}
+            disabled={status === "salvando" || needsTankChoice || needsKm}
+            onClick={() => onConfirm(fullTankChoice, kmValue)}
             className={primaryButton}
           >
             {status === "salvando" ? (
@@ -2904,9 +3008,30 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   const confirmProposal = async (
     conversationId: string,
     message: BinoChatMessage,
+    fullTankChoice?: boolean,
+    kmCurrentChoice?: number,
   ) => {
-    const proposal = message.proposal;
-    if (!proposal) return;
+    if (!message.proposal) return;
+    // Escolha do cartão (tanque cheio/parcial) entra na proposta
+    // que vai pro servidor e fica guardada no cartão.
+    const proposal: BinoProposal =
+      message.proposal.kind === "abastecimento"
+        ? {
+            ...message.proposal,
+            ...(fullTankChoice !== undefined
+              ? { fullTank: fullTankChoice }
+              : {}),
+            ...(kmCurrentChoice !== undefined && kmCurrentChoice > 0
+              ? { kmCurrent: kmCurrentChoice }
+              : {}),
+          }
+        : message.proposal;
+    if (
+      proposal.kind === "abastecimento" &&
+      (proposal.fullTank === undefined || !proposal.kmCurrent)
+    ) {
+      return;
+    }
     if (
       message.proposalStatus === "salvando" ||
       message.proposalStatus === "salvo" ||
@@ -2943,6 +3068,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       conversationId,
       message.id,
       {
+        proposal,
         proposalStatus: "salvando",
         proposalError: undefined,
       },
@@ -2964,6 +3090,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         },
         proposal.idempotencyKey,
       );
+      if (proposal.kind === "abastecimento" && ownerId) {
+        // Média/rateio recalculam já, sem esperar outra tela.
+        await reprocessFuelingsForTrip({
+          userId: ownerId,
+          tripId: proposal.tripId,
+        }).catch(() => undefined);
+      }
       refreshAppData();
       // Lançamento confirmado: o Bino único do cabeçalho comemora.
       react("comemorando");
@@ -3060,6 +3193,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     try {
       await undoBinoRecord(message.savedRecord);
       if (userIdRef.current !== ownerId) return;
+      if (message.proposal?.kind === "abastecimento" && ownerId) {
+        await reprocessFuelingsForTrip({
+          userId: ownerId,
+          tripId: message.proposal.tripId,
+        }).catch(() => undefined);
+      }
       patchProposalMessage(
         conversationId,
         message.id,
@@ -4566,7 +4705,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           <BinoProposalCard
                             message={message}
                             undoing={undoingProposalIds.has(message.id)}
-                            onConfirm={() => void confirmProposal(miniId, message)}
+                            onConfirm={(fullTank, km) => void confirmProposal(miniId, message, fullTank, km)}
                             onCancel={() => cancelProposal(miniId, message)}
                             onUndo={() => void undoProposal(miniId, message)}
                           />
@@ -5712,7 +5851,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         <BinoProposalCard
                           message={message}
                           undoing={undoingProposalIds.has(message.id)}
-                          onConfirm={() => void confirmProposal(active.id, message)}
+                          onConfirm={(fullTank, km) => void confirmProposal(active.id, message, fullTank, km)}
                           onCancel={() => cancelProposal(active.id, message)}
                           onUndo={() => void undoProposal(active.id, message)}
                         />
