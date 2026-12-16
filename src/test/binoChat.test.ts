@@ -2183,3 +2183,107 @@ describe("voz do Bino (Gemini TTS)", () => {
     expect(saved).toContain("Resposta falada.");
   });
 });
+
+describe("voz do Bino: bip e parse nas bordas", () => {
+  const wavBase64 = "UklGRg==".padEnd(200, "A");
+
+  it("parse recusa voz gigante, duração torta vira zero", () => {
+    expect(
+      parseBinoVoiceAudio({
+        data: "A".repeat(4_500_001),
+        mimeType: "audio/wav",
+      }),
+    ).toBeUndefined();
+    expect(parseBinoVoiceAudio("texto")).toBeUndefined();
+    expect(
+      parseBinoVoiceAudio({
+        data: wavBase64,
+        mimeType: "audio/wav",
+        durationSeconds: -3,
+      })?.durationSeconds,
+    ).toBe(0);
+    expect(
+      parseBinoVoiceAudio({
+        data: wavBase64,
+        mimeType: "audio/wav",
+        durationSeconds: Number.NaN,
+      })?.durationSeconds,
+    ).toBe(0);
+  });
+
+  it("resposta recusada a áudio também volta falada", async () => {
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        decision: "reject",
+        reason: "Isso eu não faço, parceiro.",
+        transcript: "pedido torto",
+        voiceAudio: { data: wavBase64, mimeType: "audio/wav", durationSeconds: 2 },
+      },
+      error: null,
+    });
+    const result = await callBinoAudio(
+      { data: "AAAA", mimeType: "audio/webm" },
+      [],
+    );
+    expect(result.reply).toContain("não faço");
+    expect(result.voiceAudio?.durationSeconds).toBe(2);
+  });
+
+  it("bip sem WebAudio falha em silêncio, nunca quebra a fala", async () => {
+    vi.resetModules();
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: undefined,
+    });
+    const fresh = await import("@/lib/binoChat");
+    expect(fresh.playBinoPxBeep()).toBe(false);
+    expect(() => fresh.primeBinoPxBeep()).not.toThrow();
+  });
+
+  it("bip acorda contexto suspenso e sobrevive a contexto quebrado", async () => {
+    vi.resetModules();
+    const resume = vi.fn().mockResolvedValue(undefined);
+    class SuspendedContext {
+      state = "suspended";
+      currentTime = 0;
+      destination = {};
+      resume = resume;
+      createOscillator() {
+        throw new Error("sem oscilador");
+      }
+      createGain() {
+        return {
+          gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
+          connect: vi.fn(),
+        };
+      }
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: SuspendedContext,
+    });
+    const fresh = await import("@/lib/binoChat");
+    fresh.primeBinoPxBeep();
+    expect(resume).toHaveBeenCalled();
+    // Oscilador quebrado: bip é enfeite, volta false sem lançar.
+    expect(fresh.playBinoPxBeep()).toBe(false);
+  });
+
+  it("bip com construtor de áudio quebrado volta false", async () => {
+    vi.resetModules();
+    class BrokenContext {
+      constructor() {
+        throw new Error("sem áudio");
+      }
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: BrokenContext,
+    });
+    const fresh = await import("@/lib/binoChat");
+    expect(fresh.playBinoPxBeep()).toBe(false);
+    expect(() => fresh.primeBinoPxBeep()).not.toThrow();
+  });
+});

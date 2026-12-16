@@ -6205,3 +6205,49 @@ Deno.test("voz handler: Ouvir com TTS fora estorna a cota", async () => {
     restoreEnv();
   }
 });
+
+Deno.test("voz: bip e limpeza nas bordas não inventam áudio", () => {
+  // Sem fala, sem bip: bip sozinho não existe.
+  assertEquals(appendPxBeep(new Uint8Array(0)), new Uint8Array(0));
+  assertEquals(appendPxBeep(pcmDeTeste(0.5, 8_000), 0), new Uint8Array(0));
+  assertEquals(cleanVoicePcm(new Uint8Array(0)), new Uint8Array(0));
+  // Tudo quieto: limpeza não mexe no tamanho (não é fala pra aparar).
+  const silencio = new Uint8Array(24_000 * 2);
+  assertEquals(cleanVoicePcm(silencio).length, silencio.length);
+  // PCM com byte ímpar sobrando: o meio sample sai, sem quebrar.
+  const impar = new Uint8Array(pcmDeTeste(0.1, 8_000).length + 1);
+  impar.set(pcmDeTeste(0.1, 8_000), 0);
+  assertEquals(cleanVoicePcm(impar).length % 2, 0);
+});
+
+Deno.test("voz: WAV torto volta null, nunca áudio na velocidade errada", () => {
+  const fala = pcmDeTeste(0.2, 8_000);
+  const bom = wavComC2pa(fala);
+  const naoRiff = bom.slice();
+  naoRiff[0] = 0x58; // "XIFF"
+  assertEquals(extractWavPcm(naoRiff), null);
+  // Estéreo declarado: formato que o app não toca.
+  const estereo = bom.slice();
+  new DataView(estereo.buffer).setUint16(22, 2, true);
+  assertEquals(extractWavPcm(estereo), null);
+  // Chunk data prometendo mais do que o arquivo tem.
+  const truncado = bom.slice(0, 60);
+  assertEquals(extractWavPcm(truncado), null);
+});
+
+Deno.test("voz: texto longo corta na frase, sem passar do teto falado", () => {
+  const frase = "Bora pra estrada com calma e atenção na pista. ";
+  const longo = voiceText(frase.repeat(30));
+  assert(longo.length <= 600);
+  assert(longo.endsWith("."));
+  // Sem frase pra cortar, corta no teto mesmo.
+  const semFrase = voiceText("a".repeat(900));
+  assertEquals(semFrase.length, 600);
+  assertEquals(voiceText("   "), "");
+});
+
+Deno.test("voz: synthesize sem texto ou sem chave falha honesto", async () => {
+  const semTexto = await synthesizeSpeech("   ");
+  assertEquals(semTexto.ok, false);
+  assertEquals(semTexto.reasonCode, "voz_sem_texto");
+});

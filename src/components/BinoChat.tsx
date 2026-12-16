@@ -723,7 +723,7 @@ export function BinoReplyActions({
   // bip de PX é só quando a fala termina de verdade.
   const phoneVoiceRef = useRef<object | null>(null);
   const canSpeakFallback =
-    typeof window !== "undefined" && "speechSynthesis" in window;
+    typeof window !== "undefined" && Boolean(window.speechSynthesis);
   const speakingRef = useRef(false);
   const setSpeaking = (value: boolean) => {
     if (speakingRef.current === value) return;
@@ -745,6 +745,10 @@ export function BinoReplyActions({
   };
   const stopSelfRef = useRef(() => {});
   stopSelfRef.current = stopSpeaking;
+  // Identidade estável: claim/release comparam a função registrada;
+  // se ela mudasse a cada render, o release do desmontar nunca
+  // casaria e outra voz chamaria o parar de um componente que saiu.
+  const stopSelf = useCallback(() => stopSelfRef.current(), []);
   useEffect(
     () => () => {
       voiceAbortRef.current?.abort();
@@ -754,7 +758,7 @@ export function BinoReplyActions({
       const audio = voiceAudioRef.current;
       voiceAudioRef.current = null;
       audio?.pause();
-      releaseBinoVoice(stopSelfRef.current);
+      releaseBinoVoice(stopSelf);
       if (canSpeakFallback) window.speechSynthesis.cancel();
       if (speakingRef.current) onSpeakingChange?.(false);
     },
@@ -805,7 +809,7 @@ export function BinoReplyActions({
       return;
     }
     setVoiceNotice(null);
-    claimBinoVoice(stopSelfRef.current);
+    claimBinoVoice(stopSelf);
     if (message.voiceAudioUrl) {
       const audio = new Audio(message.voiceAudioUrl);
       voiceAudioRef.current = audio;
@@ -834,13 +838,14 @@ export function BinoReplyActions({
     const controller = new AbortController();
     voiceAbortRef.current = controller;
     setVoiceLoading(true);
+    let audio: HTMLAudioElement | null = null;
     try {
       const voice = await callBinoVoice(
         stripBinoMarkdown(message.text),
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      const audio = new Audio(voice.dataUrl);
+      audio = new Audio(voice.dataUrl);
       voiceAudioRef.current = audio;
       audio.onended = () => setSpeaking(false);
       audio.onerror = () => {
@@ -849,12 +854,25 @@ export function BinoReplyActions({
         speakWithPhoneVoice();
       };
       setSpeaking(true);
+      setVoiceLoading(false);
       await audio.play();
     } catch {
-      if (!controller.signal.aborted) speakWithPhoneVoice();
+      // Parar/desmontar durante o play() rejeita a promessa e limpa a
+      // referência: cancelamento não é falha, não religa a voz do
+      // celular depois que ele mandou parar (mesma guarda do áudio
+      // já guardado, acima).
+      if (audio && voiceAudioRef.current !== audio) return;
+      if (!controller.signal.aborted) {
+        setSpeaking(false);
+        speakWithPhoneVoice();
+      }
     } finally {
-      if (voiceAbortRef.current === controller) voiceAbortRef.current = null;
-      setVoiceLoading(false);
+      // Só limpa se ainda é esta geração: parar e ouvir de novo rápido
+      // não pode apagar o "gerando" da geração nova.
+      if (voiceAbortRef.current === controller) {
+        voiceAbortRef.current = null;
+        setVoiceLoading(false);
+      }
     }
   };
   const base =
@@ -3973,13 +3991,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         const result = await callBinoAudio(failedSend.audio, retryHistory);
         applyTranscript(failedSend.conversationId, bubbleId, result.transcript);
         setMessagePending(failedSend.conversationId, bubbleId, false);
-          const replyId = appendReply(failedSend.conversationId, result.reply, {
-            proposal: result.proposal,
-            skillProposal: result.skillProposal,
-            summary: result.summary,
-            voiceAudio: result.voiceAudio,
-            voiceFallback: result.voiceFallback,
-          });
+        const replyId = appendReply(failedSend.conversationId, result.reply, {
+          proposal: result.proposal,
+          skillProposal: result.skillProposal,
+          summary: result.summary,
+          voiceAudio: result.voiceAudio,
+          voiceFallback: result.voiceFallback,
+        });
         seed = {
           conversationId: failedSend.conversationId,
           userText: result.transcript || failedSend.text,
@@ -4240,13 +4258,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         const result = await callBinoAudio(audio, history);
         applyTranscript(conversationId, messageId, result.transcript);
         setMessagePending(conversationId, messageId, false);
-          const replyId = appendReply(conversationId, result.reply, {
-            proposal: result.proposal,
-            skillProposal: result.skillProposal,
-            summary: result.summary,
-            voiceAudio: result.voiceAudio,
-            voiceFallback: result.voiceFallback,
-          });
+        const replyId = appendReply(conversationId, result.reply, {
+          proposal: result.proposal,
+          skillProposal: result.skillProposal,
+          summary: result.summary,
+          voiceAudio: result.voiceAudio,
+          voiceFallback: result.voiceFallback,
+        });
         // Áudio guardado atrás deste sai agora, em ordem e com o
         // contexto desta entrega, mesmo sem salvar ainda.
         if (typeof navigator !== "undefined" && navigator.onLine) {
