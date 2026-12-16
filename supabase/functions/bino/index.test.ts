@@ -12,6 +12,7 @@ import {
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
   buildImagePrompt,
+  buildTankLevelReply,
   buildTripLabel,
   buildUserDataSummary,
   chatCommandReply,
@@ -40,6 +41,7 @@ import {
   MAX_HISTORY_MESSAGES,
   MAX_IMAGE_BYTES,
   parseMoneyValue,
+  parseTankLevelQuestion,
   parseProposal,
   proposalFromDraft,
   refundRateLimit,
@@ -4863,4 +4865,45 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     restoreSupabase();
     restoreEnv();
   }
+});
+
+Deno.test("nível do tanque: entende km atual e daqui a X km na fala dele", () => {
+  assertEquals(
+    parseTankLevelQuestion("tô com 101.450 km, quantos litros vão pra encher?"),
+    { currentKm: 101450, extraKm: undefined },
+  );
+  assertEquals(
+    parseTankLevelQuestion("vou abastecer daqui a 150 km"),
+    { currentKm: undefined, extraKm: 150 },
+  );
+  assertEquals(parseTankLevelQuestion("lança 85 de alimentação"), null);
+});
+
+Deno.test("nível do tanque: litros pra encher agora e daqui a 150 km", () => {
+  const fuelings = [
+    { liters: 260, km_current: 97000, full_tank: true, date: "2026-11-20" },
+    { liters: 262, km_current: 97800, full_tank: true, date: "2026-11-27" },
+    { liters: 268, km_current: 98600, full_tank: true, date: "2026-12-04" },
+    { liters: 260, km_current: 99400, full_tank: true, date: "2026-12-08" },
+    { liters: 266, km_current: 100200, full_tank: true, date: "2026-12-12" },
+    { liters: 258, km_current: 101000, full_tank: true, date: "2026-12-15" },
+  ];
+  const agora = buildTankLevelReply(fuelings, { currentKm: 101450 });
+  // 450 km a ~3,0 km/l: vão uns 148 litros pra encher os 275.
+  assertEquals(agora.includes("tanque é de uns 275 litros"), true);
+  assertEquals(/vão uns 14\d litros/.test(agora), true);
+  assertEquals(agora.includes("autonomia de uns"), true);
+
+  const depois = buildTankLevelReply(fuelings, {
+    currentKm: 101450,
+    extraKm: 150,
+  });
+  assertEquals(depois.includes("Daqui a 150 km"), true);
+  assertEquals(/vão uns 19\d litros/.test(depois), true);
+
+  const semKm = buildTankLevelReply(fuelings, {});
+  assertEquals(semKm.includes("último km lançado (101.000, em 15/12/2026)"), true);
+
+  const semBase = buildTankLevelReply([], { currentKm: 101450 });
+  assertEquals(semBase.includes("Ainda não tenho base"), true);
 });

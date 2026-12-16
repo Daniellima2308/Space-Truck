@@ -345,7 +345,7 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
   return (
     <>
     <div className="space-y-2">
-      {tankEstimate && <TankCapacityCard estimate={tankEstimate} />}
+      {tankEstimate && <TankCapacityCard estimate={tankEstimate} fuelings={allVehicleFuelings} />}
       {pendingIds.size > 0 && <output className="block text-xs text-muted-foreground rounded-lg border border-border p-3">Abastecimentos salvos no celular. Aguardando sincronização. Média, rateio, odômetro e totais serão atualizados após a confirmação.</output>}
       {visible.length === 0 && (
         <div className="gradient-card rounded-xl border border-dashed border-border/70 p-4">

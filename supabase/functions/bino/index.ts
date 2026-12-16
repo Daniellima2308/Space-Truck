@@ -2209,6 +2209,8 @@ export interface BinoFuelingRow {
   allocated_value?: number | string | null;
   liters?: number | string | null;
   date?: string | null;
+  km_current?: number | string | null;
+  full_tank?: boolean | null;
 }
 
 export interface BinoVehicleRow {
@@ -2232,6 +2234,8 @@ export interface BinoUserData {
   freights: BinoFreightRow[];
   expenses: BinoExpenseRow[];
   fuelings: BinoFuelingRow[];
+  /** Histórico do veículo inteiro, pra capacidade/nível do tanque. */
+  vehicleFuelings?: BinoFuelingRow[];
   vehicle: BinoVehicleRow | null;
   maintenance: BinoMaintenanceRow[];
   /** Sem viagem aberta e com 2+ caminhões: nenhum é "o" caminhão. */
@@ -2449,6 +2453,156 @@ function rows<T>(result: PostgrestResult): T[] {
   return result.data as T[];
 }
 
+
+// ---------------------------------------------------------------------------
+// Nível estimado do tanque: litros pra encher agora ou daqui a X km.
+// Sem obrigação de atualizar km: sem km novo, a conta usa o último km
+// lançado, com a data. GPS fora, por decisão de Daniel.
+// ---------------------------------------------------------------------------
+
+export interface TankLevelQuestion {
+  currentKm?: number;
+  extraKm?: number;
+}
+
+function normalizeSpeech(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+}
+
+function parseKmNumber(raw: string): number | undefined {
+  const value = Number(raw.replace(/\./g, "").replace(",", "."));
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+export function parseTankLevelQuestion(
+  text: string,
+): TankLevelQuestion | null {
+  const speech = normalizeSpeech(text);
+  const extraMatch = speech.match(/daqui a\s*([\d.,]+)\s*km/);
+  const currentMatch =
+    speech.match(/(?:to|estou|tou) com\s*([\d.,]+)\s*km/) ??
+    speech.match(/km atual[^0-9]*([\d.,]+)/);
+  const asksLiters =
+    /quantos litros/.test(speech) ||
+    /litros (pra|para) encher/.test(speech) ||
+    /encher o tanque/.test(speech) ||
+    /nivel do tanque/.test(speech) ||
+    /autonomia/.test(speech) ||
+    /quantos km (ainda )?(roda|aguenta|da pra rodar)/.test(speech);
+  if (!asksLiters && !extraMatch) return null;
+  // "vou abastecer daqui a 150 km" sozinho já é a pergunta.
+  if (extraMatch && !asksLiters && !/abastec/.test(speech)) return null;
+  return {
+    currentKm: currentMatch ? parseKmNumber(currentMatch[1]) : undefined,
+    extraKm: extraMatch ? parseKmNumber(extraMatch[1]) : undefined,
+  };
+}
+
+const COMMON_TANK_SIZES = [
+  100, 120, 150, 180, 200, 210, 250, 275, 300, 320, 350, 375, 400, 450,
+  500, 600, 700, 800, 900, 1000,
+];
+
+export function buildTankLevelReply(
+  fuelings: BinoFuelingRow[],
+  question: TankLevelQuestion,
+): string {
+  const sorted = fuelings
+    .map((f) => ({
+      liters: num(f.liters),
+      km: num(f.km_current),
+      full: f.full_tank === true,
+      date: f.date ?? undefined,
+    }))
+    .filter((f) => f.liters > 0 && f.km > 0)
+    .sort((a, b) => a.km - b.km);
+  const closings = sorted.filter((f) => f.full);
+  const lastFull = closings[closings.length - 1];
+
+  // Média tanque a tanque, somando os parciais do trecho.
+  let lastFullKm: number | null = null;
+  let segmentLiters = 0;
+  let totalDistance = 0;
+  let totalLiters = 0;
+  const segmentAverages: number[] = [];
+  for (const fueling of sorted) {
+    if (lastFullKm != null) segmentLiters += fueling.liters;
+    if (fueling.full) {
+      if (lastFullKm != null && fueling.km > lastFullKm && segmentLiters > 0) {
+        totalDistance += fueling.km - lastFullKm;
+        totalLiters += segmentLiters;
+        segmentAverages.push((fueling.km - lastFullKm) / segmentLiters);
+      }
+      lastFullKm = fueling.km;
+      segmentLiters = 0;
+    }
+  }
+
+  if (!lastFull || totalLiters === 0) {
+    return "Ainda não tenho base pra estimar teu tanque: preciso de pelo menos dois enchimentos de tanque cheio lançados com o km do painel. Lança o próximo enchendo até a boca que eu começo a cravar a média e o nível pra ti.";
+  }
+
+  const floor = Math.max(...closings.map((f) => f.liters));
+  const capacity =
+    COMMON_TANK_SIZES.find((size) => size >= floor * 1.02) ??
+    Math.ceil((floor * 1.02) / 50) * 50;
+  const average = totalDistance / totalLiters;
+  const worst = Math.min(...segmentAverages);
+  const best = Math.max(...segmentAverages);
+  const lastFueling = sorted[sorted.length - 1];
+  const informedKm =
+    question.currentKm != null && question.currentKm >= lastFull.km
+      ? question.currentKm
+      : null;
+  const referenceKm = informedKm ?? lastFueling.km;
+  const addedAfterFull = sorted
+    .filter((f) => f.km > lastFull.km && f.km <= referenceKm)
+    .reduce((sum, f) => sum + f.liters, 0);
+  const remainingAt = (km: number, kmPerLiter: number) =>
+    Math.min(
+      capacity,
+      Math.max(
+        0,
+        capacity - Math.max(km - lastFull.km, 0) / kmPerLiter + addedAfterFull,
+      ),
+    );
+  const fmt = (value: number) =>
+    Math.round(value).toLocaleString("pt-BR");
+  const averageText = average.toFixed(1).replace(".", ",");
+
+  if (question.extraKm != null && question.extraKm > 0) {
+    const futureKm = referenceKm + question.extraKm;
+    const remaining = remainingAt(futureKm, average);
+    if (remaining <= 0) {
+      return `Daqui a ${fmt(question.extraKm)} km o tanque não chega pela tua média de ${averageText} km/l. Abastece antes pra não ficar na estrada.`;
+    }
+    const toFill = capacity - remaining;
+    const toFillLow = capacity - remainingAt(futureKm, best);
+    const toFillHigh = capacity - remainingAt(futureKm, worst);
+    const range =
+      Math.round(toFillLow) !== Math.round(toFillHigh)
+        ? `, entre ${fmt(toFillLow)} e ${fmt(toFillHigh)} pela tua média de ${averageText} km/l`
+        : `, pela tua média de ${averageText} km/l`;
+    return `Daqui a ${fmt(question.extraKm)} km, pra encher teu tanque de uns ${capacity} litros vão uns ${fmt(toFill)} litros${range}.`;
+  }
+
+  const remaining = remainingAt(referenceKm, average);
+  const toFill = capacity - remaining;
+  const toFillLow = capacity - remainingAt(referenceKm, best);
+  const toFillHigh = capacity - remainingAt(referenceKm, worst);
+  const range =
+    Math.round(toFillLow) !== Math.round(toFillHigh)
+      ? `, entre ${fmt(toFillLow)} e ${fmt(toFillHigh)}`
+      : "";
+  const anchor = informedKm != null
+    ? `no km ${fmt(referenceKm)} que tu me passou`
+    : `pelo último km lançado (${fmt(referenceKm)}${lastFueling.date ? `, em ${lastFueling.date.split("-").reverse().join("/")}` : ""})`;
+  return `Teu tanque é de uns ${capacity} litros. ${anchor[0].toUpperCase()}${anchor.slice(1)}, devem ter uns ${fmt(remaining)} litros nele, autonomia de uns ${fmt(remaining * average)} km. Pra encher agora vão uns ${fmt(toFill)} litros${range}, pela tua média de ${averageText} km/l.`;
+}
+
 export async function fetchUserData(
   token: string,
   userId: string,
@@ -2478,7 +2632,7 @@ export async function fetchUserData(
   const multipleVehicles = !trip?.vehicle_id && vehicles.length > 1;
   const vehicle = multipleVehicles ? null : vehicles[0] ?? null;
 
-  const [freights, expenses, fuelings, maintenance] =
+  const [freights, expenses, fuelings, maintenance, vehicleFuelings] =
     await Promise.all([
       trip
         ? postgrest(
@@ -2504,6 +2658,27 @@ export async function fetchUserData(
           token,
         ).then((result) => rows<BinoMaintenanceRow>(result))
         : Promise.resolve([] as BinoMaintenanceRow[]),
+      // Histórico do veículo inteiro (todas as viagens dele): é dele que
+      // saem capacidade estimada, média e nível do tanque.
+      vehicle?.id
+        ? (async () => {
+          const vehicleId = vehicle.id as string;
+          const vehicleTrips = rows<{ id: string }>(
+            await postgrest(
+              `trips?select=id&vehicle_id=eq.${encodeURIComponent(vehicleId)}&user_id=eq.${uid}`,
+              token,
+            ),
+          );
+          if (vehicleTrips.length === 0) return [] as BinoFuelingRow[];
+          const ids = vehicleTrips.map((t) => encodeURIComponent(t.id)).join(",");
+          return rows<BinoFuelingRow>(
+            await postgrest(
+              `fuelings?select=liters,date,km_current,full_tank&trip_id=in.(${ids})&user_id=eq.${uid}&order=km_current.asc`,
+              token,
+            ),
+          );
+        })()
+        : Promise.resolve([] as BinoFuelingRow[]),
     ]);
 
   return {
@@ -2511,6 +2686,7 @@ export async function fetchUserData(
     freights,
     expenses,
     fuelings,
+    vehicleFuelings,
     vehicle,
     maintenance,
     multipleVehicles,
@@ -4774,6 +4950,14 @@ export async function handleRequest(req: Request): Promise<Response> {
 
     try {
       const userData = await fetchUserData(token, userId);
+      const tankQuestion = !image && flow.kind === "none"
+        ? parseTankLevelQuestion(sanitized.text)
+        : null;
+      if (tankQuestion) {
+        return deterministic(
+          buildTankLevelReply(userData.vehicleFuelings ?? [], tankQuestion),
+        );
+      }
       if (userData.trip) {
         tripContext = {
           tripId: userData.trip.id,

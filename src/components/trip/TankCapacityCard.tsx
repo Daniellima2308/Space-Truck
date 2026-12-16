@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FontAwesomeIcon, iconChevronDown } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 import type { TankCapacityEstimate } from "@/lib/tankCapacity";
+import { estimateTankLevel, type TankFueling } from "@/lib/tankLevel";
 
 function headline(estimate: TankCapacityEstimate): string {
   if (estimate.confidence === "alta")
@@ -101,10 +102,22 @@ function TankDrawing({
 
 export function TankCapacityCard({
   estimate,
+  fuelings = [],
 }: {
   estimate: TankCapacityEstimate;
+  fuelings?: TankFueling[];
 }) {
   const [open, setOpen] = useState(false);
+  const [currentKmInput, setCurrentKmInput] = useState("");
+  const [extraKmInput, setExtraKmInput] = useState("");
+  const parseKm = (value: string) => {
+    const parsed = Number(value.replace(/\D/g, ""));
+    return parsed > 0 ? parsed : undefined;
+  };
+  const level = estimateTankLevel(fuelings, {
+    currentKm: parseKm(currentKmInput),
+    extraKm: parseKm(extraKmInput),
+  });
   // A régua vai um pouco além da estimativa, pro traço não colar na ponta.
   const scale = Math.max(
     estimate.rangeLiters[1],
@@ -189,6 +202,74 @@ export function TankCapacityCard({
                 Se um dia tu trocar de tanque, eu percebo pelos próximos
                 enchimentos e ajusto sozinho.
               </p>
+            )}
+
+            {level && (
+              <div className="border-t border-border/60 pt-3">
+                <p className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+                  Nível estimado{" "}
+                  {level.referenceIsInformed
+                    ? `no km ${level.referenceKm.toLocaleString("pt-BR")}`
+                    : `pelo último km lançado (${level.referenceKm.toLocaleString("pt-BR")}${level.lastFuelingDate ? `, em ${level.lastFuelingDate.split("-").reverse().join("/")}` : ""})`}
+                </p>
+                <div
+                  className="mt-2 h-4 overflow-hidden rounded-full bg-foreground/10"
+                  role="img"
+                  aria-label={`Nível estimado: ${level.remainingLiters} de ${level.capacity.estimatedLiters} litros`}
+                >
+                  <div
+                    className="h-full rounded-full bg-lime-500 transition-[width] duration-700 ease-out motion-reduce:transition-none"
+                    style={{
+                      width: `${Math.round((level.remainingLiters / level.capacity.estimatedLiters) * 100)}%`,
+                    }}
+                  />
+                </div>
+                <p className="mt-2">
+                  Devem ter uns{" "}
+                  <strong className="tabular-nums">{level.remainingLiters} litros</strong>{" "}
+                  no tanque. Dá pra rodar uns{" "}
+                  <strong className="tabular-nums">{level.autonomyKm} km</strong>.
+                </p>
+                <p>
+                  Pra encher agora, vão uns{" "}
+                  <strong className="tabular-nums">{level.litersToFillNow} litros</strong>
+                  {level.litersToFillRange[0] !== level.litersToFillRange[1] &&
+                    ` (entre ${level.litersToFillRange[0]} e ${level.litersToFillRange[1]}, pela tua média de ${level.average.kmPerLiter.toFixed(1).replace(".", ",")} km/l)`}
+                  .
+                </p>
+                {level.future && (
+                  <p>
+                    {level.future.runsDry
+                      ? `Daqui a ${level.future.extraKm} km o tanque não chega pela tua média. Abastece antes.`
+                      : `Daqui a ${level.future.extraKm} km, pra encher vão uns ${level.future.litersToFill} litros (entre ${level.future.litersToFillRange[0]} e ${level.future.litersToFillRange[1]}).`}
+                  </p>
+                )}
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <label className="text-sm text-muted-foreground">
+                    Km atual (se quiser)
+                    <input
+                      inputMode="numeric"
+                      placeholder="Ex.: 100.900"
+                      value={currentKmInput}
+                      onChange={(e) => setCurrentKmInput(e.target.value)}
+                      className="input-field mt-1 w-full"
+                    />
+                  </label>
+                  <label className="text-sm text-muted-foreground">
+                    Abasteço daqui a (km)
+                    <input
+                      inputMode="numeric"
+                      placeholder="Ex.: 150"
+                      value={extraKmInput}
+                      onChange={(e) => setExtraKmInput(e.target.value)}
+                      className="input-field mt-1 w-full"
+                    />
+                  </label>
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  Sem km novo, eu uso o último lançado. Nada de obrigação.
+                </p>
+              </div>
             )}
           </div>
         </div>

@@ -149,3 +149,64 @@ describe("paginação", () => {
     expect(rows[total - 1]).toBe(total - 1);
   });
 });
+
+import { estimateTankLevel, estimateTruckAverage } from "@/lib/tankLevel";
+
+describe("nível estimado e litros pra encher", () => {
+  const fuelings = [
+    { liters: 260, kmCurrent: 97000, fullTank: true, date: "2026-11-20" },
+    { liters: 262, kmCurrent: 97800, fullTank: true, date: "2026-11-27" },
+    { liters: 268, kmCurrent: 98600, fullTank: true, date: "2026-12-04" },
+    { liters: 260, kmCurrent: 99400, fullTank: true, date: "2026-12-08" },
+    { liters: 266, kmCurrent: 100200, fullTank: true, date: "2026-12-12" },
+    { liters: 258, kmCurrent: 101000, fullTank: true, date: "2026-12-15" },
+  ];
+
+  it("média tanque a tanque com faixa", () => {
+    const average = estimateTruckAverage(fuelings)!;
+    expect(average.kmPerLiter).toBeCloseTo(4000 / 1314, 3);
+    expect(average.rangeKmPerLiter[0]).toBeLessThan(average.kmPerLiter);
+    expect(average.rangeKmPerLiter[1]).toBeGreaterThan(average.kmPerLiter);
+  });
+
+  it("sem km novo, ancora no último lançado com data", () => {
+    const level = estimateTankLevel(fuelings)!;
+    expect(level.referenceKm).toBe(101000);
+    expect(level.referenceIsInformed).toBe(false);
+    expect(level.lastFuelingDate).toBe("2026-12-15");
+    expect(level.remainingLiters).toBe(275);
+    expect(level.litersToFillNow).toBe(0);
+  });
+
+  it("com km atual, nível, autonomia e litros pra encher agora", () => {
+    const level = estimateTankLevel(fuelings, { currentKm: 101450 })!;
+    // 450 km ÷ ~3,04 km/l ≈ 148 L gastos de 275.
+    expect(level.remainingLiters).toBeGreaterThan(120);
+    expect(level.remainingLiters).toBeLessThan(135);
+    expect(level.litersToFillNow).toBe(275 - level.remainingLiters);
+    expect(level.autonomyKm).toBeGreaterThan(350);
+    expect(level.litersToFillRange[0]).toBeLessThanOrEqual(level.litersToFillNow);
+    expect(level.litersToFillRange[1]).toBeGreaterThanOrEqual(level.litersToFillNow);
+  });
+
+  it("daqui a 150 km, litros pra encher lá; longe demais, não chega", () => {
+    const level = estimateTankLevel(fuelings, {
+      currentKm: 101450,
+      extraKm: 150,
+    })!;
+    expect(level.future!.litersToFill).toBeGreaterThan(level.litersToFillNow);
+    expect(level.future!.runsDry).toBe(false);
+    const far = estimateTankLevel(fuelings, { extraKm: 5000 })!;
+    expect(far.future!.runsDry).toBe(true);
+  });
+
+  it("parcial depois do cheio entra no nível", () => {
+    const withPartial = [
+      ...fuelings,
+      { liters: 100, kmCurrent: 101300, fullTank: false, date: "2026-12-16" },
+    ];
+    const level = estimateTankLevel(withPartial, { currentKm: 101450 })!;
+    const without = estimateTankLevel(fuelings, { currentKm: 101450 })!;
+    expect(level.remainingLiters).toBe(without.remainingLiters + 100);
+  });
+});
