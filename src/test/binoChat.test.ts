@@ -5,6 +5,10 @@ import {
   BINO_GREETING_RETURNING,
   BinoChatError,
   callBinoAudio,
+  callBinoVoice,
+  parseBinoVoiceAudio,
+  playBinoPxBeep,
+  BINO_PX_BEEP_FREQUENCY_HZ,
   callBinoChat,
   binoImagePayloadFromDataUrl,
   callBinoImage,
@@ -1990,5 +1994,192 @@ describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
     // "salvo" com registro de outra tabela não finge que abriu.
     expect(saved.messages[4].proposalStatus).toBe("erro");
     expect(saved.messages[4].proposalUncertain).toBe(true);
+  });
+});
+
+describe("voz do Bino (Gemini TTS)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  const wavBase64 = "UklGRg==".padEnd(200, "A");
+
+  it("parse da voz aceita WAV são e recusa torto", () => {
+    expect(
+      parseBinoVoiceAudio({
+        data: wavBase64,
+        mimeType: "audio/wav",
+        durationSeconds: 4.2,
+      }),
+    ).toEqual({
+      dataUrl: `data:audio/wav;base64,${wavBase64}`,
+      durationSeconds: 4.2,
+    });
+    expect(parseBinoVoiceAudio(null)).toBeUndefined();
+    expect(
+      parseBinoVoiceAudio({ data: wavBase64, mimeType: "audio/mpeg" }),
+    ).toBeUndefined();
+    expect(
+      parseBinoVoiceAudio({ data: "curto", mimeType: "audio/wav" }),
+    ).toBeUndefined();
+    expect(
+      parseBinoVoiceAudio({ data: "!!!".padEnd(200, "!"), mimeType: "audio/wav" }),
+    ).toBeUndefined();
+    expect(
+      parseBinoVoiceAudio({ data: wavBase64, mimeType: "audio/wav" })
+        ?.durationSeconds,
+    ).toBe(0);
+  });
+
+  it("resposta a áudio volta com a voz falada junto", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Tem sim, no km 120.",
+        transcript: "Tem blitz na BR-101?",
+        voiceAudio: {
+          data: wavBase64,
+          mimeType: "audio/wav",
+          durationSeconds: 3,
+        },
+      },
+      error: null,
+    });
+    const result = await callBinoAudio(
+      { data: "AAAA", mimeType: "audio/webm" },
+      [],
+    );
+    expect(result.voiceAudio?.durationSeconds).toBe(3);
+    expect(result.voiceAudio?.dataUrl).toContain("data:audio/wav;base64,");
+  });
+
+  it("voz falhou no servidor: volta voiceFallback sem quebrar", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Tem sim, no km 120.",
+        transcript: "Tem blitz na BR-101?",
+        voiceFallback: true,
+      },
+      error: null,
+    });
+    const result = await callBinoAudio(
+      { data: "AAAA", mimeType: "audio/webm" },
+      [],
+    );
+    expect(result.voiceFallback).toBe(true);
+    expect(result.voiceAudio).toBeUndefined();
+  });
+
+  it("botão Ouvir pede a voz pela ação falar_resposta", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        voiceAudio: {
+          data: wavBase64,
+          mimeType: "audio/wav",
+          durationSeconds: 2,
+        },
+      },
+      error: null,
+    });
+    await expect(callBinoVoice("Opa, e aí?")).resolves.toMatchObject({
+      durationSeconds: 2,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: { action: "falar_resposta", text: "Opa, e aí?" },
+      signal: undefined,
+    });
+  });
+
+  it("Ouvir sem voz válida vira erro simples pro fallback", async () => {
+    invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
+    await expect(callBinoVoice("Opa!")).rejects.toMatchObject({
+      reasonCode: "voz_indisponivel",
+    });
+    expect(mapBinoChatError("limite_voz")).toContain("Já falei bastante");
+    expect(mapBinoChatError("voz_indisponivel")).toContain("Minha voz falhou");
+  });
+
+  it("voz invalida na resposta a audio vira fallback, nunca silencio", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Resposta.", transcript: "oi", voiceAudio: { data: "!!!", mimeType: "audio/wav" } },
+      error: null,
+    });
+    const out = await callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []);
+    expect(out.voiceAudio).toBeUndefined();
+    expect(out.voiceFallback).toBe(true);
+  });
+
+  it("bip de PX do fallback: tom curto gerado, sem arquivo", () => {
+    const oscillators: Array<{
+      type: string;
+      frequency: { setValueAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeAudioContext {
+      state = "running";
+      currentTime = 10;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator() {
+        const oscillator = {
+          type: "",
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+        oscillators.push(oscillator);
+        return oscillator;
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+        };
+      }
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: FakeAudioContext,
+    });
+    expect(playBinoPxBeep()).toBe(true);
+    expect(oscillators).toHaveLength(1);
+    expect(oscillators[0].type).toBe("sine");
+    expect(oscillators[0].frequency.setValueAtTime).toHaveBeenCalledWith(
+      BINO_PX_BEEP_FREQUENCY_HZ,
+      expect.any(Number),
+    );
+    // Começa depois da pausinha e dura ~150 ms.
+    const start = oscillators[0].start.mock.calls[0][0] as number;
+    const stop = oscillators[0].stop.mock.calls[0][0] as number;
+    expect(start).toBeGreaterThan(10);
+    expect(stop - start).toBeGreaterThan(0.14);
+    expect(stop - start).toBeLessThan(0.2);
+  });
+
+  it("voz falada não fica guardada no celular ao salvar", () => {
+    const chat = createBinoConversation("conta-a");
+    chat.messages = [
+      {
+        id: "m1",
+        role: "bino",
+        text: "Resposta falada.",
+        createdAt: new Date().toISOString(),
+        voiceAudioUrl: `data:audio/wav;base64,${wavBase64}`,
+        voiceDurationSeconds: 3,
+      },
+    ];
+    saveBinoConversations("conta-a", [chat]);
+    const saved = localStorage.getItem("bino-chats:v1:conta-a") ?? "";
+    expect(saved).not.toContain("voiceAudioUrl");
+    expect(saved).toContain("Resposta falada.");
   });
 });
