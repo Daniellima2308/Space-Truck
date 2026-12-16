@@ -77,6 +77,45 @@ export interface BinoSavedRecord {
   id: string | number;
 }
 
+/**
+ * Habilidade que eu montei a partir da conversa e que só entra no
+ * app depois que o motorista confirma no cartão — hoje, abrir uma
+ * viagem com o veículo escolhido. Mesmo contrato do lançamento:
+ * a `idempotencyKey` é a identidade da ação, confirmar duas vezes
+ * nunca abre duas viagens, e o estado do cartão reaproveita
+ * `proposalStatus`/`savedRecord`/`proposalError`/
+ * `proposalUncertain` da mensagem (um cartão por resposta).
+ */
+export interface BinoSkillProposal {
+  name: "abrir_viagem";
+  idempotencyKey: string;
+  vehicleId: string;
+  /** Veículo como aparece na tela (ex.: "1513 · placa do caminhão"). */
+  vehicleLabel: string;
+}
+
+/**
+ * Resumo visual da viagem que eu montei com os dados reais do
+ * motorista. Só leitura: nenhum número daqui é lançado, o cartão
+ * só mostra. Média e distância vêm `null` quando não dá para
+ * calcular (sem abastecimento, sem km) e aí nem aparecem.
+ */
+export interface BinoTripSummary {
+  tripLabel: string;
+  freightsCount: number;
+  freightsTotal: number;
+  commissionsTotal: number;
+  expensesCount: number;
+  expensesTotal: number;
+  fuelingsCount: number;
+  fuelingsTotal: number;
+  litersTotal: number;
+  /** Fretes menos comissões, despesas e abastecimentos; pode ser negativo. */
+  balance: number;
+  averageKmPerLiter: number | null;
+  distanceKm: number | null;
+}
+
 export interface BinoChatMessage {
   id: string;
   role: BinoChatRole;
@@ -123,6 +162,16 @@ export interface BinoChatMessage {
    * app não perde nem o cartão pendente nem o "Desfazer".
    */
   proposal?: BinoProposal;
+  /**
+   * Habilidade proposta nesta resposta (abrir viagem), com o mesmo
+   * ciclo de confirmação do lançamento: o estado mora nos campos
+   * `proposalStatus`/`savedRecord`/`proposalError`/
+   * `proposalUncertain` abaixo, porque uma resposta traz no máximo
+   * um cartão de ação.
+   */
+  skillProposal?: BinoSkillProposal;
+  /** Resumo visual da viagem nesta resposta. Só leitura, sem estado. */
+  summary?: BinoTripSummary;
   proposalStatus?: BinoProposalStatus;
   /**
    * A confirmação já foi enviada e o resultado é desconhecido (a
@@ -277,6 +326,140 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   };
 }
 
+/**
+ * Confirmação de habilidade enviada sem resposta confiável: pode
+ * ter aberto a viagem. Mesmo caminho honesto do lançamento —
+ * tentar de novo, porque a idempotencyKey impede abrir em dobro.
+ */
+export const BINO_SKILL_UNKNOWN_NOTICE =
+  "Não sei se abri essa viagem. Toca em tentar de novo — se já tiver aberto, não abre duas vezes.";
+
+/**
+ * Confere a habilidade que veio da função `bino` antes de confiar
+ * nela: nome conhecido, UUIDs de verdade e veículo com nome.
+ * Habilidade torta devolve `undefined` e é ignorada em silêncio —
+ * o chat nunca quebra por causa de um cartão malformado.
+ */
+export function parseBinoSkillProposal(
+  raw: unknown,
+): BinoSkillProposal | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const data = raw as Record<string, unknown>;
+  if (data.name !== "abrir_viagem") return undefined;
+  const idempotencyKey = cleanProposalText(data.idempotencyKey, 200);
+  const vehicleId = cleanProposalText(data.vehicleId, 200);
+  const vehicleLabel = cleanProposalText(data.vehicleLabel, 160);
+  if (
+    !idempotencyKey ||
+    !BINO_PROPOSAL_UUID_PATTERN.test(idempotencyKey) ||
+    !vehicleId ||
+    !BINO_PROPOSAL_UUID_PATTERN.test(vehicleId) ||
+    !vehicleLabel
+  ) {
+    return undefined;
+  }
+  return { name: "abrir_viagem", idempotencyKey, vehicleId, vehicleLabel };
+}
+
+// Tetos sãos do resumo: acima disso não foi conta de viagem de
+// verdade que gerou o número — o cartão some em vez de mostrar
+// valor absurdo com cara de certo.
+const BINO_SUMMARY_MAX_COUNT = 100_000;
+const BINO_SUMMARY_MAX_MONEY = 100_000_000;
+const BINO_SUMMARY_MAX_LITERS = 1_000_000;
+const BINO_SUMMARY_MAX_KM_PER_LITER = 100;
+const BINO_SUMMARY_MAX_DISTANCE_KM = 1_000_000;
+
+function isValidSummaryCount(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= BINO_SUMMARY_MAX_COUNT
+  );
+}
+
+function isValidSummaryTotal(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= BINO_SUMMARY_MAX_MONEY
+  );
+}
+
+/**
+ * Confere o resumo que veio da função `bino`: contagens inteiras,
+ * totais finitos e não-negativos, saldo finito (pode ser
+ * negativo), média/distância `null` ou dentro do são. Resumo
+ * torto devolve `undefined` e some em silêncio — número errado
+ * com cara de certo é pior que resumo nenhum.
+ */
+export function parseBinoTripSummary(
+  raw: unknown,
+): BinoTripSummary | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const data = raw as Record<string, unknown>;
+  const tripLabel = cleanProposalText(data.tripLabel, 160);
+  if (
+    !tripLabel ||
+    !isValidSummaryCount(data.freightsCount) ||
+    !isValidSummaryTotal(data.freightsTotal) ||
+    !isValidSummaryTotal(data.commissionsTotal) ||
+    !isValidSummaryCount(data.expensesCount) ||
+    !isValidSummaryTotal(data.expensesTotal) ||
+    !isValidSummaryCount(data.fuelingsCount) ||
+    !isValidSummaryTotal(data.fuelingsTotal) ||
+    typeof data.litersTotal !== "number" ||
+    !Number.isFinite(data.litersTotal) ||
+    data.litersTotal < 0 ||
+    data.litersTotal > BINO_SUMMARY_MAX_LITERS ||
+    typeof data.balance !== "number" ||
+    !Number.isFinite(data.balance) ||
+    Math.abs(data.balance) > BINO_SUMMARY_MAX_MONEY
+  ) {
+    return undefined;
+  }
+  let averageKmPerLiter: number | null = null;
+  if (data.averageKmPerLiter !== null && data.averageKmPerLiter !== undefined) {
+    if (
+      typeof data.averageKmPerLiter !== "number" ||
+      !Number.isFinite(data.averageKmPerLiter) ||
+      data.averageKmPerLiter <= 0 ||
+      data.averageKmPerLiter > BINO_SUMMARY_MAX_KM_PER_LITER
+    ) {
+      return undefined;
+    }
+    averageKmPerLiter = data.averageKmPerLiter;
+  }
+  let distanceKm: number | null = null;
+  if (data.distanceKm !== null && data.distanceKm !== undefined) {
+    if (
+      typeof data.distanceKm !== "number" ||
+      !Number.isFinite(data.distanceKm) ||
+      data.distanceKm < 0 ||
+      data.distanceKm > BINO_SUMMARY_MAX_DISTANCE_KM
+    ) {
+      return undefined;
+    }
+    distanceKm = data.distanceKm;
+  }
+  return {
+    tripLabel,
+    freightsCount: data.freightsCount,
+    freightsTotal: data.freightsTotal,
+    commissionsTotal: data.commissionsTotal,
+    expensesCount: data.expensesCount,
+    expensesTotal: data.expensesTotal,
+    fuelingsCount: data.fuelingsCount,
+    fuelingsTotal: data.fuelingsTotal,
+    litersTotal: data.litersTotal,
+    balance: data.balance,
+    averageKmPerLiter,
+    distanceKm,
+  };
+}
+
 function parseBinoSavedRecord(raw: unknown): BinoSavedRecord | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const data = raw as Record<string, unknown>;
@@ -290,31 +473,60 @@ function parseBinoSavedRecord(raw: unknown): BinoSavedRecord | undefined {
 }
 
 /**
- * Limpa o cartão ao reler a conversa guardada neste celular:
- * proposta inválida some (a resposta continua), "salvando" preso de
- * um fechamento no meio vira erro que dá para tentar de novo sem
- * lançar em dobro, e "salvo" sem registro não finge que lançou.
+ * Limpa os cartões ao reler a conversa guardada neste celular:
+ * proposta/habilidade/resumo inválidos somem (a resposta
+ * continua), "salvando" preso de um fechamento no meio vira erro
+ * que dá para tentar de novo sem lançar/abrir em dobro, e "salvo"
+ * sem registro não finge que entrou. Lançamento e habilidade
+ * dividem o mesmo estado — uma resposta, um cartão de ação.
  */
 function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
-  if (!message.proposal && !message.proposalStatus && !message.savedRecord) {
+  if (
+    !message.proposal &&
+    !message.skillProposal &&
+    !message.summary &&
+    !message.proposalStatus &&
+    !message.savedRecord
+  ) {
     return message;
   }
+  const summary = parseBinoTripSummary(message.summary);
+  const base: BinoChatMessage = { ...message };
+  if (summary) {
+    base.summary = summary;
+  } else {
+    delete base.summary;
+  }
   const proposal = parseBinoProposal(message.proposal);
-  if (!proposal) {
-    const clean = { ...message };
+  // Um cartão de ação por resposta: se os dois vierem guardados,
+  // o lançamento fica e a habilidade sai, nunca dois cartões.
+  const skillProposal = proposal
+    ? undefined
+    : parseBinoSkillProposal(message.skillProposal);
+  if (!proposal && !skillProposal) {
+    const clean = { ...base };
     delete clean.proposal;
+    delete clean.skillProposal;
     delete clean.proposalStatus;
     delete clean.proposalUncertain;
     delete clean.savedRecord;
     delete clean.proposalError;
     return clean;
   }
-  const savedRecord = parseBinoSavedRecord(message.savedRecord);
+  const isSkill = !proposal;
+  const cardFields: Partial<BinoChatMessage> = proposal
+    ? { proposal, skillProposal: undefined }
+    : { proposal: undefined, skillProposal };
+  const parsedRecord = parseBinoSavedRecord(message.savedRecord);
+  // Viagem aberta desfaz pelo registro da tabela de viagens;
+  // registro de outra tabela não prova que abriu.
+  const savedRecord =
+    isSkill && parsedRecord?.table !== "trips" ? undefined : parsedRecord;
   const status = message.proposalStatus;
   if (status === "salvo" && savedRecord) {
     return {
-      ...message,
-      proposal,
+      ...base,
+      ...cardFields,
       proposalStatus: "salvo",
       proposalUncertain: undefined,
       savedRecord,
@@ -326,8 +538,8 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
   }
   if (status === "cancelado" || status === "desfeito") {
     return {
-      ...message,
-      proposal,
+      ...base,
+      ...cardFields,
       proposalStatus: status,
       proposalUncertain: undefined,
       savedRecord: status === "desfeito" ? savedRecord : undefined,
@@ -336,21 +548,23 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
   }
   if (status === "recusado") {
     return {
-      ...message,
-      proposal,
+      ...base,
+      ...cardFields,
       proposalStatus: "recusado",
       proposalUncertain: undefined,
       savedRecord: undefined,
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
           ? message.proposalError
-          : "Não lancei esse registro. Me pede de novo do jeito certo, por favor.",
+          : isSkill
+            ? "Não abri essa viagem. Me pede de novo do jeito certo, por favor."
+            : "Não lancei esse registro. Me pede de novo do jeito certo, por favor.",
     };
   }
   if (status === "erro") {
     return {
-      ...message,
-      proposal,
+      ...base,
+      ...cardFields,
       proposalStatus: "erro",
       // Resultado desconhecido continua desconhecido depois de
       // reabrir o app: sem Cancelar, só tentar de novo.
@@ -359,25 +573,29 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
           ? message.proposalError
-          : "Não consegui lançar agora. Tenta de novo.",
+          : isSkill
+            ? "Não consegui abrir a viagem agora. Tenta de novo."
+            : "Não consegui lançar agora. Tenta de novo.",
     };
   }
   if (status === "salvando" || status === "salvo") {
     // Fechou no meio (ou "salvo" sem registro): não dá para afirmar
-    // que lançou. Tentar de novo é seguro — a idempotencyKey impede
-    // o lançamento em dobro se o primeiro tiver chegado.
+    // que entrou. Tentar de novo é seguro — a idempotencyKey impede
+    // o dobro se o primeiro tiver chegado.
     return {
-      ...message,
-      proposal,
+      ...base,
+      ...cardFields,
       proposalStatus: "erro",
       proposalUncertain: true,
       savedRecord: undefined,
-      proposalError: BINO_PROPOSAL_UNKNOWN_NOTICE,
+      proposalError: isSkill
+        ? BINO_SKILL_UNKNOWN_NOTICE
+        : BINO_PROPOSAL_UNKNOWN_NOTICE,
     };
   }
   return {
-    ...message,
-    proposal,
+    ...base,
+    ...cardFields,
     proposalStatus: "pendente",
     proposalUncertain: undefined,
     savedRecord: undefined,
@@ -1315,6 +1533,10 @@ interface BinoChatResponse {
   reasonCode?: string;
   /** Lançamento proposto junto da resposta; conferido antes de usar. */
   proposal?: unknown;
+  /** Habilidade proposta junto da resposta; conferida antes de usar. */
+  skillProposal?: unknown;
+  /** Resumo da viagem junto da resposta; conferido antes de usar. */
+  summary?: unknown;
   /** Registro lançado ao confirmar; conferido antes de usar. */
   record?: unknown;
   alreadySaved?: boolean;
@@ -1408,6 +1630,55 @@ export interface BinoChatResult {
   reply: string;
   /** Lançamento para o motorista confirmar, quando eu montei um. */
   proposal?: BinoProposal;
+  /** Habilidade para o motorista confirmar, quando eu montei uma. */
+  skillProposal?: BinoSkillProposal;
+  /** Resumo visual da viagem, quando eu montei um. */
+  summary?: BinoTripSummary;
+}
+
+/** Cartões que podem vir junto da resposta, já conferidos um a um. */
+interface BinoReplyCards {
+  proposal?: BinoProposal;
+  skillProposal?: BinoSkillProposal;
+  summary?: BinoTripSummary;
+}
+
+function parseBinoReplyCards(data: BinoChatResponse): BinoReplyCards {
+  const proposal = parseBinoProposal(data.proposal);
+  // Um cartão de ação por resposta: lançamento e habilidade nunca
+  // disputam a mesma bolha.
+  const skillProposal = proposal
+    ? undefined
+    : parseBinoSkillProposal(data.skillProposal);
+  const summary = parseBinoTripSummary(data.summary);
+  return {
+    ...(proposal ? { proposal } : {}),
+    ...(skillProposal ? { skillProposal } : {}),
+    ...(summary ? { summary } : {}),
+  };
+}
+
+/**
+ * Texto da resposta, com frase que aponta para o cartão quando o
+ * servidor mandou só o cartão. Sem texto e sem cartão, é erro —
+ * bolha vazia não entra na conversa.
+ */
+function resolveBinoReplyText(
+  data: BinoChatResponse,
+  cards: BinoReplyCards,
+): string {
+  const reply = typeof data.reply === "string" ? data.reply.trim() : "";
+  if (reply) return reply;
+  if (cards.proposal) {
+    return "Montei o lançamento pra ti. Confere aí embaixo e confirma se tiver certo.";
+  }
+  if (cards.skillProposal) {
+    return "Montei a abertura da viagem pra ti. Confere aí embaixo e confirma se tiver certo.";
+  }
+  if (cards.summary) {
+    return "Montei o resumo da viagem pra ti. Confere aí embaixo.";
+  }
+  throw new BinoChatError(mapBinoChatError());
 }
 
 /**
@@ -1427,19 +1698,8 @@ export async function callBinoChatWithProposal(
     return { reply: data.reason ?? "Não consegui responder isso agora." };
   }
 
-  const proposal = parseBinoProposal(data.proposal);
-  const reply = typeof data.reply === "string" ? data.reply.trim() : "";
-  if (!reply) {
-    // Cartão sem texto não se perde: a frase só aponta para ele.
-    if (proposal) {
-      return {
-        reply: "Montei o lançamento pra ti. Confere aí embaixo e confirma se tiver certo.",
-        proposal,
-      };
-    }
-    throw new BinoChatError(mapBinoChatError());
-  }
-  return proposal ? { reply, proposal } : { reply };
+  const cards = parseBinoReplyCards(data);
+  return { reply: resolveBinoReplyText(data, cards), ...cards };
 }
 
 export async function callBinoChat(
@@ -1457,6 +1717,10 @@ export interface BinoAudioResult {
   transcript: string;
   /** Lançamento para o motorista confirmar, quando eu montei um. */
   proposal?: BinoProposal;
+  /** Habilidade para o motorista confirmar, quando eu montei uma. */
+  skillProposal?: BinoSkillProposal;
+  /** Resumo visual da viagem, quando eu montei um. */
+  summary?: BinoTripSummary;
 }
 
 /**
@@ -1479,19 +1743,8 @@ export async function callBinoAudio(
     };
   }
 
-  const proposal = parseBinoProposal(data.proposal);
-  const reply = typeof data.reply === "string" ? data.reply.trim() : "";
-  if (!reply) {
-    if (proposal) {
-      return {
-        reply: "Montei o lançamento pra ti. Confere aí embaixo e confirma se tiver certo.",
-        transcript,
-        proposal,
-      };
-    }
-    throw new BinoChatError(mapBinoChatError());
-  }
-  return proposal ? { reply, transcript, proposal } : { reply, transcript };
+  const cards = parseBinoReplyCards(data);
+  return { reply: resolveBinoReplyText(data, cards), transcript, ...cards };
 }
 
 /**
@@ -1529,18 +1782,8 @@ export async function callBinoImage(
     return { reply: data.reason ?? "Não consegui responder isso agora." };
   }
 
-  const proposal = parseBinoProposal(data.proposal);
-  const reply = typeof data.reply === "string" ? data.reply.trim() : "";
-  if (!reply) {
-    if (proposal) {
-      return {
-        reply: "Montei o lançamento pra ti. Confere aí embaixo e confirma se tiver certo.",
-        proposal,
-      };
-    }
-    throw new BinoChatError(mapBinoChatError());
-  }
-  return proposal ? { reply, proposal } : { reply };
+  const cards = parseBinoReplyCards(data);
+  return { reply: resolveBinoReplyText(data, cards), ...cards };
 }
 
 // ---------------------------------------------------------------------------
@@ -1742,6 +1985,10 @@ export async function compressBinoImage(
 export const BINO_PROPOSAL_OFFLINE_NOTICE =
   "Sem sinal agora, então não lancei nada. Confirma de novo quando o sinal voltar.";
 
+/** Idem para a habilidade, antes do envio: nada foi mandado. */
+export const BINO_SKILL_OFFLINE_NOTICE =
+  "Sem sinal agora, então não abri nada. Confirma de novo quando o sinal voltar.";
+
 /**
  * Recusas definitivas do servidor: repetir o mesmo lançamento
  * recusaria de novo, então o cartão mostra o motivo em frase
@@ -1756,6 +2003,29 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
     "Esse valor não serve pra lançar, então não lancei nada. Me fala o valor certinho de novo.",
   categoria_invalida:
     "Essa categoria não existe no app, então não lancei nada. Me pede de novo falando o tipo do gasto.",
+  conflito_lancamento:
+    "Esse lançamento entrou em conflito, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
+  // Desfazer a abertura de viagem que já tem lançamento: a viagem
+  // fica aberta e repetir o desfazer recusa de novo enquanto os
+  // lançamentos estiverem lá.
+  viagem_com_lancamentos:
+    "Essa viagem já tem lançamento, então não desfiz a abertura dela. Se quiser fechar, encerra ela na tela da viagem.",
+  // Abrir viagem (habilidade): o servidor confere a repetição
+  // idempotente antes dessas recusas, então nenhuma delas é a
+  // viagem que este cartão abriu — não abri nada e repetir o
+  // mesmo cartão recusaria de novo.
+  veiculo_com_viagem_aberta:
+    "Esse caminhão já tá com uma viagem aberta, então não abri outra nele. Encerra aquela primeiro e me pede de novo.",
+  veiculo_nao_encontrado:
+    "Não achei esse caminhão na tua conta, então não abri nada. Confere em Veículos e me pede de novo.",
+  conflito_habilidade:
+    "Esse pedido entrou em conflito com outra abertura, então não abri nada. Me pede de novo pra eu montar outro cartão.",
+  habilidade_invalida:
+    "Esse pedido de abertura veio torto, então não abri nada. Me pede de novo pra eu montar outro cartão.",
+  // Compartilhado com o lançamento: a frase muda por tipo em
+  // mapBinoProposalError; esta é a da abertura de viagem.
+  dados_invalidos:
+    "Não consegui abrir essa viagem com esses dados, então não abri nada. Confere o caminhão e me pede de novo.",
 };
 
 /**
@@ -1789,7 +2059,14 @@ export function isDefinitiveBinoProposalError(error_: unknown): boolean {
 function mapBinoProposalError(
   error_: unknown,
   action: "confirmar" | "desfazer",
+  kind: "lancamento" | "viagem" = "lancamento",
 ): BinoChatError {
+  const unknownNotice =
+    kind === "viagem" ? BINO_SKILL_UNKNOWN_NOTICE : BINO_PROPOSAL_UNKNOWN_NOTICE;
+  const unknownUndoNotice =
+    kind === "viagem"
+      ? "Sem sinal agora e não sei se desfiz a abertura. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada."
+      : "Sem sinal agora e não sei se desfiz. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada.";
   if (error_ instanceof BinoChatError) {
     // Queda de rede no meio da chamada: o invoke traduz para o aviso
     // da fila de perguntas, que aqui seria mentira (nada foi
@@ -1798,34 +2075,39 @@ function mapBinoProposalError(
       // A chamada já tinha sido enviada: o resultado é desconhecido,
       // pode ter gravado/desfeito. Não afirmar o contrário.
       return new BinoChatError(
-        action === "confirmar"
-          ? BINO_PROPOSAL_UNKNOWN_NOTICE
-          : "Sem sinal agora e não sei se desfiz. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada.",
+        action === "confirmar" ? unknownNotice : unknownUndoNotice,
       );
     }
     if (
       error_.reasonCode !== undefined &&
       error_.reasonCode in BINO_PROPOSAL_DEFINITIVE_ERRORS
     ) {
-      return new BinoChatError(
-        BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode],
-        error_.reasonCode,
-      );
+      // dados_invalidos serve pros dois cartões: no lançamento a
+      // frase não pode falar de abrir viagem.
+      const message =
+        error_.reasonCode === "dados_invalidos" && kind === "lancamento"
+          ? "Não consegui salvar esse lançamento com esses dados, então não lancei nada. Confere os dados e me pede de novo."
+          : BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode];
+      return new BinoChatError(message, error_.reasonCode);
     }
     if (
       error_.reasonCode === "nao_autenticado" ||
       error_.reasonCode === "token_invalido"
     ) {
       return new BinoChatError(
-        "Entra na tua conta pra eu mexer nos teus lançamentos.",
+        kind === "viagem"
+          ? "Entra na tua conta pra eu mexer nas tuas viagens."
+          : "Entra na tua conta pra eu mexer nos teus lançamentos.",
         error_.reasonCode,
       );
     }
   }
   return new BinoChatError(
     action === "confirmar"
-      ? BINO_PROPOSAL_UNKNOWN_NOTICE
-      : "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
+      ? unknownNotice
+      : kind === "viagem"
+        ? "Não sei se desfiz a abertura agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada."
+        : "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     error_ instanceof BinoChatError ? error_.reasonCode : undefined,
   );
 }
@@ -1890,6 +2172,73 @@ export async function undoBinoRecord(record: BinoSavedRecord): Promise<void> {
   if (data.ok !== true) {
     throw new BinoChatError(
       "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
+    );
+  }
+}
+
+/**
+ * Confirma a habilidade do cartão (abrir viagem). Só é chamada
+ * pelo toque do motorista em "Confirmar" — nunca sozinha.
+ * Confirmar de novo a mesma habilidade não abre em dobro: o
+ * servidor reconhece a idempotencyKey e devolve a viagem que já
+ * existe.
+ */
+export async function confirmBinoSkill(
+  skillProposal: BinoSkillProposal,
+): Promise<BinoConfirmResult> {
+  const clean = parseBinoSkillProposal(skillProposal);
+  if (!clean) {
+    throw new BinoChatError(
+      "Essa abertura de viagem veio torta e eu não abri nada. Me pede de novo, por favor.",
+      "proposta_invalida",
+    );
+  }
+  let data: BinoChatResponse;
+  try {
+    data = await invokeBino({
+      action: "confirmar_habilidade",
+      skillProposal: clean,
+    });
+  } catch (error_) {
+    throw mapBinoProposalError(error_, "confirmar", "viagem");
+  }
+  const record = parseBinoSavedRecord(data.record);
+  if (data.ok !== true || !record || record.table !== "trips") {
+    throw new BinoChatError(BINO_SKILL_UNKNOWN_NOTICE);
+  }
+  return { record, alreadySaved: data.alreadySaved === true };
+}
+
+/**
+ * Desfaz a abertura da viagem, pelo registro guardado. Viagem que
+ * já tem lançamento recusa de forma definitiva
+ * (`viagem_com_lancamentos`): a viagem fica aberta e o cartão
+ * mostra o motivo em frase simples.
+ */
+export async function undoBinoSkill(record: BinoSavedRecord): Promise<void> {
+  const clean = parseBinoSavedRecord(record);
+  if (!clean || clean.table !== "trips") {
+    throw new BinoChatError(
+      "Não achei essa viagem pra desfazer a abertura. Confere ela na tela de viagens, por favor.",
+    );
+  }
+  let data: BinoChatResponse;
+  try {
+    data = await invokeBino({ action: "desfazer_habilidade", record: clean });
+  } catch (error_) {
+    // Idempotente também no cliente: viagem que já não existe já
+    // está desfeita, não é erro preso.
+    if (
+      error_ instanceof BinoChatError &&
+      error_.reasonCode === "registro_nao_encontrado"
+    ) {
+      return;
+    }
+    throw mapBinoProposalError(error_, "desfazer", "viagem");
+  }
+  if (data.ok !== true) {
+    throw new BinoChatError(
+      "Não sei se desfiz a abertura agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     );
   }
 }
