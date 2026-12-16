@@ -219,6 +219,7 @@ export function FreightTab({
   const [dest, setDest] = useState("");
   const [km, setKm] = useState("");
   const [kmBelowOdometerConfirmed, setKmBelowOdometerConfirmed] = useState(false);
+  const [editKmBelowOdometerConfirmed, setEditKmBelowOdometerConfirmed] = useState(false);
   const [gross, setGross] = useState("");
   const [isModeChooserOpen, setIsModeChooserOpen] = useState(false);
   const [selectedModeChoice, setSelectedModeChoice] = useState<"off" | "basic" | "complete" | null>(null);
@@ -961,6 +962,7 @@ export function FreightTab({
     if (pendingIds.has(freight.id)) return;
     setEditingKmFreight(freight);
     setEditKmInitial(String(freight.kmInitial));
+    setEditKmBelowOdometerConfirmed(false);
   };
 
   const openRouteReviewDialog = (freight: Freight) => {
@@ -980,6 +982,25 @@ export function FreightTab({
 
     const parsedKm = Number(editKmInitial);
     if (!Number.isFinite(parsedKm)) return;
+
+    // Mesmo alerta da criação: km inicial novo abaixo do odômetro atual
+    // pede um segundo toque. Sem mudança, salva direto (o km inicial
+    // legítimo já fica abaixo do painel depois que o caminhão rodou).
+    const vehicleOdometerKm = vehicle?.currentKm || 0;
+    if (
+      parsedKm > 0 &&
+      vehicleOdometerKm > 0 &&
+      parsedKm < vehicleOdometerKm &&
+      parsedKm !== latestFreight.kmInitial &&
+      !editKmBelowOdometerConfirmed
+    ) {
+      setEditKmBelowOdometerConfirmed(true);
+      toast({
+        title: "KM inicial abaixo do odômetro",
+        description: `O painel do caminhão já marca ${vehicleOdometerKm.toLocaleString("pt-BR")} km. Se o km inicial é esse mesmo, toca em Salvar ajuste de novo pra confirmar.`,
+      });
+      return;
+    }
 
     try {
       setIsSavingKm(true);
@@ -2508,12 +2529,20 @@ export function FreightTab({
           <div className="space-y-3">
             <input
               value={editKmInitial}
-              onChange={(e) => setEditKmInitial(e.target.value)}
+              onChange={(e) => {
+                setEditKmInitial(e.target.value);
+                setEditKmBelowOdometerConfirmed(false);
+              }}
               type="number"
               min="0"
               className="input-field"
               disabled={isSavingKm}
             />
+            {editKmBelowOdometerConfirmed && vehicle && vehicle.currentKm > 0 && (
+              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                Abaixo do odômetro atual ({vehicle.currentKm.toLocaleString("pt-BR")} km). Toca em Salvar ajuste de novo pra confirmar.
+              </p>
+            )}
             <div className="flex gap-2">
               <button
                 onClick={handleSaveKmEdit}

@@ -418,7 +418,10 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
                         return <p className="text-xs font-semibold text-profit">Média do trecho: {formatNumber(f.average)} km/l</p>;
                       }
                       if (!isFullTank) {
-                        const cycleClosed = trip.fuelings.some(
+                        // O fechamento pode estar na viagem seguinte do
+                        // mesmo veículo: olha todos os abastecimentos dele,
+                        // não só os desta viagem.
+                        const cycleClosed = allVehicleFuelings.some(
                           (other) => other.fullTank && other.kmCurrent > f.kmCurrent,
                         );
                         return cycleClosed ? (

@@ -98,7 +98,7 @@ export default function MorePage() {
   const initials = getInitials();
 
   return (
-    <div className="min-h-screen bg-background pb-24">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-2">
         <h1 className="text-2xl font-black tracking-tight">Configurações</h1>
       </header>

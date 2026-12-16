@@ -252,8 +252,16 @@ export function TankCapacityCard({
     if (lastSignature.current !== fuelingsSignature) {
       lastSignature.current = fuelingsSignature;
       setCurrentKmInput("");
+      setExtraKmInput("");
     }
   }, [fuelingsSignature]);
+  // Fechar o card encerra a simulação: os dois campos voltam vazios,
+  // senão o resíduo reaparece divergindo do card fechado ao reabrir.
+  const closeCard = () => {
+    setOpen(false);
+    setCurrentKmInput("");
+    setExtraKmInput("");
+  };
   const parseKm = (value: string) => {
     const parsed = Number(value.replace(/\D/g, ""));
     return parsed > 0 ? parsed : undefined;
@@ -283,7 +291,7 @@ export function TankCapacityCard({
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => (open ? closeCard() : setOpen(true))}
         className="block min-h-12 w-full px-5 pb-5 pt-5 text-left transition-colors motion-reduce:transition-none active:bg-foreground/[0.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <span className="flex items-center justify-between gap-3">
@@ -588,7 +596,7 @@ export function TankCapacityCard({
           </p>
           <button
             type="button"
-            onClick={() => setOpen(false)}
+            onClick={closeCard}
             className="mt-3 flex min-h-12 w-full items-center justify-center rounded-full bg-secondary text-base font-extrabold text-foreground ring-1 ring-border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             Toque pra fechar

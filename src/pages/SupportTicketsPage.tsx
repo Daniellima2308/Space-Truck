@@ -77,7 +77,7 @@ export default function SupportTicketsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background pb-24">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-3 space-y-4">
         <button
           type="button"

@@ -6,7 +6,7 @@ import SpacePXEmptyState from "./SpacePXEmptyState";
 // salvos, seguidos e configurações, ainda não existe; estado vazio honesto.
 const SpacePXProfilePage = () => {
   return (
-    <div className="min-h-screen bg-background pb-24">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-center justify-between">
           <div>

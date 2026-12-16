@@ -34,7 +34,16 @@ export function TripHistoryList({ trips }: TripHistoryListProps) {
         const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
         const net = getTripNetRevenue(trip);
         const personal = getTripTotalPersonalExpenses(trip);
-        const operational = trip.freights.filter((f) => f.status !== "planned");
+        // Ordem explícita por km inicial (desempate pela criação):
+        // a lista pode vir fora de ordem e origem/destino são as pontas reais.
+        const operational = trip.freights
+          .filter((f) => f.status !== "planned")
+          .sort(
+            (a, b) =>
+              a.kmInitial - b.kmInitial ||
+              a.createdAt.localeCompare(b.createdAt) ||
+              a.id.localeCompare(b.id),
+          );
         const routeLabel =
           operational.length > 0
             ? `${operational[0].origin} → ${operational[operational.length - 1].destination}`

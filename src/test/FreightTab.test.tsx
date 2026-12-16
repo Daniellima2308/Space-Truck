@@ -2922,6 +2922,45 @@ describe("FreightTab", () => {
     ).toBeInTheDocument();
   });
 
+  it("edição rápida de KM abaixo do odômetro pede confirmação antes de salvar", async () => {
+    const updateFreight = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [
+            {
+              ...makeFreight("f-1", "in_progress", "2026-03-20T10:00:00.000Z"),
+              kmInitial: 200000,
+            },
+          ],
+        }}
+        vehicle={{ ...driverOwnerVehicle, currentKm: 201800 }}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        updateFreight={updateFreight}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Editar KM inicial" }));
+    fireEvent.change(screen.getByDisplayValue("200000"), {
+      target: { value: "199000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ajuste" }));
+    expect(updateFreight).not.toHaveBeenCalled();
+    expect(screen.getByText(/Abaixo do odômetro atual/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ajuste" }));
+    await waitFor(() =>
+      expect(updateFreight).toHaveBeenCalledWith(
+        tripBase.id,
+        "f-1",
+        expect.objectContaining({ kmInitial: 199000 }),
+      ),
+    );
+  });
+
   it("guarda impede excluir frete pendente mesmo com o diálogo já aberto (B4)", async () => {
     // O diálogo abre enquanto o frete ainda é confirmado; o frete vira
     // pendente antes da confirmação. A guarda é o que impede a exclusão —

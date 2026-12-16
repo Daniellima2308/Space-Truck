@@ -380,6 +380,22 @@ describe("card v2 — autonomia herói, capacidade discreta", () => {
     expect(screen.queryByText(/Daqui a 300 km/)).toBeNull();
   });
 
+  it("fechar o card limpa os dois campos do simulador", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    render(<TankCapacityCard estimate={estimate} fuelings={fuelings} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    fireEvent.change(screen.getByLabelText(/Km atual/), {
+      target: { value: "101450" },
+    });
+    fireEvent.change(screen.getByLabelText(/Vou abastecer daqui a/), {
+      target: { value: "150" },
+    });
+    fireEvent.click(screen.getByText("Toque pra fechar"));
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByLabelText(/Km atual/)).toHaveValue("");
+    expect(screen.getByLabelText(/Vou abastecer daqui a/)).toHaveValue("");
+  });
+
   it("nível baixo avisa pouco diesel já no fechado", () => {
     const low = [
       ...fuelings.slice(0, 6),

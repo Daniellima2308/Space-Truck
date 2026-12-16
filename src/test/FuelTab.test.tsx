@@ -207,4 +207,43 @@ describe("FuelTab - tanque cheio ou parcial", () => {
       );
     });
   });
+
+  it("parcial fechado por tanque cheio da viagem seguinte sai do aviso", () => {
+    const partial = {
+      id: "fuel-partial",
+      tripId: "trip-1",
+      stationName: "Posto da Serra",
+      totalValue: 600,
+      liters: 100,
+      kmCurrent: 201350,
+      pricePerLiter: 6,
+      average: 0,
+      fullTank: false,
+      date: "2026-12-16",
+    };
+    const closingNextTrip = {
+      ...partial,
+      id: "fuel-closing",
+      tripId: "trip-2",
+      stationName: "Posto Graal",
+      totalValue: 1500,
+      liters: 250,
+      kmCurrent: 201800,
+      fullTank: true,
+    };
+    render(
+      <FuelTab
+        trip={{ ...tripBase, fuelings: [partial] }}
+        vehicleFuelings={[partial, closingNextTrip]}
+        isOpen
+        addFueling={vi.fn().mockResolvedValue(undefined)}
+        updateFueling={vi.fn().mockResolvedValue(undefined)}
+        deleteFueling={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    expect(
+      screen.getByText("Parcial já contado na média do trecho que fechou depois."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/média só fecha depois/)).not.toBeInTheDocument();
+  });
 });

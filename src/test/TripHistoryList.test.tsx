@@ -115,4 +115,30 @@ describe("TripHistoryList", () => {
     expect(screen.getByText(/Diário de Gastos \(fora do líquido\): − R\$ 45,00/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Abrir viagem Campinas/ })).toBeInTheDocument();
   });
+
+  it("ordena fretes por km inicial pra origem e destino, mesmo fora de ordem", () => {
+    appContextMock.useApp.mockReturnValue({
+      data: { vehicles: [vehicle] },
+    });
+    const trip: Trip = {
+      ...finishedTrip,
+      freights: [
+        {
+          ...finishedTrip.freights[0],
+          id: "freight-2",
+          origin: "Curitiba",
+          destination: "Porto Alegre",
+          kmInitial: 2100,
+          createdAt: "2026-03-19T00:00:00.000Z",
+        },
+        finishedTrip.freights[0],
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <TripHistoryList trips={[trip]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Campinas → Porto Alegre")).toBeInTheDocument();
+  });
 });
