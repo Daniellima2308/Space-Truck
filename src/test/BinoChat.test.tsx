@@ -3927,11 +3927,16 @@ describe("cartão de lançamento do Bino", () => {
     expect(within(card).getByTestId("bino-proposal-confirm")).toBeDisabled();
     expect(within(card).getByTestId("bino-proposal-tank-full")).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(within(card).getByTestId("bino-proposal-tank-full"));
+    // Sem km do painel também não confirma.
+    expect(within(card).getByTestId("bino-proposal-confirm")).toBeDisabled();
+    fireEvent.change(within(card).getByTestId("bino-proposal-km"), {
+      target: { value: "100900" },
+    });
     expect(within(card).getByTestId("bino-proposal-confirm")).toBeEnabled();
     fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
     expect(await within(card).findByText(/Tá lançado/i)).toBeInTheDocument();
     expect(confirmBinoProposalMock).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: "abastecimento", fullTank: true }),
+      expect.objectContaining({ kind: "abastecimento", fullTank: true, kmCurrent: 100900 }),
     );
     expect(within(card).getByText("Cheio")).toBeInTheDocument();
   });
