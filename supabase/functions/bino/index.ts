@@ -98,7 +98,7 @@
 //                              "@cf/". Sem ele o Cloudflare devolve 404.
 //   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,groq,openrouter,cloudflare")
 //   BINO_GEMINI_TTS_MODEL         (opcional, padrão "gemini-3.8-flash-lite-tts")
-//   BINO_GEMINI_TTS_VOICE         (opcional, padrão "Puck")
+//   BINO_GEMINI_TTS_VOICE         (opcional, padrão "Fenrir")
 //   BINO_DAILY_LIMIT_CHAT         (opcional, padrão 30)
 //   BINO_DAILY_LIMIT_VOICE        (opcional, padrão 60 falas do botão Ouvir)
 //   BINO_DAILY_LIMIT_MODERATION   (opcional, padrão 100)
@@ -2254,14 +2254,18 @@ export interface BinoExpenseRow {
 }
 
 export interface BinoFuelingRow {
+  id?: string | null;
   station?: string | null;
   total_value?: number | string | null;
   /** Parte do abastecimento rateada para esta viagem, quando houver. */
   allocated_value?: number | string | null;
   liters?: number | string | null;
+  /** Média gravada no abastecimento (km/litro); 0/null = sem média válida. */
+  average?: number | string | null;
+  /** Tanque cheio: só abastecimento assim entra na média (regra do app). */
+  full_tank?: boolean | null;
   date?: string | null;
   km_current?: number | string | null;
-  full_tank?: boolean | null;
 }
 
 export interface BinoVehicleRow {
@@ -2298,6 +2302,26 @@ function num(value: number | string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+/**
+ * Sequência real dos abastecimentos, igual ao app
+ * (sortFuelingsByTimeline em src/lib/fueling.ts): km do painel,
+ * depois data, depois id. A ordem de cadastro (created_at) NÃO é
+ * a ordem da estrada — parcial lançado por último, mas de km
+ * anterior, pertence ao trecho anterior na ponderação da média.
+ */
+export function sortFuelingsByTimeline(
+  fuelings: BinoFuelingRow[],
+): BinoFuelingRow[] {
+  return [...fuelings].sort((a, b) => {
+    const kmA = num(a.km_current);
+    const kmB = num(b.km_current);
+    if (kmA !== kmB) return kmA - kmB;
+    const dateCompare = (a.date ?? "").localeCompare(b.date ?? "");
+    if (dateCompare !== 0) return dateCompare;
+    return (a.id ?? "").localeCompare(b.id ?? "");
+  });
+}
+
 export function buildTripLabel(
   trip: BinoTripRow,
   freights: BinoFreightRow[],
@@ -2328,7 +2352,7 @@ export function buildUserDataSummary(data: BinoUserData): string {
   ) {
     lines.push(
       "Dados reais do usuário: não achei viagem aberta nos recortes consultados (viagem aberta mais recente, veículo e manutenção). Isso NÃO quer dizer que o histórico esteja vazio — viagens encerradas e lançamentos antigos não entram nesses recortes; se ele falar deles, diga que não tem esse dado aqui.",
-      "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro (Operação → Nova Viagem) — sem viagem aberta não dá para lançar.",
+      "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro — ele pode pedir aqui na conversa (\"abre uma viagem\") que o Bino monta o cartão de abertura, ou abrir em Operação → Nova Viagem — sem viagem aberta não dá para lançar.",
       DATA_BLOCK_INSTRUCTION,
     );
     return sanitizeText(lines.join("\n")).text;
@@ -2359,7 +2383,10 @@ export function buildUserDataSummary(data: BinoUserData): string {
       (sum, fueling) => sum + num(fueling.liters),
       0,
     );
-    const balance = totalFreights - totalExpenses - totalFuelings;
+    // Mesma conta do saldo da tela da viagem (getTripNetRevenue),
+    // sem gastos pessoais, que este recorte não lê.
+    const balance = totalFreights - totalCommissions - totalExpenses -
+      totalFuelings;
 
     lines.push(`- ${buildTripLabel(data.trip, data.freights)} (viagem aberta).`);
     lines.push("- Os totais abaixo são HISTÓRICO JÁ CONTABILIZADO nesta viagem, com data de quando entraram. Não são lançamento novo e não provam que um pedido novo já foi feito.");
@@ -2379,7 +2406,7 @@ export function buildUserDataSummary(data: BinoUserData): string {
         ".",
     );
     lines.push(
-      `- Saldo da viagem (fretes − despesas − abastecimentos): ${formatBRL(balance)}.`,
+      `- Saldo da viagem (fretes − comissões − despesas − abastecimentos): ${formatBRL(balance)}.`,
     );
 
     const freightKm = data.freights.reduce((sum, freight) => {
@@ -2401,7 +2428,7 @@ export function buildUserDataSummary(data: BinoUserData): string {
       "- Não achei viagem aberta nos recortes consultados; isso não quer dizer que o histórico esteja vazio (viagens encerradas não entram aqui).",
     );
     lines.push(
-      "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro (Operação → Nova Viagem) — sem viagem aberta não dá para lançar.",
+      "Se ele pedir para lançar despesa, abastecimento ou frete, oriente a abrir uma viagem primeiro — ele pode pedir aqui na conversa (\"abre uma viagem\") que o Bino monta o cartão de abertura, ou abrir em Operação → Nova Viagem — sem viagem aberta não dá para lançar.",
     );
   }
 
@@ -2561,15 +2588,14 @@ export function buildTankLevelReply(
   fuelings: BinoFuelingRow[],
   question: TankLevelQuestion,
 ): string {
-  const sorted = fuelings
+  const sorted = sortFuelingsByTimeline(fuelings)
     .map((f) => ({
       liters: num(f.liters),
       km: num(f.km_current),
       full: f.full_tank === true,
       date: f.date ?? undefined,
     }))
-    .filter((f) => f.liters > 0 && f.km > 0)
-    .sort((a, b) => a.km - b.km);
+    .filter((f) => f.liters > 0 && f.km > 0);
   const closings = sorted.filter((f) => f.full);
   const lastFull = closings[closings.length - 1];
 
@@ -2702,7 +2728,7 @@ export async function fetchUserData(
         : Promise.resolve([] as BinoExpenseRow[]),
       trip
         ? postgrest(
-          `fuelings?select=station,total_value,allocated_value,liters,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `fuelings?select=id,station,total_value,allocated_value,liters,average,full_tank,km_current,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoFuelingRow>(result))
         : Promise.resolve([] as BinoFuelingRow[]),
@@ -2727,7 +2753,7 @@ export async function fetchUserData(
           const ids = vehicleTrips.map((t) => encodeURIComponent(t.id)).join(",");
           return rows<BinoFuelingRow>(
             await postgrest(
-              `fuelings?select=liters,date,km_current,full_tank&trip_id=in.(${ids})&user_id=eq.${uid}&order=km_current.asc`,
+              `fuelings?select=id,liters,date,km_current,full_tank&trip_id=in.(${ids})&user_id=eq.${uid}&order=km_current.asc`,
               token,
             ),
           );
@@ -3278,6 +3304,950 @@ export async function handleUndoLaunch(
 }
 
 // ---------------------------------------------------------------------------
+// Habilidades do Bino (desenho completo em docs/bino-habilidades.md)
+// ---------------------------------------------------------------------------
+// Usuário que só usa a IA resolve tudo falando com o Bino. O princípio é
+// o mesmo do lançamento: o modelo (ou o parser determinístico) PROPÕE, o
+// app valida, autoriza e executa. Escrita sempre em duas fases —
+// preparar (cartão na tela) e confirmar (action própria, validada no
+// servidor, idempotente pela idempotencyKey, com log de auditoria).
+// Leitura não pede confirmação, mas só lê dado real do próprio usuário
+// (JWT + RLS), nunca inventa número. Habilidade nova entra no catálogo
+// abaixo e segue o mesmo desenho, sem retrabalho no cliente: o cartão
+// de confirmação e o desfazer são genéricos.
+
+export type BinoSkillKind = "leitura" | "escrita";
+export type BinoSkillStatus = "ativa" | "depois";
+export type BinoSkillRisk = "baixo" | "medio" | "alto";
+
+export interface BinoSkill {
+  name: string;
+  description: string;
+  kind: BinoSkillKind;
+  requiresConfirmation: boolean;
+  params: string[];
+  status: BinoSkillStatus;
+  risk: BinoSkillRisk;
+}
+
+export const BINO_SKILLS: BinoSkill[] = [
+  {
+    name: "lancar_despesa",
+    description: "Lançar uma despesa na viagem aberta (pedágio, comida, hotel...).",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["valor", "categoria", "data"],
+    status: "ativa",
+    risk: "medio",
+  },
+  {
+    name: "lancar_abastecimento",
+    description: "Lançar um abastecimento na viagem aberta, por texto, áudio ou foto da notinha.",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["valor", "litros", "posto", "data"],
+    status: "ativa",
+    risk: "medio",
+  },
+  {
+    name: "lancar_frete",
+    description: "Lançar um frete na viagem aberta, com origem, destino e valor.",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["valor", "origem", "destino", "data"],
+    status: "ativa",
+    risk: "medio",
+  },
+  {
+    name: "abrir_viagem",
+    description: "Abrir uma viagem nova num caminhão cadastrado, direto pela conversa.",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["vehicleId"],
+    status: "ativa",
+    risk: "medio",
+  },
+  {
+    name: "resumo_viagem",
+    description: "Mostrar o resumo da viagem aberta: fretes, despesas, abastecimentos, saldo e média.",
+    kind: "leitura",
+    requiresConfirmation: false,
+    params: [],
+    status: "ativa",
+    risk: "baixo",
+  },
+  {
+    name: "fechar_viagem",
+    description: "Encerrar a viagem aberta, mostrando o resumo final antes de confirmar.",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["tripId"],
+    status: "depois",
+    risk: "alto",
+  },
+  {
+    name: "consultar_media_nivel",
+    description: "Consultar a média de consumo (km por litro) e o nível estimado do tanque.",
+    kind: "leitura",
+    requiresConfirmation: false,
+    params: [],
+    status: "depois",
+    risk: "baixo",
+  },
+  {
+    name: "manutencao",
+    description: "Ver o que está vencendo de manutenção e lançar o serviço feito.",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["servico", "km"],
+    status: "depois",
+    risk: "medio",
+  },
+  {
+    name: "veiculos",
+    description: "Ver os caminhões cadastrados e cadastrar um novo pela conversa.",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["marca", "modelo", "ano"],
+    status: "depois",
+    risk: "medio",
+  },
+  {
+    name: "space_px",
+    description: "Participar do Space PX pela conversa: ler avisos e preparar post com confirmação.",
+    kind: "escrita",
+    requiresConfirmation: true,
+    params: ["texto"],
+    status: "depois",
+    risk: "alto",
+  },
+];
+
+/** Cartão de habilidade de escrita que o chat devolve pro app confirmar. */
+export interface BinoSkillProposal {
+  name: "abrir_viagem";
+  idempotencyKey: string;
+  vehicleId: string;
+  vehicleLabel: string;
+}
+
+/** Resumo visual da viagem aberta, calculado só de dado real lido. */
+export interface BinoTripSummary {
+  tripLabel: string;
+  freightsCount: number;
+  freightsTotal: number;
+  commissionsTotal: number;
+  expensesCount: number;
+  expensesTotal: number;
+  fuelingsCount: number;
+  fuelingsTotal: number;
+  litersTotal: number;
+  balance: number;
+  averageKmPerLiter: number | null;
+  distanceKm: number | null;
+}
+
+// "Abre uma viagem", "inicia uma viagem pra mim", "quero abrir viagem",
+// "começa uma viagem nova" — fala real e áudio transcrito caem aqui.
+// Pergunta de como fazer ("como abro uma viagem?") e negação ("não
+// quero abrir viagem") NÃO são pedido: quem responde é o cérebro, com
+// o bloco de dados oferecendo abrir pela conversa.
+export function isOpenTripIntent(text: string): boolean {
+  const normalized = normalizeForRules(text);
+  if (/^(como|onde|quando|qual|quais|por ?que|porque)\b/.test(normalized)) {
+    return false;
+  }
+  if (/\b(como|tem como|da pra|dá pra)\b[^?]*\b(abr\w*|inici\w*|comec\w*|cri\w*)\b/.test(normalized)) {
+    return false;
+  }
+  if (
+    /\b(nao|nunca|nem)\s+(quero\s+|preciso\s+|precisa\s+|vai\s+|vou\s+)?(abre|abrir|abro|inicia|iniciar|comeca|comecar|cria|criar)\b/
+      .test(normalized) ||
+    /\bsem\s+(abrir|iniciar|comecar|criar)\b/.test(normalized) ||
+    /\bnao\s+quero\s+(uma\s+)?viagem\b/.test(normalized)
+  ) {
+    return false;
+  }
+  return /\b(abre|abra|abrir|inicia|inicie|iniciar|comeca|comece|comecar|cria|crie|criar)\s+(uma\s+|a\s+|essa\s+)?viagem\b/
+    .test(normalized) ||
+    /\b(quero|preciso)\s+(de\s+)?(uma\s+)?(viagem\s+nova|nova\s+viagem)\b/
+      .test(normalized);
+}
+
+// "Como tá indo", "resumo da viagem", "quanto já gastei", "saldo da
+// viagem" — pedido de resumo vira cartão visual com número real, sem
+// o cérebro repetir (e arriscar errar) os totais em texto. Pergunta
+// específica ("quanto gastei de pedágio?", "com pedágio", "no posto",
+// "em comida", "pra comida") não é resumo: segue pro cérebro com o
+// bloco de dados. A exclusão cobre a preposição com ou sem artigo
+// ("com o pedágio"); "na viagem"/"nessa viagem" continua resumo.
+export function isTripSummaryIntent(text: string): boolean {
+  const normalized = normalizeForRules(text);
+  if (/^(onde|qual|quais|quando|por ?que|porque)\b/.test(normalized)) {
+    return false;
+  }
+  if (/^como\b/.test(normalized) && !/^como\s+(ta|esta|tava|estava)\b/.test(normalized)) {
+    return false;
+  }
+  if (/\bnao\s+quero\b[^?]*\bresumo\b/.test(normalized)) return false;
+  return /\bcomo\s+(ta|esta|tava|estava)\s+indo(\s+(a\s+)?viagem)?\s*[?.!]*$/
+      .test(normalized) ||
+    /\bcomo\s+(ta|esta)\s+(a\s+|minha\s+|essa\s+)?viagem\b/.test(normalized) ||
+    /\bresumo\s+(da|de|dessa|desta)\s+viagem\b/.test(normalized) ||
+    /\b(mostra|me\s+mostra|quero\s+ver|manda|me\s+manda)\s+(o\s+)?resumo\b/
+      .test(normalized) ||
+    /^(o\s+)?resumo\s*[?.!]*$/.test(normalized) ||
+    /\bquanto\s+(eu\s+)?(ja\s+)?(gastei|ganhei|faturei)\b(?!\s+(?:de|do|da|dos|das|com|no|na|nos|nas|em|pra|pro|para)(?:\s+(?:o|a|os|as|um|uma))?\s+(?!(?:viagem|total)\b))/.test(normalized) ||
+    /\bsaldo\s+(da|dessa|desta)\s+viagem\b/.test(normalized) ||
+    /\bquanto\s+(ta|esta)\s+(o\s+)?saldo\b/.test(normalized);
+}
+
+/**
+ * Resumo da viagem aberta a partir das linhas já lidas (fetchUserData).
+ * Mesma conta do bloco de dados: saldo = fretes − despesas −
+ * abastecimentos (rateio manda no abastecimento). A média é a mesma
+ * regra do app (getWeightedTripAverageConsumption): médias válidas
+ * gravadas nos abastecimentos de tanque cheio, ponderadas pelos
+ * litros — nunca distância (que pode ser estimada) dividida por
+ * litros comprados. Sem média válida gravada, null.
+ */
+export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
+  if (!data.trip) return null;
+  const freightsTotal = round2(
+    data.freights.reduce((sum, freight) => sum + num(freight.gross_value), 0),
+  );
+  const commissionsTotal = round2(
+    data.freights.reduce(
+      (sum, freight) => sum + num(freight.commission_value),
+      0,
+    ),
+  );
+  const expensesTotal = round2(
+    data.expenses.reduce((sum, expense) => sum + num(expense.value), 0),
+  );
+  const fuelingsTotal = round2(
+    data.fuelings.reduce(
+      (sum, fueling) => sum + num(fueling.allocated_value ?? fueling.total_value),
+      0,
+    ),
+  );
+  const litersTotal = round2(
+    data.fuelings.reduce((sum, fueling) => sum + num(fueling.liters), 0),
+  );
+  const freightKm = data.freights.reduce((sum, freight) => {
+    const diff = num(freight.km_final) - num(freight.km_initial);
+    return diff > 0 ? sum + diff : sum;
+  }, 0);
+  const rawDistance = freightKm > 0
+    ? freightKm
+    : num(data.trip.estimated_distance);
+  const distanceKm = rawDistance > 0 ? round2(rawDistance) : null;
+  // Média ponderada das médias gravadas (average) dos fechamentos
+  // de tanque cheio, com peso nos litros do trecho inteiro (parciais
+  // entre um fechamento e outro somam no peso do fechamento) —
+  // igual ao app (getWeightedTripAverageConsumption). distanceKm é
+  // só informativo e não entra na conta.
+  let segmentLiters = 0;
+  let weightedAverage = 0;
+  let averageLiters = 0;
+  // Sequência real (km, data, id), não ordem de cadastro: parcial
+  // cadastrado por último mas anterior no km pesa no trecho dele.
+  for (const fueling of sortFuelingsByTimeline(data.fuelings)) {
+    segmentLiters += num(fueling.liters);
+    if (fueling.full_tank === true) {
+      if (num(fueling.average) > 0 && segmentLiters > 0) {
+        weightedAverage += num(fueling.average) * segmentLiters;
+        averageLiters += segmentLiters;
+      }
+      segmentLiters = 0;
+    }
+  }
+  const averageKmPerLiter = averageLiters > 0
+    ? round2(weightedAverage / averageLiters)
+    : null;
+  return {
+    tripLabel: sanitizeText(buildTripLabel(data.trip, data.freights)).text,
+    freightsCount: data.freights.length,
+    freightsTotal,
+    commissionsTotal,
+    expensesCount: data.expenses.length,
+    expensesTotal,
+    fuelingsCount: data.fuelings.length,
+    fuelingsTotal,
+    litersTotal,
+    balance: round2(
+      freightsTotal - commissionsTotal - expensesTotal - fuelingsTotal,
+    ),
+    averageKmPerLiter,
+    distanceKm,
+  };
+}
+
+/** Fala curta que acompanha o cartão de resumo, sem repetir os números. */
+export function tripSummaryReply(summary: BinoTripSummary): string {
+  const lancamentos = summary.freightsCount + summary.expensesCount +
+    summary.fuelingsCount;
+  if (lancamentos === 0) {
+    return "Tua viagem tá aberta e ainda sem lançamento. Montei o resumo pra ti aí embaixo — por enquanto tá tudo zerado.";
+  }
+  if (summary.balance > 0) {
+    return "Montei o resumo da tua viagem aí embaixo. Por enquanto ela tá no positivo — confere os números no cartão.";
+  }
+  if (summary.balance < 0) {
+    return "Montei o resumo da tua viagem aí embaixo. Por enquanto ela tá no negativo — confere os números no cartão.";
+  }
+  return "Montei o resumo da tua viagem aí embaixo. Por enquanto ela tá no zero a zero — confere os números no cartão.";
+}
+
+// Rótulo do caminhão sem placa, nunca: marca, modelo e ano, sanitizado
+// (modelo digitado como placa sai mascarado, igual ao bloco de dados).
+export function vehicleLabel(vehicle: BinoVehicleRow): string {
+  const parts = [vehicle.brand, vehicle.model, vehicle.year]
+    .filter((part) => part !== null && part !== undefined && part !== "")
+    .join(" ");
+  const clean = sanitizeText(parts).text.replace(/\s+/g, " ").trim()
+    .slice(0, 80);
+  return clean.length > 0 ? clean : "Caminhão cadastrado";
+}
+
+const VEHICLE_CHOICE_HEADER = "Qual caminhão vai nessa viagem?";
+const VEHICLE_CHOICE_REPEAT = "Não peguei qual caminhão.";
+
+function vehicleChoiceQuestion(
+  free: BinoVehicleRow[],
+  repeat: boolean,
+): string {
+  const list = free.map((vehicle, index) =>
+    `${index + 1}) ${vehicleLabel(vehicle)}`
+  ).join("\n");
+  return repeat
+    ? `${VEHICLE_CHOICE_REPEAT} Me fala o número ou o nome:\n${list}`
+    : `${VEHICLE_CHOICE_HEADER}\n${list}\nMe fala o número ou o nome dele.`;
+}
+
+export interface VehicleChoiceQuestion {
+  labels: string[];
+  /** true quando já é a repetição curta (só repete uma vez). */
+  repeat: boolean;
+}
+
+/**
+ * Lê de volta a pergunta de escolha do histórico — é assim que o
+ * estado da escolha é reconstruído, igual à coleta de lançamento:
+ * sem guardar nada novo no servidor. A lista numerada na própria fala
+ * do Bino é a fonte do que foi oferecido.
+ */
+export function parseVehicleChoiceQuestion(
+  text: string,
+): VehicleChoiceQuestion | null {
+  const repeat = text.includes(VEHICLE_CHOICE_REPEAT);
+  if (!repeat && !text.includes(VEHICLE_CHOICE_HEADER)) return null;
+  const labels: string[] = [];
+  for (const line of text.split("\n")) {
+    const match = line.trim().match(/^(\d{1,2})\)\s+(.+)$/);
+    if (match && Number(match[1]) === labels.length + 1) {
+      labels.push(match[2].trim());
+    }
+  }
+  if (labels.length < 2) return null;
+  return { labels, repeat };
+}
+
+const ORDINAL_WORDS: Record<string, number> = {
+  primeiro: 0,
+  primeira: 0,
+  segundo: 1,
+  segunda: 1,
+  terceiro: 2,
+  terceira: 2,
+  quarto: 3,
+  quarta: 3,
+  quinto: 4,
+  quinta: 4,
+  sexto: 5,
+  sexta: 5,
+  setimo: 6,
+  setima: 6,
+  oitavo: 7,
+  oitava: 7,
+  nono: 8,
+  nona: 8,
+  decimo: 9,
+  decima: 9,
+};
+
+/**
+ * Casa a resposta da escolha ("1", "o segundo", "o Scania", "R450")
+ * com a lista que foi oferecida. Ambíguo ou fora da lista: null —
+ * nunca chuta caminhão.
+ */
+export function matchVehicleAnswer(
+  text: string,
+  labels: string[],
+): number | null {
+  const normalized = normalizeForRules(text).replace(/[?.!]+$/, "").trim();
+  const byName = (phrase: string): number | null => {
+    const clean = phrase.replace(/^(o|a|um|uma|esse|essa|no|na)\s+/, "")
+      .trim();
+    if (clean.length < 2) return null;
+    const tokens = clean.split(" ");
+    const matches = labels
+      .map((label, index) => ({ label: normalizeForRules(label), index }))
+      .filter(({ label }) =>
+        label.includes(clean) ||
+        tokens.every((token) => label.split(" ").includes(token))
+      );
+    return matches.length === 1 ? matches[0].index : null;
+  };
+
+  const ordinal = normalized.match(
+    /^(?:o\s+|a\s+)?(primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|setim[oa]|oitav[oa]|non[oa]|decim[oa])$/,
+  );
+  if (ordinal) {
+    const index = ORDINAL_WORDS[ordinal[1]];
+    return index < labels.length ? index : null;
+  }
+  const numbered = normalized.match(
+    /^(?:o\s+|a\s+)?(?:numero\s+|opcao\s+)?(\d{1,2})(?:\s*[).]?\s*(.*))?$/,
+  );
+  if (numbered) {
+    const index = Number(numbered[1]) - 1;
+    if (index < 0 || index >= labels.length) return null;
+    const rest = (numbered[2] ?? "").trim();
+    // "2, o Volvo": número e nome precisam apontar pro mesmo.
+    if (rest && byName(rest) !== index) return null;
+    return index;
+  }
+  return byName(normalized);
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Caminhão citado pelo nome no próprio pedido ("abre viagem no Scania"). */
+function mentionedVehicle(
+  text: string,
+  vehicles: BinoVehicleRow[],
+): BinoVehicleRow | null {
+  const normalized = normalizeForRules(text);
+  const matches = vehicles.filter((vehicle) => {
+    const names = [vehicle.brand, vehicle.model]
+      .map((part) => normalizeForRules(String(part ?? "")))
+      .filter((name) => name.length >= 2);
+    return names.some((name) =>
+      new RegExp(`(^|\\s)${escapeRegExp(name)}(\\s|$)`).test(normalized)
+    );
+  });
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export type OpenTripFlowResult =
+  | { kind: "none" }
+  | { kind: "info"; reply: string }
+  | { kind: "question"; reply: string }
+  | { kind: "cancelled"; reply: string }
+  | { kind: "proposal"; reply: string; skillProposal: BinoSkillProposal };
+
+/**
+ * Fluxo determinístico de abrir viagem: pedido novo ou resposta da
+ * escolha de caminhão reconstruída do histórico. Só monta cartão com
+ * caminhão real, livre e sem ambiguidade — nunca inventa veículo.
+ */
+export function openTripFlow(
+  text: string,
+  history: BinoHistoryMessage[],
+  vehicles: BinoVehicleRow[],
+  openTrips: BinoTripRow[],
+  idempotencyKey?: string,
+): OpenTripFlowResult {
+  const known = vehicles.filter((vehicle) =>
+    typeof vehicle.id === "string" && UUID_PATTERN.test(vehicle.id)
+  );
+  const busyIds = new Set(
+    openTrips.map((trip) => trip.vehicle_id).filter(Boolean),
+  );
+  const free = known.filter((vehicle) => !busyIds.has(vehicle.id));
+  const proposalFor = (vehicle: BinoVehicleRow): OpenTripFlowResult => {
+    const label = vehicleLabel(vehicle);
+    return {
+      kind: "proposal",
+      reply:
+        `Montei pra abrir a viagem no ${label}. Confere o cartão aí embaixo e confirma se tiver certo — nada abre antes do teu toque.`,
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+        vehicleId: vehicle.id as string,
+        vehicleLabel: label,
+      },
+    };
+  };
+  const askChoice = (prefix?: string): OpenTripFlowResult => ({
+    kind: "question",
+    reply: (prefix ? `${prefix}\n` : "") + vehicleChoiceQuestion(free, false),
+  });
+
+  const lastBino = [...history].reverse().find((m) => m.role === "bino");
+  const pending = lastBino ? parseVehicleChoiceQuestion(lastBino.text) : null;
+  const normalized = normalizeForRules(text);
+
+  if (
+    pending && !isOpenTripIntent(text) &&
+    (isTripSummaryIntent(text) || isLaunchIntent(text))
+  ) {
+    return { kind: "none" };
+  }
+  if (pending && !isOpenTripIntent(text)) {
+    if (COLLECTION_CANCEL_PATTERN.test(normalized)) {
+      return {
+        kind: "cancelled",
+        reply: "Beleza, não abri viagem nenhuma. Quando quiser, me fala que eu abro contigo.",
+      };
+    }
+    const index = matchVehicleAnswer(text, pending.labels);
+    if (index !== null) {
+      const chosenLabel = pending.labels[index];
+      const candidates = free.filter((vehicle) =>
+        vehicleLabel(vehicle) === chosenLabel
+      );
+      if (candidates.length === 1) return proposalFor(candidates[0]);
+      if (candidates.length > 1) {
+        // Rótulos repetidos: o número só vale se a lista oferecida é
+        // exatamente a lista livre de agora, na mesma ordem.
+        const currentLabels = free.map(vehicleLabel);
+        const sameList = currentLabels.length === pending.labels.length &&
+          currentLabels.every((label, i) => label === pending.labels[i]);
+        if (sameList) return proposalFor(free[index]);
+        return askChoice("A lista de caminhões mudou aqui pra mim. Confere de novo:");
+      }
+      // O escolhido ganhou viagem aberta (ou saiu) desde a pergunta.
+      if (free.length >= 2) {
+        return askChoice(
+          `O ${chosenLabel} já tá com viagem aberta agora. Qual dos outros vai?`,
+        );
+      }
+      if (free.length === 1) {
+        return {
+          kind: "info",
+          reply:
+            `O ${chosenLabel} já tá com viagem aberta agora. Sobrou o ${vehicleLabel(free[0])} livre — se for ele, me fala "abre uma viagem" que eu monto o cartão.`,
+        };
+      }
+      return {
+        kind: "info",
+        reply:
+          "Agora todos os teus caminhões já tão com viagem aberta, então não abri outra. Pra abrir uma nova, encerra uma das abertas primeiro.",
+      };
+    }
+    if (pending.repeat) {
+      return {
+        kind: "info",
+        reply:
+          "Não consegui pegar qual caminhão é. Quando quiser, me fala \"abre uma viagem\" que eu te mostro as opções de novo.",
+      };
+    }
+    if (free.length >= 2) {
+      return {
+        kind: "question",
+        reply: vehicleChoiceQuestion(free, true),
+      };
+    }
+    if (free.length === 1) {
+      return {
+        kind: "info",
+        reply:
+          `Sobrou só o ${vehicleLabel(free[0])} livre agora. Se for ele, me fala "abre uma viagem" que eu monto o cartão.`,
+      };
+    }
+    return {
+      kind: "info",
+      reply:
+        "Agora todos os teus caminhões já tão com viagem aberta, então não abri outra. Pra abrir uma nova, encerra uma das abertas primeiro.",
+    };
+  }
+
+  if (!isOpenTripIntent(text)) return { kind: "none" };
+
+  if (known.length === 0) {
+    return {
+      kind: "info",
+      reply:
+        "Pra abrir uma viagem eu preciso de um caminhão cadastrado, e não achei nenhum na tua conta. Cadastra o teu em Ferramentas → Veículos e me chama aqui que eu abro a viagem contigo.",
+    };
+  }
+
+  const mentioned = mentionedVehicle(text, known);
+  if (mentioned) {
+    if (!busyIds.has(mentioned.id)) return proposalFor(mentioned);
+    return {
+      kind: "info",
+      reply:
+        `Tu já tem uma viagem aberta no ${vehicleLabel(mentioned)}, então não abri outra nele. Se quiser lançar nela, é só me pedir aqui.`,
+    };
+  }
+
+  if (free.length === 0) {
+    if (known.length === 1) {
+      return {
+        kind: "info",
+        reply:
+          `Tu já tem uma viagem aberta no ${vehicleLabel(known[0])}, então não abri outra. Se quiser lançar nela, é só me pedir aqui.`,
+      };
+    }
+    return {
+      kind: "info",
+      reply:
+        "Tu já tem viagem aberta em todos os teus caminhões cadastrados, então não abri outra. Pra abrir uma nova, encerra uma das abertas primeiro.",
+    };
+  }
+  if (free.length === 1) return proposalFor(free[0]);
+  return askChoice();
+}
+
+/**
+ * Veículos (sem placa, limite 20) e viagens abertas do usuário, com o
+ * JWT dele — a leitura própria da habilidade abrir_viagem.
+ */
+export async function fetchVehiclesAndOpenTrips(
+  token: string,
+  userId: string,
+): Promise<{ vehicles: BinoVehicleRow[]; openTrips: BinoTripRow[] }> {
+  const uid = encodeURIComponent(userId);
+  const [vehicles, openTrips] = await Promise.all([
+    postgrest(
+      `vehicles?select=id,brand,model,year&user_id=eq.${uid}&order=created_at.asc&limit=20`,
+      token,
+    ).then((result) => rows<BinoVehicleRow>(result)),
+    postgrest(
+      `trips?select=id,vehicle_id,status&status=eq.open&user_id=eq.${uid}&order=created_at.desc&limit=20`,
+      token,
+    ).then((result) => rows<BinoTripRow>(result)),
+  ]);
+  return { vehicles, openTrips };
+}
+
+export type ValidateSkillProposalResult =
+  | { ok: true; skillProposal: BinoSkillProposal }
+  | { ok: false; reason: string; reasonCode: string; status: number };
+
+/**
+ * Validação estrita do cartão de habilidade: só os campos do contrato,
+ * nome conhecido, uuids válidos e rótulo curto sem dado pessoal. O
+ * cliente devolve o cartão, mas quem manda é o servidor: veículo,
+ * viagem aberta e idempotência são conferidos de novo na confirmação.
+ */
+export function validateSkillProposalInput(
+  value: unknown,
+): ValidateSkillProposalResult {
+  const invalid = (
+    reason: string,
+    reasonCode: string,
+  ): ValidateSkillProposalResult => ({ ok: false, reason, reasonCode, status: 400 });
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return invalid(
+      "Não consegui ler esse pedido. Tenta de novo.",
+      "habilidade_invalida",
+    );
+  }
+  const record = value as Record<string, unknown>;
+  const allowed = ["name", "idempotencyKey", "vehicleId", "vehicleLabel"];
+  if (Object.keys(record).some((key) => !allowed.includes(key))) {
+    return invalid("Pedido com campo que eu não conheço. Tenta de novo.", "habilidade_invalida");
+  }
+  if (record.name !== "abrir_viagem") {
+    return invalid("Essa habilidade eu ainda não faço por aqui.", "habilidade_invalida");
+  }
+  if (
+    typeof record.idempotencyKey !== "string" ||
+    !UUID_PATTERN.test(record.idempotencyKey)
+  ) {
+    return invalid(
+      "Pedido sem identificação válida. Tenta de novo.",
+      "habilidade_invalida",
+    );
+  }
+  if (
+    typeof record.vehicleId !== "string" ||
+    !UUID_PATTERN.test(record.vehicleId)
+  ) {
+    return invalid("Caminhão inválido pra abrir a viagem.", "habilidade_invalida");
+  }
+  const label = typeof record.vehicleLabel === "string"
+    ? record.vehicleLabel.trim()
+    : "";
+  if (
+    label.length === 0 || label.length > 120 ||
+    sanitizeText(label).removed.length > 0
+  ) {
+    return invalid("Nome do caminhão inválido nesse pedido.", "habilidade_invalida");
+  }
+  return {
+    ok: true,
+    skillProposal: {
+      name: "abrir_viagem",
+      idempotencyKey: record.idempotencyKey,
+      vehicleId: record.vehicleId,
+      vehicleLabel: label,
+    },
+  };
+}
+
+export async function handleConfirmSkill(
+  token: string,
+  userId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const validated = validateSkillProposalInput(body.skillProposal);
+  if (!validated.ok) {
+    return jsonResponse(
+      { ok: false, reason: validated.reason, reasonCode: validated.reasonCode },
+      validated.status,
+    );
+  }
+  const proposal = validated.skillProposal;
+  const uid = encodeURIComponent(userId);
+
+  try {
+    // Gravação transacional (RPC bino_open_trip): serializa
+    // confirmações do mesmo veículo, confere repetição idempotente,
+    // posse do caminhão e ausência de viagem aberta e insere na
+    // mesma transação. Dois cartões diferentes pro mesmo veículo
+    // não abrem duas viagens: o segundo enxerga a do primeiro.
+    // Sem fallback silencioso: se o RPC ainda não existe em
+    // produção (migration aplica antes do deploy), o erro é 502
+    // honesto, nunca o check-then-insert inseguro de volta.
+    const opened = await postgrest("rpc/bino_open_trip", token, {
+      method: "POST",
+      body: { p_id: proposal.idempotencyKey, p_vehicle_id: proposal.vehicleId },
+    });
+    const outcome = (opened.data as { outcome?: string } | null)?.outcome;
+
+    if (outcome === "already_saved") {
+      return jsonResponse({
+        ok: true,
+        record: { table: "trips", id: proposal.idempotencyKey },
+        alreadySaved: true,
+      });
+    }
+    if (outcome === "vehicle_not_found") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Não achei esse caminhão na tua conta. Confere em Veículos e tenta de novo.",
+          reasonCode: "veiculo_nao_encontrado",
+        },
+        404,
+      );
+    }
+    if (outcome === "vehicle_busy") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: `Esse caminhão já tá com uma viagem aberta. Não abri outra nele.`,
+          reasonCode: "veiculo_com_viagem_aberta",
+        },
+        409,
+      );
+    }
+    if (outcome === "conflict") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Esse pedido entrou em conflito. Tenta de novo.",
+          reasonCode: "conflito_habilidade",
+        },
+        409,
+      );
+    }
+    if (opened.status < 200 || opened.status >= 300 || outcome !== "inserted") {
+      logBino({
+        user_id: userId,
+        decision: "error",
+        reason: "confirmar_habilidade_falhou",
+        skill: proposal.name,
+        status: opened.status,
+      });
+      const clientError = opened.status === 400 || opened.status === 422;
+      return jsonResponse(
+        {
+          ok: false,
+          reason: clientError
+            ? "Não consegui abrir essa viagem com esses dados. Confere e tenta de novo."
+            : "Não consegui abrir a viagem agora. Tenta de novo em alguns minutos.",
+          reasonCode: clientError ? "dados_invalidos" : "falha_ao_salvar",
+        },
+        clientError ? 422 : 502,
+      );
+    }
+
+    // A viagem já abriu: o rótulo do log sai da linha real do
+    // veículo (nunca do cartão), mas falha nessa leitura não pode
+    // transformar sucesso gravado em erro — cai no resumo genérico.
+    let summary = "abriu viagem";
+    try {
+      const vehicles = rows<BinoVehicleRow>(
+        await postgrest(
+          `vehicles?select=id,brand,model,year&id=eq.${encodeURIComponent(proposal.vehicleId)}&user_id=eq.${uid}&limit=1`,
+          token,
+        ),
+      );
+      if (vehicles[0]) summary = `abriu viagem no ${vehicleLabel(vehicles[0])}`;
+    } catch {
+      // Log é best effort; a abertura já está gravada.
+    }
+    await logActionBestEffort(token, {
+      user_id: userId,
+      action: "abrir_viagem",
+      record_table: "trips",
+      record_id: proposal.idempotencyKey,
+      summary,
+    });
+    logBino({
+      user_id: userId,
+      decision: "allow",
+      reason: "confirmar_habilidade",
+      skill: proposal.name,
+    });
+    return jsonResponse({
+      ok: true,
+      record: { table: "trips", id: proposal.idempotencyKey },
+    });
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "confirmar_habilidade_erro",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Não consegui abrir a viagem agora. Tenta de novo em alguns minutos.",
+        reasonCode: "falha_ao_salvar",
+      },
+      502,
+    );
+  }
+}
+
+export async function handleUndoSkill(
+  token: string,
+  userId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const record = body.record;
+  if (!record || typeof record !== "object" || Array.isArray(record)) {
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Não consegui ler o que é pra desfazer.",
+        reasonCode: "registro_invalido",
+      },
+      400,
+    );
+  }
+  const { table, id } = record as Record<string, unknown>;
+  if (table !== "trips") {
+    return jsonResponse(
+      { ok: false, reason: "Tipo de registro inválido.", reasonCode: "registro_invalido" },
+      400,
+    );
+  }
+  if (typeof id !== "string" || !UUID_PATTERN.test(id)) {
+    return jsonResponse(
+      { ok: false, reason: "Registro inválido pra desfazer.", reasonCode: "registro_invalido" },
+      400,
+    );
+  }
+
+  try {
+    // Desfazer transacional (RPC bino_undo_open_trip): trava a
+    // linha da viagem (mesmo lock do bino_confirm_launch), confere
+    // aberta e sem lançamentos e apaga na mesma transação.
+    // Lançamento simultâneo serializa com o desfazer — ou entra
+    // antes e barra, ou espera e é recusado com a viagem apagada;
+    // nunca entra pra ser apagado em cascata. Sem fallback
+    // silencioso: RPC ausente em produção é 502 honesto.
+    const undone = await postgrest("rpc/bino_undo_open_trip", token, {
+      method: "POST",
+      body: { p_id: id },
+    });
+    const outcome = (undone.data as { outcome?: string } | null)?.outcome;
+
+    if (outcome === "already_undone") {
+      // Idempotente igual ao desfazer de lançamento: já não existe
+      // pra este usuário, já está desfeito.
+      return jsonResponse({ ok: true, alreadyUndone: true });
+    }
+    if (outcome === "trip_not_open") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Essa viagem já foi encerrada, não dá pra desfazer a abertura dela.",
+          reasonCode: "viagem_encerrada",
+        },
+        409,
+      );
+    }
+    if (outcome === "has_launches") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Essa viagem já tem lançamento dentro, então não desfiz a abertura dela.",
+          reasonCode: "viagem_com_lancamentos",
+        },
+        409,
+      );
+    }
+    if (undone.status < 200 || undone.status >= 300 || outcome !== "undone") {
+      logBino({
+        user_id: userId,
+        decision: "error",
+        reason: "desfazer_habilidade_falhou",
+        status: undone.status,
+      });
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+          reasonCode: "falha_ao_desfazer",
+        },
+        502,
+      );
+    }
+    await logActionBestEffort(token, {
+      user_id: userId,
+      action: "desfazer_habilidade",
+      record_table: "trips",
+      record_id: id,
+      summary: "desfez abertura de viagem",
+    });
+    logBino({
+      user_id: userId,
+      decision: "allow",
+      reason: "desfazer_habilidade",
+      skill: "abrir_viagem",
+    });
+    return jsonResponse({ ok: true });
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "desfazer_habilidade_erro",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+        reasonCode: "falha_ao_desfazer",
+      },
+      502,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Cérebro — Gemini principal + fallbacks Groq e OpenRouter
 // ---------------------------------------------------------------------------
 
@@ -3418,6 +4388,7 @@ const SYSTEM_PROMPTS: Record<BinoRole, string> = {
     BINO_PERSONA_BASE +
     " " + BINO_APP_MAP +
     " Seu trabalho agora é conversar e ajudar com frete, rotas, contas, manutenção do caminhão e dúvidas do app. " +
+    "Aqui na conversa ele também consegue abrir viagem, lançar despesa, abastecimento e frete e ver o resumo da viagem: se ele perguntar como faz, diga que é só pedir aqui mesmo, tipo 'abre uma viagem', que você monta o cartão pra ele confirmar. Nunca diga que abriu, lançou ou salvou algo antes da confirmação dele no cartão. " +
     "Respostas curtas: no máximo 3 frases, salvo quando o usuário pedir detalhe.",
   moderator:
     BINO_PERSONA_BASE +
@@ -4690,7 +5661,7 @@ export async function analyzeImage(
 // ---------------------------------------------------------------------------
 // Mesma chave do Gemini, modelo de voz próprio. O padrão é o
 // Flash-Lite TTS atual (o preview 2.5 aposenta em 18/12/2026) com a
-// voz Puck, a mesma voz temporária dos vídeos: animada, jovem e
+// voz Fenrir, escolhida pelo Daniel ouvindo as provas das vozes:
 // consistente em todo lugar onde o Bino fala. O texto é sanitizado
 // ANTES de falar (CPF/placa/telefone nunca são falados), o áudio
 // gerado volta inline e não fica guardado no servidor. Falha de voz
@@ -4698,9 +5669,9 @@ export async function analyzeImage(
 // pra voz do celular avisando.
 
 export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
-export const DEFAULT_GEMINI_TTS_VOICE = "Puck";
+export const DEFAULT_GEMINI_TTS_VOICE = "Fenrir";
 export const MAX_VOICE_TEXT_LENGTH = 600;
-const TTS_TIMEOUT_MS = 30_000;
+const TTS_TIMEOUT_MS = 10_000;
 const TTS_SAMPLE_RATE = 24_000;
 
 export interface BinoVoiceAudio {
@@ -4756,7 +5727,10 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 /** PCM cru do Gemini (16-bit, 24 kHz, mono) vira WAV tocável no celular. */
-export function pcmToWavBase64(pcm: Uint8Array): string {
+export function pcmToWavBase64(
+  pcm: Uint8Array,
+  sampleRate: number = TTS_SAMPLE_RATE,
+): string {
   const header = new ArrayBuffer(44);
   const view = new DataView(header);
   const writeText = (offset: number, value: string) => {
@@ -4771,8 +5745,8 @@ export function pcmToWavBase64(pcm: Uint8Array): string {
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
   view.setUint16(22, 1, true);
-  view.setUint32(24, TTS_SAMPLE_RATE, true);
-  view.setUint32(28, TTS_SAMPLE_RATE * 2, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   writeText(36, "data");
@@ -4781,6 +5755,91 @@ export function pcmToWavBase64(pcm: Uint8Array): string {
   wav.set(new Uint8Array(header), 0);
   wav.set(pcm, 44);
   return bytesToBase64(wav);
+}
+
+/**
+ * Só o PCM de dentro do WAV do Gemini. Ele devolve WAV com um chunk
+ * C2PA (proveniência) depois do áudio: se esse arquivo for tratado
+ * como PCM cru e embrulhado de novo, o player toca o cabeçalho e o
+ * C2PA como um estouro de ruído no final (foi o ruído ouvido na
+ * prova da voz). Aqui a gente lê os chunks e fica só com o `data`.
+ * WAV torto ou em formato que não sabemos tocar volta null.
+ */
+export function extractWavPcm(
+  wav: Uint8Array,
+): { pcm: Uint8Array; sampleRate: number } | null {
+  const tag = (offset: number) =>
+    String.fromCharCode(...wav.subarray(offset, offset + 4));
+  if (wav.length < 44 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  let sampleRate = 0;
+  let offset = 12;
+  while (offset + 8 <= wav.length) {
+    const id = tag(offset);
+    const size = view.getUint32(offset + 4, true);
+    const start = offset + 8;
+    if (start + size > wav.length) return null;
+    if (id === "fmt ") {
+      if (size < 16) return null;
+      const audioFormat = view.getUint16(start, true);
+      const channels = view.getUint16(start + 2, true);
+      const bitsPerSample = view.getUint16(start + 14, true);
+      sampleRate = view.getUint32(start + 4, true);
+      // Só PCM 16-bit mono é o que o app toca; outro formato é erro
+      // honesto de voz, nunca áudio na velocidade errada.
+      if (audioFormat !== 1 || channels !== 1 || bitsPerSample !== 16) {
+        return null;
+      }
+    } else if (id === "data") {
+      if (!sampleRate) return null;
+      return { pcm: wav.slice(start, start + size - (size % 2)), sampleRate };
+    }
+    offset = start + size + (size % 2);
+  }
+  return null;
+}
+
+/**
+ * Limpa as pontas do PCM sem cortar fala: apara o silêncio longo do
+ * final (deixando uma folga depois da última sílaba) e aplica fade
+ * curtinho nas duas pontas, pra não estalar se o modelo terminar no
+ * meio de uma onda. Fala até o fim fica inteira, só com o fade.
+ */
+export function cleanVoicePcm(
+  pcm: Uint8Array,
+  sampleRate: number = TTS_SAMPLE_RATE,
+): Uint8Array {
+  const total = Math.floor(pcm.length / 2);
+  if (total === 0) return pcm.slice(0, 0);
+  const view = new DataView(pcm.buffer, pcm.byteOffset, total * 2);
+  const sample = (index: number) => view.getInt16(index * 2, true);
+  // Última janela de 5 ms com energia de fala (RMS acima de ~-50 dBFS).
+  const windowSamples = Math.max(1, Math.round(sampleRate * 0.005));
+  let lastSpeechEnd = total;
+  for (let end = total; end > 0; end -= windowSamples) {
+    const start = Math.max(0, end - windowSamples);
+    let sum = 0;
+    for (let i = start; i < end; i += 1) sum += sample(i) * sample(i);
+    if (Math.sqrt(sum / (end - start)) > 100) {
+      lastSpeechEnd = end;
+      break;
+    }
+    if (start === 0) lastSpeechEnd = total; // tudo quieto: não mexe
+  }
+  const pad = Math.round(sampleRate * 0.1);
+  const keep = Math.min(total, lastSpeechEnd + pad);
+  const out = new Uint8Array(keep * 2);
+  const outView = new DataView(out.buffer);
+  const fadeIn = Math.min(keep, Math.round(sampleRate * 0.005));
+  const fadeOut = Math.min(keep, Math.round(sampleRate * 0.03));
+  for (let i = 0; i < keep; i += 1) {
+    let gain = 1;
+    if (i < fadeIn) gain = Math.min(gain, i / fadeIn);
+    const fromEnd = keep - 1 - i;
+    if (fromEnd < fadeOut) gain = Math.min(gain, fromEnd / fadeOut);
+    outView.setInt16(i * 2, Math.round(sample(i) * gain), true);
+  }
+  return out;
 }
 
 export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> {
@@ -4859,20 +5918,28 @@ export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> 
     } catch {
       return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
     }
-    // WAV já pronto (cabeçalho RIFF) volta como veio; PCM cru ganha
-    // cabeçalho. Menos de 0,1s é lixo, não fala.
-    const isWav = pcm.length > 44 &&
+    // O Gemini pode devolver WAV pronto (com chunk C2PA depois do
+    // áudio) ou PCM cru. Nos dois casos sai daqui um WAV limpo, só
+    // com a fala: metadado nunca vira ruído no final. Menos de 0,1s
+    // é lixo, não fala.
+    const isRiff = pcm.length > 44 &&
       pcm[0] === 0x52 && pcm[1] === 0x49 && pcm[2] === 0x46 && pcm[3] === 0x46;
-    const pcmBytes = isWav ? pcm.length - 44 : pcm.length;
-    if (pcmBytes < TTS_SAMPLE_RATE * 2 * 0.1) {
+    const extracted = isRiff ? extractWavPcm(pcm) : null;
+    if (isRiff && !extracted) {
       return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
     }
+    const sampleRate = extracted?.sampleRate ?? TTS_SAMPLE_RATE;
+    const rawPcm = extracted?.pcm ?? pcm;
+    if (rawPcm.length < sampleRate * 2 * 0.1) {
+      return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
+    }
+    const cleanPcm = cleanVoicePcm(rawPcm, sampleRate);
     return {
       ok: true,
       audio: {
-        data: isWav ? inline.data : pcmToWavBase64(pcm),
+        data: pcmToWavBase64(cleanPcm, sampleRate),
         mimeType: "audio/wav",
-        durationSeconds: Math.round((pcmBytes / (TTS_SAMPLE_RATE * 2)) * 10) / 10,
+        durationSeconds: Math.round((cleanPcm.length / (sampleRate * 2)) * 10) / 10,
         provider: "gemini",
         model,
         voice,
@@ -4989,6 +6056,12 @@ export async function handleRequest(req: Request): Promise<Response> {
     if (bodyRecord.action === "desfazer_lancamento") {
       return handleUndoLaunch(token, userId, bodyRecord);
     }
+    if (bodyRecord.action === "confirmar_habilidade") {
+      return handleConfirmSkill(token, userId, bodyRecord);
+    }
+    if (bodyRecord.action === "desfazer_habilidade") {
+      return handleUndoSkill(token, userId, bodyRecord);
+    }
     if (bodyRecord.action === "falar_resposta") {
       // Botão Ouvir: fala uma resposta já mostrada. Cota própria de
       // voz; texto sanitizado antes de falar; falha devolve código
@@ -5020,7 +6093,9 @@ export async function handleRequest(req: Request): Promise<Response> {
       }
       const spoken = await synthesizeSpeech(rawText);
       if (!spoken.ok || !spoken.audio) {
-        if (spoken.definitive) refundVoiceRateLimit(userId, voiceRate.day);
+        // Não ouviu nada, não paga cota: estorna em qualquer falha,
+        // senão uma queda do Gemini esgota o Ouvir do dia inteiro.
+        refundVoiceRateLimit(userId, voiceRate.day);
         logBino({ role: "chat", user_id: userId, decision: "error", reason: spoken.reasonCode, voice: true });
         return jsonResponse(
           {
@@ -5256,12 +6331,79 @@ export async function handleRequest(req: Request): Promise<Response> {
       deterministicSuffix = commandReply;
     }
 
+    // Precedência dos fluxos determinísticos (docs/bino-habilidades.md):
+    // 1) comando do próprio chat; 2) escolha de caminhão pendente
+    // (resposta, cancelamento ou repetir o pedido); 3) intenção
+    // explícita de habilidade nova (abrir viagem, resumo) — "abre uma
+    // viagem" no meio de uma coleta de lançamento NÃO é resposta da
+    // coleta, é pedido novo: ele interrompe a coleta (com aviso na
+    // fala, o rascunho não fica guardado) porque tratar como resposta
+    // corromperia o lançamento e abrir viagem exige confirmação no
+    // cartão de qualquer jeito; 4) coleta de lançamento em andamento;
+    // 5) lançamento novo; 6) cérebro. Intenção explícita de lançar ou
+    // de resumo abandona uma escolha de caminhão pendente. Habilidade
+    // é só texto/áudio: legenda de foto nunca dispara abrir viagem
+    // nem resumo.
+    const lastBino = [...sanitizedHistory].reverse().find(
+      (message) => message.role === "bino",
+    );
+    const collectingLaunch = !image && lastBino
+      ? isCollectionQuestion(lastBino.text)
+      : false;
+    const pendingChoice = !image && !commandReply && lastBino
+      ? parseVehicleChoiceQuestion(lastBino.text)
+      : null;
+    const openIntent = !image && !commandReply &&
+      isOpenTripIntent(sanitized.text);
+    const summaryIntent = !image && !commandReply && !openIntent &&
+      isTripSummaryIntent(sanitized.text);
+    const answeringChoice = pendingChoice !== null && !summaryIntent &&
+      !isLaunchIntent(sanitized.text);
+    if (openIntent || answeringChoice) {
+      try {
+        const { vehicles, openTrips } = await fetchVehiclesAndOpenTrips(
+          token,
+          userId,
+        );
+        const skillFlow = openTripFlow(
+          sanitized.text,
+          sanitizedHistory,
+          vehicles,
+          openTrips,
+        );
+        if (skillFlow.kind !== "none") {
+          const prefix = collectingLaunch
+            ? "Deixei aquele lançamento de lado por agora — quando a viagem estiver aberta, tu me pede de novo que eu monto o cartão dele.\n\n"
+            : "";
+          return deterministic(
+            prefix + skillFlow.reply,
+            skillFlow.kind === "proposal"
+              ? { skillProposal: skillFlow.skillProposal }
+              : {},
+          );
+        }
+      } catch (error) {
+        logBino({
+          role,
+          user_id: userId,
+          decision: "error",
+          reason: "leitura_veiculos_falhou",
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return deterministic(
+          "Não consegui ver teus caminhões agora pra abrir a viagem. Tenta de novo em alguns minutos que eu abro contigo.",
+        );
+      }
+    }
+
     // Comando do chat tem precedência sobre a coleta, igual ao texto:
     // com foto ele vira sufixo da análise e nenhum cartão é montado.
     // Foto nova não continua coleta antiga: legenda "hoje" não
     // completa rascunho anterior nem bloqueia a leitura nova.
     // A legenda atual corrige a notinha via captionDraft abaixo.
-    const flow: LaunchFlowResult = commandReply
+    // Pedido de resumo também não é resposta de coleta: pula o fluxo
+    // de lançamento e responde com o cartão de resumo mais abaixo.
+    const flow: LaunchFlowResult = commandReply || summaryIntent
       ? { kind: "none" }
       : launchFlow(sanitized.text, image ? [] : sanitizedHistory);
     if (flow.kind === "question" || flow.kind === "complete") {
@@ -5303,10 +6445,25 @@ export async function handleRequest(req: Request): Promise<Response> {
           tripLabel: buildTripLabel(userData.trip, userData.freights),
         };
       }
+      if (summaryIntent) {
+        const prefix = collectingLaunch
+          ? "Deixei aquele lançamento de lado por agora — tu me pede de novo depois que eu monto o cartão dele.\n\n"
+          : "";
+        const tripSummary = buildTripSummary(userData);
+        if (!tripSummary) {
+          return deterministic(
+            prefix +
+              "Não achei viagem aberta pra resumir. Quer que eu abra uma pra ti? Me fala \"abre uma viagem\" aqui mesmo que eu monto o cartão — ou abre em Operação → Nova Viagem.",
+          );
+        }
+        return deterministic(prefix + tripSummaryReply(tripSummary), {
+          summary: tripSummary,
+        });
+      }
       if (flow.kind === "complete") {
         if (!userData.trip) {
           const reply =
-            "Pra eu lançar, precisa ter uma viagem aberta. Abre em Operação → Nova Viagem e me pede de novo que eu monto o cartão.";
+            "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro contigo aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
           if (!image) return await deterministic(reply);
           deterministicSuffix = reply;
         } else {
@@ -5341,6 +6498,12 @@ export async function handleRequest(req: Request): Promise<Response> {
         reason: "leitura_dados_falhou",
         error: error instanceof Error ? error.name : "unknown",
       });
+      if (summaryIntent) {
+        // Falha de leitura não vira resumo zerado nem número inventado.
+        return deterministic(
+          "Não consegui ler os dados da tua viagem agora pra montar o resumo. Tenta de novo em alguns minutos que eu te mostro.",
+        );
+      }
       if (flow.kind === "complete") {
         const reply =
           "Não consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço contigo.";
@@ -5478,7 +6641,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         brain.text = summary;
       } else if (!tripContext) {
         deterministicSuffix =
-          "Pra eu lançar isso, precisa ter uma viagem aberta. Abre em Operação → Nova Viagem e me manda a foto de novo que eu monto o cartão.";
+          "Pra eu lançar isso, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" por texto ou áudio que eu abro contigo aqui mesmo — ou abre em Operação → Nova Viagem. Depois me manda a foto de novo que eu monto o cartão.";
         brain.text = summary;
       } else if (question) {
         deterministicSuffix = question;

@@ -15,6 +15,7 @@ import {
   scaledImageDimensions,
   callBinoChatWithProposal,
   confirmBinoProposal,
+  confirmBinoSkill,
   clearAllBinoConversations,
   clearPendingBinoMessages,
   clearPendingBinoMessagesForChat,
@@ -40,6 +41,8 @@ import {
   markBinoAsUsed,
   queueBinoMessage,
   parseBinoProposal,
+  parseBinoSkillProposal,
+  parseBinoTripSummary,
   queueBinoMessageForChat,
   readBinoHistory,
   readPendingBinoMessages,
@@ -51,8 +54,11 @@ import {
   searchBinoConversations,
   titleFromMessage,
   undoBinoRecord,
+  undoBinoSkill,
   type BinoChatMessage,
   type BinoProposal,
+  type BinoSkillProposal,
+  type BinoTripSummary,
 } from "@/lib/binoChat";
 
 const invokeMock = vi.hoisted(() => vi.fn());
@@ -1119,6 +1125,8 @@ describe("revisores PR #312: recusa definitiva, desfazer idempotente e conversa 
       ["viagem_nao_encontrada", /Não achei essa viagem/i],
       ["valor_invalido", /valor não serve pra lançar/i],
       ["categoria_invalida", /categoria não existe no app/i],
+      // Compartilhado com a habilidade: aqui a frase é do lançamento.
+      ["dados_invalidos", /Não consegui salvar esse lançamento com esses dados/i],
     ];
     for (const [reasonCode, frase] of casos) {
       invokeMock.mockResolvedValue({
@@ -1670,6 +1678,321 @@ describe("foto do Bino (função bino)", () => {
     }
   });
 
+});
+
+describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
+  const skill: BinoSkillProposal = {
+    name: "abrir_viagem",
+    idempotencyKey: "77777777-7777-4777-8777-777777777777",
+    vehicleId: "88888888-8888-4888-8888-888888888888",
+    vehicleLabel: "1513 truck grade baixa",
+  };
+  const summary: BinoTripSummary = {
+    tripLabel: "Osório → São Paulo",
+    freightsCount: 3,
+    freightsTotal: 12450,
+    commissionsTotal: 2116.5,
+    expensesCount: 7,
+    expensesTotal: 843.2,
+    fuelingsCount: 4,
+    fuelingsTotal: 2890.4,
+    litersTotal: 462,
+    balance: 6599.9,
+    averageKmPerLiter: 3.2,
+    distanceKm: 1478,
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("habilidade válida passa limpa; torta some sem quebrar o chat", async () => {
+    expect(
+      parseBinoSkillProposal({ ...skill, campoEstranho: "sai fora" }),
+    ).toEqual(skill);
+    const invalidas: unknown[] = [
+      null,
+      "abrir_viagem",
+      { ...skill, name: "fechar_viagem" },
+      { ...skill, idempotencyKey: "habilidade-1" },
+      { ...skill, vehicleId: "caminhao-1" },
+      { ...skill, vehicleId: 42 },
+      { ...skill, vehicleLabel: "" },
+      { ...skill, vehicleLabel: "   " },
+    ];
+    for (const invalida of invalidas) {
+      expect(parseBinoSkillProposal(invalida)).toBeUndefined();
+      invokeMock.mockResolvedValue({
+        data: { ok: true, reply: "Beleza.", skillProposal: invalida },
+        error: null,
+      });
+      await expect(callBinoChatWithProposal("Abre uma viagem", [])).resolves.toEqual({
+        reply: "Beleza.",
+      });
+    }
+  });
+
+  it("resumo válido passa com média e sem média; torto some inteiro", async () => {
+    expect(parseBinoTripSummary({ ...summary, extra: 1 })).toEqual(summary);
+    expect(
+      parseBinoTripSummary({
+        ...summary,
+        averageKmPerLiter: null,
+        distanceKm: null,
+        balance: -1409.6,
+      }),
+    ).toMatchObject({
+      averageKmPerLiter: null,
+      distanceKm: null,
+      balance: -1409.6,
+    });
+    const invalidos: unknown[] = [
+      null,
+      "resumo",
+      { ...summary, tripLabel: "" },
+      { ...summary, freightsCount: -1 },
+      { ...summary, freightsCount: 1.5 },
+      { ...summary, freightsTotal: -10 },
+      { ...summary, commissionsTotal: Number.NaN },
+      { ...summary, expensesTotal: "843,20" },
+      { ...summary, litersTotal: -1 },
+      { ...summary, balance: Number.POSITIVE_INFINITY },
+      { ...summary, averageKmPerLiter: 0 },
+      { ...summary, averageKmPerLiter: "3,2" },
+      { ...summary, distanceKm: -5 },
+    ];
+    for (const invalido of invalidos) {
+      expect(parseBinoTripSummary(invalido)).toBeUndefined();
+      invokeMock.mockResolvedValue({
+        data: { ok: true, reply: "Beleza.", summary: invalido },
+        error: null,
+      });
+      await expect(callBinoChatWithProposal("Resumo?", [])).resolves.toEqual({
+        reply: "Beleza.",
+      });
+    }
+  });
+
+  it("texto e áudio devolvem habilidade e resumo; regra que segura não traz cartão", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Montei pra ti.", skillProposal: skill, summary },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Abre uma viagem", [])).resolves.toEqual({
+      reply: "Montei pra ti.",
+      skillProposal: skill,
+      summary,
+    });
+
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Olha o resumo:",
+        transcript: "Como tá a viagem?",
+        summary,
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).resolves.toEqual({
+      reply: "Olha o resumo:",
+      transcript: "Como tá a viagem?",
+      summary,
+    });
+
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        decision: "hold",
+        reason: "Isso vai para revisão.",
+        skillProposal: skill,
+        summary,
+      },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Oi", [])).resolves.toEqual({
+      reply: "Isso vai para revisão.",
+    });
+  });
+
+  it("confirmar habilidade chama a função e devolve a viagem; desfazer idem", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        record: { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+        alreadySaved: true,
+      },
+      error: null,
+    });
+    await expect(confirmBinoSkill(skill)).resolves.toEqual({
+      record: { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+      alreadySaved: true,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: { action: "confirmar_habilidade", skillProposal: skill },
+    });
+
+    invokeMock.mockResolvedValue({ data: { ok: true, alreadyUndone: true }, error: null });
+    await expect(
+      undoBinoSkill({ table: "trips", id: "99999999-9999-4999-8999-999999999999" }),
+    ).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: {
+        action: "desfazer_habilidade",
+        record: { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+      },
+    });
+  });
+
+  it("rede caindo ao abrir é resultado desconhecido, sem afirmar que não abriu", async () => {
+    const fetchError = Object.assign(
+      new Error("Failed to send a request to the Edge Function"),
+      { name: "FunctionsFetchError" },
+    );
+    invokeMock.mockResolvedValue({ data: null, error: fetchError });
+    const erro = await confirmBinoSkill(skill).catch(
+      (error_: unknown) => error_,
+    );
+    expect((erro as BinoChatError).message).toContain("Não sei se abri essa viagem");
+    expect((erro as BinoChatError).message).not.toContain("não abri nada");
+    expect(isUncertainBinoProposalError(erro)).toBe(true);
+
+    // Resposta sem registro de viagem não finge que abriu.
+    invokeMock.mockResolvedValue({
+      data: { ok: true, record: { table: "expenses", id: "exp-1" } },
+      error: null,
+    });
+    await expect(confirmBinoSkill(skill)).rejects.toMatchObject({
+      message: expect.stringContaining("não abre duas vezes"),
+    });
+  });
+
+  it("desfazer viagem com lançamentos é recusa definitiva com motivo simples", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: false,
+        reason: "constraint violation 23503",
+        reasonCode: "viagem_com_lancamentos",
+      },
+      error: null,
+    });
+    const erro = await undoBinoSkill({
+      table: "trips",
+      id: "99999999-9999-4999-8999-999999999999",
+    }).catch((error_: unknown) => error_);
+    expect((erro as BinoChatError).message).toMatch(/já tem lançamento/i);
+    expect((erro as BinoChatError).message).not.toMatch(/constraint/i);
+    expect(isDefinitiveBinoProposalError(erro)).toBe(true);
+    expect(isUncertainBinoProposalError(erro)).toBe(false);
+  });
+
+  it("recusa definitiva ao abrir viagem mostra o motivo, sem virar incerteza", async () => {
+    const casos: Array<[string, RegExp]> = [
+      ["veiculo_com_viagem_aberta", /já tá com uma viagem aberta/i],
+      ["veiculo_nao_encontrado", /Não achei esse caminhão/i],
+      ["conflito_habilidade", /entrou em conflito/i],
+      ["dados_invalidos", /Não consegui abrir essa viagem com esses dados/i],
+      ["habilidade_invalida", /pedido de abertura veio torto/i],
+    ];
+    for (const [reasonCode, frase] of casos) {
+      invokeMock.mockResolvedValue({
+        data: { ok: false, reason: "detalhe interno", reasonCode },
+        error: null,
+      });
+      const erro = await confirmBinoSkill(skill).catch(
+        (error_: unknown) => error_,
+      );
+      expect(erro).toBeInstanceOf(BinoChatError);
+      expect((erro as BinoChatError).message).toMatch(frase);
+      expect((erro as BinoChatError).message).not.toMatch(/Não sei se abri/i);
+      expect((erro as BinoChatError).message).not.toMatch(/detalhe interno/i);
+      expect(isDefinitiveBinoProposalError(erro)).toBe(true);
+      expect(isUncertainBinoProposalError(erro)).toBe(false);
+    }
+    // falha_ao_salvar continua incerta: pode ter aberto e a
+    // resposta se perdido, então o cartão não afirma que não abriu.
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "x", reasonCode: "falha_ao_salvar" },
+      error: null,
+    });
+    const incerto = await confirmBinoSkill(skill).catch(
+      (error_: unknown) => error_,
+    );
+    expect((incerto as BinoChatError).message).toMatch(/Não sei se abri/i);
+    expect(isDefinitiveBinoProposalError(incerto)).toBe(false);
+    expect(isUncertainBinoProposalError(incerto)).toBe(true);
+  });
+
+  it("cartão de habilidade e resumo guardados voltam da conversa sanitizados", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Abre uma viagem",
+      createdAt: "2026-12-16T00:00:00.000Z",
+    });
+    chat.messages.push(
+      {
+        id: "m2",
+        role: "bino",
+        text: "Montei pra ti.",
+        createdAt: "2026-12-16T00:01:00.000Z",
+        skillProposal: skill,
+        proposalStatus: "salvo",
+        savedRecord: { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+        summary,
+      },
+      {
+        id: "m3",
+        role: "bino",
+        text: "E essa outra?",
+        createdAt: "2026-12-16T00:02:00.000Z",
+        skillProposal: {
+          ...skill,
+          idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        },
+        proposalStatus: "salvando",
+      },
+      {
+        id: "m4",
+        role: "bino",
+        text: "Resumo torto guardado",
+        createdAt: "2026-12-16T00:03:00.000Z",
+        summary: { ...summary, balance: Number.NaN },
+      },
+      {
+        id: "m5",
+        role: "bino",
+        text: "Salvo sem registro de viagem",
+        createdAt: "2026-12-16T00:04:00.000Z",
+        skillProposal: {
+          ...skill,
+          idempotencyKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        },
+        proposalStatus: "salvo",
+        savedRecord: { table: "expenses", id: "exp-1" },
+      },
+    );
+    saveBinoConversations("conta-a", [chat]);
+    const [saved] = listBinoConversations("conta-a");
+    expect(saved.messages[1]).toMatchObject({
+      skillProposal: skill,
+      proposalStatus: "salvo",
+      savedRecord: { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+      summary,
+    });
+    // "salvando" preso vira erro incerto seguro, sem Cancelar.
+    expect(saved.messages[2].proposalStatus).toBe("erro");
+    expect(saved.messages[2].proposalUncertain).toBe(true);
+    expect(saved.messages[2].proposalError).toContain("não abre duas vezes");
+    // Resumo torto some, a resposta continua.
+    expect(saved.messages[3].summary).toBeUndefined();
+    expect(saved.messages[3].text).toBe("Resumo torto guardado");
+    // "salvo" com registro de outra tabela não finge que abriu.
+    expect(saved.messages[4].proposalStatus).toBe("erro");
+    expect(saved.messages[4].proposalUncertain).toBe(true);
+  });
 });
 
 describe("voz do Bino (Gemini TTS)", () => {
