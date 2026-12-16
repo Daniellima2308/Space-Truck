@@ -75,9 +75,8 @@ describe("estimativa de capacidade do tanque", () => {
     expect(button).toHaveTextContent("Teu tanque é de uns 275 litros");
     fireEvent.click(button);
     expect(screen.getByRole("button", { expanded: true })).toBeTruthy();
-    expect(
-      screen.getByText(/Maior enchimento que já vi/),
-    ).toHaveTextContent("268 litros");
+    expect(screen.getByText(/Maior enchimento que já vi/)).toBeTruthy();
+    expect(screen.getByText("268 litros")).toBeTruthy();
     expect(screen.getByText(/Não precisei te perguntar nada/)).toBeTruthy();
   });
 });
