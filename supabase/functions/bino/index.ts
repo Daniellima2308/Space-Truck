@@ -1392,12 +1392,19 @@ function mergeLaunchText(
   const value = parseMoneyValue(
     stationEarly ? text.replace(stationEarly, " ") : text,
   );
-  const extraFields = () => {
-    // Campo dito junto da resposta ("foi 650 no posto Graal")
-    // não se perde: a coleta não pergunta de novo.
+  const extraFields = (applyExplicitValue = false) => {
+    // Campo dito junto da resposta ("foi 650 no posto Graal",
+    // "ontem, mas o valor foi R$ 650") não se perde.
     if (stationEarly) next.station = stationEarly;
     const extraLiters = extractLiters(text);
     if (extraLiters !== undefined) next.liters = extraLiters;
+    if (
+      applyExplicitValue && value !== null &&
+      /r\$|\breais?\b/i.test(text)
+    ) {
+      next.value = value;
+      next.uncertainValue = undefined;
+    }
   };
   if (answering && pending === "confirmar_valor") {
     const negated = /^(nao|nunca)\b/.test(normalized) ||
@@ -1445,7 +1452,7 @@ function mergeLaunchText(
       next.date = undefined;
       next.dateKnown = true;
     }
-    extraFields();
+    extraFields(true);
     return next;
   }
   const explicitMoney = /r\$|\breais?\b/i.test(text);

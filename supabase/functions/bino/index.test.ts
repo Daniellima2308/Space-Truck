@@ -4332,3 +4332,20 @@ Deno.test("notinha handler: valor depois do posto na legenda é correção", asy
     restoreEnv();
   }
 });
+
+Deno.test("notinha: correção de valor junto da resposta da data vale", () => {
+  const history = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+    },
+  ];
+  const flow = launchFlow("ontem, mas o valor foi R$ 650", history);
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
+    assertEquals(flow.draft.value, 650);
+    assertEquals(flow.draft.category, "alimentacao");
+  }
+});
