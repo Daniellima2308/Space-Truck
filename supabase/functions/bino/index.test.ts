@@ -11,9 +11,10 @@ import {
   applyRules,
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
+  BINO_SKILLS,
   buildImagePrompt,
-  buildTankLevelReply,
   buildTripLabel,
+  buildTripSummary,
   buildUserDataSummary,
   chatCommandReply,
   callBrain,
@@ -30,18 +31,24 @@ import {
   fetchUserData,
   freightStatusForInsert,
   handleConfirmLaunch,
+  handleConfirmSkill,
   handleRequest,
   handleUndoLaunch,
+  handleUndoSkill,
   hasSensitiveData,
   isAdminUserId,
   isLaunchIntent,
+  isOpenTripIntent,
+  isTripSummaryIntent,
   launchFlow,
+  matchVehicleAnswer,
+  openTripFlow,
+  parseVehicleChoiceQuestion,
   isTransientProviderStatus,
   MAX_AUDIO_BYTES,
   MAX_HISTORY_MESSAGES,
   MAX_IMAGE_BYTES,
   parseMoneyValue,
-  parseTankLevelQuestion,
   parseProposal,
   proposalFromDraft,
   refundRateLimit,
@@ -57,6 +64,7 @@ import {
   validateReceipt,
   validateBinoHistory,
   validateProposalInput,
+  validateSkillProposalInput,
 } from "./index.ts";
 
 // ---------------------------------------------------------------------------
@@ -1934,7 +1942,7 @@ Deno.test("proposta: despesa de pedágio com verbo e valor", () => {
 
 Deno.test("proposta: abastecimento com posto e litros", () => {
   const proposal = parseProposal(
-    "registra abastecimento de R$ 1.240 no posto Graal, 200 litros de diesel, tanque cheio, km 100900",
+    "registra abastecimento de R$ 1.240 no posto Graal, 200 litros de diesel, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
@@ -1945,7 +1953,7 @@ Deno.test("proposta: abastecimento com posto e litros", () => {
 });
 
 Deno.test("proposta: abastecimento sem posto nem litros ainda propõe", () => {
-  const proposal = parseProposal("anota 300 reais de diesel, foi parcial, km 100900", PROPOSAL_CTX);
+  const proposal = parseProposal("anota 300 reais de diesel, foi parcial", PROPOSAL_CTX);
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 300);
@@ -1976,14 +1984,14 @@ Deno.test("proposta: sem verbo de lançamento não propõe", () => {
 
 Deno.test("proposta: abasteci/abastecer também é verbo de lançamento", () => {
   const proposal = parseProposal(
-    "abasteci 300 de diesel no posto Graal, enchi o tanque, km 100900",
+    "abasteci 300 de diesel no posto Graal, enchi o tanque",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 300);
   assertEquals(proposal.station, "Graal");
-  const infinitive = parseProposal("abastecer 250 reais de diesel, tanque cheio, km 100900", PROPOSAL_CTX);
+  const infinitive = parseProposal("abastecer 250 reais de diesel, tanque cheio", PROPOSAL_CTX);
   assert(infinitive !== null);
   assertEquals(infinitive.kind, "abastecimento");
   assertEquals(infinitive.value, 250);
@@ -2410,7 +2418,7 @@ Deno.test("sem viagem e com 2 caminhões, nenhum é escolhido no chute", async (
 
 Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inventa", () => {
   const proposal = parseProposal(
-    "registra abastecimento de 120 L de diesel por 600 reais, tanque cheio, km 100900",
+    "registra abastecimento de 120 L de diesel por 600 reais, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
@@ -2419,7 +2427,7 @@ Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inv
   assertEquals(proposal.liters, 120);
 
   const colado = parseProposal(
-    "abasteci 120L de diesel, paguei 600 reais, tanque cheio, km 100900",
+    "abasteci 120L de diesel, paguei 600 reais, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(colado !== null);
@@ -2434,7 +2442,7 @@ Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inv
 
   // Ponto decimal não é milhar: "1.5 L" é 1,5 litro, nunca 15.
   const decimal = parseProposal(
-    "abasteci 1.5 litros de diesel, paguei 10 reais, foi parcial, km 100900",
+    "abasteci 1.5 litros de diesel, paguei 10 reais, foi parcial",
     PROPOSAL_CTX,
   );
   assert(decimal !== null);
@@ -2480,7 +2488,7 @@ Deno.test("proposta: ontem na frase vira a data de ontem; sem data, hoje", () =>
   assertEquals(virada.date, "2026-02-28");
 
   const anteontem = parseProposal(
-    "registra abastecimento de 300 reais de diesel anteontem, tanque cheio, km 100900",
+    "registra abastecimento de 300 reais de diesel anteontem, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(anteontem !== null);
@@ -2514,8 +2522,8 @@ Deno.test("resumo: abastecimento rateado usa allocated_value nos totais", () => 
   });
   assert(summary.includes("Abastecimentos da viagem: 2, total R$\u00a0500,00") ||
     summary.includes("total R$ 500,00"));
-  // Saldo e custo por km também usam o rateado: 5000 - 500 = 4500.
-  assert(summary.includes("4.500"));
+  // Saldo usa o rateado e desconta comissão: 5000 - 850 - 500 = 3650.
+  assert(summary.includes("3.650"));
   assert(summary.includes("R$\u00a00,50 por km") || summary.includes("R$ 0,50 por km"));
 });
 
@@ -2587,7 +2595,6 @@ Deno.test("confirmação: data inexistente e valor que arredonda pra zero são r
   const fuelBase = {
     kind: "abastecimento",
     fullTank: true,
-    kmCurrent: 100900,
     idempotencyKey: PROPOSAL_CTX.idempotencyKey,
     tripId: PROPOSAL_CTX.tripId,
     value: 600,
@@ -2692,32 +2699,12 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", 
       "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
     );
   }
-  const kmQuestion = launchFlow("tanque cheio", [
+  const flow = launchFlow("tanque cheio", [
     ...history,
     { role: "user" as const, text: "posto Graal" },
     {
       role: "bino" as const,
       text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
-    },
-  ]);
-  assertEquals(kmQuestion.kind, "question");
-  if (kmQuestion.kind === "question") {
-    assertEquals(
-      kmQuestion.reply,
-      "Qual o km do painel agora? É ele que fecha a média certinha.",
-    );
-  }
-  const flow = launchFlow("100900", [
-    ...history,
-    { role: "user" as const, text: "posto Graal" },
-    {
-      role: "bino" as const,
-      text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
-    },
-    { role: "user" as const, text: "tanque cheio" },
-    {
-      role: "bino" as const,
-      text: "Qual o km do painel agora? É ele que fecha a média certinha.",
     },
   ]);
   assertEquals(flow.kind, "complete");
@@ -2729,7 +2716,6 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", 
     assertEquals(proposal.liters, 50);
     assertEquals(proposal.station, "Graal");
     assertEquals(proposal.fullTank, true);
-    assertEquals(proposal.kmCurrent, 100900);
     // "amanhã" respeitado: hoje do contexto é 2026-12-15.
     assertEquals(proposal.date, "2026-12-16");
   }
@@ -3723,7 +3709,6 @@ Deno.test("notinha handler: abastecimento completo monta cartão pré-preenchido
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -3822,7 +3807,6 @@ Deno.test("notinha handler: valor borrado pede confirmação, nunca chuta", asyn
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -3901,7 +3885,6 @@ Deno.test("notinha: leitura inválida ou com dado pessoal não vira lançamento"
   const comPlaca = validateReceipt({
     kind: "abastecimento",
     fullTank: true,
-    kmCurrent: 100900,
     value: 700,
     liters: 150,
     station: "Posto ABC1D23",
@@ -3951,7 +3934,6 @@ Deno.test("notinha handler: data da legenda manda mais que a da foto", async () 
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4048,7 +4030,7 @@ Deno.test("notinha: negar o valor borrado não confirma o candidato", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (const negacao of ["não é esse", "não, esse valor não está certo"]) {
@@ -4072,7 +4054,7 @@ Deno.test("notinha: confirmação com 'não' depois ainda confirma", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4097,7 +4079,6 @@ Deno.test("notinha handler: correção na legenda sem verbo de lançamento vale"
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4130,7 +4111,7 @@ Deno.test("notinha: negação iniciada por 'isso' e repetir negando não confirm
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4166,7 +4147,6 @@ Deno.test("notinha handler: posto com número e data explícita na legenda", asy
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4249,7 +4229,6 @@ Deno.test("notinha handler: 'cancela' na legenda e foto nova sem legenda não he
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4322,7 +4301,6 @@ Deno.test("notinha handler: foto nova com legenda 'hoje' não completa coleta an
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4367,7 +4345,6 @@ Deno.test("notinha handler: valor depois do posto na legenda é correção", asy
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Outro",
@@ -4480,7 +4457,6 @@ Deno.test("notinha handler: valor em reais depois do posto na legenda é correç
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Outro",
@@ -4540,7 +4516,6 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
   let receipt: unknown = {
     kind: "abastecimento",
     fullTank: true,
-    kmCurrent: 100900,
     value: 700,
     liters: 150,
     station: "Graal",
@@ -4577,7 +4552,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
     const abastecimento = await handleRequest(
       binoChatRequest("usuario-notinha-16", {
         role: "chat",
-        message: "foi abastecimento, 150 litros no posto Graal, tanque cheio, km 100900",
+        message: "foi abastecimento, 150 litros no posto Graal, tanque cheio",
         image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
       }),
     );
@@ -4602,7 +4577,7 @@ Deno.test("notinha: negar o candidato e afirmar outro valor corrige o borrado", 
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4627,7 +4602,6 @@ Deno.test("notinha handler: data dia/mês na legenda manda mais que a da foto", 
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4690,7 +4664,6 @@ Deno.test("notinha handler: nome do posto com palavra de categoria não troca o 
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
-        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4710,6 +4683,894 @@ Deno.test("notinha handler: nome do posto com palavra de categoria não troca o 
     assertEquals(body.proposal?.kind, "abastecimento");
     assertEquals(body.proposal?.liters, 150);
     assertEquals(body.proposal?.station, "Café da Estrada");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Habilidades do Bino (abrir viagem + resumo, docs/bino-habilidades.md)
+// ---------------------------------------------------------------------------
+
+const SKILL_VEHICLE_1 = {
+  id: "33333333-3333-4333-8333-333333333333",
+  brand: "Scania",
+  model: "R450",
+  year: 2021,
+};
+const SKILL_VEHICLE_2 = {
+  id: "44444444-4444-4444-8444-444444444444",
+  brand: "Volvo",
+  model: "FH",
+  year: 2020,
+};
+const SKILL_KEY = "55555555-5555-4555-8555-555555555555";
+
+Deno.test("habilidades: catálogo cobre agora e depois, com risco e confirmação", () => {
+  const byName = new Map(BINO_SKILLS.map((skill) => [skill.name, skill]));
+  for (
+    const name of [
+      "lancar_despesa",
+      "lancar_abastecimento",
+      "lancar_frete",
+      "abrir_viagem",
+      "resumo_viagem",
+    ]
+  ) {
+    assertEquals(byName.get(name)?.status, "ativa", name);
+  }
+  for (
+    const name of [
+      "fechar_viagem",
+      "consultar_media_nivel",
+      "manutencao",
+      "veiculos",
+      "space_px",
+    ]
+  ) {
+    assertEquals(byName.get(name)?.status, "depois", name);
+  }
+  for (const skill of BINO_SKILLS) {
+    assert(skill.description.length > 10, skill.name);
+    assert(["baixo", "medio", "alto"].includes(skill.risk), skill.name);
+    // Escrita sempre confirma no cartão; leitura nunca pede confirmação.
+    assertEquals(
+      skill.requiresConfirmation,
+      skill.kind === "escrita",
+      skill.name,
+    );
+  }
+  assertEquals(byName.get("abrir_viagem")?.params, ["vehicleId"]);
+});
+
+Deno.test("abrir viagem: intenções da fala real disparam, como e negação não", () => {
+  for (
+    const fala of [
+      "abre uma viagem",
+      "inicia uma viagem pra mim",
+      "quero abrir viagem",
+      "começa uma viagem nova",
+      "Abre viagem aí pra mim",
+      "preciso de uma viagem nova",
+      "cria uma viagem",
+      "pode abrir uma viagem pra mim?",
+      "quero que tu abra uma viagem",
+    ]
+  ) {
+    assert(isOpenTripIntent(fala), fala);
+  }
+  for (
+    const fala of [
+      "como abro uma viagem?",
+      "como faço pra abrir uma viagem?",
+      "onde abre uma viagem?",
+      "não quero abrir viagem agora",
+      "não abre viagem ainda",
+      "abri uma viagem ontem",
+      "abre o aplicativo pra mim",
+      "a viagem tá aberta?",
+    ]
+  ) {
+    assert(!isOpenTripIntent(fala), fala);
+  }
+});
+
+Deno.test("resumo: intenções disparam, pergunta específica não é resumo", () => {
+  for (
+    const fala of [
+      "como tá indo",
+      "como está a viagem?",
+      "resumo da viagem",
+      "quanto já gastei",
+      "quanto já ganhei nessa viagem?",
+      "saldo da viagem",
+      "me mostra o resumo",
+      "quanto eu já gastei?",
+      "quanto gastei na viagem?",
+      "quanto já gastei no total?",
+    ]
+  ) {
+    assert(isTripSummaryIntent(fala), fala);
+  }
+  for (
+    const fala of [
+      "quanto gastei de pedágio ontem?",
+      "quanto gastei com pedágio?",
+      "quanto gastei com o pedágio?",
+      "quanto gastei no posto?",
+      "quanto gastei na comida?",
+      "quanto gastei em comida?",
+      "quanto gastei em pedágio?",
+      "quanto gastei pra comida?",
+    "quanto gastei nos pedágios?",
+    "quanto gastei nas despesas?",
+    "quanto gastei do pedágio?",
+    "quanto gastei pro posto?",
+      "quanto gastei para comida?",
+      "quanto já ganhei com frete?",
+      "como vejo o resumo da viagem?",
+      "onde fica o resumo?",
+      "não quero o resumo da viagem",
+      "como tá o tempo na estrada?",
+    ]
+  ) {
+    assert(!isTripSummaryIntent(fala), fala);
+  }
+});
+
+Deno.test("abrir viagem: sem caminhão orienta cadastrar, sem cartão", () => {
+  const flow = openTripFlow("abre uma viagem", [], [], [], SKILL_KEY);
+  assertEquals(flow.kind, "info");
+  if (flow.kind === "info") assert(flow.reply.includes("Veículos"));
+});
+
+Deno.test("abrir viagem: um caminhão livre monta o cartão direto", () => {
+  const flow = openTripFlow(
+    "inicia uma viagem pra mim",
+    [],
+    [SKILL_VEHICLE_1],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "proposal");
+  if (flow.kind === "proposal") {
+    assertEquals(flow.skillProposal, {
+      name: "abrir_viagem",
+      idempotencyKey: SKILL_KEY,
+      vehicleId: SKILL_VEHICLE_1.id,
+      vehicleLabel: "Scania R450 2021",
+    });
+  }
+});
+
+Deno.test("abrir viagem: único caminhão já com viagem aberta não monta cartão", () => {
+  const flow = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1],
+    [{ id: PROPOSAL_CTX.tripId, vehicle_id: SKILL_VEHICLE_1.id, status: "open" }],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "info");
+  if (flow.kind === "info") {
+    assert(flow.reply.includes("já tem uma viagem aberta"));
+    assert(flow.reply.includes("Scania R450 2021"));
+  }
+});
+
+Deno.test("abrir viagem: vários livres pergunta com lista numerada", () => {
+  const flow = openTripFlow(
+    "quero abrir viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assert(flow.reply.includes("1) Scania R450 2021"));
+    assert(flow.reply.includes("2) Volvo FH 2020"));
+    const parsed = parseVehicleChoiceQuestion(flow.reply);
+    assertEquals(parsed?.labels, ["Scania R450 2021", "Volvo FH 2020"]);
+    assertEquals(parsed?.repeat, false);
+  }
+});
+
+Deno.test("abrir viagem: escolha por número, ordinal e nome monta o cartão", () => {
+  const question = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(question.kind, "question");
+  if (question.kind !== "question") return;
+  const history = [
+    { role: "user" as const, text: "abre uma viagem" },
+    { role: "bino" as const, text: question.reply },
+  ];
+  for (
+    const [resposta, vehicle] of [
+      ["2", SKILL_VEHICLE_2],
+      ["o segundo", SKILL_VEHICLE_2],
+      ["o Volvo", SKILL_VEHICLE_2],
+      ["FH", SKILL_VEHICLE_2],
+      ["1", SKILL_VEHICLE_1],
+      ["Scania", SKILL_VEHICLE_1],
+      ["R450", SKILL_VEHICLE_1],
+    ] as const
+  ) {
+    const flow = openTripFlow(
+      resposta,
+      history,
+      [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+      [],
+      SKILL_KEY,
+    );
+    assertEquals(flow.kind, "proposal", resposta);
+    if (flow.kind === "proposal") {
+      assertEquals(flow.skillProposal.vehicleId, vehicle.id, resposta);
+    }
+  }
+  // Nome ambíguo entre dois do mesmo modelo nunca chuta.
+  assertEquals(
+    matchVehicleAnswer("Scania", ["Scania R450 2021", "Scania P360 2019"]),
+    null,
+  );
+  assertEquals(matchVehicleAnswer("3", ["Scania R450 2021", "Volvo FH 2020"]), null);
+});
+
+Deno.test("abrir viagem: cancelar a escolha encerra sem cartão", () => {
+  const question = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(question.kind, "question");
+  if (question.kind !== "question") return;
+  const history = [
+    { role: "user" as const, text: "abre uma viagem" },
+    { role: "bino" as const, text: question.reply },
+  ];
+  for (const resposta of ["cancela", "deixa pra lá"]) {
+    const flow = openTripFlow(
+      resposta,
+      history,
+      [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+      [],
+      SKILL_KEY,
+    );
+    assertEquals(flow.kind, "cancelled", resposta);
+  }
+});
+
+Deno.test("abrir viagem: resposta que não casa repete uma vez e depois desiste", () => {
+  const question = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(question.kind, "question");
+  if (question.kind !== "question") return;
+  const history = [
+    { role: "user" as const, text: "abre uma viagem" },
+    { role: "bino" as const, text: question.reply },
+    { role: "user" as const, text: "o azul" },
+  ];
+  const repeat = openTripFlow(
+    "o azul",
+    history.slice(0, 2),
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(repeat.kind, "question");
+  if (repeat.kind !== "question") return;
+  assertEquals(parseVehicleChoiceQuestion(repeat.reply)?.repeat, true);
+  const desiste = openTripFlow(
+    "sei lá",
+    [...history, { role: "bino" as const, text: repeat.reply }],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(desiste.kind, "info");
+});
+
+Deno.test("abrir viagem: caminhão citado pelo nome dispensa a pergunta", () => {
+  const flow = openTripFlow(
+    "abre uma viagem no Volvo",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "proposal");
+  if (flow.kind === "proposal") {
+    assertEquals(flow.skillProposal.vehicleId, SKILL_VEHICLE_2.id);
+  }
+  // Citado mas já com viagem aberta: avisa, sem cartão.
+  const ocupado = openTripFlow(
+    "abre uma viagem no Volvo",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [{ id: PROPOSAL_CTX.tripId, vehicle_id: SKILL_VEHICLE_2.id, status: "open" }],
+    SKILL_KEY,
+  );
+  assertEquals(ocupado.kind, "info");
+});
+
+Deno.test("resumo: totais, saldo com rateio e média ponderada das médias gravadas", () => {
+  const summary = buildTripSummary({
+    trip: {
+      id: PROPOSAL_CTX.tripId,
+      status: "open",
+      estimated_distance: 900,
+      created_at: "2026-12-14T10:00:00Z",
+    },
+    freights: [{
+      origin: "Osório",
+      destination: "São Paulo",
+      km_initial: 100000,
+      km_final: 101000,
+      gross_value: 5000,
+      commission_value: 850,
+    }],
+    expenses: [{ category: "pedagio", value: 200 }],
+    fuelings: [
+      {
+        station: "Graal",
+        total_value: 800,
+        allocated_value: 300,
+        liters: 100,
+        average: 4,
+        full_tank: true,
+      },
+      {
+        station: "Outro",
+        total_value: 200,
+        allocated_value: null,
+        liters: 100,
+        average: 6,
+        full_tank: true,
+      },
+    ],
+    vehicle: null,
+    maintenance: [],
+  });
+  assert(summary !== null);
+  assertEquals(summary.tripLabel, "Osório → São Paulo");
+  assertEquals(summary.freightsTotal, 5000);
+  assertEquals(summary.commissionsTotal, 850);
+  assertEquals(summary.expensesTotal, 200);
+  // Rateio manda: 300 + 200, nunca os 800 inteiros.
+  assertEquals(summary.fuelingsTotal, 500);
+  assertEquals(summary.litersTotal, 200);
+  assertEquals(summary.balance, 3450);
+  // Distância dos km do frete manda sobre a estimada: 1000 km.
+  assertEquals(summary.distanceKm, 1000);
+  // Média ponderada das médias gravadas: (4×100 + 6×100) / 200 = 5.
+  assertEquals(summary.averageKmPerLiter, 5);
+});
+
+Deno.test("resumo: média pondera litros do trecho inteiro, com parcial", () => {
+  const summary = buildTripSummary({
+    trip: { id: PROPOSAL_CTX.tripId, status: "open", estimated_distance: null, created_at: "2026-12-14T10:00:00Z" },
+    freights: [],
+    expenses: [],
+    fuelings: [
+      { total_value: 500, liters: 100, full_tank: false, average: 0 },
+      { total_value: 500, liters: 100, full_tank: true, average: 4 },
+      { total_value: 500, liters: 100, full_tank: true, average: 6 },
+    ],
+    vehicle: null,
+    maintenance: [],
+  });
+  // (4 x 200 + 6 x 100) / 300 = 4,67 — igual ao app.
+  assertEquals(summary?.averageKmPerLiter, 4.67);
+});
+
+Deno.test("resumo: sem média gravada válida a média é null, nunca inventada", () => {
+  const base = {
+    trip: {
+      id: PROPOSAL_CTX.tripId,
+      status: "open",
+      estimated_distance: 800,
+      created_at: "2026-12-14T10:00:00Z",
+    },
+    freights: [{ gross_value: 1000, commission_value: 0 }],
+    expenses: [],
+    vehicle: null,
+    maintenance: [],
+  };
+  // Distância estimada + litros comprados NÃO viram média (800/50
+  // seria média inventada): sem average gravado, null.
+  const semMediaGravada = buildTripSummary({
+    ...base,
+    fuelings: [{ total_value: 300, liters: 50, average: 0, full_tank: true }],
+  });
+  assertEquals(semMediaGravada?.distanceKm, 800);
+  assertEquals(semMediaGravada?.averageKmPerLiter, null);
+
+  // Média gravada sem tanque cheio não entra (regra do app).
+  const semTanqueCheio = buildTripSummary({
+    ...base,
+    fuelings: [{ total_value: 300, liters: 50, average: 3.2, full_tank: false }],
+  });
+  assertEquals(semTanqueCheio?.averageKmPerLiter, null);
+
+  // Com média válida gravada, ela manda mesmo sem distância nenhuma:
+  // 3,2 km/litro, nunca distância/litros.
+  const comMedia = buildTripSummary({
+    ...base,
+    trip: { ...base.trip, estimated_distance: null },
+    fuelings: [{ total_value: 300, liters: 50, average: 3.2, full_tank: true }],
+  });
+  assertEquals(comMedia?.distanceKm, null);
+  assertEquals(comMedia?.averageKmPerLiter, 3.2);
+
+  assertEquals(
+    buildTripSummary({
+      trip: null,
+      freights: [],
+      expenses: [],
+      fuelings: [],
+      vehicle: null,
+      maintenance: [],
+    }),
+    null,
+  );
+});
+
+Deno.test("confirmar habilidade: validação estrita recusa uuid torto e nome errado", () => {
+  const valid = {
+    name: "abrir_viagem",
+    idempotencyKey: SKILL_KEY,
+    vehicleId: SKILL_VEHICLE_1.id,
+    vehicleLabel: "Scania R450 2021",
+  };
+  assert(validateSkillProposalInput(valid).ok);
+  for (
+    const bad of [
+      { ...valid, name: "fechar_viagem" },
+      { ...valid, name: "pix" },
+      { ...valid, idempotencyKey: "nao-e-uuid" },
+      { ...valid, vehicleId: "123" },
+      { ...valid, vehicleLabel: "" },
+      { ...valid, vehicleLabel: "x".repeat(121) },
+      { ...valid, vehicleLabel: "ABC1D23" },
+      { ...valid, placa: "ABC1D23" },
+      null,
+      "abrir_viagem",
+    ]
+  ) {
+    const result = validateSkillProposalInput(bad);
+    assertEquals(result.ok, false, JSON.stringify(bad));
+    if (!result.ok) assertEquals(result.reasonCode, "habilidade_invalida");
+  }
+});
+
+Deno.test("confirmar habilidade: abre a viagem via RPC transacional e loga", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "bino_action_log": () => jsonOk([]),
+    "rpc/bino_open_trip": () => jsonOk({ outcome: "inserted" }),
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+  });
+  try {
+    const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: SKILL_KEY,
+        vehicleId: SKILL_VEHICLE_1.id,
+        vehicleLabel: "Scania R450 2021",
+      },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.json(), {
+      ok: true,
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    // A gravação é o RPC (conferência + inserção na mesma transação),
+    // nunca check-then-insert direto em trips.
+    const rpc = calls.find((call) =>
+      call.url.endsWith("/rest/v1/rpc/bino_open_trip")
+    );
+    assert(rpc !== undefined);
+    assertEquals(rpc.body, {
+      p_id: SKILL_KEY,
+      p_vehicle_id: SKILL_VEHICLE_1.id,
+    });
+    assertEquals(
+      calls.filter((call) => call.url.endsWith("/rest/v1/trips")).length,
+      0,
+    );
+    const log = calls.find((call) => call.url.includes("bino_action_log"));
+    assert(log !== undefined);
+    assertEquals(log.body.action, "abrir_viagem");
+    assertEquals(log.body.record_table, "trips");
+    assertEquals(log.body.record_id, SKILL_KEY);
+    // A consulta de veículos nunca pede a placa.
+    const vehicleCall = calls.find((call) => call.url.includes("vehicles?"));
+    assert(vehicleCall !== undefined && !vehicleCall.url.includes("plate"));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("confirmar habilidade: outcomes do RPC mapeiam pros reasonCodes atuais", async () => {
+  const proposal = {
+    skillProposal: {
+      name: "abrir_viagem",
+      idempotencyKey: SKILL_KEY,
+      vehicleId: SKILL_VEHICLE_1.id,
+      vehicleLabel: "Scania R450 2021",
+    },
+  };
+  const cases: Array<{
+    outcome: string;
+    status: number;
+    reasonCode?: string;
+    alreadySaved?: boolean;
+  }> = [
+    { outcome: "already_saved", status: 200, alreadySaved: true },
+    { outcome: "vehicle_not_found", status: 404, reasonCode: "veiculo_nao_encontrado" },
+    { outcome: "vehicle_busy", status: 409, reasonCode: "veiculo_com_viagem_aberta" },
+    { outcome: "conflict", status: 409, reasonCode: "conflito_habilidade" },
+  ];
+  for (const testCase of cases) {
+    const restoreEnv = setSupabaseEnv();
+    const { calls, restore } = stubFetch({
+      "rpc/bino_open_trip": () => jsonOk({ outcome: testCase.outcome }),
+    });
+    try {
+      const response = await handleConfirmSkill(
+        "token-de-teste",
+        "usuario-1",
+        proposal,
+      );
+      assertEquals(response.status, testCase.status, testCase.outcome);
+      const body = await response.json() as Record<string, unknown>;
+      if (testCase.alreadySaved) {
+        assertEquals(body, {
+          ok: true,
+          record: { table: "trips", id: SKILL_KEY },
+          alreadySaved: true,
+        });
+      } else {
+        assertEquals(body.ok, false, testCase.outcome);
+        assertEquals(body.reasonCode, testCase.reasonCode, testCase.outcome);
+      }
+      // Só o RPC: nenhuma leitura/gravação fora da transação.
+      assertEquals(calls.length, 1, testCase.outcome);
+    } finally {
+      restore();
+      restoreEnv();
+    }
+  }
+});
+
+Deno.test("confirmar habilidade: RPC ausente é 502 honesto, sem fallback inseguro", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    // PostgREST sem a função (migration ainda não aplicada): 404.
+    "rpc/bino_open_trip": () =>
+      new Response(JSON.stringify({ code: "PGRST202" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      }),
+  });
+  try {
+    const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: SKILL_KEY,
+        vehicleId: SKILL_VEHICLE_1.id,
+        vehicleLabel: "Scania R450 2021",
+      },
+    });
+    assertEquals(response.status, 502);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.reasonCode, "falha_ao_salvar");
+    assertEquals(calls.length, 1);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("desfazer habilidade: outcomes do RPC mapeiam pros reasonCodes atuais", async () => {
+  const cases: Array<{
+    outcome: string;
+    status: number;
+    reasonCode?: string;
+    alreadyUndone?: boolean;
+  }> = [
+    { outcome: "has_launches", status: 409, reasonCode: "viagem_com_lancamentos" },
+    { outcome: "trip_not_open", status: 409, reasonCode: "viagem_encerrada" },
+    { outcome: "already_undone", status: 200, alreadyUndone: true },
+  ];
+  for (const testCase of cases) {
+    const restoreEnv = setSupabaseEnv();
+    const { calls, restore } = stubFetch({
+      "rpc/bino_undo_open_trip": () => jsonOk({ outcome: testCase.outcome }),
+    });
+    try {
+      const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+        record: { table: "trips", id: SKILL_KEY },
+      });
+      assertEquals(response.status, testCase.status, testCase.outcome);
+      const body = await response.json() as Record<string, unknown>;
+      if (testCase.alreadyUndone) {
+        assertEquals(body, { ok: true, alreadyUndone: true });
+      } else {
+        assertEquals(body.ok, false, testCase.outcome);
+        assertEquals(body.reasonCode, testCase.reasonCode, testCase.outcome);
+      }
+      // Só o RPC: conferir lançamentos e apagar é uma transação só,
+      // sem leitura solta nem DELETE direto em trips.
+      assertEquals(calls.length, 1, testCase.outcome);
+      assertEquals(calls[0].body, { p_id: SKILL_KEY });
+    } finally {
+      restore();
+      restoreEnv();
+    }
+  }
+});
+
+Deno.test("desfazer habilidade: sem lançamentos apaga via RPC e loga", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "bino_action_log": () => jsonOk([]),
+    "rpc/bino_undo_open_trip": () => jsonOk({ outcome: "undone" }),
+  });
+  try {
+    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.json(), { ok: true });
+    const log = calls.find((call) => call.url.includes("bino_action_log"));
+    assert(log !== undefined);
+    assertEquals(log.body.action, "desfazer_habilidade");
+    assertEquals(log.body.record_table, "trips");
+    // Tabela errada nem consulta: registro inválido.
+    const bad = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "expenses", id: SKILL_KEY },
+    });
+    assertEquals(bad.status, 400);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("desfazer habilidade: RPC ausente é 502 honesto, sem fallback inseguro", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "rpc/bino_undo_open_trip": () =>
+      new Response(JSON.stringify({ code: "PGRST202" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      }),
+  });
+  try {
+    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    assertEquals(response.status, 502);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.reasonCode, "falha_ao_desfazer");
+    assertEquals(calls.length, 1);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("habilidades handler: 'abre uma viagem' devolve skillProposal no chat", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "trips?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-1", {
+      role: "chat",
+      message: "abre uma viagem pra mim",
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json() as {
+      reply: string;
+      skillProposal?: Record<string, unknown>;
+    };
+    assertEquals(body.skillProposal?.name, "abrir_viagem");
+    assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_1.id);
+    assertEquals(body.skillProposal?.vehicleLabel, "Scania R450 2021");
+    assert(body.reply.includes("nada abre antes do teu toque"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: resposta da escolha monta o cartão do segundo", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1, SKILL_VEHICLE_2]),
+    "trips?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-2", {
+      role: "chat",
+      message: "o segundo",
+      history: [
+        { role: "user", text: "abre uma viagem" },
+        {
+          role: "bino",
+          text:
+            "Qual caminhão vai nessa viagem?\n1) Scania R450 2021\n2) Volvo FH 2020\nMe fala o número ou o nome dele.",
+        },
+      ],
+    }));
+    const body = await response.json() as {
+      skillProposal?: Record<string, unknown>;
+    };
+    assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_2.id);
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: 'abre uma viagem' durante coleta interrompe com aviso", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "trips?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-3", {
+      role: "chat",
+      message: "abre uma viagem",
+      history: [
+        { role: "user", text: "Lança uma despesa" },
+        { role: "bino", text: "Bora lançar essa despesa. Quanto foi?" },
+      ],
+    }));
+    const body = await response.json() as {
+      reply: string;
+      skillProposal?: Record<string, unknown>;
+      proposal?: unknown;
+    };
+    // Precedência: pedido explícito novo vence a coleta em andamento
+    // (não vira "valor" nem descrição do lançamento), com aviso de
+    // que o rascunho ficou de lado.
+    assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_1.id);
+    assertEquals(body.proposal, undefined);
+    assert(body.reply.includes("Deixei aquele lançamento de lado"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: resumo devolve summary e fala sem repetir números", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "trips?": () =>
+      jsonOk([{
+        id: PROPOSAL_CTX.tripId,
+        vehicle_id: SKILL_VEHICLE_1.id,
+        status: "open",
+        estimated_distance: 1000,
+        created_at: "2026-12-14T10:00:00Z",
+      }]),
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "freights?": () =>
+      jsonOk([{
+        origin: "Osório",
+        destination: "São Paulo",
+        km_initial: 100000,
+        km_final: 101000,
+        gross_value: 5000,
+        commission_value: 850,
+      }]),
+    "expenses?": () => jsonOk([{ category: "pedagio", value: 200 }]),
+    "fuelings?": () =>
+      jsonOk([{
+        station: "Graal",
+        total_value: 500,
+        liters: 100,
+        average: 10,
+        full_tank: true,
+      }]),
+    "maintenance_services?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-4", {
+      role: "chat",
+      message: "como tá indo?",
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json() as {
+      reply: string;
+      summary?: Record<string, unknown>;
+    };
+    assertEquals(body.summary?.tripLabel, "Osório → São Paulo");
+    assertEquals(body.summary?.balance, 3450);
+    // Média do average gravado (10), e a leitura pede average/full_tank.
+    assertEquals(body.summary?.averageKmPerLiter, 10);
+    const fuelingCall = calls.find((call) => call.url.includes("fuelings?"));
+    assert(fuelingCall !== undefined);
+    assert(fuelingCall.url.includes("average"));
+    assert(fuelingCall.url.includes("full_tank"));
+    assert(!body.reply.includes("5.000"));
+    assert(!body.reply.includes("4.300"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: resumo sem viagem orienta e oferece abrir", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({ ...semDadosHandlers() });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-5", {
+      role: "chat",
+      message: "resumo da viagem",
+    }));
+    const body = await response.json() as {
+      reply: string;
+      summary?: unknown;
+    };
+    assertEquals(body.summary, undefined);
+    assert(body.reply.includes("Não achei viagem aberta"));
+    assert(body.reply.includes("abre uma viagem"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: legenda de foto não dispara habilidade", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-de-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...semDadosHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiOk("Vi tua foto, tá tudo certo nela."),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-6", {
+      role: "chat",
+      message: "abre uma viagem",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json() as {
+      reply: string;
+      skillProposal?: unknown;
+      summary?: unknown;
+    };
+    assertEquals(body.skillProposal, undefined);
+    assertEquals(body.summary, undefined);
+    assert(body.reply.includes("Vi tua foto"));
   } finally {
     restore();
     restoreSupabase();
@@ -4740,7 +5601,7 @@ Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
       text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
     },
   ];
-  const parcial = launchFlow("foi parcial, km 100900", history);
+  const parcial = launchFlow("foi parcial", history);
   assertEquals(parcial.kind, "complete");
   if (parcial.kind === "complete") {
     assertEquals(
@@ -4748,7 +5609,7 @@ Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
       false,
     );
   }
-  const cheio = launchFlow("tanque cheio, km 100900", history);
+  const cheio = launchFlow("tanque cheio", history);
   assertEquals(cheio.kind, "complete");
   if (cheio.kind === "complete") {
     assertEquals(proposalFromDraft(cheio.draft, PROPOSAL_CTX)?.fullTank, true);
@@ -4807,7 +5668,7 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
       ),
     );
     // Resposta na coleta fecha com parcial gravado como parcial.
-    const flow = launchFlow("foi parcial, km 100900", [
+    const flow = launchFlow("foi parcial", [
       { role: "user" as const, text: "[Foto]" },
       { role: "bino" as const, text: bodySem.reply },
     ]);
@@ -4821,7 +5682,6 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     receipt = {
       kind: "abastecimento",
       fullTank: true,
-      kmCurrent: 100900,
       value: 700,
       liters: 150,
       station: "Graal",
@@ -4845,7 +5705,6 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     receipt = {
       kind: "abastecimento",
       fullTank: true,
-      kmCurrent: 100900,
       value: 700,
       liters: 150,
       station: "Graal",
@@ -4865,45 +5724,4 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     restoreSupabase();
     restoreEnv();
   }
-});
-
-Deno.test("nível do tanque: entende km atual e daqui a X km na fala dele", () => {
-  assertEquals(
-    parseTankLevelQuestion("tô com 101.450 km, quantos litros vão pra encher?"),
-    { currentKm: 101450, extraKm: undefined },
-  );
-  assertEquals(
-    parseTankLevelQuestion("vou abastecer daqui a 150 km"),
-    { currentKm: undefined, extraKm: 150 },
-  );
-  assertEquals(parseTankLevelQuestion("lança 85 de alimentação"), null);
-});
-
-Deno.test("nível do tanque: litros pra encher agora e daqui a 150 km", () => {
-  const fuelings = [
-    { liters: 260, km_current: 97000, full_tank: true, date: "2026-11-20" },
-    { liters: 262, km_current: 97800, full_tank: true, date: "2026-11-27" },
-    { liters: 268, km_current: 98600, full_tank: true, date: "2026-12-04" },
-    { liters: 260, km_current: 99400, full_tank: true, date: "2026-12-08" },
-    { liters: 266, km_current: 100200, full_tank: true, date: "2026-12-12" },
-    { liters: 258, km_current: 101000, full_tank: true, date: "2026-12-15" },
-  ];
-  const agora = buildTankLevelReply(fuelings, { currentKm: 101450 });
-  // 450 km a ~3,0 km/l: vão uns 148 litros pra encher os 275.
-  assertEquals(agora.includes("tanque é de uns 275 litros"), true);
-  assertEquals(/vão uns 14\d litros/.test(agora), true);
-  assertEquals(agora.includes("autonomia de uns"), true);
-
-  const depois = buildTankLevelReply(fuelings, {
-    currentKm: 101450,
-    extraKm: 150,
-  });
-  assertEquals(depois.includes("Daqui a 150 km"), true);
-  assertEquals(/vão uns 19\d litros/.test(depois), true);
-
-  const semKm = buildTankLevelReply(fuelings, {});
-  assertEquals(semKm.includes("último km lançado (101.000, em 15/12/2026)"), true);
-
-  const semBase = buildTankLevelReply([], { currentKm: 101450 });
-  assertEquals(semBase.includes("Ainda não tenho base"), true);
 });
