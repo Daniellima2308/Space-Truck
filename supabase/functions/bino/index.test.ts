@@ -8,6 +8,7 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   analyzeImage,
+  appendPxBeep,
   applyRules,
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
@@ -18,8 +19,10 @@ import {
   buildTripSummary,
   buildUserDataSummary,
   chatCommandReply,
+  cleanVoicePcm,
   callBrain,
   checkRateLimit,
+  checkVoiceRateLimit,
   decodeJwtSub,
   DEFAULT_CLOUDFLARE_MODEL,
   DEFAULT_CLOUDFLARE_MODEL_QUALITY,
@@ -28,6 +31,7 @@ import {
   DEFAULT_OPENROUTER_MODEL,
   DEFAULT_OPENROUTER_MODEL_FALLBACK,
   endsWithClosingPhrase,
+  extractWavPcm,
   extractFullTank,
   fetchUserData,
   freightStatusForInsert,
@@ -53,7 +57,11 @@ import {
   parseTankLevelQuestion,
   parseProposal,
   proposalFromDraft,
+  PX_BEEP_DURATION_MS,
+  PX_BEEP_FREQUENCY_HZ,
+  PX_BEEP_PAUSE_MS,
   refundRateLimit,
+  refundVoiceRateLimit,
   removeTrailingClosingPhrase,
   resetRateLimits,
   ROLES,
@@ -61,7 +69,9 @@ import {
   SUPPORTED_IMAGE_MIME_TYPES,
   SYSTEM_PROMPTS,
   todaySaoPaulo,
+  synthesizeSpeech,
   transcribeAudio,
+  voiceText,
   validateBinoBody,
   validateReceipt,
   validateBinoHistory,
@@ -3607,6 +3617,7 @@ Deno.test("regressão handler: texto e áudio continuam respondendo como antes",
     "generativelanguage.googleapis.com": (call) => {
       const parts = JSON.stringify(call.body);
       // Chamada de transcrição tem o áudio inline; a da resposta, não.
+      if (call.url.includes("-tts")) return geminiTtsOk();
       return parts.includes("audio/webm")
         ? geminiOk("Tem blitz na BR-101?")
         : geminiOk("Não tenho aviso de blitz agora. Segue com cuidado.");
@@ -3632,11 +3643,11 @@ Deno.test("regressão handler: texto e áudio continuam respondendo como antes",
     assertEquals(corpoAudio.ok, true);
     assertEquals(corpoAudio.transcript, "Tem blitz na BR-101?");
     assertEquals(typeof corpoAudio.reply, "string");
-    // Texto: 1 chamada. Áudio: transcrição + resposta.
+    // Texto: 1 chamada. Áudio: transcrição + resposta + voz falada.
     const geminiCalls = calls.filter((call) =>
       call.url.includes("generativelanguage.googleapis.com")
     );
-    assertEquals(geminiCalls.length, 3);
+    assertEquals(geminiCalls.length, 4);
   } finally {
     restore();
     restoreSupabase();
@@ -5641,6 +5652,312 @@ Deno.test("habilidades handler: legenda de foto não dispara habilidade", async 
   }
 });
 
+// Voz do Bino (Gemini TTS)
+// ---------------------------------------------------------------------------
+
+function geminiTtsOk(): Response {
+  // 0,5s de PCM silêncio (24 kHz, 16-bit, mono) em base64.
+  const pcm = new Uint8Array(24_000);
+  let binary = "";
+  for (let i = 0; i < pcm.length; i += 0x8000) {
+    binary += String.fromCharCode(...pcm.subarray(i, i + 0x8000));
+  }
+  return new Response(
+    JSON.stringify({
+      candidates: [{
+        content: {
+          parts: [{
+            inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: btoa(binary) },
+          }],
+        },
+      }],
+      usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 13 },
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+// WAV do jeito que o Gemini devolve: fala no chunk data e um chunk
+// C2PA de proveniência depois. Tratado como PCM cru, o C2PA vira um
+// estouro de ruído no final — era o ruído da prova da voz.
+function wavComC2pa(pcm: Uint8Array): Uint8Array {
+  const c2paPayload = new TextEncoder().encode("proveniencia-de-teste");
+  const wav = new Uint8Array(44 + pcm.length + 8 + c2paPayload.length);
+  const view = new DataView(wav.buffer);
+  const writeText = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+  writeText(0, "RIFF");
+  view.setUint32(4, wav.length - 8, true);
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 24_000, true);
+  view.setUint32(28, 48_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, "data");
+  view.setUint32(40, pcm.length, true);
+  wav.set(pcm, 44);
+  writeText(44 + pcm.length, "C2PA");
+  view.setUint32(48 + pcm.length, c2paPayload.length, true);
+  wav.set(c2paPayload, 52 + pcm.length);
+  return wav;
+}
+
+function pcmDeTeste(seconds: number, amplitude: number): Uint8Array {
+  const samples = Math.round(24_000 * seconds);
+  const pcm = new Uint8Array(samples * 2);
+  const view = new DataView(pcm.buffer);
+  for (let i = 0; i < samples; i += 1) {
+    view.setInt16(i * 2, i % 2 === 0 ? amplitude : -amplitude, true);
+  }
+  return pcm;
+}
+
+Deno.test("voz: WAV com C2PA sai só com a fala, sem ruído no final", async () => {
+  const fala = pcmDeTeste(0.5, 8_000);
+  const extracted = extractWavPcm(wavComC2pa(fala));
+  assertEquals(extracted?.sampleRate, 24_000);
+  assertEquals(extracted?.pcm, fala);
+  assertEquals(extractWavPcm(new Uint8Array([1, 2, 3])), null);
+
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const wavBase64 = btoa(
+    String.fromCharCode(...wavComC2pa(fala)),
+  );
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () =>
+      new Response(
+        JSON.stringify({
+          candidates: [{
+            content: {
+              parts: [{
+                inlineData: { mimeType: "audio/wav", data: wavBase64 },
+              }],
+            },
+          }],
+          usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 13 },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
+    assertEquals(result.ok, true);
+    assertEquals(result.audio?.voice, "Fenrir");
+    // 0,5s de fala + pausa + bip de PX no fim (0,74s → 0,7).
+    assertEquals(result.audio?.durationSeconds, 0.7);
+    const decoded = atob(result.audio!.data);
+    const beepBytes =
+      Math.round((24_000 * (PX_BEEP_PAUSE_MS + PX_BEEP_DURATION_MS)) / 1_000) * 2;
+    assertEquals(decoded.length, 44 + fala.length + beepBytes);
+    assertEquals(decoded.includes("C2PA"), false);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: limpeza apara silêncio do final e faz fade sem cortar fala", () => {
+  const fala = pcmDeTeste(0.5, 8_000);
+  const silencio = new Uint8Array(24_000 * 2); // 1s quieto
+  const comCauda = new Uint8Array(fala.length + silencio.length);
+  comCauda.set(fala, 0);
+  const limpo = cleanVoicePcm(comCauda);
+  // 0,5s de fala + 0,1s de folga; o resto do silêncio sai.
+  assertEquals(limpo.length, Math.round(24_000 * 0.6) * 2);
+  const view = new DataView(limpo.buffer, limpo.byteOffset, limpo.length);
+  assertEquals(view.getInt16(0, true), 0);
+  assertEquals(view.getInt16(limpo.length - 2, true), 0);
+  // Fala até o último sample: nada é aparado, só o fade das pontas.
+  const ateOFim = cleanVoicePcm(pcmDeTeste(1, 8_000));
+  assertEquals(ateOFim.length, 24_000 * 2);
+});
+
+Deno.test("voz: bip de PX emenda pausa e tom depois da fala, sem cortar nada", () => {
+  const fala = pcmDeTeste(0.5, 8_000);
+  const comBip = appendPxBeep(fala, 24_000);
+  const pauseSamples = Math.round((24_000 * PX_BEEP_PAUSE_MS) / 1_000);
+  const beepSamples = Math.round((24_000 * PX_BEEP_DURATION_MS) / 1_000);
+  // Duração exata: fala + pausa + bip, nada a mais.
+  assertEquals(
+    comBip.length,
+    fala.length + (pauseSamples + beepSamples) * 2,
+  );
+  // A fala sai byte a byte igual na frente: o bip não corta sílaba.
+  assertEquals(comBip.subarray(0, fala.length), fala);
+  const view = new DataView(comBip.buffer, comBip.byteOffset, comBip.length);
+  const sample = (index: number) => view.getInt16(index * 2, true);
+  const falaSamples = fala.length / 2;
+  // Pausa é silêncio de verdade entre a fala e o bip.
+  for (let i = 0; i < pauseSamples; i += 1) {
+    assertEquals(sample(falaSamples + i), 0);
+  }
+  const beepStart = falaSamples + pauseSamples;
+  // Envelope suave: nasce e morre em zero, sem clique.
+  assertEquals(sample(beepStart), 0);
+  assertEquals(sample(beepStart + beepSamples - 1), 0);
+  let peak = 0;
+  let cycles = 0;
+  for (let i = 0; i < beepSamples; i += 1) {
+    peak = Math.max(peak, Math.abs(sample(beepStart + i)));
+    if (i > 0 && sample(beepStart + i - 1) < 0 && sample(beepStart + i) >= 0) {
+      cycles += 1;
+    }
+  }
+  // Audível, mas abaixo do pico da fala de teste (8.000).
+  assert(peak > 5_000 && peak < 8_000);
+  // Tom na frequência do PX: ciclos ≈ frequência × duração.
+  const expectedCycles = (PX_BEEP_FREQUENCY_HZ * PX_BEEP_DURATION_MS) / 1_000;
+  assert(Math.abs(cycles - expectedCycles) <= 2);
+  // Sem fala, sem bip solto; outra taxa escala pausa e bip juntos.
+  assertEquals(appendPxBeep(new Uint8Array(0), 24_000).length, 0);
+  assertEquals(
+    appendPxBeep(pcmDeTeste(0.5, 8_000), 16_000).length,
+    fala.length +
+      Math.round((16_000 * (PX_BEEP_PAUSE_MS + PX_BEEP_DURATION_MS)) / 1_000) * 2,
+  );
+});
+
+Deno.test("voz: texto falado sai sanitizado e sem markdown", () => {
+  const spoken = voiceText("**Opa!** Teu CPF 123.456.789-09 e a placa ABC1D23 não vão pra fala.");
+  assert(!spoken.includes("123.456.789-09"));
+  assert(!spoken.includes("ABC1D23"));
+  assert(!spoken.includes("*"));
+});
+
+Deno.test("voz: Gemini TTS com Fenrir devolve WAV tocável e uso", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiTtsOk(),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
+    assertEquals(result.ok, true);
+    assertEquals(result.audio?.mimeType, "audio/wav");
+    assertEquals(result.audio?.voice, "Fenrir");
+    // 0,5s de fala + pausa + bip de PX (0,74s → 0,7).
+    assertEquals(result.audio?.durationSeconds, 0.7);
+    assertEquals(result.usage?.audioTokens, 13);
+    assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
+    const config = calls[0].body.generationConfig as {
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } };
+    };
+    assertEquals(
+      config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+      "Fenrir",
+    );
+    // WAV de verdade: cabeçalho RIFF.
+    assert(atob(result.audio!.data).startsWith("RIFF"));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: falha do TTS não é definitiva em queda e cota de voz tem teto", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa!");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "voz_indisponivel");
+    assertEquals(result.definitive, false);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+  assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
+  assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
+  assertEquals(
+    checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed,
+    false,
+  );
+  refundVoiceRateLimit("usuario-voz");
+  assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
+});
+
+Deno.test("voz handler: mandou áudio, resposta volta com voz e transcrição", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  let geminiCalls = 0;
+  const { restore } = stubFetch({
+    ...semDadosHandlers(),
+    "generativelanguage.googleapis.com": (call) => {
+      geminiCalls += 1;
+      if (call.url.includes("-tts")) return geminiTtsOk();
+      // 1ª chamada transcreve, 2ª responde.
+      return geminiCalls === 1
+        ? geminiOk("Tem blitz na BR-101?")
+        : geminiOk("Tá tudo certo por aqui, parceiro.");
+    },
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-voz-1", {
+      role: "chat",
+      audio: { data: "AAAA", mimeType: "audio/webm" },
+    }));
+    const body = await response.json() as {
+      reply?: string;
+      transcript?: string;
+      voiceAudio?: { mimeType?: string; voice?: string };
+    };
+    assertEquals(body.transcript, "Tem blitz na BR-101?");
+    assert(body.reply?.includes("Tá tudo certo"));
+    assertEquals(body.voiceAudio?.mimeType, "audio/wav");
+    assertEquals(body.voiceAudio?.voice, "Fenrir");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz+habilidades: áudio pedindo resumo volta falado, com transcrição", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...semDadosHandlers(),
+    "generativelanguage.googleapis.com": (call) =>
+      call.url.includes("-tts")
+        ? geminiTtsOk()
+        : geminiOk("Como tá minha viagem?"),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-voz-resumo", {
+      role: "chat",
+      audio: { data: "AAAA", mimeType: "audio/webm" },
+    }));
+    const body = await response.json() as {
+      reply?: string;
+      transcript?: string;
+      summary?: unknown;
+      voiceAudio?: { mimeType?: string; voice?: string };
+    };
+    // Sem viagem aberta o resumo determinístico responde — e, como
+    // ele mandou áudio, a resposta volta falada junto.
+    assertEquals(body.transcript, "Como tá minha viagem?");
+    assert(body.reply?.includes("Não achei viagem aberta"));
+    assertEquals(body.summary, undefined);
+    assertEquals(body.voiceAudio?.mimeType, "audio/wav");
+    assertEquals(body.voiceAudio?.voice, "Fenrir");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
 Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
   // Sem dizer: coleta pergunta, um pedaço por vez.
   const flow = launchFlow(
@@ -5791,6 +6108,41 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
   }
 });
 
+Deno.test("voz handler: TTS fora não derruba a resposta, volta voiceFallback", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  let geminiCalls = 0;
+  const { restore } = stubFetch({
+    ...semDadosHandlers(),
+    "generativelanguage.googleapis.com": (call) => {
+      geminiCalls += 1;
+      if (call.url.includes("-tts")) return httpError(503);
+      return geminiCalls === 1
+        ? geminiOk("Tem blitz na BR-101?")
+        : geminiOk("Tá tudo certo por aqui, parceiro.");
+    },
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-voz-2", {
+      role: "chat",
+      audio: { data: "AAAA", mimeType: "audio/webm" },
+    }));
+    const body = await response.json() as {
+      reply?: string;
+      voiceAudio?: unknown;
+      voiceFallback?: boolean;
+    };
+    assert(body.reply?.includes("Tá tudo certo"));
+    assertEquals(body.voiceAudio, undefined);
+    assertEquals(body.voiceFallback, true);
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
 Deno.test("nível do tanque: entende km atual e daqui a X km na fala dele", () => {
   assertEquals(
     parseTankLevelQuestion("tô com 101.450 km, quantos litros vão pra encher?"),
@@ -5830,4 +6182,72 @@ Deno.test("nível do tanque: litros pra encher agora e daqui a 150 km", () => {
 
   const semBase = buildTankLevelReply([], { currentKm: 101450 });
   assertEquals(semBase.includes("Ainda não tenho base"), true);
+});
+
+Deno.test("voz handler: Ouvir com TTS fora estorna a cota", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-voz-3", {
+      action: "falar_resposta",
+      text: "Tá tudo certo por aqui, parceiro.",
+    }));
+    assertEquals(response.status, 503);
+    const body = await response.json() as { reasonCode?: string };
+    assertEquals(body.reasonCode, "voz_indisponivel");
+    // Falha transitória não come a cota: o teto continua inteiro.
+    assert(checkVoiceRateLimit("usuario-voz-3", { voiceLimit: 1 }).allowed);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: bip e limpeza nas bordas não inventam áudio", () => {
+  // Sem fala, sem bip: bip sozinho não existe.
+  assertEquals(appendPxBeep(new Uint8Array(0)), new Uint8Array(0));
+  assertEquals(appendPxBeep(pcmDeTeste(0.5, 8_000), 0), new Uint8Array(0));
+  assertEquals(cleanVoicePcm(new Uint8Array(0)), new Uint8Array(0));
+  // Tudo quieto: limpeza não mexe no tamanho (não é fala pra aparar).
+  const silencio = new Uint8Array(24_000 * 2);
+  assertEquals(cleanVoicePcm(silencio).length, silencio.length);
+  // PCM com byte ímpar sobrando: o meio sample sai, sem quebrar.
+  const impar = new Uint8Array(pcmDeTeste(0.1, 8_000).length + 1);
+  impar.set(pcmDeTeste(0.1, 8_000), 0);
+  assertEquals(cleanVoicePcm(impar).length % 2, 0);
+});
+
+Deno.test("voz: WAV torto volta null, nunca áudio na velocidade errada", () => {
+  const fala = pcmDeTeste(0.2, 8_000);
+  const bom = wavComC2pa(fala);
+  const naoRiff = bom.slice();
+  naoRiff[0] = 0x58; // "XIFF"
+  assertEquals(extractWavPcm(naoRiff), null);
+  // Estéreo declarado: formato que o app não toca.
+  const estereo = bom.slice();
+  new DataView(estereo.buffer).setUint16(22, 2, true);
+  assertEquals(extractWavPcm(estereo), null);
+  // Chunk data prometendo mais do que o arquivo tem.
+  const truncado = bom.slice(0, 60);
+  assertEquals(extractWavPcm(truncado), null);
+});
+
+Deno.test("voz: texto longo corta na frase, sem passar do teto falado", () => {
+  const frase = "Bora pra estrada com calma e atenção na pista. ";
+  const longo = voiceText(frase.repeat(30));
+  assert(longo.length <= 600);
+  assert(longo.endsWith("."));
+  // Sem frase pra cortar, corta no teto mesmo.
+  const semFrase = voiceText("a".repeat(900));
+  assertEquals(semFrase.length, 600);
+  assertEquals(voiceText("   "), "");
+});
+
+Deno.test("voz: synthesize sem texto ou sem chave falha honesto", async () => {
+  const semTexto = await synthesizeSpeech("   ");
+  assertEquals(semTexto.ok, false);
+  assertEquals(semTexto.reasonCode, "voz_sem_texto");
 });

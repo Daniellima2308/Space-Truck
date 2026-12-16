@@ -1,6 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BinoChat } from "@/components/BinoChat";
+import {
+  BinoAudioBubble,
+  BinoChat,
+  BinoReplyActions,
+} from "@/components/BinoChat";
 import { AppContext, type AppContextType } from "@/context/app-context";
 import {
   BINO_GREETING_FIRST,
@@ -15,6 +19,7 @@ const authMock = vi.hoisted(() => ({
 const callBinoChatMock = vi.hoisted(() => vi.fn());
 const callBinoChatWithProposalMock = vi.hoisted(() => vi.fn());
 const callBinoAudioMock = vi.hoisted(() => vi.fn());
+const callBinoVoiceMock = vi.hoisted(() => vi.fn());
 const callBinoImageMock = vi.hoisted(() => vi.fn());
 const compressBinoImageMock = vi.hoisted(() => vi.fn());
 const confirmBinoProposalMock = vi.hoisted(() => vi.fn());
@@ -42,6 +47,7 @@ vi.mock("@/lib/binoChat", async (importOriginal) => {
     callBinoChat: callBinoChatMock,
     callBinoChatWithProposal: callBinoChatWithProposalMock,
     callBinoAudio: callBinoAudioMock,
+    callBinoVoice: callBinoVoiceMock,
     callBinoImage: callBinoImageMock,
     compressBinoImage: compressBinoImageMock,
     confirmBinoProposal: confirmBinoProposalMock,
@@ -107,6 +113,8 @@ describe("chat do Bino", () => {
       reply: "Ouvi sim, parceiro. Pode deixar.",
       transcript: "Pergunta em áudio",
     });
+    callBinoVoiceMock.mockReset();
+    callBinoVoiceMock.mockRejectedValue(new Error("voz fora"));
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   });
 
@@ -535,6 +543,8 @@ describe("cobertura do chat do Bino", () => {
       reply: "Ouvi sim, parceiro. Pode deixar.",
       transcript: "Pergunta em áudio",
     });
+    callBinoVoiceMock.mockReset();
+    callBinoVoiceMock.mockRejectedValue(new Error("voz fora"));
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   });
 
@@ -1509,6 +1519,14 @@ describe("cobertura do chat do Bino", () => {
     };
 
     it("grava áudio, o Bino transcreve, mostra o que ouviu e responde", async () => {
+      callBinoAudioMock.mockResolvedValueOnce({
+        reply: "Ouvi sim, parceiro. Pode deixar.",
+        transcript: "Pergunta em áudio",
+        voiceAudio: {
+          dataUrl: "data:audio/wav;base64,AAAA",
+          durationSeconds: 3,
+        },
+      });
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
       });
@@ -1530,6 +1548,9 @@ describe("cobertura do chat do Bino", () => {
       expect(
         await screen.findByText("Ouvi sim, parceiro. Pode deixar."),
       ).toBeInTheDocument();
+      // Mandou áudio, recebe áudio: player da minha voz + transcrição.
+      expect(screen.getByText(/Minha voz/)).toBeInTheDocument();
+      expect(screen.getAllByTestId("bino-chat-audio").length).toBeGreaterThan(1);
     });
 
     const swipeSideToComposer = () => {
@@ -3613,6 +3634,36 @@ describe("cobertura do chat do Bino", () => {
     });
     // O componente lê o construtor global, igual ao navegador.
     vi.stubGlobal("SpeechSynthesisUtterance", UtteranceMock);
+    // Bip de PX do fallback: conta os osciladores que tocaram.
+    const beepStarts: number[] = [];
+    class FakeBeepContext {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator() {
+        return {
+          type: "",
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          start: (when: number) => beepStarts.push(when),
+          stop: vi.fn(),
+        };
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+        };
+      }
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: FakeBeepContext,
+    });
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
@@ -3634,7 +3685,13 @@ describe("cobertura do chat do Bino", () => {
     const listens = screen.getAllByTestId("bino-action-listen");
     const listen = listens[listens.length - 1];
     fireEvent.click(listen);
-    expect(speak).toHaveBeenCalledTimes(1);
+    // Minha voz (Gemini) falhou no mock: cai pra voz do celular avisando.
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    expect(callBinoVoiceMock).toHaveBeenCalledWith(
+      "Pode deixar, vou te ajudar com esse frete.",
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByText(/voz do celular/i)).toBeInTheDocument();
     expect(speak.mock.calls[0][0].text).toBe(
       "Pode deixar, vou te ajudar com esse frete.",
     );
@@ -3643,6 +3700,17 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(listen);
     expect(cancelSpeech).toHaveBeenCalled();
     expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+    // Parou no meio: o onend do cancelamento NÃO bipa.
+    speak.mock.calls[0][0].onend?.();
+    expect(beepStarts).toHaveLength(0);
+    // Ouvir de novo e deixar terminar: aí sim, bip de PX no fim.
+    fireEvent.click(listen);
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(2));
+    speak.mock.calls[1][0].onend?.();
+    expect(beepStarts).toHaveLength(1);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Ouvir resposta"),
+    );
 
     const likes = screen.getAllByTestId("bino-action-like");
     fireEvent.click(likes[likes.length - 1]);
@@ -5255,5 +5323,305 @@ describe("cartões de habilidade e resumo do Bino", () => {
     expect(within(cards[0]).getByTestId("bino-summary-balance")).toHaveTextContent(
       /7\.000,00/,
     );
+  });
+});
+
+describe("voz do Bino: uma por vez", () => {
+  it("começar outro player pausa o que tá tocando", () => {
+    const pauseSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    try {
+      render(
+        <>
+          <BinoAudioBubble src="a.wav" durationSeconds={3} transcript="um" voiceLabel="Minha voz" />
+          <BinoAudioBubble src="b.wav" durationSeconds={3} transcript="dois" voiceLabel="Minha voz" />
+        </>,
+      );
+      const buttons = screen.getAllByRole("button", { name: "Ouvir o áudio" });
+      fireEvent.click(buttons[0]);
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      fireEvent.click(buttons[1]);
+      expect(pauseSpy).toHaveBeenCalledTimes(1);
+      expect(playSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      pauseSpy.mockRestore();
+      playSpy.mockRestore();
+    }
+  });
+});
+
+describe("voz do Bino: botão Ouvir", () => {
+  const speak = vi.fn();
+  const cancelSpeech = vi.fn();
+  let audioInstances: FakeAudio[] = [];
+  let playImpl: () => Promise<void> = () => Promise.resolve();
+
+  class FakeAudio {
+    onended: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    pause = vi.fn();
+    play = vi.fn(() => playImpl());
+    constructor(public src: string) {
+      audioInstances.push(this);
+    }
+  }
+
+  class UtteranceMock {
+    lang = "";
+    voice: unknown = null;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(public text: string) {}
+  }
+
+  const renderActions = (
+    extra: Record<string, unknown> = {},
+    onSpeakingChange?: (speaking: boolean) => void,
+  ) =>
+    render(
+      <BinoReplyActions
+        message={{
+          id: "m-voz",
+          role: "bino",
+          text: "Pode deixar, vou te ajudar com esse frete.",
+          createdAt: new Date().toISOString(),
+          ...extra,
+        }}
+        copied={false}
+        redoDisabled={false}
+        onCopy={() => undefined}
+        onRate={() => undefined}
+        onRegenerate={() => undefined}
+        onSpeakingChange={onSpeakingChange}
+      />,
+    );
+
+  beforeEach(() => {
+    speak.mockReset();
+    cancelSpeech.mockReset();
+    audioInstances = [];
+    playImpl = () => Promise.resolve();
+    callBinoVoiceMock.mockReset();
+    vi.stubGlobal("Audio", FakeAudio);
+    vi.stubGlobal("SpeechSynthesisUtterance", UtteranceMock);
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak,
+        cancel: cancelSpeech,
+        getVoices: () => [{ lang: "pt-BR", name: "Voz BR" }],
+      },
+    });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("parar durante o play() da voz gerada não dispara a voz do celular", async () => {
+    let rejectPlay: (error: Error) => void = () => undefined;
+    playImpl = () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectPlay = reject;
+      });
+    callBinoVoiceMock.mockResolvedValue({
+      dataUrl: "data:audio/wav;base64,AAAA",
+      durationSeconds: 2,
+    });
+    renderActions();
+    const listen = screen.getByTestId("bino-action-listen");
+    fireEvent.click(listen);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
+    );
+    expect(audioInstances).toHaveLength(1);
+
+    // Ele mandou parar com o play() ainda pendente: a rejeição que
+    // vem depois é cancelamento, não falha — nada de voz do celular.
+    fireEvent.click(listen);
+    expect(audioInstances[0].pause).toHaveBeenCalled();
+    await act(async () => {
+      rejectPlay(new Error("AbortError"));
+    });
+    expect(speak).not.toHaveBeenCalled();
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+  });
+
+  it("play() da voz gerada rejeitando sozinho cai pra voz do celular", async () => {
+    playImpl = () => Promise.reject(new Error("NotAllowedError"));
+    callBinoVoiceMock.mockResolvedValue({
+      dataUrl: "data:audio/wav;base64,AAAA",
+      durationSeconds: 2,
+    });
+    renderActions();
+    const listen = screen.getByTestId("bino-action-listen");
+    fireEvent.click(listen);
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/voz do celular/i)).toBeInTheDocument();
+    expect(speak.mock.calls[0][0].text).toBe(
+      "Pode deixar, vou te ajudar com esse frete.",
+    );
+    // Erro na voz do celular encerra sem travar o botão em "parar".
+    act(() => speak.mock.calls[0][0].onerror?.());
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+  });
+
+  it("erro no áudio gerado cai pra voz do celular", async () => {
+    callBinoVoiceMock.mockResolvedValue({
+      dataUrl: "data:audio/wav;base64,AAAA",
+      durationSeconds: 2,
+    });
+    renderActions();
+    const listen = screen.getByTestId("bino-action-listen");
+    fireEvent.click(listen);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
+    );
+    act(() => audioInstances[0].onerror?.());
+    expect(speak).toHaveBeenCalledTimes(1);
+  });
+
+  it("parar durante a geração não toca nem cai pra voz do celular", async () => {
+    let resolveVoice: (voice: { dataUrl: string; durationSeconds: number }) => void =
+      () => undefined;
+    callBinoVoiceMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveVoice = resolve;
+        }),
+    );
+    renderActions();
+    const listen = screen.getByTestId("bino-action-listen");
+    fireEvent.click(listen);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Gerando minha voz"),
+    );
+    fireEvent.click(listen);
+    await act(async () => {
+      resolveVoice({ dataUrl: "data:audio/wav;base64,AAAA", durationSeconds: 2 });
+    });
+    expect(audioInstances).toHaveLength(0);
+    expect(speak).not.toHaveBeenCalled();
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+  });
+
+  it("áudio já guardado toca direto e avisa falando/parou", async () => {
+    const onSpeakingChange = vi.fn();
+    renderActions(
+      { voiceAudioUrl: "data:audio/wav;base64,AAAA", voiceDurationSeconds: 3 },
+      onSpeakingChange,
+    );
+    const listen = screen.getByTestId("bino-action-listen");
+    fireEvent.click(listen);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
+    );
+    expect(callBinoVoiceMock).not.toHaveBeenCalled();
+    act(() => audioInstances[0].onended?.());
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+    expect(onSpeakingChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("parar durante o play() do áudio guardado não dispara a voz do celular", async () => {
+    let rejectPlay: (error: Error) => void = () => undefined;
+    playImpl = () =>
+      new Promise<void>((_resolve, reject) => {
+        rejectPlay = reject;
+      });
+    renderActions({ voiceAudioUrl: "data:audio/wav;base64,AAAA" });
+    const listen = screen.getByTestId("bino-action-listen");
+    fireEvent.click(listen);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
+    );
+    fireEvent.click(listen);
+    await act(async () => {
+      rejectPlay(new Error("AbortError"));
+    });
+    expect(speak).not.toHaveBeenCalled();
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+  });
+
+  it("play() do áudio guardado rejeitando sozinho cai pra voz do celular", async () => {
+    playImpl = () => Promise.reject(new Error("NotAllowedError"));
+    renderActions({ voiceAudioUrl: "data:audio/wav;base64,AAAA" });
+    fireEvent.click(screen.getByTestId("bino-action-listen"));
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    expect(screen.getByText(/voz do celular/i)).toBeInTheDocument();
+  });
+
+  it("erro no áudio guardado cai pra voz do celular", async () => {
+    renderActions({ voiceAudioUrl: "data:audio/wav;base64,AAAA" });
+    const listen = screen.getByTestId("bino-action-listen");
+    fireEvent.click(listen);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
+    );
+    act(() => audioInstances[0].onerror?.());
+    expect(speak).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem sinal, Ouvir usa a voz do celular sem pedir a minha", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    renderActions();
+    fireEvent.click(screen.getByTestId("bino-action-listen"));
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    expect(callBinoVoiceMock).not.toHaveBeenCalled();
+  });
+
+  it("sem voz do celular e minha voz fora, avisa em vez de silêncio", async () => {
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: undefined,
+    });
+    callBinoVoiceMock.mockRejectedValue(new Error("voz fora"));
+    renderActions();
+    fireEvent.click(screen.getByTestId("bino-action-listen"));
+    expect(
+      await screen.findByText(/não tem voz pra ler/i),
+    ).toBeInTheDocument();
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it("player da bolha avisa tocando/pausado/terminou e desmontar tocando", () => {
+    const pauseSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "pause")
+      .mockImplementation(() => undefined);
+    const playSpy = vi
+      .spyOn(window.HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined);
+    const onPlayingChange = vi.fn();
+    const { unmount } = render(
+      <BinoAudioBubble
+        src="voz.wav"
+        durationSeconds={3}
+        transcript=""
+        voiceLabel="Minha voz"
+        onPlayingChange={onPlayingChange}
+      />,
+    );
+    const audio = screen.getByTestId("bino-chat-audio");
+    fireEvent.play(audio);
+    fireEvent.pause(audio);
+    fireEvent.play(audio);
+    fireEvent.ended(audio);
+    expect(onPlayingChange.mock.calls).toEqual([
+      [true],
+      [false],
+      [true],
+      [false],
+    ]);
+    // Tocando e desmontou: avisa pra o cabeçalho não travar falando.
+    fireEvent.play(audio);
+    unmount();
+    expect(onPlayingChange).toHaveBeenLastCalledWith(false);
+    expect(playSpy).not.toHaveBeenCalled();
+    expect(pauseSpy).not.toHaveBeenCalled();
   });
 });
