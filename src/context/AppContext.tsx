@@ -92,6 +92,7 @@ const AccountAppProvider: React.FC<{
               .select("*")
               .eq("user_id", userId)
               .order("created_at", { ascending })
+              .order("id", { ascending: true })
               .range(from, to) as never,
           );
         const [

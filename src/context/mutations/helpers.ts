@@ -14,6 +14,7 @@ import {
 import { mapFreightRow, type FreightRow } from "@/lib/mappers";
 import { normalizeTripFreights } from "@/lib/freightStatus";
 import { fetchAllRows } from "@/lib/pagination";
+import { saveOfflineRecalculation } from "@/lib/offlineRecalculations";
 
 const VALID_TRIP_STATUSES: ReadonlySet<string> = new Set<TripStatus>(["open", "finished"]);
 
@@ -269,6 +270,7 @@ export async function getVehicleFuelingSnapshot(vehicleId: string): Promise<Vehi
       .select("id,status,created_at,finished_at,estimated_distance")
       .eq("vehicle_id", vehicleId)
       .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
       .range(from, to) as never,
   );
 
@@ -593,7 +595,20 @@ export async function reprocessFuelingsForTrip(params: {
     .select("vehicle_id")
     .eq("id", params.tripId)
     .maybeSingle();
-  if (error || !trip?.vehicle_id) return;
+  if (error || !trip?.vehicle_id) {
+    // Sem o veículo não dá pra recalcular agora: entra na fila de
+    // recálculo pra próxima sincronização, nunca some em silêncio.
+    try {
+      saveOfflineRecalculation(params.userId, `bino-${params.tripId}`, params.tripId);
+    } catch (storageError) {
+      console.error("Falha ao preservar recálculo do Bino.", storageError);
+    }
+    showActionNotice(
+      "Registro salvo, atualização pendente",
+      "Os cálculos serão refeitos em uma próxima sincronização.",
+    );
+    return;
+  }
   await recalculateAfterConfirmedWrite({
     userId: params.userId,
     vehicleId: trip.vehicle_id,

@@ -2586,7 +2586,10 @@ export function buildTankLevelReply(
       Math.round(toFillLow) !== Math.round(toFillHigh)
         ? `, entre ${fmt(toFillLow)} e ${fmt(toFillHigh)} pela tua média de ${averageText} km/l`
         : `, pela tua média de ${averageText} km/l`;
-    return `Daqui a ${fmt(question.extraKm)} km, pra encher teu tanque de uns ${capacity} litros vão uns ${fmt(toFill)} litros${range}.`;
+    const anchor = informedKm != null
+      ? `contando do km ${fmt(referenceKm)} que tu me passou`
+      : `contando do último km lançado (${fmt(referenceKm)}${lastFueling.date ? `, em ${lastFueling.date.split("-").reverse().join("/")}` : ""})`;
+    return `Daqui a ${fmt(question.extraKm)} km, ${anchor}, pra encher teu tanque de uns ${capacity} litros vão uns ${fmt(toFill)} litros${range}.`;
   }
 
   const remaining = remainingAt(referenceKm, average);
@@ -4954,6 +4957,11 @@ export async function handleRequest(req: Request): Promise<Response> {
         ? parseTankLevelQuestion(sanitized.text)
         : null;
       if (tankQuestion) {
+        if (userData.multipleVehicles) {
+          return deterministic(
+            "Tu tem mais de um caminhão cadastrado e nenhuma viagem aberta, então não sei de qual tanque tu tá falando. Abre a viagem do caminhão certo que eu calculo na hora.",
+          );
+        }
         return deterministic(
           buildTankLevelReply(userData.vehicleFuelings ?? [], tankQuestion),
         );

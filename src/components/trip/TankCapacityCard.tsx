@@ -31,15 +31,18 @@ function TankDrawing({
   markRatio: number;
   animate: boolean;
 }) {
-  const [mark, setMark] = useState(animate ? 0 : markRatio);
+  const [animatedMark, setAnimatedMark] = useState(0);
+  const [wasAnimating, setWasAnimating] = useState(animate);
+  if (animate !== wasAnimating) {
+    setWasAnimating(animate);
+    setAnimatedMark(0);
+  }
   useEffect(() => {
-    if (!animate) {
-      setMark(markRatio);
-      return;
-    }
-    const frame = requestAnimationFrame(() => setMark(markRatio));
+    if (!animate) return;
+    const frame = requestAnimationFrame(() => setAnimatedMark(markRatio));
     return () => cancelAnimationFrame(frame);
   }, [animate, markRatio]);
+  const mark = animate ? animatedMark : markRatio;
 
   const tankX = 6;
   const tankY = 20;

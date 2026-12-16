@@ -261,6 +261,11 @@ function FuelForm({
           })}
         </div>
       </div>
+      {kmCur.trim() !== "" && kmNow === 0 && (
+        <p className="rounded-xl bg-amber-500/10 p-3 text-sm text-foreground" role="alert">
+          O km do painel precisa ser maior que zero. Confere o número aí.
+        </p>
+      )}
       {sanityWarnings.length > 0 && (
         <div className="rounded-xl bg-amber-500/10 p-3 text-sm text-foreground" role="alert">
           {sanityWarnings.map((warning) => (
@@ -286,8 +291,7 @@ function FuelForm({
 }
 
 export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueling, deleteFueling, pendingCreations = [] }: Readonly<FuelTabProps>) {
-  const allVehicleFuelings = vehicleFuelings ?? trip.fuelings;
-  const tankEstimate = estimateTankCapacity(allVehicleFuelings);
+  const baseVehicleFuelings = vehicleFuelings ?? trip.fuelings;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showNewForm, setShowNewForm] = useState(false);
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
@@ -295,6 +299,13 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
   const [isDeletingFueling, setIsDeletingFueling] = useState(false);
   const addingFueling = useRef(false);
   const { visible: projected, pendingIds } = projectFuelingCreations(trip.fuelings, pendingCreations, trip.id);
+  const allVehicleFuelings = [
+    ...baseVehicleFuelings.filter(
+      (fueling) => !trip.fuelings.some((own) => own.id === fueling.id),
+    ),
+    ...projected,
+  ];
+  const tankEstimate = estimateTankCapacity(allVehicleFuelings);
   const visible = [...projected].sort(
     (a, b) =>
       a.kmCurrent - b.kmCurrent ||
