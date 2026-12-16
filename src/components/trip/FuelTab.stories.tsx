@@ -46,7 +46,7 @@ export const Fechado: Story = {};
  * nenhum pré-marcado, salvar só depois de escolher.
  */
 export const NovoAbastecimento: Story = {
-  play: async ({ canvasElement }) => {
+  play: ({ canvasElement }) => {
     const button = Array.from(
       canvasElement.querySelectorAll("button"),
     ).find((entry) => entry.textContent?.includes("Adicionar abastecimento"));

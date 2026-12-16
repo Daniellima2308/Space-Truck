@@ -182,7 +182,7 @@ function allocateSegmentAcrossTrips(params: {
   if (roundingDelta !== 0 && allocations.length > 0) {
     const target =
       allocations.find((item) => item.tripId === closing.tripId) ??
-      allocations.reduce((a, b) => (b.value > a.value ? b : a));
+      allocations.reduce((a, b) => (b.value > a.value ? b : a), allocations[0]);
     target.value = round2(target.value + roundingDelta);
   }
 
