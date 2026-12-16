@@ -4734,12 +4734,14 @@ export async function handleRequest(req: Request): Promise<Response> {
           draft.liters = undefined;
           draft.station = undefined;
           draft.description = undefined;
-          draft.category = captionDraft.category;
+          draft.category = captionDraft.category ?? draft.category;
         } else {
           draft.category = undefined;
           draft.description = undefined;
-          draft.liters = captionDraft.liters;
-          draft.station = captionDraft.station;
+          // Legenda que só corrige o tipo não apaga litros/posto
+          // que a foto leu.
+          draft.liters = captionDraft.liters ?? draft.liters;
+          draft.station = captionDraft.station ?? draft.station;
         }
       } else if (
         captionDraft?.category &&

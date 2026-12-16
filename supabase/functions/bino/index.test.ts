@@ -4530,3 +4530,4 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
     restoreEnv();
   }
 });
+
