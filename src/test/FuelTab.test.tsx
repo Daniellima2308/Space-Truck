@@ -52,6 +52,9 @@ describe("FuelTab", () => {
     fireEvent.change(screen.getByPlaceholderText("Litros"), { target: { value: "505" } });
     fireEvent.change(screen.getByPlaceholderText("Odômetro Atual (KM)"), { target: { value: "12345" } });
     fireEvent.click(screen.getByText("mock-receipt"));
+    // Pergunta sempre: sem escolher tanque, salvar fica travado.
+    expect(screen.getByRole("button", { name: "Salvar abastecimento" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Enchi o tanque" }));
     fireEvent.click(screen.getByRole("button", { name: "Salvar abastecimento" }));
 
     await waitFor(() => {
@@ -62,6 +65,7 @@ describe("FuelTab", () => {
           totalValue: 1234.56,
           liters: 505,
           kmCurrent: 12345,
+          fullTank: true,
           receiptUrl: "https://recibo",
         }),
       );
@@ -123,10 +127,84 @@ describe("FuelTab - inclusão offline", () => {
     fireEvent.change(screen.getByPlaceholderText("Valor Total (R$)"),{target:{value:"30000"}});
     fireEvent.change(screen.getByPlaceholderText("Litros"),{target:{value:"50"}});
     fireEvent.change(screen.getByPlaceholderText("Odômetro Atual (KM)"),{target:{value:"1234"}});
+    fireEvent.click(screen.getByRole("button",{name:"Foi parcial"}));
     const form = screen.getByRole("button",{name:"Salvar abastecimento"}).closest("form")!;
     fireEvent.submit(form);
     fireEvent.submit(form);
     expect(addFueling).toHaveBeenCalledTimes(1);
     await act(async()=>{finish();});
+  });
+});
+
+describe("FuelTab - tanque cheio ou parcial", () => {
+  it("novo sem escolha não salva; parcial grava fullTank false", async () => {
+    const addFueling = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FuelTab
+        trip={tripBase}
+        isOpen
+        addFueling={addFueling}
+        updateFueling={vi.fn().mockResolvedValue(undefined)}
+        deleteFueling={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Adicionar abastecimento/i }));
+    fireEvent.change(screen.getByPlaceholderText("Nome do Posto"), { target: { value: "Posto BR" } });
+    fireEvent.change(screen.getByPlaceholderText("Valor Total (R$)"), { target: { value: "70000" } });
+    fireEvent.change(screen.getByPlaceholderText("Litros"), { target: { value: "150" } });
+    fireEvent.change(screen.getByPlaceholderText("Odômetro Atual (KM)"), { target: { value: "12345" } });
+    const form = screen.getByRole("button", { name: "Salvar abastecimento" }).closest("form")!;
+    fireEvent.submit(form);
+    expect(addFueling).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Enchi o tanque" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Foi parcial" })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Foi parcial" }));
+    fireEvent.submit(form);
+    await waitFor(() => {
+      expect(addFueling).toHaveBeenCalledWith(
+        "trip-1",
+        expect.objectContaining({ fullTank: false }),
+      );
+    });
+  });
+
+  it("edição mostra o valor gravado marcado e permite trocar", async () => {
+    const updateFueling = vi.fn().mockResolvedValue(undefined);
+    const trip: Trip = {
+      ...tripBase,
+      fuelings: [{
+        id: "fuel-1",
+        tripId: "trip-1",
+        stationName: "Posto BR",
+        totalValue: 700,
+        liters: 150,
+        pricePerLiter: 4.67,
+        kmCurrent: 12345,
+        average: 0,
+        fullTank: false,
+        date: "2026-12-14",
+      }],
+    };
+    render(
+      <FuelTab
+        trip={trip}
+        isOpen
+        addFueling={vi.fn().mockResolvedValue(undefined)}
+        updateFueling={updateFueling}
+        deleteFueling={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Editar abastecimento" }));
+    expect(screen.getByRole("button", { name: "Foi parcial" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Enchi o tanque" })).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Enchi o tanque" }));
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar abastecimento" }));
+    await waitFor(() => {
+      expect(updateFueling).toHaveBeenCalledWith(
+        "trip-1",
+        "fuel-1",
+        expect.objectContaining({ fullTank: true }),
+      );
+    });
   });
 });

@@ -464,7 +464,7 @@ async function saveOfflineFueling(action: OfflineAction, userId: string) {
       liters: payload.liters,
       kmCurrent: payload.km_current,
       date: payload.date,
-      fullTank: payload.full_tank ?? true,
+      fullTank: payload.full_tank ?? false,
       receiptUrl: payload.receipt_url || undefined,
     },
   };

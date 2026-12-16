@@ -192,8 +192,8 @@ describe("mapFuelingRow", () => {
     expect(fueling.originalTotalValue).toBeUndefined();
   });
 
-  it("usa true como padrão quando full_tank é null", () => {
-    expect(mapFuelingRow({ ...base, full_tank: null }).fullTank).toBe(true);
+  it("usa false como padrão seguro quando full_tank é null", () => {
+    expect(mapFuelingRow({ ...base, full_tank: null }).fullTank).toBe(false);
   });
 
   it("preserva full_tank false", () => {

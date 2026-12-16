@@ -108,7 +108,7 @@ export function pendingFuelingCreations(queue: readonly OfflineAction[]): Pendin
       fueling: {
         id: payload.id, tripId: payload.trip_id, stationName: payload.station,
         totalValue: payload.total_value, liters: payload.liters, kmCurrent: payload.km_current,
-        pricePerLiter: payload.price_per_liter, fullTank: payload.full_tank ?? true,
+        pricePerLiter: payload.price_per_liter, fullTank: payload.full_tank ?? false,
         average: 0, date: payload.date,
       },
     }];
