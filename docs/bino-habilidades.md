@@ -66,7 +66,9 @@ identificado por marca, modelo e ano.
    abastecimento). Com lançamento, a resposta é 409 com
    `reasonCode: "viagem_com_lancamentos"` e nada é apagado — apagar a
    viagem cascatearia nos lançamentos, e isso nunca acontece pelo
-   desfazer.
+   desfazer. Conferir e apagar é uma transação só (RPC
+   `bino_undo_open_trip`, abaixo): lançamento simultâneo serializa com
+   o desfazer e nunca entra para ser apagado em cascata.
 
 Os lançamentos (despesa, abastecimento, frete) já seguiam esse desenho
 com `proposal` + `confirmar_lancamento`/`desfazer_lancamento`; as
@@ -93,8 +95,24 @@ servidor confere, nesta ordem:
    texto que veio no cartão.
 4. **Regra da habilidade**: por exemplo, abrir viagem recusa veículo que
    já tem viagem aberta (409, `veiculo_com_viagem_aberta`).
-5. **Gravação** via PostgREST com o JWT do usuário, com o
-   `idempotencyKey` virando o `id` do registro.
+5. **Gravação** transacional via RPC com o JWT do usuário
+   (`SECURITY INVOKER`, RLS mandando), com o `idempotencyKey` virando o
+   `id` do registro. Abrir viagem é o RPC `bino_open_trip`: ele
+   serializa confirmações do mesmo veículo
+   (`pg_advisory_xact_lock` de usuário+veículo, veículo travado
+   `FOR UPDATE`) e confere repetição idempotente, posse e ausência de
+   viagem aberta dentro da mesma transação que insere — dois cartões
+   diferentes para o mesmo veículo não abrem duas viagens. Os outcomes
+   (`inserted`, `already_saved`, `vehicle_not_found`, `vehicle_busy`,
+   `conflict`) viram os mesmos `reasonCode`/HTTP de sempre na função.
+   Desfazer é o RPC `bino_undo_open_trip`: trava a linha da viagem
+   (mesmo lock do `bino_confirm_launch`), confere aberta e sem
+   lançamentos e apaga na mesma transação; outcomes `undone`,
+   `already_undone`, `trip_not_open` e `has_launches`. Os dois RPCs
+   nascem na migration `20261216093000_bino_habilidades_rpc.sql`, que
+   aplica **antes** do deploy da função: sem o RPC em produção, a
+   resposta é 502 honesto — nunca fallback silencioso para o
+   check-then-insert/delete inseguro.
 
 ## Idempotência
 
@@ -113,13 +131,11 @@ curto sanitizado), para auditoria e para o usuário poder ver o que o
 Bino fez na conta dele. A escrita do log é **best effort**: se ela
 falhar, a ação do usuário não falha junto.
 
-> Pendência conhecida: a tabela `bino_action_log` nasceu com CHECK
-> aceitando só as ações de lançamento (`confirmar_lancamento`,
-> `desfazer_lancamento`) e as tabelas de lançamento. As ações novas
-> (`abrir_viagem`, `desfazer_habilidade`, tabela `trips`) só passam a
-> gravar de verdade depois de uma migration que amplie esses CHECKs.
-> Até lá, o log dessas ações falha em silêncio, por desenho best
-> effort, sem quebrar a confirmação.
+A migration `20261216090000_bino_action_log_habilidades.sql` (nesta
+mesma entrega) amplia os CHECKs do log para as ações novas
+(`abrir_viagem`, `desfazer_habilidade`) e a tabela `trips`, então o
+log dessas ações grava de verdade assim que ela aplica — continua
+best effort: falha de log nunca derruba a ação do usuário.
 
 ## Limites
 
@@ -194,17 +210,20 @@ abertas dele, e decide:
   caminhão e orienta pedir de novo. Nome ambíguo (dois caminhões do
   mesmo modelo) nunca é chutado.
 
-A confirmação confere veículo do usuário e ausência de viagem aberta
-naquele veículo antes de inserir em `trips`
-(`{ id: idempotencyKey, user_id, vehicle_id, status: "open" }`).
+A confirmação chama o RPC transacional `bino_open_trip`
+(`p_id = idempotencyKey`, `p_vehicle_id`), que confere veículo do
+usuário e ausência de viagem aberta naquele veículo e insere em
+`trips` na mesma transação, serializando confirmações simultâneas do
+mesmo veículo.
 
 ## Resumo visual da viagem
 
 Intenções determinísticas: "como tá indo", "como está a viagem",
 "resumo da viagem", "quanto já gastei", "quanto já ganhei", "saldo da
 viagem", "me mostra o resumo". Pergunta específica ("quanto gastei de
-pedágio ontem?") não é resumo: segue para o cérebro com o bloco de
-dados reais.
+pedágio ontem?", "com pedágio", "no posto", "em comida", "pra
+comida" — preposição com ou sem artigo) não é resumo: segue para o
+cérebro com o bloco de dados reais.
 
 A resposta traz `summary` calculado dos dados reais já lidos
 (`fetchUserData`) e uma fala curta em primeira pessoa, sem repetir os
@@ -237,9 +256,14 @@ Contas, as mesmas do bloco de dados que o cérebro já usava:
 - `distanceKm` = soma dos trechos positivos `km_final − km_initial` dos
   fretes; sem trecho válido, a distância estimada da viagem; sem
   nenhuma das duas, `null`.
-- `averageKmPerLiter` só existe com distância maior que zero **e**
-  litros maiores que zero. Faltando qualquer um, `null` — média
-  inventada é pior que média nenhuma.
+- `averageKmPerLiter` é a mesma regra do app
+  (`getWeightedTripAverageConsumption` em `src/lib/fueling.ts`):
+  médias válidas **gravadas** nos abastecimentos (`average > 0`, de
+  tanque cheio, com litros), ponderadas pelos litros desses
+  abastecimentos. Nunca é distância dividida por litros comprados —
+  a distância pode ser estimada e litros comprados não são litros
+  consumidos, então essa conta inventaria média. Sem média válida
+  gravada, `null`; `distanceKm` continua só informativo.
 
 Sem viagem aberta, não há `summary`: a fala diz que não achou viagem
 aberta e oferece abrir pela conversa. Falha de leitura também não vira
@@ -290,8 +314,11 @@ foto segue o caminho dela (análise e notinha).
    desistência sem chute.
 4. **Escrita = cartão + confirmar + desfazer**: proposta com
    `idempotencyKey`, validação estrita na confirmação (schema, posse,
-   regra da habilidade), gravação com JWT/RLS, desfazer idempotente com
-   trava própria e log best effort. Leitura = número calculado no
+   regra da habilidade), gravação com JWT/RLS — transacional via RPC
+   `SECURITY INVOKER` quando a trava precisa valer contra confirmação
+   simultânea (como `bino_open_trip`/`bino_undo_open_trip`), sem
+   fallback silencioso se o RPC não existir —, desfazer idempotente
+   com trava própria e log best effort. Leitura = número calculado no
    servidor, `null` no que não existe.
 5. **Precedência**: encaixar a intenção na ordem acima sem sequestrar
    coleta nem escolha em andamento — pedido explícito novo interrompe
@@ -306,16 +333,9 @@ foto segue o caminho dela (análise e notinha).
 
 ## Riscos conhecidos
 
-- **Corrida ao abrir viagem**: a trava "um veículo, uma viagem aberta"
-  é conferida e depois inserida em duas chamadas PostgREST. Dois
-  cartões diferentes confirmados ao mesmo tempo para o mesmo veículo
-  podem passar os dois. Fechar de verdade pede índice único parcial no
-  banco (`trips (vehicle_id) where status = 'open'`) ou RPC
-  transacional, como o `bino_confirm_launch` fez para lançamento.
-- **Corrida ao desfazer**: entre conferir "sem lançamentos" e apagar a
-  viagem, um lançamento simultâneo em outra tela entraria e seria
-  apagado em cascata. O RPC transacional de desfazer fecha isso; até
-  lá, a janela é a de um desfazer imediato contra um lançamento
-  simultâneo na mesma viagem.
-- **Log das ações novas** depende da migration que amplia os CHECKs de
-  `bino_action_log` (ver "Log de auditoria").
+- **Ordem de deploy**: os RPCs `bino_open_trip`/`bino_undo_open_trip`
+  (migration `20261216093000_bino_habilidades_rpc.sql`) e a ampliação
+  dos CHECKs do log (`20261216090000_bino_action_log_habilidades.sql`)
+  precisam aplicar antes do deploy da função. Sem o RPC em produção,
+  confirmar/desfazer habilidade responde 502 honesto — por desenho,
+  sem fallback para gravação sem trava transacional.

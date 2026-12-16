@@ -2092,6 +2092,10 @@ export interface BinoFuelingRow {
   /** Parte do abastecimento rateada para esta viagem, quando houver. */
   allocated_value?: number | string | null;
   liters?: number | string | null;
+  /** Média gravada no abastecimento (km/litro); 0/null = sem média válida. */
+  average?: number | string | null;
+  /** Tanque cheio: só abastecimento assim entra na média (regra do app). */
+  full_tank?: boolean | null;
   date?: string | null;
 }
 
@@ -2381,7 +2385,7 @@ export async function fetchUserData(
         : Promise.resolve([] as BinoExpenseRow[]),
       trip
         ? postgrest(
-          `fuelings?select=station,total_value,allocated_value,liters,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `fuelings?select=station,total_value,allocated_value,liters,average,full_tank,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoFuelingRow>(result))
         : Promise.resolve([] as BinoFuelingRow[]),
@@ -3087,8 +3091,10 @@ export function isOpenTripIntent(text: string): boolean {
 // "Como tá indo", "resumo da viagem", "quanto já gastei", "saldo da
 // viagem" — pedido de resumo vira cartão visual com número real, sem
 // o cérebro repetir (e arriscar errar) os totais em texto. Pergunta
-// específica ("quanto gastei de pedágio?") não é resumo: segue pro
-// cérebro com o bloco de dados.
+// específica ("quanto gastei de pedágio?", "com pedágio", "no posto",
+// "em comida", "pra comida") não é resumo: segue pro cérebro com o
+// bloco de dados. A exclusão cobre a preposição com ou sem artigo
+// ("com o pedágio"); "na viagem"/"nessa viagem" continua resumo.
 export function isTripSummaryIntent(text: string): boolean {
   const normalized = normalizeForRules(text);
   if (/^(onde|qual|quais|quando|por ?que|porque)\b/.test(normalized)) {
@@ -3105,7 +3111,7 @@ export function isTripSummaryIntent(text: string): boolean {
     /\b(mostra|me\s+mostra|quero\s+ver|manda|me\s+manda)\s+(o\s+)?resumo\b/
       .test(normalized) ||
     /^(o\s+)?resumo\s*[?.!]*$/.test(normalized) ||
-    /\bquanto\s+(eu\s+)?(ja\s+)?(gastei|ganhei|faturei)\b(?!\s+de\s)/.test(normalized) ||
+    /\bquanto\s+(eu\s+)?(ja\s+)?(gastei|ganhei|faturei)\b(?!\s+(?:de|com|no|na|em|pra|para)(?:\s+(?:o|a|os|as|um|uma))?\s+(?!(?:viagem|total)\b))/.test(normalized) ||
     /\bsaldo\s+(da|dessa|desta)\s+viagem\b/.test(normalized) ||
     /\bquanto\s+(ta|esta)\s+(o\s+)?saldo\b/.test(normalized);
 }
@@ -3113,8 +3119,11 @@ export function isTripSummaryIntent(text: string): boolean {
 /**
  * Resumo da viagem aberta a partir das linhas já lidas (fetchUserData).
  * Mesma conta do bloco de dados: saldo = fretes − despesas −
- * abastecimentos (rateio manda no abastecimento). Média só existe com
- * distância e litros reais — sem os dois, null, nunca média inventada.
+ * abastecimentos (rateio manda no abastecimento). A média é a mesma
+ * regra do app (getWeightedTripAverageConsumption): médias válidas
+ * gravadas nos abastecimentos de tanque cheio, ponderadas pelos
+ * litros — nunca distância (que pode ser estimada) dividida por
+ * litros comprados. Sem média válida gravada, null.
  */
 export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
   if (!data.trip) return null;
@@ -3147,6 +3156,25 @@ export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
     ? freightKm
     : num(data.trip.estimated_distance);
   const distanceKm = rawDistance > 0 ? round2(rawDistance) : null;
+  // Média ponderada das médias gravadas (average) dos abastecimentos
+  // de tanque cheio com litros — igual ao app. distanceKm é só
+  // informativo e não entra na conta.
+  const validAverages = data.fuelings.filter((fueling) =>
+    fueling.full_tank === true && num(fueling.average) > 0 &&
+    num(fueling.liters) > 0
+  );
+  const averageLiters = validAverages.reduce(
+    (sum, fueling) => sum + num(fueling.liters),
+    0,
+  );
+  const averageKmPerLiter = averageLiters > 0
+    ? round2(
+      validAverages.reduce(
+        (sum, fueling) => sum + num(fueling.average) * num(fueling.liters),
+        0,
+      ) / averageLiters,
+    )
+    : null;
   return {
     tripLabel: sanitizeText(buildTripLabel(data.trip, data.freights)).text,
     freightsCount: data.freights.length,
@@ -3160,9 +3188,7 @@ export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
     balance: round2(
       freightsTotal - commissionsTotal - expensesTotal - fuelingsTotal,
     ),
-    averageKmPerLiter: distanceKm !== null && distanceKm > 0 && litersTotal > 0
-      ? round2(distanceKm / litersTotal)
-      : null,
+    averageKmPerLiter,
     distanceKm,
   };
 }
@@ -3592,44 +3618,28 @@ export async function handleConfirmSkill(
   const uid = encodeURIComponent(userId);
 
   try {
-    // Repetição idempotente primeiro: a viagem com essa
-    // idempotencyKey já existe e é do usuário — devolve alreadySaved
-    // antes de barrar pelo próprio veículo já estar com viagem aberta
-    // (a que este mesmo cartão abriu).
-    const already = rows<BinoTripRow>(
-      await postgrest(
-        `trips?select=id,vehicle_id,status&id=eq.${encodeURIComponent(proposal.idempotencyKey)}&user_id=eq.${uid}&limit=1`,
-        token,
-      ),
-    );
-    if (already[0]) {
-      if (already[0].vehicle_id === proposal.vehicleId) {
-        return jsonResponse({
-          ok: true,
-          record: { table: "trips", id: already[0].id },
-          alreadySaved: true,
-        });
-      }
-      return jsonResponse(
-        {
-          ok: false,
-          reason: "Esse pedido entrou em conflito. Tenta de novo.",
-          reasonCode: "conflito_habilidade",
-        },
-        409,
-      );
-    }
+    // Gravação transacional (RPC bino_open_trip): serializa
+    // confirmações do mesmo veículo, confere repetição idempotente,
+    // posse do caminhão e ausência de viagem aberta e insere na
+    // mesma transação. Dois cartões diferentes pro mesmo veículo
+    // não abrem duas viagens: o segundo enxerga a do primeiro.
+    // Sem fallback silencioso: se o RPC ainda não existe em
+    // produção (migration aplica antes do deploy), o erro é 502
+    // honesto, nunca o check-then-insert inseguro de volta.
+    const opened = await postgrest("rpc/bino_open_trip", token, {
+      method: "POST",
+      body: { p_id: proposal.idempotencyKey, p_vehicle_id: proposal.vehicleId },
+    });
+    const outcome = (opened.data as { outcome?: string } | null)?.outcome;
 
-    // O caminhão precisa existir e ser do usuário. O rótulo do cartão
-    // não é confiável: o nome usado no log sai da linha real.
-    const vehicles = rows<BinoVehicleRow>(
-      await postgrest(
-        `vehicles?select=id,brand,model,year&id=eq.${encodeURIComponent(proposal.vehicleId)}&user_id=eq.${uid}&limit=1`,
-        token,
-      ),
-    );
-    const vehicle = vehicles[0];
-    if (!vehicle) {
+    if (outcome === "already_saved") {
+      return jsonResponse({
+        ok: true,
+        record: { table: "trips", id: proposal.idempotencyKey },
+        alreadySaved: true,
+      });
+    }
+    if (outcome === "vehicle_not_found") {
       return jsonResponse(
         {
           ok: false,
@@ -3639,14 +3649,7 @@ export async function handleConfirmSkill(
         404,
       );
     }
-
-    const openTrips = rows<BinoTripRow>(
-      await postgrest(
-        `trips?select=id&status=eq.open&vehicle_id=eq.${encodeURIComponent(proposal.vehicleId)}&user_id=eq.${uid}&limit=1`,
-        token,
-      ),
-    );
-    if (openTrips[0]) {
+    if (outcome === "vehicle_busy") {
       return jsonResponse(
         {
           ok: false,
@@ -3656,33 +3659,7 @@ export async function handleConfirmSkill(
         409,
       );
     }
-
-    const inserted = await postgrest("trips", token, {
-      method: "POST",
-      body: {
-        id: proposal.idempotencyKey,
-        user_id: userId,
-        vehicle_id: proposal.vehicleId,
-        status: "open",
-      },
-      prefer: "return=representation",
-    });
-    if (inserted.status === 409) {
-      // Corrida com a mesma confirmação: se a viagem que entrou é
-      // deste cartão, é repetição idempotente, não erro.
-      const raced = rows<BinoTripRow>(
-        await postgrest(
-          `trips?select=id,vehicle_id&id=eq.${encodeURIComponent(proposal.idempotencyKey)}&user_id=eq.${uid}&limit=1`,
-          token,
-        ),
-      );
-      if (raced[0] && raced[0].vehicle_id === proposal.vehicleId) {
-        return jsonResponse({
-          ok: true,
-          record: { table: "trips", id: raced[0].id },
-          alreadySaved: true,
-        });
-      }
+    if (outcome === "conflict") {
       return jsonResponse(
         {
           ok: false,
@@ -3692,15 +3669,15 @@ export async function handleConfirmSkill(
         409,
       );
     }
-    if (inserted.status < 200 || inserted.status >= 300) {
+    if (opened.status < 200 || opened.status >= 300 || outcome !== "inserted") {
       logBino({
         user_id: userId,
         decision: "error",
         reason: "confirmar_habilidade_falhou",
         skill: proposal.name,
-        status: inserted.status,
+        status: opened.status,
       });
-      const clientError = inserted.status === 400 || inserted.status === 422;
+      const clientError = opened.status === 400 || opened.status === 422;
       return jsonResponse(
         {
           ok: false,
@@ -3713,12 +3690,27 @@ export async function handleConfirmSkill(
       );
     }
 
+    // A viagem já abriu: o rótulo do log sai da linha real do
+    // veículo (nunca do cartão), mas falha nessa leitura não pode
+    // transformar sucesso gravado em erro — cai no resumo genérico.
+    let summary = "abriu viagem";
+    try {
+      const vehicles = rows<BinoVehicleRow>(
+        await postgrest(
+          `vehicles?select=id,brand,model,year&id=eq.${encodeURIComponent(proposal.vehicleId)}&user_id=eq.${uid}&limit=1`,
+          token,
+        ),
+      );
+      if (vehicles[0]) summary = `abriu viagem no ${vehicleLabel(vehicles[0])}`;
+    } catch {
+      // Log é best effort; a abertura já está gravada.
+    }
     await logActionBestEffort(token, {
       user_id: userId,
       action: "abrir_viagem",
       record_table: "trips",
       record_id: proposal.idempotencyKey,
-      summary: `abriu viagem no ${vehicleLabel(vehicle)}`,
+      summary,
     });
     logBino({
       user_id: userId,
@@ -3777,25 +3769,27 @@ export async function handleUndoSkill(
       400,
     );
   }
-  const uid = encodeURIComponent(userId);
 
   try {
-    // Só viagem do próprio usuário, aberta e sem nenhum lançamento:
-    // desfazer nunca apaga viagem com frete, despesa ou abastecimento
-    // dentro (o DELETE em trips cascatearia nos lançamentos).
-    const trips = rows<BinoTripRow>(
-      await postgrest(
-        `trips?select=id,status&id=eq.${encodeURIComponent(id)}&user_id=eq.${uid}&limit=1`,
-        token,
-      ),
-    );
-    const trip = trips[0];
-    if (!trip) {
+    // Desfazer transacional (RPC bino_undo_open_trip): trava a
+    // linha da viagem (mesmo lock do bino_confirm_launch), confere
+    // aberta e sem lançamentos e apaga na mesma transação.
+    // Lançamento simultâneo serializa com o desfazer — ou entra
+    // antes e barra, ou espera e é recusado com a viagem apagada;
+    // nunca entra pra ser apagado em cascata. Sem fallback
+    // silencioso: RPC ausente em produção é 502 honesto.
+    const undone = await postgrest("rpc/bino_undo_open_trip", token, {
+      method: "POST",
+      body: { p_id: id },
+    });
+    const outcome = (undone.data as { outcome?: string } | null)?.outcome;
+
+    if (outcome === "already_undone") {
       // Idempotente igual ao desfazer de lançamento: já não existe
       // pra este usuário, já está desfeito.
       return jsonResponse({ ok: true, alreadyUndone: true });
     }
-    if (trip.status !== "open") {
+    if (outcome === "trip_not_open") {
       return jsonResponse(
         {
           ok: false,
@@ -3805,15 +3799,7 @@ export async function handleUndoSkill(
         409,
       );
     }
-    const [freights, expenses, fuelings] = await Promise.all(
-      (["freights", "expenses", "fuelings"] as const).map((launchTable) =>
-        postgrest(
-          `${launchTable}?select=id&trip_id=eq.${encodeURIComponent(id)}&user_id=eq.${uid}&limit=1`,
-          token,
-        ).then((result) => rows<{ id: string }>(result))
-      ),
-    );
-    if (freights.length > 0 || expenses.length > 0 || fuelings.length > 0) {
+    if (outcome === "has_launches") {
       return jsonResponse(
         {
           ok: false,
@@ -3823,18 +3809,12 @@ export async function handleUndoSkill(
         409,
       );
     }
-
-    const deleted = await postgrest(
-      `trips?id=eq.${encodeURIComponent(id)}&user_id=eq.${uid}&status=eq.open`,
-      token,
-      { method: "DELETE", prefer: "return=representation" },
-    );
-    if (deleted.status < 200 || deleted.status >= 300) {
+    if (undone.status < 200 || undone.status >= 300 || outcome !== "undone") {
       logBino({
         user_id: userId,
         decision: "error",
         reason: "desfazer_habilidade_falhou",
-        status: deleted.status,
+        status: undone.status,
       });
       return jsonResponse(
         {
@@ -3844,10 +3824,6 @@ export async function handleUndoSkill(
         },
         502,
       );
-    }
-    const removed = Array.isArray(deleted.data) ? deleted.data : [];
-    if (removed.length === 0) {
-      return jsonResponse({ ok: true, alreadyUndone: true });
     }
     await logActionBestEffort(token, {
       user_id: userId,

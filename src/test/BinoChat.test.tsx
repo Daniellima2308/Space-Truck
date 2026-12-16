@@ -5084,6 +5084,65 @@ describe("cartões de habilidade e resumo do Bino", () => {
     expect(confirmBinoSkillMock).toHaveBeenCalledTimes(2);
   });
 
+  it("recusa definitiva ao abrir mostra o motivo e fica recusado, sem incerteza", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei a abertura da viagem pra ti. Confere aí:",
+      skillProposal: skill,
+    });
+    confirmBinoSkillMock.mockRejectedValueOnce(
+      new BinoChatError(
+        "Esse caminhão já tá com uma viagem aberta, então não abri outra nele. Encerra aquela primeiro e me pede de novo.",
+        "veiculo_com_viagem_aberta",
+      ),
+    );
+    await send("Abre uma viagem pra mim");
+    const card = await screen.findByTestId("bino-skill-card");
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+
+    expect(await within(card).findByTestId("bino-skill-error")).toHaveTextContent(
+      /já tá com uma viagem aberta/i,
+    );
+    expect(await within(card).findByText(/^Não aberta$/i)).toBeInTheDocument();
+    expect(within(card).queryByText(/Não sei se abriu/i)).not.toBeInTheDocument();
+    // Recusado não oferece Tentar de novo inútil nem Cancelar.
+    expect(within(card).queryByTestId("bino-skill-confirm")).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("bino-skill-cancel")).not.toBeInTheDocument();
+  });
+
+  it("incerteza ao abrir se resolve quando o retry recusa de forma definitiva", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei a abertura da viagem pra ti. Confere aí:",
+      skillProposal: skill,
+    });
+    confirmBinoSkillMock
+      .mockRejectedValueOnce(
+        new BinoChatError(
+          "Não sei se abri essa viagem. Toca em tentar de novo — se já tiver aberto, não abre duas vezes.",
+        ),
+      )
+      .mockRejectedValueOnce(
+        new BinoChatError(
+          "Não achei esse caminhão na tua conta, então não abri nada. Confere em Veículos e me pede de novo.",
+          "veiculo_nao_encontrado",
+        ),
+      );
+    await send("Abre uma viagem pra mim");
+    const card = await screen.findByTestId("bino-skill-card");
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+    await within(card).findByTestId("bino-skill-error");
+    expect(within(card).queryByTestId("bino-skill-cancel")).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+    // O servidor confere a idempotência antes de recusar: provou
+    // que este cartão não abriu nada, sem ficar preso na incerteza.
+    expect(await within(card).findByText(/^Não aberta$/i)).toBeInTheDocument();
+    expect(within(card).getByTestId("bino-skill-error")).toHaveTextContent(
+      /Não achei esse caminhão/i,
+    );
+    expect(within(card).queryByText(/Não sei se abriu/i)).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("bino-skill-confirm")).not.toBeInTheDocument();
+  });
+
   it("mostra o resumo com saldo, linhas e média", async () => {
     callBinoChatWithProposalMock.mockResolvedValue({
       reply: "Fechei as contas da viagem pra ti. Olha como tá:",
@@ -5096,8 +5155,15 @@ describe("cartões de habilidade e resumo do Bino", () => {
     expect(within(card).getByTestId("bino-summary-balance")).toHaveTextContent(
       /\+.*6\.599,90/,
     );
+    // Dinheiro positivo usa o token profit do tema, como os
+    // componentes de resumo existentes — não o primary (limão).
+    expect(within(card).getByTestId("bino-summary-balance").className).toContain(
+      "text-profit",
+    );
     expect(within(card).getByText("Fretes (3)")).toBeInTheDocument();
-    expect(within(card).getByText(/12\.450,00/)).toBeInTheDocument();
+    expect(within(card).getByText(/12\.450,00/).className).toContain(
+      "text-profit",
+    );
     expect(within(card).getByText("Comissões")).toBeInTheDocument();
     expect(within(card).getByText("Despesas (7)")).toBeInTheDocument();
     expect(within(card).getByText("Abastecimentos (4)")).toBeInTheDocument();
@@ -5122,6 +5188,10 @@ describe("cartões de habilidade e resumo do Bino", () => {
     const card = await screen.findByTestId("bino-summary-card");
     expect(within(card).getByTestId("bino-summary-balance")).toHaveTextContent(
       /−.*1\.409,60/,
+    );
+    // Saldo negativo usa o token de despesa do tema, não destructive.
+    expect(within(card).getByTestId("bino-summary-balance").className).toContain(
+      "text-expense",
     );
     expect(within(card).queryByText("Média")).not.toBeInTheDocument();
     expect(within(card).queryByText(/km\/L/)).not.toBeInTheDocument();

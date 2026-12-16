@@ -1976,11 +1976,29 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
     "Esse valor não serve pra lançar, então não lancei nada. Me fala o valor certinho de novo.",
   categoria_invalida:
     "Essa categoria não existe no app, então não lancei nada. Me pede de novo falando o tipo do gasto.",
+  conflito_lancamento:
+    "Esse lançamento entrou em conflito, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
   // Desfazer a abertura de viagem que já tem lançamento: a viagem
   // fica aberta e repetir o desfazer recusa de novo enquanto os
   // lançamentos estiverem lá.
   viagem_com_lancamentos:
     "Essa viagem já tem lançamento, então não desfiz a abertura dela. Se quiser fechar, encerra ela na tela da viagem.",
+  // Abrir viagem (habilidade): o servidor confere a repetição
+  // idempotente antes dessas recusas, então nenhuma delas é a
+  // viagem que este cartão abriu — não abri nada e repetir o
+  // mesmo cartão recusaria de novo.
+  veiculo_com_viagem_aberta:
+    "Esse caminhão já tá com uma viagem aberta, então não abri outra nele. Encerra aquela primeiro e me pede de novo.",
+  veiculo_nao_encontrado:
+    "Não achei esse caminhão na tua conta, então não abri nada. Confere em Veículos e me pede de novo.",
+  conflito_habilidade:
+    "Esse pedido entrou em conflito com outra abertura, então não abri nada. Me pede de novo pra eu montar outro cartão.",
+  habilidade_invalida:
+    "Esse pedido de abertura veio torto, então não abri nada. Me pede de novo pra eu montar outro cartão.",
+  // Compartilhado com o lançamento: a frase muda por tipo em
+  // mapBinoProposalError; esta é a da abertura de viagem.
+  dados_invalidos:
+    "Não consegui abrir essa viagem com esses dados, então não abri nada. Confere o caminhão e me pede de novo.",
 };
 
 /**
@@ -2037,10 +2055,13 @@ function mapBinoProposalError(
       error_.reasonCode !== undefined &&
       error_.reasonCode in BINO_PROPOSAL_DEFINITIVE_ERRORS
     ) {
-      return new BinoChatError(
-        BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode],
-        error_.reasonCode,
-      );
+      // dados_invalidos serve pros dois cartões: no lançamento a
+      // frase não pode falar de abrir viagem.
+      const message =
+        error_.reasonCode === "dados_invalidos" && kind === "lancamento"
+          ? "Não consegui salvar esse lançamento com esses dados, então não lancei nada. Confere os dados e me pede de novo."
+          : BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode];
+      return new BinoChatError(message, error_.reasonCode);
     }
     if (
       error_.reasonCode === "nao_autenticado" ||

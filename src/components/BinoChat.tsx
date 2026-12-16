@@ -1338,9 +1338,9 @@ export function BinoSummaryCard({ summary }: { summary: BinoTripSummary }) {
         data-testid="bino-summary-balance"
         className={`text-[28px] font-black leading-none tabular-nums tracking-tight ${
           summary.balance > 0
-            ? "text-primary-text"
+            ? "text-profit"
             : summary.balance < 0
-              ? "text-destructive"
+              ? "text-expense"
               : "text-foreground"
         }`}
       >
@@ -1358,7 +1358,7 @@ export function BinoSummaryCard({ summary }: { summary: BinoTripSummary }) {
             </dt>
             <dd
               className={`min-w-0 break-words text-right text-sm font-bold tabular-nums ${
-                row.positive ? "text-primary-text" : "text-foreground"
+                row.positive ? "text-profit" : "text-foreground"
               }`}
             >
               {row.value}
@@ -3180,15 +3180,26 @@ function BinoChatInner({ pathname }: { pathname: string }) {
       // do próprio lançamento e as recusas do RPC de viagem
       // encerrada/não encontrada — ele só as devolve quando não
       // existe registro com esse id (se tivesse gravado, a
-      // repetição devolveria already_saved).
+      // repetição devolveria already_saved). Na habilidade vale o
+      // mesmo: o servidor confere a repetição idempotente antes
+      // de recusar por veículo/viagem aberta/conflito/dados, e
+      // habilidade_invalida nem passa da validação — se a 1ª
+      // tentativa tivesse aberto, o retry devolveria already_saved
+      // ou passaria na mesma validação.
       const reasonCode =
         error_ instanceof BinoChatError ? error_.reasonCode : undefined;
       const provesNothingSaved =
         reasonCode === "valor_invalido" ||
         reasonCode === "categoria_invalida" ||
+        reasonCode === "conflito_lancamento" ||
         reasonCode === "proposta_invalida" ||
         reasonCode === "viagem_encerrada" ||
-        reasonCode === "viagem_nao_encontrada";
+        reasonCode === "viagem_nao_encontrada" ||
+        reasonCode === "veiculo_com_viagem_aberta" ||
+        reasonCode === "veiculo_nao_encontrado" ||
+        reasonCode === "conflito_habilidade" ||
+        reasonCode === "dados_invalidos" ||
+        reasonCode === "habilidade_invalida";
       const stillUncertain =
         isUncertainBinoProposalError(error_) ||
         (message.proposalUncertain === true && !provesNothingSaved);

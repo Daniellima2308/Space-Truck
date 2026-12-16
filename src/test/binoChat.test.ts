@@ -1123,6 +1123,8 @@ describe("revisores PR #312: recusa definitiva, desfazer idempotente e conversa 
       ["viagem_nao_encontrada", /Não achei essa viagem/i],
       ["valor_invalido", /valor não serve pra lançar/i],
       ["categoria_invalida", /categoria não existe no app/i],
+      // Compartilhado com a habilidade: aqui a frase é do lançamento.
+      ["dados_invalidos", /Não consegui salvar esse lançamento com esses dados/i],
     ];
     for (const [reasonCode, frase] of casos) {
       invokeMock.mockResolvedValue({
@@ -1882,6 +1884,43 @@ describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
     expect((erro as BinoChatError).message).not.toMatch(/constraint/i);
     expect(isDefinitiveBinoProposalError(erro)).toBe(true);
     expect(isUncertainBinoProposalError(erro)).toBe(false);
+  });
+
+  it("recusa definitiva ao abrir viagem mostra o motivo, sem virar incerteza", async () => {
+    const casos: Array<[string, RegExp]> = [
+      ["veiculo_com_viagem_aberta", /já tá com uma viagem aberta/i],
+      ["veiculo_nao_encontrado", /Não achei esse caminhão/i],
+      ["conflito_habilidade", /entrou em conflito/i],
+      ["dados_invalidos", /Não consegui abrir essa viagem com esses dados/i],
+      ["habilidade_invalida", /pedido de abertura veio torto/i],
+    ];
+    for (const [reasonCode, frase] of casos) {
+      invokeMock.mockResolvedValue({
+        data: { ok: false, reason: "detalhe interno", reasonCode },
+        error: null,
+      });
+      const erro = await confirmBinoSkill(skill).catch(
+        (error_: unknown) => error_,
+      );
+      expect(erro).toBeInstanceOf(BinoChatError);
+      expect((erro as BinoChatError).message).toMatch(frase);
+      expect((erro as BinoChatError).message).not.toMatch(/Não sei se abri/i);
+      expect((erro as BinoChatError).message).not.toMatch(/detalhe interno/i);
+      expect(isDefinitiveBinoProposalError(erro)).toBe(true);
+      expect(isUncertainBinoProposalError(erro)).toBe(false);
+    }
+    // falha_ao_salvar continua incerta: pode ter aberto e a
+    // resposta se perdido, então o cartão não afirma que não abriu.
+    invokeMock.mockResolvedValue({
+      data: { ok: false, reason: "x", reasonCode: "falha_ao_salvar" },
+      error: null,
+    });
+    const incerto = await confirmBinoSkill(skill).catch(
+      (error_: unknown) => error_,
+    );
+    expect((incerto as BinoChatError).message).toMatch(/Não sei se abri/i);
+    expect(isDefinitiveBinoProposalError(incerto)).toBe(false);
+    expect(isUncertainBinoProposalError(incerto)).toBe(true);
   });
 
   it("cartão de habilidade e resumo guardados voltam da conversa sanitizados", () => {

@@ -4757,6 +4757,8 @@ Deno.test("resumo: intenções disparam, pergunta específica não é resumo", (
       "saldo da viagem",
       "me mostra o resumo",
       "quanto eu já gastei?",
+      "quanto gastei na viagem?",
+      "quanto já gastei no total?",
     ]
   ) {
     assert(isTripSummaryIntent(fala), fala);
@@ -4764,6 +4766,15 @@ Deno.test("resumo: intenções disparam, pergunta específica não é resumo", (
   for (
     const fala of [
       "quanto gastei de pedágio ontem?",
+      "quanto gastei com pedágio?",
+      "quanto gastei com o pedágio?",
+      "quanto gastei no posto?",
+      "quanto gastei na comida?",
+      "quanto gastei em comida?",
+      "quanto gastei em pedágio?",
+      "quanto gastei pra comida?",
+      "quanto gastei para comida?",
+      "quanto já ganhei com frete?",
       "como vejo o resumo da viagem?",
       "onde fica o resumo?",
       "não quero o resumo da viagem",
@@ -4961,7 +4972,7 @@ Deno.test("abrir viagem: caminhão citado pelo nome dispensa a pergunta", () => 
   assertEquals(ocupado.kind, "info");
 });
 
-Deno.test("resumo: totais, saldo com rateio e média só com distância e litros", () => {
+Deno.test("resumo: totais, saldo com rateio e média ponderada das médias gravadas", () => {
   const summary = buildTripSummary({
     trip: {
       id: PROPOSAL_CTX.tripId,
@@ -4979,8 +4990,22 @@ Deno.test("resumo: totais, saldo com rateio e média só com distância e litros
     }],
     expenses: [{ category: "pedagio", value: 200 }],
     fuelings: [
-      { station: "Graal", total_value: 800, allocated_value: 300, liters: 100 },
-      { station: "Outro", total_value: 200, allocated_value: null, liters: 100 },
+      {
+        station: "Graal",
+        total_value: 800,
+        allocated_value: 300,
+        liters: 100,
+        average: 4,
+        full_tank: true,
+      },
+      {
+        station: "Outro",
+        total_value: 200,
+        allocated_value: null,
+        liters: 100,
+        average: 6,
+        full_tank: true,
+      },
     ],
     vehicle: null,
     maintenance: [],
@@ -4996,15 +5021,16 @@ Deno.test("resumo: totais, saldo com rateio e média só com distância e litros
   assertEquals(summary.balance, 3450);
   // Distância dos km do frete manda sobre a estimada: 1000 km.
   assertEquals(summary.distanceKm, 1000);
+  // Média ponderada das médias gravadas: (4×100 + 6×100) / 200 = 5.
   assertEquals(summary.averageKmPerLiter, 5);
 });
 
-Deno.test("resumo: sem distância ou sem litros a média é null, nunca inventada", () => {
+Deno.test("resumo: sem média gravada válida a média é null, nunca inventada", () => {
   const base = {
     trip: {
       id: PROPOSAL_CTX.tripId,
       status: "open",
-      estimated_distance: null,
+      estimated_distance: 800,
       created_at: "2026-12-14T10:00:00Z",
     },
     freights: [{ gross_value: 1000, commission_value: 0 }],
@@ -5012,20 +5038,31 @@ Deno.test("resumo: sem distância ou sem litros a média é null, nunca inventad
     vehicle: null,
     maintenance: [],
   };
-  const semDistancia = buildTripSummary({
+  // Distância estimada + litros comprados NÃO viram média (800/50
+  // seria média inventada): sem average gravado, null.
+  const semMediaGravada = buildTripSummary({
     ...base,
-    fuelings: [{ total_value: 300, liters: 50 }],
+    fuelings: [{ total_value: 300, liters: 50, average: 0, full_tank: true }],
   });
-  assertEquals(semDistancia?.distanceKm, null);
-  assertEquals(semDistancia?.averageKmPerLiter, null);
+  assertEquals(semMediaGravada?.distanceKm, 800);
+  assertEquals(semMediaGravada?.averageKmPerLiter, null);
 
-  const semLitros = buildTripSummary({
+  // Média gravada sem tanque cheio não entra (regra do app).
+  const semTanqueCheio = buildTripSummary({
     ...base,
-    trip: { ...base.trip, estimated_distance: 800 },
-    fuelings: [{ total_value: 300, liters: 0 }],
+    fuelings: [{ total_value: 300, liters: 50, average: 3.2, full_tank: false }],
   });
-  assertEquals(semLitros?.distanceKm, 800);
-  assertEquals(semLitros?.averageKmPerLiter, null);
+  assertEquals(semTanqueCheio?.averageKmPerLiter, null);
+
+  // Com média válida gravada, ela manda mesmo sem distância nenhuma:
+  // 3,2 km/litro, nunca distância/litros.
+  const comMedia = buildTripSummary({
+    ...base,
+    trip: { ...base.trip, estimated_distance: null },
+    fuelings: [{ total_value: 300, liters: 50, average: 3.2, full_tank: true }],
+  });
+  assertEquals(comMedia?.distanceKm, null);
+  assertEquals(comMedia?.averageKmPerLiter, 3.2);
 
   assertEquals(
     buildTripSummary({
@@ -5068,15 +5105,12 @@ Deno.test("confirmar habilidade: validação estrita recusa uuid torto e nome er
   }
 });
 
-Deno.test("confirmar habilidade: abre a viagem, grava com a idempotencyKey e loga", async () => {
+Deno.test("confirmar habilidade: abre a viagem via RPC transacional e loga", async () => {
   const restoreEnv = setSupabaseEnv();
   const { calls, restore } = stubFetch({
     "bino_action_log": () => jsonOk([]),
+    "rpc/bino_open_trip": () => jsonOk({ outcome: "inserted" }),
     "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
-    "trips": (call) =>
-      call.url.endsWith("/rest/v1/trips")
-        ? jsonOk([{ id: SKILL_KEY }])
-        : jsonOk([]),
   });
   try {
     const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
@@ -5092,14 +5126,20 @@ Deno.test("confirmar habilidade: abre a viagem, grava com a idempotencyKey e log
       ok: true,
       record: { table: "trips", id: SKILL_KEY },
     });
-    const insert = calls.find((call) => call.url.endsWith("/rest/v1/trips"));
-    assert(insert !== undefined);
-    assertEquals(insert.body, {
-      id: SKILL_KEY,
-      user_id: "usuario-1",
-      vehicle_id: SKILL_VEHICLE_1.id,
-      status: "open",
+    // A gravação é o RPC (conferência + inserção na mesma transação),
+    // nunca check-then-insert direto em trips.
+    const rpc = calls.find((call) =>
+      call.url.endsWith("/rest/v1/rpc/bino_open_trip")
+    );
+    assert(rpc !== undefined);
+    assertEquals(rpc.body, {
+      p_id: SKILL_KEY,
+      p_vehicle_id: SKILL_VEHICLE_1.id,
     });
+    assertEquals(
+      calls.filter((call) => call.url.endsWith("/rest/v1/trips")).length,
+      0,
+    );
     const log = calls.find((call) => call.url.includes("bino_action_log"));
     assert(log !== undefined);
     assertEquals(log.body.action, "abrir_viagem");
@@ -5114,15 +5154,67 @@ Deno.test("confirmar habilidade: abre a viagem, grava com a idempotencyKey e log
   }
 });
 
-Deno.test("confirmar habilidade: repetição devolve alreadySaved sem gravar de novo", async () => {
+Deno.test("confirmar habilidade: outcomes do RPC mapeiam pros reasonCodes atuais", async () => {
+  const proposal = {
+    skillProposal: {
+      name: "abrir_viagem",
+      idempotencyKey: SKILL_KEY,
+      vehicleId: SKILL_VEHICLE_1.id,
+      vehicleLabel: "Scania R450 2021",
+    },
+  };
+  const cases: Array<{
+    outcome: string;
+    status: number;
+    reasonCode?: string;
+    alreadySaved?: boolean;
+  }> = [
+    { outcome: "already_saved", status: 200, alreadySaved: true },
+    { outcome: "vehicle_not_found", status: 404, reasonCode: "veiculo_nao_encontrado" },
+    { outcome: "vehicle_busy", status: 409, reasonCode: "veiculo_com_viagem_aberta" },
+    { outcome: "conflict", status: 409, reasonCode: "conflito_habilidade" },
+  ];
+  for (const testCase of cases) {
+    const restoreEnv = setSupabaseEnv();
+    const { calls, restore } = stubFetch({
+      "rpc/bino_open_trip": () => jsonOk({ outcome: testCase.outcome }),
+    });
+    try {
+      const response = await handleConfirmSkill(
+        "token-de-teste",
+        "usuario-1",
+        proposal,
+      );
+      assertEquals(response.status, testCase.status, testCase.outcome);
+      const body = await response.json() as Record<string, unknown>;
+      if (testCase.alreadySaved) {
+        assertEquals(body, {
+          ok: true,
+          record: { table: "trips", id: SKILL_KEY },
+          alreadySaved: true,
+        });
+      } else {
+        assertEquals(body.ok, false, testCase.outcome);
+        assertEquals(body.reasonCode, testCase.reasonCode, testCase.outcome);
+      }
+      // Só o RPC: nenhuma leitura/gravação fora da transação.
+      assertEquals(calls.length, 1, testCase.outcome);
+    } finally {
+      restore();
+      restoreEnv();
+    }
+  }
+});
+
+Deno.test("confirmar habilidade: RPC ausente é 502 honesto, sem fallback inseguro", async () => {
   const restoreEnv = setSupabaseEnv();
   const { calls, restore } = stubFetch({
-    "trips": () =>
-      jsonOk([{
-        id: SKILL_KEY,
-        vehicle_id: SKILL_VEHICLE_1.id,
-        status: "open",
-      }]),
+    // PostgREST sem a função (migration ainda não aplicada): 404.
+    "rpc/bino_open_trip": () =>
+      new Response(JSON.stringify({ code: "PGRST202" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      }),
   });
   try {
     const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
@@ -5133,12 +5225,9 @@ Deno.test("confirmar habilidade: repetição devolve alreadySaved sem gravar de 
         vehicleLabel: "Scania R450 2021",
       },
     });
-    assertEquals(response.status, 200);
-    assertEquals(await response.json(), {
-      ok: true,
-      record: { table: "trips", id: SKILL_KEY },
-      alreadySaved: true,
-    });
+    assertEquals(response.status, 502);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.reasonCode, "falha_ao_salvar");
     assertEquals(calls.length, 1);
   } finally {
     restore();
@@ -5146,76 +5235,50 @@ Deno.test("confirmar habilidade: repetição devolve alreadySaved sem gravar de 
   }
 });
 
-Deno.test("confirmar habilidade: veículo com viagem aberta é 409", async () => {
-  const restoreEnv = setSupabaseEnv();
-  const { restore } = stubFetch({
-    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
-    "trips": (call) =>
-      call.url.includes("vehicle_id=eq.")
-        ? jsonOk([{ id: PROPOSAL_CTX.tripId }])
-        : jsonOk([]),
-  });
-  try {
-    const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
-      skillProposal: {
-        name: "abrir_viagem",
-        idempotencyKey: SKILL_KEY,
-        vehicleId: SKILL_VEHICLE_1.id,
-        vehicleLabel: "Scania R450 2021",
-      },
+Deno.test("desfazer habilidade: outcomes do RPC mapeiam pros reasonCodes atuais", async () => {
+  const cases: Array<{
+    outcome: string;
+    status: number;
+    reasonCode?: string;
+    alreadyUndone?: boolean;
+  }> = [
+    { outcome: "has_launches", status: 409, reasonCode: "viagem_com_lancamentos" },
+    { outcome: "trip_not_open", status: 409, reasonCode: "viagem_encerrada" },
+    { outcome: "already_undone", status: 200, alreadyUndone: true },
+  ];
+  for (const testCase of cases) {
+    const restoreEnv = setSupabaseEnv();
+    const { calls, restore } = stubFetch({
+      "rpc/bino_undo_open_trip": () => jsonOk({ outcome: testCase.outcome }),
     });
-    assertEquals(response.status, 409);
-    const body = await response.json() as Record<string, unknown>;
-    assertEquals(body.ok, false);
-    assertEquals(body.reasonCode, "veiculo_com_viagem_aberta");
-  } finally {
-    restore();
-    restoreEnv();
+    try {
+      const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+        record: { table: "trips", id: SKILL_KEY },
+      });
+      assertEquals(response.status, testCase.status, testCase.outcome);
+      const body = await response.json() as Record<string, unknown>;
+      if (testCase.alreadyUndone) {
+        assertEquals(body, { ok: true, alreadyUndone: true });
+      } else {
+        assertEquals(body.ok, false, testCase.outcome);
+        assertEquals(body.reasonCode, testCase.reasonCode, testCase.outcome);
+      }
+      // Só o RPC: conferir lançamentos e apagar é uma transação só,
+      // sem leitura solta nem DELETE direto em trips.
+      assertEquals(calls.length, 1, testCase.outcome);
+      assertEquals(calls[0].body, { p_id: SKILL_KEY });
+    } finally {
+      restore();
+      restoreEnv();
+    }
   }
 });
 
-Deno.test("desfazer habilidade: viagem com lançamentos é recusada e nada apaga", async () => {
+Deno.test("desfazer habilidade: sem lançamentos apaga via RPC e loga", async () => {
   const restoreEnv = setSupabaseEnv();
-  const { calls, restore } = stubFetch({
-    "freights?": () => jsonOk([{ id: PROPOSAL_CTX.idempotencyKey }]),
-    "expenses?": () => jsonOk([]),
-    "fuelings?": () => jsonOk([]),
-    "trips": () => jsonOk([{ id: SKILL_KEY, status: "open" }]),
-  });
-  try {
-    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
-      record: { table: "trips", id: SKILL_KEY },
-    });
-    assertEquals(response.status, 409);
-    const body = await response.json() as Record<string, unknown>;
-    assertEquals(body.ok, false);
-    assertEquals(body.reasonCode, "viagem_com_lancamentos");
-    // Só as leituras: nenhum DELETE em trips foi disparado.
-    assertEquals(calls.length, 4);
-    assertEquals(
-      calls.filter((call) => call.url.includes("/rest/v1/trips")).length,
-      1,
-    );
-  } finally {
-    restore();
-    restoreEnv();
-  }
-});
-
-Deno.test("desfazer habilidade: sem lançamentos apaga e loga; repetido é alreadyUndone", async () => {
-  const restoreEnv = setSupabaseEnv();
-  let tripCalls = 0;
   const { calls, restore } = stubFetch({
     "bino_action_log": () => jsonOk([]),
-    "freights?": () => jsonOk([]),
-    "expenses?": () => jsonOk([]),
-    "fuelings?": () => jsonOk([]),
-    "trips": () => {
-      tripCalls += 1;
-      return tripCalls === 1
-        ? jsonOk([{ id: SKILL_KEY, status: "open" }])
-        : jsonOk([{ id: SKILL_KEY }]);
-    },
+    "rpc/bino_undo_open_trip": () => jsonOk({ outcome: "undone" }),
   });
   try {
     const response = await handleUndoSkill("token-de-teste", "usuario-1", {
@@ -5227,26 +5290,37 @@ Deno.test("desfazer habilidade: sem lançamentos apaga e loga; repetido é alrea
     assert(log !== undefined);
     assertEquals(log.body.action, "desfazer_habilidade");
     assertEquals(log.body.record_table, "trips");
-  } finally {
-    restore();
-    restoreEnv();
-  }
-
-  const restoreEnv2 = setSupabaseEnv();
-  const stub2 = stubFetch({ "trips": () => jsonOk([]) });
-  try {
-    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
-      record: { table: "trips", id: SKILL_KEY },
-    });
-    assertEquals(await response.json(), { ok: true, alreadyUndone: true });
     // Tabela errada nem consulta: registro inválido.
     const bad = await handleUndoSkill("token-de-teste", "usuario-1", {
       record: { table: "expenses", id: SKILL_KEY },
     });
     assertEquals(bad.status, 400);
   } finally {
-    stub2.restore();
-    restoreEnv2();
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("desfazer habilidade: RPC ausente é 502 honesto, sem fallback inseguro", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "rpc/bino_undo_open_trip": () =>
+      new Response(JSON.stringify({ code: "PGRST202" }), {
+        status: 404,
+        headers: { "Content-Type": "application/json" },
+      }),
+  });
+  try {
+    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    assertEquals(response.status, 502);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.reasonCode, "falha_ao_desfazer");
+    assertEquals(calls.length, 1);
+  } finally {
+    restore();
+    restoreEnv();
   }
 });
 
@@ -5343,7 +5417,7 @@ Deno.test("habilidades handler: 'abre uma viagem' durante coleta interrompe com 
 Deno.test("habilidades handler: resumo devolve summary e fala sem repetir números", async () => {
   resetRateLimits();
   const restoreSupabase = setSupabaseEnv();
-  const { restore } = stubFetch({
+  const { calls, restore } = stubFetch({
     "trips?": () =>
       jsonOk([{
         id: PROPOSAL_CTX.tripId,
@@ -5364,7 +5438,13 @@ Deno.test("habilidades handler: resumo devolve summary e fala sem repetir númer
       }]),
     "expenses?": () => jsonOk([{ category: "pedagio", value: 200 }]),
     "fuelings?": () =>
-      jsonOk([{ station: "Graal", total_value: 500, liters: 100 }]),
+      jsonOk([{
+        station: "Graal",
+        total_value: 500,
+        liters: 100,
+        average: 10,
+        full_tank: true,
+      }]),
     "maintenance_services?": () => jsonOk([]),
   });
   try {
@@ -5379,7 +5459,12 @@ Deno.test("habilidades handler: resumo devolve summary e fala sem repetir númer
     };
     assertEquals(body.summary?.tripLabel, "Osório → São Paulo");
     assertEquals(body.summary?.balance, 3450);
+    // Média do average gravado (10), e a leitura pede average/full_tank.
     assertEquals(body.summary?.averageKmPerLiter, 10);
+    const fuelingCall = calls.find((call) => call.url.includes("fuelings?"));
+    assert(fuelingCall !== undefined);
+    assert(fuelingCall.url.includes("average"));
+    assert(fuelingCall.url.includes("full_tank"));
     assert(!body.reply.includes("5.000"));
     assert(!body.reply.includes("4.300"));
   } finally {
