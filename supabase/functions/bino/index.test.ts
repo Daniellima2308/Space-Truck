@@ -4349,3 +4349,32 @@ Deno.test("notinha: correção de valor junto da resposta da data vale", () => {
     assertEquals(flow.draft.category, "alimentacao");
   }
 });
+
+Deno.test("notinha: foto nova em coleta não herda litros nem posto da anterior", () => {
+  // Sequência do Codex na PR #320: primeira notinha em coleta
+  // (sem data), segunda foto também pendente (sem litros/posto).
+  // Responder os litros da nova não pode fechar o cartão com
+  // litros/posto da antiga nem trocar o valor lido.
+  const history = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: abastecimento · R$ 700,00 · 150 litros · posto Graal · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+    },
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: abastecimento · R$ 900,00 · 14/12/2026.\n\nQuantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
+    },
+  ];
+  const flow = launchFlow("200", history);
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assertEquals(flow.draft.value, 900);
+    assertEquals(flow.draft.liters, 200);
+    assertEquals(flow.draft.station, undefined);
+    assertEquals(flow.draft.date, "2026-12-14");
+  }
+});

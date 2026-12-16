@@ -1638,7 +1638,11 @@ export function launchFlow(
     for (const message of segment) {
       if (message.role === "bino") {
         const seeded = parseReceiptSummary(message.text);
-        if (seeded) draft = { ...draft, ...seeded };
+        // Resumo de notinha nova substitui o rascunho inteiro, não
+        // mescla: campo que a foto nova não leu (litros, posto,
+        // data) não herda da notinha anterior ainda em coleta. Só
+        // as respostas posteriores a esta foto entram por cima.
+        if (seeded) draft = seeded;
       } else {
         draft = mergeLaunchText(draft, message.text, draft.kind !== undefined);
       }
