@@ -4470,3 +4470,63 @@ Deno.test("notinha: correção com duas categorias vale a afirmada, não a negad
     }
   }
 });
+
+Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  let receipt: unknown = {
+    kind: "abastecimento",
+    value: 700,
+    liters: 150,
+    station: "Graal",
+    date: "2026-12-14",
+    uncertainFields: [],
+  };
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () => geminiReceipt(receipt),
+  });
+  try {
+    const despesa = await handleRequest(binoChatRequest("usuario-notinha-15", {
+      role: "chat",
+      message: "foi pedágio",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const bodyDespesa = await despesa.json() as {
+      reply: string;
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(bodyDespesa.proposal?.kind, "despesa");
+    assertEquals(bodyDespesa.proposal?.category, "pedagio");
+    assertEquals(bodyDespesa.proposal?.value, 700);
+    assert(bodyDespesa.reply.includes("Li na notinha: despesa"));
+
+    receipt = {
+      kind: "despesa",
+      value: 85,
+      category: "alimentacao",
+      description: "Almoço",
+      date: "2026-12-14",
+      uncertainFields: [],
+    };
+    const abastecimento = await handleRequest(
+      binoChatRequest("usuario-notinha-16", {
+        role: "chat",
+        message: "foi abastecimento, 150 litros no posto Graal",
+        image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+      }),
+    );
+    const bodyAbastecimento = await abastecimento.json() as {
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(bodyAbastecimento.proposal?.kind, "abastecimento");
+    assertEquals(bodyAbastecimento.proposal?.liters, 150);
+    assertEquals(bodyAbastecimento.proposal?.station, "Graal");
+    assertEquals(bodyAbastecimento.proposal?.value, 85);
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});

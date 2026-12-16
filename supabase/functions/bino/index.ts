@@ -4721,6 +4721,34 @@ export async function handleRequest(req: Request): Promise<Response> {
           }
           : {}),
       };
+      // Tipo corrigido na legenda ("foi pedágio" numa foto lida
+      // como abastecimento) manda no tipo e derruba os campos do
+      // tipo anterior, que não cabem no cartão novo.
+      if (
+        captionDraft?.kind &&
+        captionDraft.kind !== "frete" &&
+        captionDraft.kind !== receiptDraft.kind
+      ) {
+        draft.kind = captionDraft.kind;
+        if (draft.kind === "despesa") {
+          draft.liters = undefined;
+          draft.station = undefined;
+          draft.description = undefined;
+          draft.category = captionDraft.category;
+        } else {
+          draft.category = undefined;
+          draft.description = undefined;
+          draft.liters = captionDraft.liters;
+          draft.station = captionDraft.station;
+        }
+      } else if (
+        captionDraft?.category &&
+        captionDraft.category !== receiptDraft.category
+      ) {
+        // Categoria corrigida na legenda: descrição lida da foto
+        // era da categoria antiga.
+        draft.description = undefined;
+      }
       const summary = receiptSummary(draft);
       const question = collectionQuestion(draft);
       if (tripReadFailed) {
