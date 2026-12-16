@@ -32,11 +32,26 @@ describe("binoAnimations", () => {
     expect(BINO_SITUATIONS.recepcao).toEqual(["acenando"]);
   });
 
-  it("toda animação do pacote tem uma situação onde aparece", () => {
+  it("toda animação do pacote tem situação, menos os closes só de cabeça", () => {
     const used = new Set(Object.values(BINO_SITUATIONS).flat());
     for (const state of Object.keys(BINO_ANIMATIONS)) {
-      expect(used.has(state as never), state).toBe(true);
+      if (state === "idle-close" || state === "idle-close-v2") {
+        // Cabeça cortada no círculo não faz sentido com o lugar
+        // (Daniel, vídeo de 2026-12-15): fora de qualquer situação.
+        expect(used.has(state as never), state).toBe(false);
+      } else {
+        expect(used.has(state as never), state).toBe(true);
+      }
     }
+  });
+
+  it("ritmo: gesto devagar, pausa entre gestos, repouso pausa mais", async () => {
+    const { BINO_GESTURE_MS, binoPauseMs } = await import(
+      "@/lib/binoAnimations"
+    );
+    expect(BINO_GESTURE_MS).toBeGreaterThanOrEqual(4500);
+    expect(binoPauseMs("repouso")).toBeGreaterThan(binoPauseMs("pensando"));
+    expect(binoPauseMs("pensando")).toBeGreaterThan(0);
   });
 
   it("rotação de variantes nunca repete a mesma em sequência", () => {

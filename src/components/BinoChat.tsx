@@ -98,7 +98,9 @@ import {
   type BinoSuggestion,
 } from "@/lib/binoChat";
 import {
+  BINO_GESTURE_MS,
   binoAnimationSrc,
+  binoPauseMs,
   pickBinoAnimation,
   type BinoAnimationState,
   type BinoSituation,
@@ -478,9 +480,9 @@ function useReducedMotion(): boolean {
  * Avatar do Bino animado. Quem chama diz a SITUAÇÃO (repouso,
  * pensando, ouvindo, erro…), não o arquivo: a variante sai da lista
  * da situação sem repetir a anterior, pra expressão casar com o que
- * tá acontecendo sem enjoar um GIF só. `rotateMs` troca a variante
- * de tempos em tempos (repouso do medalhão/cabeçalho); movimento
- * reduzido mostra o pôster parado e não gira.
+ * tá acontecendo sem enjoar um GIF só. Cada gesto toca uma vez,
+ * devagar, pausa no pôster e intercala o próximo; movimento
+ * reduzido mostra o pôster parado.
  */
 /** Situação do palco único (cabeçalho): prioridade do momento. */
 function headerSituation(state: {
@@ -503,15 +505,12 @@ function headerSituation(state: {
 function BinoAvatar({
   size = "md",
   situation = "repouso",
-  rotateMs,
   animated = true,
 }: Readonly<{
   size?: "sm" | "md" | "lg";
   situation?: BinoSituation;
-  rotateMs?: number;
   // Um Bino animado por vez por tela: quem não é o protagonista do
-  // momento (cabeçalho durante gravação/pensando, avisos, sugestões)
-  // mostra o pôster parado da mesma expressão.
+  // momento mostra o pôster parado da mesma expressão.
   animated?: boolean;
 }>) {
   const sizes = {
@@ -523,35 +522,47 @@ function BinoAvatar({
   const [state, setState] = useState<BinoAnimationState>(() =>
     pickBinoAnimation(situation),
   );
-  // Situação mudou (ex.: entrou em gravação): ajusta durante o
-  // render, sem nenhum frame com a expressão da situação anterior.
+  // Ritmo pedido por Daniel: o gesto toca UMA vez, devagar, pausa
+  // no pôster e só então entra outro gesto intercalado — nada de
+  // repetir o mesmo movimento 8-10 vezes seguidas enjoando.
+  const [playing, setPlaying] = useState(true);
+  const [cycle, setCycle] = useState(0);
+  // Situação mudou: ajusta durante o render, sem frame da anterior,
+  // e o gesto novo começa do início.
   const [shownSituation, setShownSituation] = useState(situation);
   if (shownSituation !== situation) {
     setShownSituation(situation);
     setState(pickBinoAnimation(situation, state));
+    setPlaying(true);
+    setCycle((value) => value + 1);
   }
   const situationRef = useRef(situation);
   situationRef.current = situation;
   const stateRef = useRef(state);
   stateRef.current = state;
   useEffect(() => {
-    if (!rotateMs || reducedMotion) return;
-    const timer = window.setInterval(
-      () =>
-        setState(
-          pickBinoAnimation(situationRef.current, stateRef.current),
-        ),
-      rotateMs,
-    );
-    return () => window.clearInterval(timer);
-  }, [rotateMs, reducedMotion]);
+    if (reducedMotion || !animated) return;
+    let timer: number;
+    if (playing) {
+      timer = window.setTimeout(() => setPlaying(false), BINO_GESTURE_MS);
+    } else {
+      timer = window.setTimeout(() => {
+        setState(pickBinoAnimation(situationRef.current, stateRef.current));
+        setCycle((value) => value + 1);
+        setPlaying(true);
+      }, binoPauseMs(situationRef.current));
+    }
+    return () => window.clearTimeout(timer);
+  }, [playing, cycle, reducedMotion, animated]);
+  const showPoster = reducedMotion || !animated || !playing;
   return (
     <img
-      src={binoAnimationSrc(state, reducedMotion || !animated)}
+      key={`${state}-${cycle}`}
+      src={binoAnimationSrc(state, showPoster)}
       alt=""
       aria-hidden="true"
       data-bino-situation={situation}
-      data-bino-animated={animated && !reducedMotion ? "true" : "false"}
+      data-bino-animated={animated && !reducedMotion && playing ? "true" : "false"}
       className={`rounded-full object-cover ring-1 ring-border ${sizes[size]}`}
     />
   );
@@ -4325,7 +4336,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               data-testid="bino-mini"
             >
               <div className="flex items-center gap-2">
-                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} rotateMs={14000} /></span>
+                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} /></span>
                 <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">
                   Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
                 </p>
@@ -4675,7 +4686,6 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               size="lg"
               animated={!miniOpen && !composerOpen && !medallionExpanded}
               situation={online ? "repouso" : "sem-sinal"}
-              rotateMs={14000}
             />
             {dragMode && (
               <span aria-live="polite" data-testid="bino-drag-hint" className={`bino-hint-pill-in pointer-events-none absolute -top-10 z-10 whitespace-nowrap rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg ${medallionOnLeft ? "left-0" : "right-0"}`}>
@@ -4726,7 +4736,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             {view === "list" && (
             <div className="px-5 pb-2 pt-5">
               <div className="flex items-center gap-3">
-                <BinoAvatar size="lg" situation={!online ? "sem-sinal" : visibleConversations.length === 0 ? (searching ? "procurando" : "recepcao") : "repouso-perto"} rotateMs={14000} />
+                <BinoAvatar size="lg" situation={!online ? "sem-sinal" : visibleConversations.length === 0 ? (searching ? "procurando" : "recepcao") : "repouso"} />
                 <div className="min-w-0 flex-1">
                   <h2 className="text-xl font-bold leading-tight text-foreground">Bino</h2>
                   <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-muted-foreground">
@@ -5316,7 +5326,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
-                  <BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error) || failedSends.some((entry) => entry.conversationId === active.id), reaction, online })} rotateMs={14000} />
+                  <BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error) || failedSends.some((entry) => entry.conversationId === active.id), reaction, online })} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-semibold leading-tight text-foreground">
                       Bino
