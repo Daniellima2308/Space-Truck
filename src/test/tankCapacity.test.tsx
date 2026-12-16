@@ -83,7 +83,7 @@ describe("estimativa de capacidade do tanque", () => {
     expect(
       screen.getByText("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
     ).toBeTruthy();
-    expect(screen.queryByText("Toque pra fechar")).toBeNull();
+    expect(screen.getByText("Toque pra fechar")).toBeTruthy();
   });
 });
 
@@ -340,11 +340,11 @@ describe("card v2 — autonomia herói, capacidade discreta", () => {
       text.indexOf("Como eu fiz a conta"),
     );
     // Rodapé de capacidade continua visível expandido, por último,
-    // e o "Toque pra fechar" duplicado sumiu.
+    // e o fechamento é explícito no fim do expandido.
     expect(
       screen.getByText("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
     ).toBeTruthy();
-    expect(screen.queryByText("Toque pra fechar")).toBeNull();
+    expect(screen.getByText("Toque pra fechar")).toBeTruthy();
     expect(screen.queryByText("Pra encher agora")).toBeNull();
     // Sem til nos números grandes e margem da autonomia em km.
     expect(container.textContent).not.toContain("~");
@@ -367,6 +367,32 @@ describe("card v2 — autonomia herói, capacidade discreta", () => {
     expect(screen.getByText(/Abastece antes/)).toBeTruthy();
   });
 
+  it("abastecimento novo limpa a simulação antiga", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    const { rerender } = render(
+      <TankCapacityCard estimate={estimate} fuelings={fuelings} />,
+    );
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    fireEvent.change(screen.getByLabelText(/Km atual/), {
+      target: { value: "101450" },
+    });
+    fireEvent.change(screen.getByLabelText(/Vou abastecer daqui a/), {
+      target: { value: "150" },
+    });
+    const novos = [
+      ...fuelings,
+      { liters: 100, kmCurrent: 101600, fullTank: false, date: "2026-12-16" },
+    ];
+    rerender(
+      <TankCapacityCard
+        estimate={estimateTankCapacity(novos)!}
+        fuelings={novos}
+      />,
+    );
+    expect(screen.getByLabelText(/Km atual/)).toHaveValue("");
+    expect(screen.getByLabelText(/Vou abastecer daqui a/)).toHaveValue("");
+  });
+
   it("atalhos de distância simulam sem digitar e desligam no segundo toque", () => {
     const estimate = estimateTankCapacity(fuelings)!;
     render(<TankCapacityCard estimate={estimate} fuelings={fuelings} />);
@@ -378,6 +404,22 @@ describe("card v2 — autonomia herói, capacidade discreta", () => {
     fireEvent.click(chip);
     expect(chip).toHaveAttribute("aria-pressed", "false");
     expect(screen.queryByText(/Daqui a 300 km/)).toBeNull();
+  });
+
+  it("fechar o card limpa os dois campos do simulador", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    render(<TankCapacityCard estimate={estimate} fuelings={fuelings} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    fireEvent.change(screen.getByLabelText(/Km atual/), {
+      target: { value: "101450" },
+    });
+    fireEvent.change(screen.getByLabelText(/Vou abastecer daqui a/), {
+      target: { value: "150" },
+    });
+    fireEvent.click(screen.getByText("Toque pra fechar"));
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    expect(screen.getByLabelText(/Km atual/)).toHaveValue("");
+    expect(screen.getByLabelText(/Vou abastecer daqui a/)).toHaveValue("");
   });
 
   it("nível baixo avisa pouco diesel já no fechado", () => {

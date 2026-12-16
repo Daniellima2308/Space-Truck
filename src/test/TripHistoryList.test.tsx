@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { TripHistoryList } from "@/components/TripHistoryList";
@@ -53,7 +53,16 @@ const finishedTrip: Trip = {
       date: "2026-03-19",
     },
   ],
-  personalExpenses: [],
+  personalExpenses: [
+    {
+      id: "personal-1",
+      tripId: "trip-1",
+      category: "outros",
+      description: "Mercado",
+      value: 45,
+      date: "2026-03-19",
+    },
+  ],
   freights: [
     {
       id: "freight-1",
@@ -98,9 +107,52 @@ describe("TripHistoryList", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      screen.getByText(/ABC1D23 • Volvo FH → Curitiba/),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Campinas → Curitiba")).toBeInTheDocument();
+    expect(screen.getByText(/ABC1D23 • Volvo FH/)).toBeInTheDocument();
+    expect(screen.getByText(/1\.400 km rodados/)).toBeInTheDocument();
+    // Líquido sem o gasto pessoal de 45; ele aparece em linha separada.
     expect(screen.getByText((content) => content.includes("R$") && content.includes("500,00"))).toBeInTheDocument();
+    expect(screen.getByText(/Diário de Gastos \(fora do líquido\): − R\$ 45,00/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Abrir viagem Campinas/ })).toBeInTheDocument();
+  });
+
+  it("ordena fretes por km inicial pra origem e destino, mesmo fora de ordem", () => {
+    appContextMock.useApp.mockReturnValue({
+      data: { vehicles: [vehicle] },
+    });
+    const trip: Trip = {
+      ...finishedTrip,
+      freights: [
+        {
+          ...finishedTrip.freights[0],
+          id: "freight-2",
+          origin: "Curitiba",
+          destination: "Porto Alegre",
+          kmInitial: 2100,
+          createdAt: "2026-03-19T00:00:00.000Z",
+        },
+        finishedTrip.freights[0],
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <TripHistoryList trips={[trip]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Campinas → Porto Alegre")).toBeInTheDocument();
+  });
+
+  it("item inteiro do histórico é tocável", () => {
+    appContextMock.useApp.mockReturnValue({
+      data: { vehicles: [vehicle] },
+    });
+    render(
+      <MemoryRouter>
+        <TripHistoryList trips={[finishedTrip]} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Abrir viagem Campinas/ }),
+    );
   });
 });

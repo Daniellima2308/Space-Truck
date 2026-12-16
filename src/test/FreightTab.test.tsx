@@ -49,7 +49,7 @@ const driverOwnerVehicle: Vehicle = {
   year: 2022,
   plate: "ABC1234",
   operationProfile: "driver_owner",
-  currentKm: 1000,
+  currentKm: 100,
 };
 
 function getDefaultProps() {
@@ -129,6 +129,30 @@ describe("FreightTab", () => {
 
     await screen.findByText("Quer controlar o recebimento deste frete?");
   }
+
+  it("km inicial abaixo do odômetro pede confirmação antes de salvar", async () => {
+    const addFreight = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FreightTab
+        trip={tripBase}
+        vehicle={{ ...driverOwnerVehicle, currentKm: 201800 }}
+        isOpen
+        showForm
+        setShowForm={vi.fn()}
+        addFreight={addFreight}
+        {...getDefaultProps()}
+      />,
+    );
+    fireEvent.change(screen.getByPlaceholderText("Origem"), { target: { value: "Osório" } });
+    fireEvent.change(screen.getByPlaceholderText("Destino"), { target: { value: "São Paulo" } });
+    fireEvent.change(screen.getByPlaceholderText("KM Inicial"), { target: { value: "200000" } });
+    fireEvent.change(screen.getByPlaceholderText("Valor Bruto (R$)"), { target: { value: "9000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar frete" }));
+    expect(addFreight).not.toHaveBeenCalled();
+    expect(screen.getByText(/Abaixo do odômetro atual/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar frete" }));
+    await waitFor(() => expect(addFreight).toHaveBeenCalledTimes(1));
+  });
 
   it("fecha formulário apenas quando addFreight tiver sucesso", async () => {
     const addFreight = vi.fn().mockResolvedValue(undefined);
@@ -2896,6 +2920,75 @@ describe("FreightTab", () => {
         "Ajuste o KM inicial deste trecho enquanto ele ainda não foi fechado. O progresso e as leituras da viagem serão recalculados.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it("edição rápida de KM abaixo do odômetro pede confirmação antes de salvar", async () => {
+    const updateFreight = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [
+            {
+              ...makeFreight("f-1", "in_progress", "2026-03-20T10:00:00.000Z"),
+              kmInitial: 200000,
+            },
+          ],
+        }}
+        vehicle={{ ...driverOwnerVehicle, currentKm: 201800 }}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        updateFreight={updateFreight}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Editar KM inicial" }));
+    fireEvent.change(screen.getByDisplayValue("200000"), {
+      target: { value: "199000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ajuste" }));
+    expect(updateFreight).not.toHaveBeenCalled();
+    expect(screen.getByText(/Abaixo do odômetro atual/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ajuste" }));
+    await waitFor(() =>
+      expect(updateFreight).toHaveBeenCalledWith(
+        tripBase.id,
+        "f-1",
+        expect.objectContaining({ kmInitial: 199000 }),
+      ),
+    );
+  });
+
+  it("edição rápida de KM zero é recusada sem salvar", async () => {
+    const updateFreight = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [
+            {
+              ...makeFreight("f-1", "in_progress", "2026-03-20T10:00:00.000Z"),
+              kmInitial: 200000,
+            },
+          ],
+        }}
+        vehicle={{ ...driverOwnerVehicle, currentKm: 201800 }}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        updateFreight={updateFreight}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Editar KM inicial" }));
+    fireEvent.change(screen.getByDisplayValue("200000"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ajuste" }));
+    expect(updateFreight).not.toHaveBeenCalled();
   });
 
   it("guarda impede excluir frete pendente mesmo com o diálogo já aberto (B4)", async () => {

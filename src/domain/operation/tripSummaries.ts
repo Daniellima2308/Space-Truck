@@ -48,21 +48,22 @@ export function getTripFreightEstimatedKmTotal(trip: Trip): number {
   return getFreightEstimatedKmSum(trip.freights);
 }
 
-export function getTripActualKmToDate(trip: Trip): number {
+export function getTripActualKmToDate(trip: Trip, vehicleCurrentKm = 0): number {
   const checkpoints = [
     ...trip.fuelings.map((f) => f.kmCurrent),
     ...getOperationalFreights(trip).map((f) => f.kmInitial),
-  ];
-
+  ].filter((km) => km > 0);
+  // Km lançado só no veículo (edição manual) também é odômetro real:
+  // entra como checkpoint quando está à frente do início da viagem.
+  if (vehicleCurrentKm > 0 && checkpoints.length > 0 && vehicleCurrentKm > Math.min(...checkpoints)) {
+    checkpoints.push(vehicleCurrentKm);
+  }
   return getKmFromCheckpoints(checkpoints);
 }
 
 export function getTripActualKmTotal(trip: Trip): number {
-  if (trip.status === "finished") {
-    const finalDistanceSnapshot = getTripFinalDistanceSnapshot(trip);
-    if (finalDistanceSnapshot > 0) return finalDistanceSnapshot;
-  }
-
+  // Só odômetro lançado é km rodado. O snapshot final pode ter nascido
+  // da estimativa de rota: ele entra na base como estimado, nunca aqui.
   return getTripActualKmToDate(trip);
 }
 
@@ -94,8 +95,8 @@ export function getTripEstimatedKmToDate(trip: Trip): number {
   );
 }
 
-export function getTripKmBasisToDate(trip: Trip): KmBasis {
-  const actual = getTripActualKmToDate(trip);
+export function getTripKmBasisToDate(trip: Trip, vehicleCurrentKm = 0): KmBasis {
+  const actual = getTripActualKmToDate(trip, vehicleCurrentKm);
   if (actual > 0) return { km: actual, source: "actual" };
 
   const estimated = getTripEstimatedKmToDate(trip);
@@ -124,13 +125,19 @@ export function getTripFinalDistanceSnapshot(trip: Trip): number {
 
 export function getTripKmBasisTotal(trip: Trip): KmBasis {
   const actual = getTripActualKmTotal(trip);
-  if (trip.status === "finished" && actual > 0) return { km: actual, source: "actual" };
-
-  const estimated = getTripEstimatedKmTotal(trip);
+  // Snapshot final sem odômetro que o sustente continua sendo estimativa.
+  const estimated = Math.max(
+    getTripEstimatedKmTotal(trip),
+    getTripFinalDistanceSnapshot(trip),
+  );
+  // Viagem encerrada com odômetro lançado: o rodado é o total real.
+  // Aberta: odômetro manda quando já passou da estimativa; abaixo dela
+  // o número maior é projeção e sai rotulado estimado.
+  if (actual > 0 && (trip.status === "finished" || actual >= estimated)) {
+    return { km: actual, source: "actual" };
+  }
   if (estimated > 0) return { km: estimated, source: "estimated" };
-
   if (actual > 0) return { km: actual, source: "actual" };
-
   return { km: 0, source: "none" };
 }
 
@@ -141,8 +148,8 @@ export function getTripCostPerKm(trip: Trip): number {
   return Math.round((totalCost / km) * 100) / 100;
 }
 
-export function getTripCostPerKmToDate(trip: Trip): number {
-  const { km } = getTripKmBasisToDate(trip);
+export function getTripCostPerKmToDate(trip: Trip, vehicleCurrentKm = 0): number {
+  const { km } = getTripKmBasisToDate(trip, vehicleCurrentKm);
   if (km === 0) return 0;
   // Mantém despesas totais da viagem por serem custos já incorridos no período da operação.
   // Apenas as comissões são limitadas ao recorte "to date" (fretes operacionais até o momento).
@@ -156,14 +163,17 @@ export function getTripProfitPerKm(trip: Trip): number {
   return Math.round((getTripNetRevenue(trip) / km) * 100) / 100;
 }
 
-export function getTripProfitPerKmToDate(trip: Trip): number {
-  const { km } = getTripKmBasisToDate(trip);
+export function getTripProfitPerKmToDate(trip: Trip, vehicleCurrentKm = 0): number {
+  const { km } = getTripKmBasisToDate(trip, vehicleCurrentKm);
   if (km === 0) return 0;
   return Math.round((getTripNetRevenueToDate(trip) / km) * 100) / 100;
 }
 
-export function getTripOperationalSummary(trip: Trip): TripOperationalSummary {
-  const kmBasisToDate = getTripKmBasisToDate(trip);
+export function getTripOperationalSummary(
+  trip: Trip,
+  vehicleCurrentKm = 0,
+): TripOperationalSummary {
+  const kmBasisToDate = getTripKmBasisToDate(trip, vehicleCurrentKm);
   const kmBasisTotal = getTripKmBasisTotal(trip);
 
   return {
@@ -171,16 +181,16 @@ export function getTripOperationalSummary(trip: Trip): TripOperationalSummary {
     freightEstimatedKmTotal: getTripFreightEstimatedKmTotal(trip),
     estimatedKmToDate: getTripEstimatedKmToDate(trip),
     estimatedKmTotal: getTripEstimatedKmTotal(trip),
-    actualKmToDate: getTripActualKmToDate(trip),
+    actualKmToDate: getTripActualKmToDate(trip, vehicleCurrentKm),
     actualKmTotal: getTripActualKmTotal(trip),
     latestCheckpointKm: getTripLatestCheckpointKm(trip),
     finalDistanceSnapshot: getTripFinalDistanceSnapshot(trip),
     kmBasisToDate,
     kmBasisTotal,
     costPerKmTotal: kmBasisTotal.km > 0 ? getTripCostPerKm(trip) : 0,
-    costPerKmToDate: kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip) : 0,
+    costPerKmToDate: kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip, vehicleCurrentKm) : 0,
     profitPerKmTotal: kmBasisTotal.km > 0 ? getTripProfitPerKm(trip) : 0,
-    profitPerKmToDate: kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip) : 0,
+    profitPerKmToDate: kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip, vehicleCurrentKm) : 0,
   };
 }
 

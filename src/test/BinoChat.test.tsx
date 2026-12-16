@@ -1584,9 +1584,9 @@ describe("cobertura do chat do Bino", () => {
       expect(await within(mini).findByText(/Ouvi sim, parceiro/i)).toBeInTheDocument();
       expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
       expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
-      expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/^Fala ou digita…$/i)).toBeInTheDocument();
       expect(document.activeElement).not.toBe(
-        screen.getByPlaceholderText(/Fala ou digita pra mim/i),
+        screen.getByPlaceholderText(/^Fala ou digita…$/i),
       );
     });
 
@@ -3272,7 +3272,7 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
-    expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/^Fala ou digita…$/i)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Gravar áudio/i })).toBeTruthy();
   });
 
@@ -3287,7 +3287,7 @@ describe("cobertura do chat do Bino", () => {
   it("caixa de digitar envia de verdade ao confirmar", async () => {
     render(<BinoChat />);
     swipeSideToComposer();
-    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Quanto sobrou?" } });
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), { target: { value: "Quanto sobrou?" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     await waitFor(() => expect(callBinoChatMock).toHaveBeenCalled());
   });
@@ -3295,7 +3295,7 @@ describe("cobertura do chat do Bino", () => {
   it("enviar pela caixinha NÃO abre a tela cheia: responde na conversa compacta", async () => {
     render(<BinoChat />);
     swipeSideToComposer();
-    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Opa" } });
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), { target: { value: "Opa" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     // Miniatura junto ao medalhão, com a mensagem e a resposta.
     const mini = await screen.findByTestId("bino-mini");
@@ -3304,18 +3304,18 @@ describe("cobertura do chat do Bino", () => {
     expect(await within(mini).findByText(/Pode deixar, vou te ajudar/i)).toBeTruthy();
     // A tela cheia do clique não abriu, e a caixinha continua pra seguir.
     expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
-    expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/^Fala ou digita…$/i)).toBeTruthy();
   });
 
   it("conversa compacta continua ali e tocar na resposta expande pro chat cheio", async () => {
     render(<BinoChat />);
     swipeSideToComposer();
-    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Opa" } });
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), { target: { value: "Opa" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     const mini = await screen.findByTestId("bino-mini");
     await within(mini).findByText(/Pode deixar, vou te ajudar/i);
     // Segunda mensagem na mesma conversa compacta, sem tela cheia.
-    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "E o pedágio?" } });
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), { target: { value: "E o pedágio?" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     await waitFor(() => expect(callBinoChatMock).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
@@ -3341,7 +3341,7 @@ describe("cobertura do chat do Bino", () => {
     render(<BinoChat />);
     swipeSideToComposer();
     const send = (text: string) => {
-      fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: text } });
+      fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), { target: { value: text } });
       fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     };
     send("Primeira?");
@@ -3360,11 +3360,11 @@ describe("cobertura do chat do Bino", () => {
   it("expandir leva o rascunho da miniatura pro chat cheio", async () => {
     render(<BinoChat />);
     swipeSideToComposer();
-    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "Opa" } });
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), { target: { value: "Opa" } });
     fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
     const mini = await screen.findByTestId("bino-mini");
     await within(mini).findByText(/Pode deixar, vou te ajudar/i);
-    fireEvent.change(screen.getByPlaceholderText(/Fala ou digita pra mim/i), { target: { value: "rascunho importante" } });
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), { target: { value: "rascunho importante" } });
     fireEvent.click(within(mini).getByRole("button", { name: /^Abrir conversa$/i }));
     expect(await screen.findByRole("dialog", { name: /Chat do Bino/i })).toBeTruthy();
     expect(screen.getByTestId("bino-chat-input")).toHaveValue("rascunho importante");
@@ -3424,11 +3424,11 @@ describe("cobertura do chat do Bino", () => {
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
-    expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/^Fala ou digita…$/i)).toBeTruthy();
     fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
     fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 302, clientY: 670 }));
     fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 302, clientY: 690 }));
-    expect(screen.queryByPlaceholderText(/Fala ou digita pra mim/i)).toBeNull();
+    expect(screen.queryByPlaceholderText(/^Fala ou digita…$/i)).toBeNull();
   });
 
   it("cancelar o deslize: botão fechar e repetir o gesto fecham o painel", () => {
@@ -3474,11 +3474,11 @@ describe("cobertura do chat do Bino", () => {
     };
     swipeSide();
     fireEvent.click(screen.getByRole("button", { name: /Fechar a caixa de digitar/i }));
-    expect(screen.queryByPlaceholderText(/Fala ou digita pra mim/i)).toBeNull();
+    expect(screen.queryByPlaceholderText(/^Fala ou digita…$/i)).toBeNull();
     swipeSide();
-    expect(screen.getByPlaceholderText(/Fala ou digita pra mim/i)).toBeTruthy();
+    expect(screen.getByPlaceholderText(/^Fala ou digita…$/i)).toBeTruthy();
     swipeSide();
-    expect(screen.queryByPlaceholderText(/Fala ou digita pra mim/i)).toBeNull();
+    expect(screen.queryByPlaceholderText(/^Fala ou digita…$/i)).toBeNull();
   });
 
   it("segurar entra em modo arrastar: arrasta, solta, salva e não abre nada", () => {
@@ -3589,7 +3589,7 @@ describe("cobertura do chat do Bino", () => {
   it("caixinha do deslize não abre teclado sozinha; enviar fecha", async () => {
     render(<BinoChat />);
     swipeSideToComposer();
-    const composer = screen.getByPlaceholderText(/Fala ou digita pra mim/i);
+    const composer = screen.getByPlaceholderText(/^Fala ou digita…$/i);
     expect(document.activeElement).not.toBe(composer);
     composer.focus();
     fireEvent.change(composer, { target: { value: "Opa" } });
@@ -5072,6 +5072,8 @@ describe("cartões de habilidade e resumo do Bino", () => {
     balance: 6599.9,
     averageKmPerLiter: 3.2,
     distanceKm: 1478,
+    distanceSource: "rodada" as const,
+    personalExpensesTotal: 45,
   };
 
   const send = async (text: string, refreshData?: () => Promise<void>) => {
@@ -5271,8 +5273,10 @@ describe("cartões de habilidade e resumo do Bino", () => {
     expect(within(card).getByText(/462 L/)).toBeInTheDocument();
     expect(within(card).getByText("Média")).toBeInTheDocument();
     expect(within(card).getByText(/3,2 km\/L/)).toBeInTheDocument();
-    expect(within(card).getByText("Distância")).toBeInTheDocument();
+    expect(within(card).getByText("Distância rodada")).toBeInTheDocument();
     expect(within(card).getByText(/1\.478 km/)).toBeInTheDocument();
+    expect(within(card).getByText("Diário de Gastos (fora do saldo)")).toBeInTheDocument();
+    expect(within(card).getByText(/45,00/)).toBeInTheDocument();
   });
 
   it("resumo sem média não mostra média nem distância; saldo negativo tem sinal", async () => {

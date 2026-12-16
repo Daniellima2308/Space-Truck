@@ -1702,6 +1702,8 @@ describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
     balance: 6599.9,
     averageKmPerLiter: 3.2,
     distanceKm: 1478,
+    distanceSource: "rodada",
+    personalExpensesTotal: 45,
   };
 
   beforeEach(() => {
@@ -1763,6 +1765,7 @@ describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
       { ...summary, averageKmPerLiter: 0 },
       { ...summary, averageKmPerLiter: "3,2" },
       { ...summary, distanceKm: -5 },
+      { ...summary, personalExpensesTotal: -45 },
     ];
     for (const invalido of invalidos) {
       expect(parseBinoTripSummary(invalido)).toBeUndefined();

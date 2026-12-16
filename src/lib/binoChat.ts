@@ -114,6 +114,10 @@ export interface BinoTripSummary {
   balance: number;
   averageKmPerLiter: number | null;
   distanceKm: number | null;
+  /** "rodada" = odômetro lançado; "estimada" = rota estimada. */
+  distanceSource?: "rodada" | "estimada" | null;
+  /** Diário de Gastos da viagem, fora do saldo. */
+  personalExpensesTotal?: number;
 }
 
 export interface BinoChatMessage {
@@ -454,6 +458,15 @@ export function parseBinoTripSummary(
     }
     distanceKm = data.distanceKm;
   }
+  const distanceSource =
+    data.distanceSource === "rodada" || data.distanceSource === "estimada"
+      ? data.distanceSource
+      : null;
+  let personalExpensesTotal = 0;
+  if (data.personalExpensesTotal !== null && data.personalExpensesTotal !== undefined) {
+    if (!isValidSummaryTotal(data.personalExpensesTotal)) return undefined;
+    personalExpensesTotal = data.personalExpensesTotal;
+  }
   return {
     tripLabel,
     freightsCount: data.freightsCount,
@@ -467,6 +480,8 @@ export function parseBinoTripSummary(
     balance: data.balance,
     averageKmPerLiter,
     distanceKm,
+    distanceSource,
+    personalExpensesTotal,
   };
 }
 

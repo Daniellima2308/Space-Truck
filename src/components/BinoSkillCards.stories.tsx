@@ -30,6 +30,8 @@ const summaryComMedia: BinoTripSummary = {
   balance: 6599.9,
   averageKmPerLiter: 3.2,
   distanceKm: 1478,
+  distanceSource: "rodada",
+  personalExpensesTotal: 45,
 };
 
 function Bubble({ text, children }: { text: string; children: ReactNode }) {
@@ -78,6 +80,7 @@ function SkillDemo({ initial }: { initial: BinoChatMessage }) {
         onCancel={() =>
           setMessage((m) => ({ ...m, proposalStatus: "cancelado" }))
         }
+        onOpenTrip={() => {}}
         onUndo={() => {
           setUndoing(true);
           window.setTimeout(() => {
@@ -163,6 +166,8 @@ export const ResumoSemMedia: StoryObj<typeof SummaryDemo> = {
         balance: 9490.3,
         averageKmPerLiter: null,
         distanceKm: null,
+        distanceSource: null,
+        personalExpensesTotal: 0,
       }}
     />
   ),

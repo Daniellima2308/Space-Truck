@@ -93,7 +93,7 @@ const ToolsPage = () => {
   const navigate = useNavigate();
 
   return (
-    <div className="min-h-screen bg-background pb-24">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4">
         <h1 className="text-2xl font-black tracking-tight">Ferramentas</h1>
         <p className="text-sm text-muted-foreground mt-0.5">Módulos e recursos do app</p>

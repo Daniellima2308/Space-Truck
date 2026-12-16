@@ -166,8 +166,8 @@ describe("TripDetailPage KM basis", () => {
     );
 
     expect(screen.getByText("Quanto sobrou até agora")).toBeInTheDocument();
-    // Barra fecha com o saldo: receita 2.000 − custo 500 (200 pedágio + 200 comissão + 100 pessoal)
-    expect(screen.getByRole("img", { name: /Bruto de frete R\$\s*2\.000,00, custo R\$\s*500,00/ })).toBeInTheDocument();
+    // Barra fecha com o saldo: receita 2.000 − custo 400 (200 pedágio + 200 comissão); pessoal 100 fora.
+    expect(screen.getByRole("img", { name: /Bruto de frete R\$\s*2\.000,00, custo R\$\s*400,00/ })).toBeInTheDocument();
     expect(screen.getByText("Bruto de frete")).toBeInTheDocument();
     // Frete atual visível sem abrir o resumo técnico
     expect(screen.getByText("Hero mock")).toBeInTheDocument();
@@ -247,7 +247,7 @@ describe("TripDetailPage KM basis", () => {
     expect(screen.queryByRole("button", { name: "+ Lançar gasto" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Lançar frete" })).not.toBeInTheDocument();
     expect(screen.queryByText("Hero mock")).not.toBeInTheDocument();
-    expect(screen.getByText(/− R\$\s*800,00/)).toBeInTheDocument();
+    expect(screen.getByText(/− R\$\s*700,00/)).toBeInTheDocument();
     const toggle = screen.getByRole("button", { name: /resumo técnico/i });
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");

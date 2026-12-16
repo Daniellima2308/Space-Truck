@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { projectExpenseChanges, type PendingExpenseChange } from "@/lib/pendingExpenseChanges";
 import { Trip, Expense, ExpenseCategory, EXPENSE_CATEGORY_LABELS } from "@/types";
 import { formatCurrency, formatDate } from "@/lib/calculations";
 import { ReceiptUpload } from "@/components/ReceiptUpload";
 import { DeleteConfirmDialog } from "@/components/trip/DeleteConfirmDialog";
 import { FontAwesomeIcon, iconLoader2, iconPencil, iconPlus, iconTrash2 } from "@/lib/icons";
+import { suggestExpenseCategory } from "@/domain/operation/expenseCategory";
 
 interface ExpenseTabProps {
   trip: Trip;
@@ -31,20 +32,16 @@ function ExpenseForm({
   isSubmitting: boolean;
 }) {
   const valueInputRef = useRef<HTMLInputElement | null>(null);
-  const [cat, setCat] = useState<ExpenseCategory>(initial?.category ?? "pedagio");
+  // Sem pré-marcação: "Pedágio" escolhido sozinho contaminava lançamento
+  // de alimentação. A descrição sugere a categoria; o motorista confirma.
+  const [cat, setCat] = useState<ExpenseCategory | "">(initial?.category ?? "");
+  const [catTouched, setCatTouched] = useState(!!initial?.category);
   const [desc, setDesc] = useState(initial?.description ?? "");
   const [value, setValue] = useState(initial?.value != null ? formatCurrency(initial.value) : "");
   const [date, setDate] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(initial?.receiptUrl);
   const [receiptBusy, setReceiptBusy] = useState(false);
 
-  useEffect(() => {
-    setCat(initial?.category ?? "pedagio");
-    setDesc(initial?.description ?? "");
-    setValue(initial?.value != null ? formatCurrency(initial.value) : "");
-    setDate(initial?.date ?? new Date().toISOString().slice(0, 10));
-    setReceiptUrl(initial?.receiptUrl);
-  }, [initial]);
 
   const moveValueCaretToEnd = () => {
     const input = valueInputRef.current;
@@ -71,9 +68,10 @@ function ExpenseForm({
   const submitLabel = isEdit ? "Atualizar despesa" : "Salvar despesa";
   const pendingLabel = isEdit ? "Atualizando..." : "Salvando...";
 
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!value || isSubmitting || receiptBusy) return;
+    if (!value || !cat || isSubmitting || receiptBusy) return;
     const expenseValue = parseCurrencyInputValue(value);
     if (!(expenseValue > 0)) return;
     const finalDesc = desc.trim() || EXPENSE_CATEGORY_LABELS[cat];
@@ -89,10 +87,16 @@ function ExpenseForm({
   return (
     <form onSubmit={handleSubmit} className="gradient-card rounded-xl p-4 space-y-3">
       <div className="grid grid-cols-2 gap-3">
-        <select value={cat} onChange={(e) => setCat(e.target.value as ExpenseCategory)} className="input-field col-span-2" disabled={isSubmitting}>
+        <select aria-label="Categoria da despesa" value={cat} onChange={(e) => { setCat(e.target.value as ExpenseCategory); setCatTouched(true); }} className="input-field col-span-2" disabled={isSubmitting}>
+          <option value="" disabled>Escolhe a categoria</option>
           {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <input placeholder="Descrição (opcional)" value={desc} onChange={(e) => setDesc(e.target.value)} className="input-field col-span-2" disabled={isSubmitting} />
+        {!cat && (
+          <p className="col-span-2 text-xs font-semibold text-warning">
+            Escolhe a categoria pra salvar a despesa.
+          </p>
+        )}
+        <input placeholder="Descrição (opcional)" value={desc} onChange={(e) => { setDesc(e.target.value); if (!catTouched) setCat(suggestExpenseCategory(e.target.value)); }} className="input-field col-span-2" disabled={isSubmitting} />
         <input
           ref={valueInputRef}
           placeholder="Valor (R$)"
@@ -114,7 +118,7 @@ function ExpenseForm({
       </div>
       <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} onBusyChange={setReceiptBusy} disabled={isSubmitting} />
       <div className="flex gap-2">
-        <button type="submit" disabled={isSubmitting || receiptBusy} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
+        <button type="submit" disabled={isSubmitting || receiptBusy || !cat} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
         <button type="button" onClick={onCancel} disabled={isSubmitting} className="px-4 py-2.5 bg-secondary rounded-lg text-sm font-medium min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed">Cancelar</button>
       </div>
     </form>
@@ -221,6 +225,7 @@ export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, up
           {expandedId === e.id && !pendingIds.has(e.id) && (
             <div className="border border-t-0 border-border rounded-b-lg overflow-hidden">
               <ExpenseForm
+                key={e.id}
                 initial={e}
                 isEdit
                 isSubmitting={submittingKey === e.id}

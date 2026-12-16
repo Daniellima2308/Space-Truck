@@ -36,7 +36,7 @@ const NewTripPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4 flex items-center gap-3">
         <button onClick={() => navigate("/")} className="p-2 rounded-lg bg-secondary hover:bg-accent transition-colors">
           <FontAwesomeIcon icon={iconArrowLeft} className="w-5 h-5" />

@@ -7,6 +7,9 @@
 @layer base {
   /* App de cabine: pinça acidental não estoura o layout (vídeo 15/12). */
   html, body { touch-action: manipulation; overscroll-behavior-y: none; overflow-x: clip; }
+  /* Medalhão do Bino flutua no canto inferior: âncora/scroll para antes
+     dele, sem cobrir aba nem card (teste viagem longa 16/12). */
+  html { scroll-padding-bottom: 11rem; }
   input, textarea, select { font-size: 16px; }
   :root {
     /* Fintech de Estrada — claro sol forte: #F5F6F4, limao #81F16C so acao/Bino */

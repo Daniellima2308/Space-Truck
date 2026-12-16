@@ -47,7 +47,7 @@ export function getVehicleSummary(vehicle: Vehicle, trips: Trip[]): VehicleSumma
   );
 
   const currentTripOperational = currentTrip
-    ? getTripOperationalSummary(currentTrip)
+    ? getTripOperationalSummary(currentTrip, vehicle.currentKm)
     : undefined;
 
   return {

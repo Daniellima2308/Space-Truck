@@ -101,6 +101,32 @@ export function computeSegmentLitersById(
   return result;
 }
 
+/**
+ * Parcial só foi contado na média quando existe um ciclo válido:
+ * tanque cheio antes dele (base) e fechamento depois com média
+ * gravada. Parcial antes do primeiro cheio (Marco Zero) não entrou
+ * em média nenhuma, mesmo com um cheio posterior.
+ */
+export function isPartialCountedInClosedCycle(
+  partial: Pick<FuelingPersistenceRecord, "id" | "kmCurrent" | "date">,
+  vehicleFuelings: Array<
+    Pick<FuelingPersistenceRecord, "id" | "kmCurrent" | "date" | "fullTank"> & {
+      average?: number;
+    }
+  >,
+): boolean {
+  const ordered = sortFuelingsByTimeline(vehicleFuelings);
+  const index = ordered.findIndex((fueling) => fueling.id === partial.id);
+  if (index < 0) return false;
+  const hasBase = ordered
+    .slice(0, index)
+    .some((fueling) => fueling.fullTank);
+  if (!hasBase) return false;
+  return ordered
+    .slice(index + 1)
+    .some((fueling) => fueling.fullTank && (fueling.average ?? 0) > 0);
+}
+
 interface SegmentAllocation {
   /** Parte do custo do trecho que fica na viagem do fechamento (pode ser 0). */
   closingShare: number;

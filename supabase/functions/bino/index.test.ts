@@ -5072,9 +5072,11 @@ Deno.test("resumo: totais, saldo com rateio e média ponderada das médias grava
       commission_value: 850,
     }],
     expenses: [{ category: "pedagio", value: 200 }],
+    personalExpenses: [{ value: 45 }],
     fuelings: [
       {
         station: "Graal",
+        km_current: 101000,
         total_value: 800,
         allocated_value: 300,
         liters: 100,
@@ -5102,8 +5104,11 @@ Deno.test("resumo: totais, saldo com rateio e média ponderada das médias grava
   assertEquals(summary.fuelingsTotal, 500);
   assertEquals(summary.litersTotal, 200);
   assertEquals(summary.balance, 3450);
-  // Distância dos km do frete manda sobre a estimada: 1000 km.
+  // Odômetro lançado (101000 − 100000) manda sobre a rota estimada.
   assertEquals(summary.distanceKm, 1000);
+  assertEquals(summary.distanceSource, "rodada");
+  // Diário de Gastos fora do saldo, em linha separada.
+  assertEquals(summary.personalExpensesTotal, 45);
   // Média ponderada das médias gravadas: (4×100 + 6×100) / 200 = 5.
   assertEquals(summary.averageKmPerLiter, 5);
 });
@@ -5167,6 +5172,7 @@ Deno.test("resumo: sem média gravada válida a média é null, nunca inventada"
     fuelings: [{ total_value: 300, liters: 50, average: 0, full_tank: true }],
   });
   assertEquals(semMediaGravada?.distanceKm, 800);
+  assertEquals(semMediaGravada?.distanceSource, "estimada");
   assertEquals(semMediaGravada?.averageKmPerLiter, null);
 
   // Média gravada sem tanque cheio não entra (regra do app).
@@ -5197,6 +5203,26 @@ Deno.test("resumo: sem média gravada válida a média é null, nunca inventada"
     }),
     null,
   );
+});
+
+Deno.test("resumo: frete planejado fora do saldo e km_final conta na distância", () => {
+  const summary = buildTripSummary({
+    trip: { id: PROPOSAL_CTX.tripId, status: "open", estimated_distance: 900, created_at: "2026-12-14T10:00:00Z" },
+    freights: [
+      { status: "completed", origin: "Osório", destination: "São Paulo", km_initial: 100000, km_final: 101000, gross_value: 1000, commission_value: 170 },
+      { status: "planned", origin: "São Paulo", destination: "Curitiba", km_initial: 101000, km_final: 0, gross_value: 2000, commission_value: 340 },
+    ],
+    expenses: [],
+    fuelings: [],
+    vehicle: null,
+    maintenance: [],
+  });
+  assertEquals(summary?.freightsCount, 1);
+  assertEquals(summary?.freightsTotal, 1000);
+  assertEquals(summary?.balance, 830);
+  // Sem abastecimento nem km do veículo: km_final sustenta o rodado.
+  assertEquals(summary?.distanceKm, 1000);
+  assertEquals(summary?.distanceSource, "rodada");
 });
 
 Deno.test("confirmar habilidade: validação estrita recusa uuid torto e nome errado", () => {
