@@ -4457,6 +4457,9 @@ Deno.test("notinha: correção com duas categorias vale a afirmada, não a negad
     const resposta of [
       "sim, mas não é pedágio, é alimentação",
       "sim, mas foi alimentação, não pedágio",
+      "sim, não é um pedágio, é alimentação",
+      "sim, foi alimentação, não é um pedágio",
+      "sim, não foi gasto com pedágio, foi alimentação",
     ]
   ) {
     const flow = launchFlow(resposta, history);

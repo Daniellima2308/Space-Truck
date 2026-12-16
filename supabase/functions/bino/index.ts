@@ -1148,10 +1148,15 @@ function extractExpenseCategory(
     const global = new RegExp(pattern.source, "g");
     for (const match of normalized.matchAll(global)) {
       const before = normalized.slice(
-        Math.max(0, match.index - 14),
+        Math.max(0, match.index - 24),
         match.index,
       );
-      if (/\b(nao|nunca)\s+(e|eh|foi|era)?\s*$/.test(before)) continue;
+      // "não é um pedágio", "não foi gasto com pedágio": artigo e
+      // termos curtos entre a negação e a categoria não a desfazem.
+      if (
+        /\b(nao|nunca)\s+(?:(?:e|eh|foi|era|esta|ta)\s+)?(?:(?:um|uma|mais|o|a|gasto com|despesa com|com)\s+)?$/
+          .test(before)
+      ) continue;
       if (!chosen || match.index > chosen.index) {
         chosen = { category, index: match.index };
       }
@@ -1449,13 +1454,16 @@ function mergeLaunchText(
     const withoutCategoryNegation = normalized
       .replace(
         new RegExp(
-          `\\b(nao|nunca)\\s+(e|eh|foi|era)\\s+(?:${EXPENSE_CATEGORY_WORDS})\\b`,
+          `\\b(nao|nunca)\\s+(e|eh|foi|era)\\s+(?:(?:um|uma|mais|o|a|gasto com|despesa com|com)\\s+)?(?:${EXPENSE_CATEGORY_WORDS})\\b`,
           "g",
         ),
         " ",
       )
       .replace(
-        new RegExp(`,?\\s*\\b(nao|nunca)\\s+(?:${EXPENSE_CATEGORY_WORDS})\\b`, "g"),
+        new RegExp(
+          `,?\\s*\\b(nao|nunca)\\s+(?:(?:um|uma|mais|o|a)\\s+)?(?:${EXPENSE_CATEGORY_WORDS})\\b`,
+          "g",
+        ),
         " ",
       );
     const negated = /^(nao|nunca)\b/.test(withoutCategoryNegation.trim()) ||
