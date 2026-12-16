@@ -4443,3 +4443,27 @@ Deno.test("notinha handler: valor em reais depois do posto na legenda é correç
     restoreEnv();
   }
 });
+
+Deno.test("notinha: correção com duas categorias vale a afirmada, não a negada", () => {
+  const history = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: despesa · valor borrado, parece R$ 700,00 · pedágio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+    },
+  ];
+  for (
+    const resposta of [
+      "sim, mas não é pedágio, é alimentação",
+      "sim, mas foi alimentação, não pedágio",
+    ]
+  ) {
+    const flow = launchFlow(resposta, history);
+    assertEquals(flow.kind, "complete");
+    if (flow.kind === "complete") {
+      assertEquals(flow.draft.category, "alimentacao");
+      assertEquals(flow.draft.value, 700);
+    }
+  }
+});

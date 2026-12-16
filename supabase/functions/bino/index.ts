@@ -1132,6 +1132,34 @@ const EXPENSE_KEYWORDS: Array<{ category: ExpenseCategory; pattern: RegExp }> = 
   },
 ];
 
+const EXPENSE_CATEGORY_WORDS =
+  "pedagios?|alimentacao|almoco|janta|jantar|cafe|comida|lanche|refeicao|restaurante|hospedagem|hotel|pernoite|diaria|pousada|estacionamento|multas?|manutencao|oficina|pneus?|oleo|revisao|conserto|borracharia|mecanico";
+
+/**
+ * Categoria dita no texto. Com dois termos na mesma frase
+ * ("não é pedágio, é alimentação"), vale o afirmado que aparece
+ * por último — nunca o negado, nem o primeiro da lista.
+ */
+function extractExpenseCategory(
+  normalized: string,
+): ExpenseCategory | undefined {
+  let chosen: { category: ExpenseCategory; index: number } | undefined;
+  for (const { category, pattern } of EXPENSE_KEYWORDS) {
+    const global = new RegExp(pattern.source, "g");
+    for (const match of normalized.matchAll(global)) {
+      const before = normalized.slice(
+        Math.max(0, match.index - 14),
+        match.index,
+      );
+      if (/\b(nao|nunca)\s+(e|eh|foi|era)?\s*$/.test(before)) continue;
+      if (!chosen || match.index > chosen.index) {
+        chosen = { category, index: match.index };
+      }
+    }
+  }
+  return chosen?.category;
+}
+
 function extractStation(text: string): string | undefined {
   const match = text.match(
     /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+r\$\s*\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s+\d+(?:[.,]\d+)?\s*reais?\b|\s*$|[,.;])/i,
@@ -1245,18 +1273,17 @@ export function parseProposal(
     };
   }
 
-  for (const { category, pattern } of EXPENSE_KEYWORDS) {
-    if (pattern.test(normalized)) {
-      return {
-        ...base,
-        kind: "despesa",
-        category,
-        categoryLabel: EXPENSE_CATEGORY_LABELS[category],
-        // Sem description: a frase inteira do usuário não vira
-        // descrição do registro. Na confirmação, o servidor usa o
-        // rótulo da categoria como padrão.
-      };
-    }
+  const category = extractExpenseCategory(normalized);
+  if (category) {
+    return {
+      ...base,
+      kind: "despesa",
+      category,
+      categoryLabel: EXPENSE_CATEGORY_LABELS[category],
+      // Sem description: a frase inteira do usuário não vira
+      // descrição do registro. Na confirmação, o servidor usa o
+      // rótulo da categoria como padrão.
+    };
   }
 
   if (/\bfrete\b/.test(normalized)) {
@@ -1409,19 +1436,32 @@ function mergeLaunchText(
     // foi pedágio", "sim, mas foi pedágio") também vale: sem isto
     // o retorno antecipado registrava na categoria rejeitada.
     if (next.kind === "despesa") {
-      for (const { category, pattern } of EXPENSE_KEYWORDS) {
-        if (pattern.test(normalized)) {
-          if (next.category !== category) next.description = undefined;
-          next.category = category;
-          break;
-        }
+      const category = extractExpenseCategory(normalized);
+      if (category) {
+        if (next.category !== category) next.description = undefined;
+        next.category = category;
       }
     }
   };
   if (answering && pending === "confirmar_valor") {
-    const negated = /^(nao|nunca)\b/.test(normalized) ||
-      /\b(nao|nunca)\s+(e|eh|esta|ta|foi|era)\b/.test(normalized) ||
-      /\b(errado|incorreto)\b/.test(normalized);
+    // Negar a categoria ("não é pedágio, é alimentação") não é
+    // negar o valor: tira essas negações antes de julgar.
+    const withoutCategoryNegation = normalized
+      .replace(
+        new RegExp(
+          `\\b(nao|nunca)\\s+(e|eh|foi|era)\\s+(?:${EXPENSE_CATEGORY_WORDS})\\b`,
+          "g",
+        ),
+        " ",
+      )
+      .replace(
+        new RegExp(`,?\\s*\\b(nao|nunca)\\s+(?:${EXPENSE_CATEGORY_WORDS})\\b`, "g"),
+        " ",
+      );
+    const negated = /^(nao|nunca)\b/.test(withoutCategoryNegation.trim()) ||
+      /\b(nao|nunca)\s+(e|eh|esta|ta|foi|era)\b/
+        .test(withoutCategoryNegation) ||
+      /\b(errado|incorreto)\b/.test(withoutCategoryNegation);
     const doubleNegation =
       /\b(nao|nunca)\s+(esta|ta|foi|e|eh)\s+(errado|incorreto)\b/
         .test(normalized) ||
@@ -1487,11 +1527,10 @@ function mergeLaunchText(
     next.origin = route.origin;
     next.destination = route.destination;
   }
-  for (const { category, pattern } of EXPENSE_KEYWORDS) {
-    if (pattern.test(normalized)) {
-      next.category = category;
-      break;
-    }
+  const category = extractExpenseCategory(normalized);
+  if (category) {
+    if (next.category !== category) next.description = undefined;
+    next.category = category;
   }
 
   if (answering && SKIP_PATTERN.test(normalized)) {
