@@ -72,13 +72,18 @@ describe("estimativa de capacidade do tanque", () => {
     ])!;
     render(<TankCapacityCard estimate={estimate} />);
     const button = screen.getByRole("button", { expanded: false });
-    expect(button).toHaveTextContent("Teu tanque é de uns 275 litros");
+    expect(button).toHaveTextContent("Diesel estimado agora");
+    expect(
+      screen.getByText("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
+    ).toBeTruthy();
     fireEvent.click(button);
     expect(screen.getByRole("button", { expanded: true })).toBeTruthy();
+    expect(screen.getByText(/Maior enchimento que já vi/)).toBeTruthy();
+    expect(screen.getByText("268 litros")).toBeTruthy();
     expect(
-      screen.getByText(/Maior enchimento que já vi/),
-    ).toHaveTextContent("268 litros");
-    expect(screen.getByText(/Não precisei te perguntar nada/)).toBeTruthy();
+      screen.getByText("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Toque pra fechar")).toBeNull();
   });
 });
 
@@ -200,6 +205,15 @@ describe("nível estimado e litros pra encher", () => {
     expect(far.future!.runsDry).toBe(true);
   });
 
+  it("piso de serra reduz a média em 18%, sem repetir a faixa", () => {
+    const level = estimateTankLevel(fuelings, { currentKm: 101450 })!;
+    // Redutor real de serra/carga sobre a média, não a pior média
+    // do histórico: fica bem abaixo do limite baixo da faixa.
+    expect(level.heavyAutonomyKm / level.autonomyKm).toBeCloseTo(0.82, 2);
+    expect(level.heavyAutonomyKm).toBeLessThan(level.autonomyRangeKm[0]);
+    expect(level.heavyAutonomyKm).toBeLessThan(level.autonomyKm);
+  });
+
   it("parcial depois do cheio entra no nível", () => {
     const withPartial = [
       ...fuelings,
@@ -208,5 +222,209 @@ describe("nível estimado e litros pra encher", () => {
     const level = estimateTankLevel(withPartial, { currentKm: 101450 })!;
     const without = estimateTankLevel(fuelings, { currentKm: 101450 })!;
     expect(level.remainingLiters).toBe(without.remainingLiters + 100);
+  });
+});
+
+describe("card v2 — autonomia herói, capacidade discreta", () => {
+  const fuelings = [
+    { liters: 260, kmCurrent: 97000, fullTank: true, date: "2026-11-20" },
+    { liters: 262, kmCurrent: 97800, fullTank: true, date: "2026-11-27" },
+    { liters: 268, kmCurrent: 98600, fullTank: true, date: "2026-12-04" },
+    { liters: 260, kmCurrent: 99400, fullTank: true, date: "2026-12-08" },
+    { liters: 266, kmCurrent: 100200, fullTank: true, date: "2026-12-12" },
+    { liters: 258, kmCurrent: 101000, fullTank: true, date: "2026-12-15" },
+    { liters: 10, kmCurrent: 101450, fullTank: false, date: "2026-12-16" },
+  ];
+
+  it("fechado: autonomia e nível primeiro, base da conta visível", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    const { container } = render(
+      <TankCapacityCard estimate={estimate} fuelings={fuelings} />,
+    );
+    const button = screen.getByRole("button", { expanded: false });
+    expect(button).toHaveTextContent("Diesel estimado agora");
+    expect(button).toHaveTextContent("Dá pra rodar");
+    expect(button).toHaveTextContent(/Estimado no tanque/);
+    expect(button).not.toHaveTextContent(/Tem no tanque/);
+    // Piso de serra com redutor real, em texto neutro: âmbar fica
+    // só pro alerta de conta velha. No exemplo, ~340 km, sem
+    // repetir os 401 km do limite baixo da faixa.
+    const heavyLine = screen.getByText(
+      /Na serra ou com carga pesada, conta com [\d.]+ km\./,
+    );
+    expect(heavyLine).toHaveTextContent("conta com 342 km");
+    expect(heavyLine.className).not.toContain("amber");
+    expect(button).toHaveTextContent("entre 401 e 434 km");
+    expect(button).toHaveTextContent("Pra encher");
+    // Base visível já fechado: km lançado, data e média usada.
+    expect(button).toHaveTextContent(
+      "Conta pelo último km lançado: 101.450, em 16/12/2026",
+    );
+    expect(button).toHaveTextContent(/tua média de 3,0 km por litro/);
+    // Capacidade depois da autonomia na ordem de leitura, discreta,
+    // como rodapé do card inteiro.
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Dá pra rodar")).toBeLessThan(
+      text.indexOf("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
+    );
+    // Tanque desenhado com líquido na altura real, % centralizado e
+    // sem vazio/cheio nas pontas (eixo horizontal confundia a leitura).
+    expect(
+      screen.getByRole("img", { name: /Nível estimado: \d+% do tanque/ }),
+    ).toBeTruthy();
+    expect(screen.queryByText("vazio")).toBeNull();
+    expect(screen.queryByText("cheio")).toBeNull();
+    // Gatilho de expansão é a última linha do card fechado.
+    expect(text.indexOf("Tanque estimado em 275 litros")).toBeLessThan(
+      text.indexOf("Toque pra simular o próximo abastecimento"),
+    );
+    expect(
+      (button.textContent ?? "")
+        .trimEnd()
+        .endsWith("Toque pra simular o próximo abastecimento"),
+    ).toBe(true);
+  });
+
+  it("confiança média mantém a ressalva no rodapé", () => {
+    const estimate = estimateTankCapacity([
+      { liters: 260, fullTank: true },
+      { liters: 262, fullTank: true },
+      { liters: 268, fullTank: true },
+    ])!;
+    render(<TankCapacityCard estimate={estimate} />);
+    expect(
+      screen.getByText(
+        "Tanque estimado em uns 275 litros (3 abastecimentos cheios)",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("confiança baixa diz pelo menos no rodapé, sem cravar tamanho", () => {
+    const estimate = estimateTankCapacity([
+      { liters: 268, fullTank: true },
+      { liters: 240, fullTank: true },
+    ])!;
+    render(<TankCapacityCard estimate={estimate} />);
+    expect(
+      screen.getByText(
+        "Tanque estimado em pelo menos 268 litros (2 abastecimentos cheios)",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("sem nível ainda: diz o que falta, sem inventar autonomia", () => {
+    const estimate = estimateTankCapacity([
+      { liters: 268, fullTank: true },
+      { liters: 240, fullTank: true },
+    ])!;
+    render(<TankCapacityCard estimate={estimate} />);
+    const button = screen.getByRole("button", { expanded: false });
+    expect(button).toHaveTextContent("Ainda não sei quanto tem no tanque");
+    expect(button).not.toHaveTextContent("Dá pra rodar");
+    // Nível desconhecido nunca vira leitura de tanque vazio.
+    expect(button).toHaveTextContent("Nível desconhecido");
+    expect(button).not.toHaveTextContent("0% do tanque");
+    expect(
+      screen.getByLabelText("Nível do tanque desconhecido"),
+    ).toBeTruthy();
+  });
+
+  it("expandido: simulador primeiro, explicação curta depois", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    const { container } = render(
+      <TankCapacityCard estimate={estimate} fuelings={fuelings} />,
+    );
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Simula o próximo abastecimento")).toBeLessThan(
+      text.indexOf("Como eu fiz a conta"),
+    );
+    // Rodapé de capacidade continua visível expandido, por último,
+    // e o "Toque pra fechar" duplicado sumiu.
+    expect(
+      screen.getByText("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Toque pra fechar")).toBeNull();
+    expect(screen.queryByText("Pra encher agora")).toBeNull();
+    // Sem til nos números grandes e margem da autonomia em km.
+    expect(container.textContent).not.toContain("~");
+    expect(screen.getByText(/entre .* km, pela tua média/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Km atual/), {
+      target: { value: "101450" },
+    });
+    fireEvent.change(screen.getByLabelText(/Vou abastecer daqui a/), {
+      target: { value: "150" },
+    });
+    expect(screen.getByText(/Daqui a 150 km, pra encher/)).toBeTruthy();
+    // Base muda pra km informado, sem esconder a troca.
+    expect(
+      screen.getByRole("button", { expanded: true }),
+    ).toHaveTextContent("Conta pelo km 101.450 que tu informou");
+    fireEvent.change(screen.getByLabelText(/Vou abastecer daqui a/), {
+      target: { value: "900" },
+    });
+    expect(screen.getByText(/o tanque não chega/)).toBeTruthy();
+    expect(screen.getByText(/Abastece antes/)).toBeTruthy();
+  });
+
+  it("atalhos de distância simulam sem digitar e desligam no segundo toque", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    render(<TankCapacityCard estimate={estimate} fuelings={fuelings} />);
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    const chip = screen.getByRole("button", { name: "300 km" });
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(/Daqui a 300 km, pra encher/)).toBeTruthy();
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByText(/Daqui a 300 km/)).toBeNull();
+  });
+
+  it("nível baixo avisa pouco diesel já no fechado", () => {
+    const low = [
+      ...fuelings.slice(0, 6),
+      { liters: 5, kmCurrent: 101700, fullTank: false, date: "2026-12-16" },
+    ];
+    const estimate = estimateTankCapacity(low)!;
+    render(<TankCapacityCard estimate={estimate} fuelings={low} />);
+    expect(screen.getByRole("button", { expanded: false })).toHaveTextContent(
+      "Pouco diesel. Abastece logo que der.",
+    );
+  });
+
+  it("lançamento com mais de 3 dias deixa a linha da conta âmbar", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    const { rerender } = render(
+      <TankCapacityCard
+        estimate={estimate}
+        fuelings={fuelings}
+        now={new Date(2026, 11, 19)}
+      />,
+    );
+    // Último lançamento em 16/12: 3 dias depois ainda não avisa.
+    expect(screen.queryByText(/a conta pode estar velha/)).toBeNull();
+    rerender(
+      <TankCapacityCard
+        estimate={estimate}
+        fuelings={fuelings}
+        now={new Date(2026, 11, 20)}
+      />,
+    );
+    const line = screen.getByText(/a conta pode estar velha/);
+    expect(line).toHaveTextContent("Faz 4 dias");
+    expect(line.className).toContain("text-amber-700");
+    expect(line.className).toContain("dark:text-amber-300");
+  });
+
+  it("tanque recém-cheio: pra encher zero, dito em palavra simples", () => {
+    const estimate = estimateTankCapacity(fuelings.slice(0, 6))!;
+    render(
+      <TankCapacityCard estimate={estimate} fuelings={fuelings.slice(0, 6)} />,
+    );
+    const button = screen.getByRole("button", { expanded: false });
+    expect(button).toHaveTextContent("Tá cheio");
+    expect(button).toHaveTextContent(
+      "Conta pelo último km lançado: 101.000, em 15/12/2026",
+    );
   });
 });

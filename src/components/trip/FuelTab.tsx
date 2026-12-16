@@ -355,7 +355,7 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
 
   return (
     <>
-    <div className="space-y-2">
+    <div className="space-y-3">
       {tankEstimate && <TankCapacityCard estimate={tankEstimate} fuelings={allVehicleFuelings} />}
       {pendingIds.size > 0 && <output className="block text-xs text-muted-foreground rounded-lg border border-border p-3">Abastecimentos salvos no celular. Aguardando sincronização. Média, rateio, odômetro e totais serão atualizados após a confirmação.</output>}
       {visible.length === 0 && (
@@ -376,15 +376,15 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
 
         return (
           <div key={f.id} className="space-y-0">
-            <div className={`gradient-card p-3 ${isExpanded ? "rounded-t-lg" : "rounded-lg"}`}>
-              <div className="flex items-center justify-between">
+            <div className={`gradient-card p-4 ${isExpanded ? "rounded-t-2xl" : "rounded-2xl"}`}>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <div className="flex items-center gap-2.5">
                   <div className={`p-1.5 rounded-md ${isFullTank ? "bg-profit/15" : "bg-warning/15"}`}>
                     {isFullTank ? <FontAwesomeIcon icon={iconFuel} className="w-4 h-4 text-profit" /> : <FontAwesomeIcon icon={iconDroplets} className="w-4 h-4 text-warning" />}
                   </div>
                   <div>
-                    <p className="text-sm font-medium">{f.stationName}</p>
-                    <p className="text-xs text-muted-foreground">{formatNumber(f.liters)}L • R$ {formatNumber(f.pricePerLiter)}/L</p>
+                    <p className="text-[17px] font-bold leading-tight">{f.stationName}</p>
+                    <p className="mt-0.5 text-sm font-semibold tabular-nums text-muted-foreground">{formatNumber(f.liters)} L · R$ {formatNumber(f.pricePerLiter)}/L · km {f.kmCurrent.toLocaleString("pt-BR")}</p>
                     {isPending && <p className="text-xs text-muted-foreground">Inclusão pendente de sincronização</p>}
                     {!isPending && (() => {
                       const freightKms = trip.freights.map((fr) => fr.kmInitial).filter((k: number) => k > 0);
@@ -395,7 +395,7 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
                       if (isInitialFueling && f.average > 0) {
                         return (
                           <p className="text-xs font-semibold text-profit flex items-center gap-1">
-                            Média: {formatNumber(f.average)} km/l
+                            Média do trecho: {formatNumber(f.average)} km/l
                             <span
                               title="Média calculada comparando este tanque cheio com o último tanque cheio válido do veículo"
                               className="cursor-help text-muted-foreground"
@@ -415,7 +415,7 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
                         );
                       }
                       if (isFullTank && f.average > 0) {
-                        return <p className="text-xs font-semibold text-profit">Média: {formatNumber(f.average)} km/l</p>;
+                        return <p className="text-xs font-semibold text-profit">Média do trecho: {formatNumber(f.average)} km/l</p>;
                       }
                       if (!isFullTank) {
                         return <p className="text-xs text-warning">Este lançamento entrou no custo, mas a média só fecha depois de um tanque cheio válido.</p>;
@@ -425,13 +425,13 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-bold font-mono text-expense">{formatCurrency(displayValue)}</span>
+                  <span className="text-lg font-extrabold tabular-nums text-expense">{formatCurrency(displayValue)}</span>
                   {isOpen && (
                     <>
-                      <button onClick={() => setExpandedId(isExpanded ? null : f.id)} disabled={isPending} aria-label="Editar abastecimento" className="p-1 disabled:opacity-50">
+                      <button onClick={() => setExpandedId(isExpanded ? null : f.id)} disabled={isPending} aria-label="Editar abastecimento" className="flex min-h-12 min-w-12 items-center justify-center disabled:opacity-50">
                         <FontAwesomeIcon icon={iconPencil} className={`w-3.5 h-3.5 transition-colors ${isExpanded ? "text-primary-text" : "text-muted-foreground hover:text-foreground"}`} />
                       </button>
-                      <button onClick={() => setFuelingToDelete(f)} disabled={isPending} className="p-1 disabled:opacity-50" aria-label="Excluir abastecimento"><FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" /></button>
+                      <button onClick={() => setFuelingToDelete(f)} disabled={isPending} className="flex min-h-12 min-w-12 items-center justify-center disabled:opacity-50" aria-label="Excluir abastecimento"><FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" /></button>
                     </>
                   )}
                 </div>

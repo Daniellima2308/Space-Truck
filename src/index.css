@@ -296,6 +296,24 @@
   to { transform: scaleY(1); }
 }
 
+/* Onda do líquido do tanque: superfície viva, desliza devagar em duas
+   camadas desencontradas (corpo e brilho), sem enjoar. */
+@keyframes tank-wave {
+  from { transform: translateX(0); }
+  to { transform: translateX(-120px); }
+}
+.tank-wave {
+  animation: tank-wave 7s linear infinite;
+  will-change: transform;
+}
+.tank-wave-slow {
+  animation: tank-wave 11s linear infinite reverse;
+  will-change: transform;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tank-wave, .tank-wave-slow { animation: none; }
+}
+
 @keyframes bino-pop-in {
   from { opacity: 0; transform: translateY(12px) scale(0.92); }
   to { opacity: 1; transform: translateY(0) scale(1); }

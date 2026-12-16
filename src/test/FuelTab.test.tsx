@@ -115,7 +115,7 @@ describe("FuelTab - inclusão offline", () => {
     expect(screen.getAllByText("Posto local")).toHaveLength(1);
     expect(screen.queryByText("Inclusão pendente de sincronização")).not.toBeInTheDocument();
     expect(screen.getByRole("button",{name:"Editar abastecimento"})).toBeEnabled();
-    expect(screen.getByText(/Média: 5/)).toBeInTheDocument();
+    expect(screen.getByText(/Média do trecho: 5/)).toBeInTheDocument();
   });
 
   it("não envia duas inclusões durante a mesma gravação", async () => {

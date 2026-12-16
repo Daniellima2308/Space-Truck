@@ -14,8 +14,26 @@ const fuelings = [
   { liters: 258, kmCurrent: 101000, fullTank: true, date: "2026-12-15" },
 ];
 
+/** Último lançamento parcial: a conta ancora nele, tanque pela metade. */
+const meioTanque = [
+  ...fuelings,
+  { liters: 10, kmCurrent: 101450, fullTank: false, date: "2026-12-16" },
+];
+
+/** Último lançamento antigo: linha da conta âmbar, conta pode estar velha. */
+const contaAntiga = [
+  ...fuelings,
+  { liters: 10, kmCurrent: 101450, fullTank: false, date: "2026-12-10" },
+];
+
+/** Rodou muito depois do último cheio: nível baixo, aviso de reserva. */
+const naReserva = [
+  ...fuelings,
+  { liters: 5, kmCurrent: 101700, fullTank: false, date: "2026-12-16" },
+];
+
 const meta = {
-  title: "Viagem/Tamanho do tanque",
+  title: "Viagem/Diesel estimado agora",
   component: TankCapacityCard,
   tags: ["autodocs"],
   decorators: [
@@ -30,33 +48,52 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Cravado: Story = {
+export const MeioTanque: Story = {
   args: {
-    estimate: estimateTankCapacity([
-      full(255),
-      full(262),
-      full(268),
-      full(260),
-      full(266),
-      full(258),
-    ])!,
+    estimate: estimateTankCapacity(meioTanque)!,
+    fuelings: meioTanque,
+    now: new Date(2026, 11, 16),
+  },
+};
+
+export const MeioTanqueExpandido: Story = {
+  args: MeioTanque.args,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(canvas.getByRole("button", { expanded: false }));
+    await userEvent.type(
+      canvas.getByLabelText(/Vou abastecer daqui a/),
+      "150",
+    );
+  },
+};
+
+export const ContaAntiga: Story = {
+  args: {
+    estimate: estimateTankCapacity(contaAntiga)!,
+    fuelings: contaAntiga,
+    now: new Date(2026, 11, 16),
+  },
+};
+
+export const TanqueCheio: Story = {
+  args: {
+    estimate: estimateTankCapacity(fuelings)!,
     fuelings,
   },
 };
 
-export const CravadoExpandido: Story = {
-  args: Cravado.args,
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    await userEvent.click(canvas.getByRole("button"));
-    await userEvent.type(
-      canvas.getByLabelText(/Km atual/),
-      "101450",
-    );
-    await userEvent.type(
-      canvas.getByLabelText(/Abasteço daqui a/),
-      "150",
-    );
+export const NaReserva: Story = {
+  args: {
+    estimate: estimateTankCapacity(naReserva)!,
+    fuelings: naReserva,
+    now: new Date(2026, 11, 16),
+  },
+};
+
+export const DeveSer: Story = {
+  args: {
+    estimate: estimateTankCapacity([full(260), full(262), full(268)])!,
   },
 };
 
