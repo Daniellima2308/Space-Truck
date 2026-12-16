@@ -15,6 +15,7 @@ const authMock = vi.hoisted(() => ({
 const callBinoChatMock = vi.hoisted(() => vi.fn());
 const callBinoChatWithProposalMock = vi.hoisted(() => vi.fn());
 const callBinoAudioMock = vi.hoisted(() => vi.fn());
+const callBinoVoiceMock = vi.hoisted(() => vi.fn());
 const callBinoImageMock = vi.hoisted(() => vi.fn());
 const compressBinoImageMock = vi.hoisted(() => vi.fn());
 const confirmBinoProposalMock = vi.hoisted(() => vi.fn());
@@ -40,6 +41,7 @@ vi.mock("@/lib/binoChat", async (importOriginal) => {
     callBinoChat: callBinoChatMock,
     callBinoChatWithProposal: callBinoChatWithProposalMock,
     callBinoAudio: callBinoAudioMock,
+    callBinoVoice: callBinoVoiceMock,
     callBinoImage: callBinoImageMock,
     compressBinoImage: compressBinoImageMock,
     confirmBinoProposal: confirmBinoProposalMock,
@@ -101,6 +103,8 @@ describe("chat do Bino", () => {
       reply: "Ouvi sim, parceiro. Pode deixar.",
       transcript: "Pergunta em áudio",
     });
+    callBinoVoiceMock.mockReset();
+    callBinoVoiceMock.mockRejectedValue(new Error("voz fora"));
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   });
 
@@ -529,6 +533,8 @@ describe("cobertura do chat do Bino", () => {
       reply: "Ouvi sim, parceiro. Pode deixar.",
       transcript: "Pergunta em áudio",
     });
+    callBinoVoiceMock.mockReset();
+    callBinoVoiceMock.mockRejectedValue(new Error("voz fora"));
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
   });
 
@@ -1503,6 +1509,14 @@ describe("cobertura do chat do Bino", () => {
     };
 
     it("grava áudio, o Bino transcreve, mostra o que ouviu e responde", async () => {
+      callBinoAudioMock.mockResolvedValueOnce({
+        reply: "Ouvi sim, parceiro. Pode deixar.",
+        transcript: "Pergunta em áudio",
+        voiceAudio: {
+          dataUrl: "data:audio/wav;base64,AAAA",
+          durationSeconds: 3,
+        },
+      });
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
       });
@@ -1524,6 +1538,9 @@ describe("cobertura do chat do Bino", () => {
       expect(
         await screen.findByText("Ouvi sim, parceiro. Pode deixar."),
       ).toBeInTheDocument();
+      // Mandou áudio, recebe áudio: player da minha voz + transcrição.
+      expect(screen.getByText(/Minha voz/)).toBeInTheDocument();
+      expect(screen.getAllByTestId("bino-chat-audio").length).toBeGreaterThan(1);
     });
 
     const swipeSideToComposer = () => {
@@ -3628,7 +3645,13 @@ describe("cobertura do chat do Bino", () => {
     const listens = screen.getAllByTestId("bino-action-listen");
     const listen = listens[listens.length - 1];
     fireEvent.click(listen);
-    expect(speak).toHaveBeenCalledTimes(1);
+    // Minha voz (Gemini) falhou no mock: cai pra voz do celular avisando.
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    expect(callBinoVoiceMock).toHaveBeenCalledWith(
+      "Pode deixar, vou te ajudar com esse frete.",
+      expect.any(AbortSignal),
+    );
+    expect(screen.getByText(/voz do celular/i)).toBeInTheDocument();
     expect(speak.mock.calls[0][0].text).toBe(
       "Pode deixar, vou te ajudar com esse frete.",
     );

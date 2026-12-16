@@ -18,6 +18,7 @@ import {
   chatCommandReply,
   callBrain,
   checkRateLimit,
+  checkVoiceRateLimit,
   decodeJwtSub,
   DEFAULT_CLOUDFLARE_MODEL,
   DEFAULT_CLOUDFLARE_MODEL_QUALITY,
@@ -45,6 +46,7 @@ import {
   parseProposal,
   proposalFromDraft,
   refundRateLimit,
+  refundVoiceRateLimit,
   removeTrailingClosingPhrase,
   resetRateLimits,
   ROLES,
@@ -52,7 +54,9 @@ import {
   SUPPORTED_IMAGE_MIME_TYPES,
   SYSTEM_PROMPTS,
   todaySaoPaulo,
+  synthesizeSpeech,
   transcribeAudio,
+  voiceText,
   validateBinoBody,
   validateReceipt,
   validateBinoHistory,
@@ -3597,6 +3601,7 @@ Deno.test("regressão handler: texto e áudio continuam respondendo como antes",
     "generativelanguage.googleapis.com": (call) => {
       const parts = JSON.stringify(call.body);
       // Chamada de transcrição tem o áudio inline; a da resposta, não.
+      if (call.url.includes("-tts")) return geminiTtsOk();
       return parts.includes("audio/webm")
         ? geminiOk("Tem blitz na BR-101?")
         : geminiOk("Não tenho aviso de blitz agora. Segue com cuidado.");
@@ -3622,11 +3627,11 @@ Deno.test("regressão handler: texto e áudio continuam respondendo como antes",
     assertEquals(corpoAudio.ok, true);
     assertEquals(corpoAudio.transcript, "Tem blitz na BR-101?");
     assertEquals(typeof corpoAudio.reply, "string");
-    // Texto: 1 chamada. Áudio: transcrição + resposta.
+    // Texto: 1 chamada. Áudio: transcrição + resposta + voz falada.
     const geminiCalls = calls.filter((call) =>
       call.url.includes("generativelanguage.googleapis.com")
     );
-    assertEquals(geminiCalls.length, 3);
+    assertEquals(geminiCalls.length, 4);
   } finally {
     restore();
     restoreSupabase();
@@ -4717,6 +4722,129 @@ Deno.test("notinha handler: nome do posto com palavra de categoria não troca o 
   }
 });
 
+// ---------------------------------------------------------------------------
+// Voz do Bino (Gemini TTS)
+// ---------------------------------------------------------------------------
+
+function geminiTtsOk(): Response {
+  // 0,5s de PCM silêncio (24 kHz, 16-bit, mono) em base64.
+  const pcm = new Uint8Array(24_000);
+  let binary = "";
+  for (let i = 0; i < pcm.length; i += 0x8000) {
+    binary += String.fromCharCode(...pcm.subarray(i, i + 0x8000));
+  }
+  return new Response(
+    JSON.stringify({
+      candidates: [{
+        content: {
+          parts: [{
+            inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: btoa(binary) },
+          }],
+        },
+      }],
+      usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 13 },
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+Deno.test("voz: texto falado sai sanitizado e sem markdown", () => {
+  const spoken = voiceText("**Opa!** Teu CPF 123.456.789-09 e a placa ABC1D23 não vão pra fala.");
+  assert(!spoken.includes("123.456.789-09"));
+  assert(!spoken.includes("ABC1D23"));
+  assert(!spoken.includes("*"));
+});
+
+Deno.test("voz: Gemini TTS com Puck devolve WAV tocável e uso", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiTtsOk(),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
+    assertEquals(result.ok, true);
+    assertEquals(result.audio?.mimeType, "audio/wav");
+    assertEquals(result.audio?.voice, "Puck");
+    assertEquals(result.audio?.durationSeconds, 0.5);
+    assertEquals(result.usage?.audioTokens, 13);
+    assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
+    const config = calls[0].body.generationConfig as {
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } };
+    };
+    assertEquals(
+      config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+      "Puck",
+    );
+    // WAV de verdade: cabeçalho RIFF.
+    assert(atob(result.audio!.data).startsWith("RIFF"));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: falha do TTS não é definitiva em queda e cota de voz tem teto", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(503),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa!");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "voz_indisponivel");
+    assertEquals(result.definitive, false);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+  assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
+  assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
+  assertEquals(
+    checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed,
+    false,
+  );
+  refundVoiceRateLimit("usuario-voz");
+  assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
+});
+
+Deno.test("voz handler: mandou áudio, resposta volta com voz e transcrição", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  let geminiCalls = 0;
+  const { restore } = stubFetch({
+    ...semDadosHandlers(),
+    "generativelanguage.googleapis.com": (call) => {
+      geminiCalls += 1;
+      if (call.url.includes("-tts")) return geminiTtsOk();
+      // 1ª chamada transcreve, 2ª responde.
+      return geminiCalls === 1
+        ? geminiOk("Como tá minha viagem?")
+        : geminiOk("Tá tudo certo por aqui, parceiro.");
+    },
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-voz-1", {
+      role: "chat",
+      audio: { data: "AAAA", mimeType: "audio/webm" },
+    }));
+    const body = await response.json() as {
+      reply?: string;
+      transcript?: string;
+      voiceAudio?: { mimeType?: string; voice?: string };
+    };
+    assertEquals(body.transcript, "Como tá minha viagem?");
+    assert(body.reply?.includes("Tá tudo certo"));
+    assertEquals(body.voiceAudio?.mimeType, "audio/wav");
+    assertEquals(body.voiceAudio?.voice, "Puck");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
 Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
   // Sem dizer: coleta pergunta, um pedaço por vez.
   const flow = launchFlow(
@@ -4860,6 +4988,41 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     );
     const bodyIncerta = await incerta.json() as { proposal?: unknown };
     assertEquals(bodyIncerta.proposal, undefined);
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz handler: TTS fora não derruba a resposta, volta voiceFallback", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  let geminiCalls = 0;
+  const { restore } = stubFetch({
+    ...semDadosHandlers(),
+    "generativelanguage.googleapis.com": (call) => {
+      geminiCalls += 1;
+      if (call.url.includes("-tts")) return httpError(503);
+      return geminiCalls === 1
+        ? geminiOk("Como tá minha viagem?")
+        : geminiOk("Tá tudo certo por aqui, parceiro.");
+    },
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-voz-2", {
+      role: "chat",
+      audio: { data: "AAAA", mimeType: "audio/webm" },
+    }));
+    const body = await response.json() as {
+      reply?: string;
+      voiceAudio?: unknown;
+      voiceFallback?: boolean;
+    };
+    assert(body.reply?.includes("Tá tudo certo"));
+    assertEquals(body.voiceAudio, undefined);
+    assertEquals(body.voiceFallback, true);
   } finally {
     restore();
     restoreSupabase();

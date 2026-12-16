@@ -63,6 +63,7 @@ import {
   BinoChatError,
   binoImagePayloadFromDataUrl,
   callBinoAudio,
+  callBinoVoice,
   callBinoChatWithProposal,
   callBinoImage,
   compressBinoImage,
@@ -234,14 +235,19 @@ function formatAudioTime(totalSeconds: number): string {
  * duração. O <audio controls> nativo trazia menu genérico de
  * player (Baixar, Velocidade…) que não tem nada a ver com o app.
  */
-function BinoAudioBubble({
+export function BinoAudioBubble({
   src,
   durationSeconds,
   transcript,
+  voiceLabel,
+  onPlayingChange,
 }: {
   src: string;
   durationSeconds: number;
   transcript: string;
+  /** "Minha voz" na resposta falada; sem rótulo no áudio do usuário. */
+  voiceLabel?: string;
+  onPlayingChange?: (playing: boolean) => void;
 }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -251,6 +257,15 @@ function BinoAudioBubble({
     Number.isFinite(realDuration) && realDuration > 0
       ? Math.round(realDuration)
       : durationSeconds;
+  const playingRef = useRef(false);
+  useEffect(
+    () => () => {
+      // Desmontou tocando: avisa pra o contador do cabeçalho não travar.
+      if (playingRef.current) onPlayingChange?.(false);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   return (
     <span className="block min-w-[220px]">
       <audio
@@ -266,10 +281,24 @@ function BinoAudioBubble({
           const el = event.currentTarget;
           if (el.duration > 0) setProgress(el.currentTime / el.duration);
         }}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPlay={() => {
+          setPlaying(true);
+          playingRef.current = true;
+          onPlayingChange?.(true);
+        }}
+        onPause={() => {
+          setPlaying(false);
+          if (playingRef.current) {
+            playingRef.current = false;
+            onPlayingChange?.(false);
+          }
+        }}
         onEnded={() => {
           setPlaying(false);
+          if (playingRef.current) {
+            playingRef.current = false;
+            onPlayingChange?.(false);
+          }
           setProgress(0);
         }}
       />
@@ -302,19 +331,20 @@ function BinoAudioBubble({
             />
           </span>
           <span className="mt-1 block text-[11px] font-medium tabular-nums text-muted-foreground">
-            Áudio • {formatAudioTime(shownDuration)}
+            {voiceLabel ? `${voiceLabel} • ` : "Áudio • "}
+            {formatAudioTime(shownDuration)}
           </span>
         </span>
       </span>
       <span
         aria-live="polite"
         className={
-          transcript !== "[Áudio]"
+          transcript && transcript !== "[Áudio]"
             ? "mt-1.5 block whitespace-pre-wrap break-words"
             : "sr-only"
         }
       >
-        {transcript !== "[Áudio]" ? transcript : ""}
+        {transcript && transcript !== "[Áudio]" ? transcript : ""}
       </span>
     </span>
   );
@@ -489,6 +519,7 @@ function useReducedMotion(): boolean {
 /** Situação do palco único (cabeçalho): prioridade do momento. */
 function headerSituation(state: {
   recording: boolean;
+  speaking?: boolean;
   sending: boolean;
   thinkingLong: boolean;
   typing?: boolean;
@@ -497,6 +528,7 @@ function headerSituation(state: {
   online: boolean;
 }): BinoSituation {
   if (state.recording) return "ouvindo";
+  if (state.speaking) return "falando";
   if (state.sending) return state.thinkingLong ? "confuso" : "pensando";
   if (state.typing) return "digitando";
   if (state.error) return "erro";
@@ -643,6 +675,7 @@ export function BinoReplyActions({
   onCopy,
   onRate,
   onRegenerate,
+  onSpeakingChange,
 }: {
   message: BinoChatMessage;
   copied: boolean;
@@ -650,24 +683,50 @@ export function BinoReplyActions({
   onCopy: () => void;
   onRate: (feedback: "gostei" | "nao-gostei") => void;
   onRegenerate: (mode: "refazer" | "mais-curta") => void;
+  onSpeakingChange?: (speaking: boolean) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [speaking, setSpeaking] = useState(false);
-  const canSpeak =
+  const [speaking, setSpeakingState] = useState(false);
+  const [voiceLoading, setVoiceLoading] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voiceAbortRef = useRef<AbortController | null>(null);
+  const canSpeakFallback =
     typeof window !== "undefined" && "speechSynthesis" in window;
+  const speakingRef = useRef(false);
+  const setSpeaking = (value: boolean) => {
+    if (speakingRef.current === value) return;
+    speakingRef.current = value;
+    setSpeakingState(value);
+    onSpeakingChange?.(value);
+  };
+  const stopSpeaking = () => {
+    voiceAbortRef.current?.abort();
+    voiceAbortRef.current = null;
+    if (voiceAudioRef.current) {
+      voiceAudioRef.current.pause();
+      voiceAudioRef.current = null;
+    }
+    if (canSpeakFallback) window.speechSynthesis.cancel();
+    setVoiceLoading(false);
+    setSpeaking(false);
+  };
   useEffect(
     () => () => {
-      if (canSpeak) window.speechSynthesis.cancel();
+      voiceAbortRef.current?.abort();
+      voiceAudioRef.current?.pause();
+      if (canSpeakFallback) window.speechSynthesis.cancel();
+      if (speakingRef.current) onSpeakingChange?.(false);
     },
-    [canSpeak],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
-  const toggleSpeak = () => {
-    if (!canSpeak) return;
-    if (speaking) {
-      window.speechSynthesis.cancel();
-      setSpeaking(false);
+  const speakWithPhoneVoice = () => {
+    if (!canSpeakFallback) {
+      setVoiceNotice("Minha voz falhou e este celular não tem voz pra ler.");
       return;
     }
+    setVoiceNotice("Minha voz falhou agora — vou falar com a voz do celular.");
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(
       stripBinoMarkdown(message.text),
@@ -681,6 +740,66 @@ export function BinoReplyActions({
     utterance.onerror = () => setSpeaking(false);
     setSpeaking(true);
     window.speechSynthesis.speak(utterance);
+  };
+  // Ouvir: minha voz de verdade (Gemini). Já tenho o áudio guardado
+  // nesta sessão? Toca ele. Sem sinal ou voz falhou: voz do celular,
+  // avisando — nunca silêncio fingindo que falou.
+  const toggleSpeak = async () => {
+    if (speaking || voiceLoading) {
+      stopSpeaking();
+      return;
+    }
+    setVoiceNotice(null);
+    if (message.voiceAudioUrl) {
+      const audio = new Audio(message.voiceAudioUrl);
+      voiceAudioRef.current = audio;
+      audio.onended = () => setSpeaking(false);
+      audio.onerror = () => {
+        if (voiceAudioRef.current !== audio) return;
+        setSpeaking(false);
+        speakWithPhoneVoice();
+      };
+      setSpeaking(true);
+      try {
+        await audio.play();
+      } catch {
+        // Parar/desmontar rejeita o play(): cancelamento não é falha,
+        // não religa a voz do celular depois que ele mandou parar.
+        if (voiceAudioRef.current !== audio) return;
+        setSpeaking(false);
+        speakWithPhoneVoice();
+      }
+      return;
+    }
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      speakWithPhoneVoice();
+      return;
+    }
+    const controller = new AbortController();
+    voiceAbortRef.current = controller;
+    setVoiceLoading(true);
+    try {
+      const voice = await callBinoVoice(
+        stripBinoMarkdown(message.text),
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      const audio = new Audio(voice.dataUrl);
+      voiceAudioRef.current = audio;
+      audio.onended = () => setSpeaking(false);
+      audio.onerror = () => {
+        if (voiceAudioRef.current !== audio) return;
+        setSpeaking(false);
+        speakWithPhoneVoice();
+      };
+      setSpeaking(true);
+      await audio.play();
+    } catch {
+      if (!controller.signal.aborted) speakWithPhoneVoice();
+    } finally {
+      if (voiceAbortRef.current === controller) voiceAbortRef.current = null;
+      setVoiceLoading(false);
+    }
   };
   const base =
     "flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-all duration-150 hover:bg-foreground/[0.06] hover:text-foreground active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-35";
@@ -725,22 +844,38 @@ export function BinoReplyActions({
           className="h-[18px] w-[18px]"
         />
       </button>
-      {canSpeak && (
+      {(
         <button
           type="button"
           data-testid="bino-action-listen"
-          aria-label={speaking ? "Parar de ouvir" : "Ouvir resposta"}
-          aria-pressed={speaking}
-          title={speaking ? "Parar" : "Ouvir"}
-          onClick={toggleSpeak}
+          aria-label={
+            voiceLoading
+              ? "Gerando minha voz"
+              : speaking
+                ? "Parar de ouvir"
+                : "Ouvir resposta"
+          }
+          aria-pressed={speaking || voiceLoading}
+          title={speaking || voiceLoading ? "Parar" : "Ouvir"}
+          onClick={() => void toggleSpeak()}
           className={`${base} ${speaking ? "text-primary-text hover:text-primary-text" : ""}`}
         >
-          {speaking ? (
+          {voiceLoading ? (
+            <span
+              aria-hidden="true"
+              className="block h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"
+            />
+          ) : speaking ? (
             <span aria-hidden="true" className="block h-3.5 w-3.5 rounded-[3px] bg-current" />
           ) : (
             <FontAwesomeIcon icon={iconVolume2} className="h-[18px] w-[18px]" />
           )}
         </button>
+      )}
+      {voiceNotice && (
+        <span role="status" className="max-w-44 text-[11px] leading-tight text-muted-foreground">
+          {voiceNotice}
+        </span>
       )}
       <span className="relative">
         <button
@@ -1334,6 +1469,10 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   // copiou = sucesso, gostei = comemorando, não gostei = confuso.
   // Volta sozinha pro repouso; nunca compete com gravação/erro.
   const [reaction, setReaction] = useState<BinoSituation | null>(null);
+  // Falando a resposta em voz alta: o GIF do cabeçalho conversa junto.
+  const [speakingCount, setSpeakingCount] = useState(0);
+  const handleSpeakingChange = (speaking: boolean) =>
+    setSpeakingCount((count) => Math.max(0, count + (speaking ? 1 : -1)));
   const reactionTimerRef = useRef<number | null>(null);
   const react = (situation: BinoSituation) => {
     setReaction(situation);
@@ -1737,14 +1876,23 @@ function BinoChatInner({ pathname }: { pathname: string }) {
   );
 
   const appendReply = useCallback(
-    (conversationId: string, text: string, proposal?: BinoChatMessage["proposal"]) => {
-      const reply: BinoChatMessage = proposal
-        ? {
-            ...newMessage("bino", text),
-            proposal,
-            proposalStatus: "pendente",
-          }
-        : newMessage("bino", text);
+    (
+      conversationId: string,
+      text: string,
+      proposal?: BinoChatMessage["proposal"],
+      voice?: { voiceAudio?: { dataUrl: string; durationSeconds: number }; voiceFallback?: boolean },
+    ) => {
+      const reply: BinoChatMessage = {
+        ...newMessage("bino", text),
+        ...(proposal ? { proposal, proposalStatus: "pendente" as const } : {}),
+        ...(voice?.voiceAudio
+          ? {
+              voiceAudioUrl: voice.voiceAudio.dataUrl,
+              voiceDurationSeconds: voice.voiceAudio.durationSeconds,
+            }
+          : {}),
+        ...(voice?.voiceFallback ? { voiceFallback: true } : {}),
+      };
       updateConversation(conversationId, (chat) => ({
         ...chat,
         messages: [...chat.messages, reply],
@@ -2184,7 +2332,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
             )?.id;
           applyTranscript(item.conversationId, targetId, result.transcript);
           setMessagePending(item.conversationId, targetId, false);
-          const replyId = appendReply(item.conversationId, result.reply, result.proposal);
+          const replyId = appendReply(item.conversationId, result.reply, result.proposal, result);
           rememberDelivery(
             item.conversationId,
             result.transcript || item.text,
@@ -3395,7 +3543,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         const result = await callBinoAudio(failedSend.audio, retryHistory);
         applyTranscript(failedSend.conversationId, bubbleId, result.transcript);
         setMessagePending(failedSend.conversationId, bubbleId, false);
-        const replyId = appendReply(failedSend.conversationId, result.reply, result.proposal);
+        const replyId = appendReply(failedSend.conversationId, result.reply, result.proposal, result);
         seed = {
           conversationId: failedSend.conversationId,
           userText: result.transcript || failedSend.text,
@@ -3651,7 +3799,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         const result = await callBinoAudio(audio, history);
         applyTranscript(conversationId, messageId, result.transcript);
         setMessagePending(conversationId, messageId, false);
-        const replyId = appendReply(conversationId, result.reply, result.proposal);
+        const replyId = appendReply(conversationId, result.reply, result.proposal, result);
         // Áudio guardado atrás deste sai agora, em ordem e com o
         // contexto desta entrega, mesmo sem salvar ainda.
         if (typeof navigator !== "undefined" && navigator.onLine) {
@@ -4492,7 +4640,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
               data-testid="bino-mini"
             >
               <div className="flex items-center gap-2">
-                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} /></span>
+                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="lg" situation={headerSituation({ recording, speaking: speakingCount > 0, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} /></span>
                 <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">
                   Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
                 </p>
@@ -4535,6 +4683,17 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                     </div>
                   ) : (
                     <div key={message.id} className="flex w-full flex-col items-start">
+                      {message.voiceAudioUrl && (
+                        <span className="mb-1 block w-[92%] rounded-[1.25rem] rounded-bl-md bg-muted px-3.5 py-2.5">
+                          <BinoAudioBubble
+                            src={message.voiceAudioUrl}
+                            durationSeconds={message.voiceDurationSeconds ?? 0}
+                            transcript=""
+                            voiceLabel="Minha voz"
+                            onPlayingChange={handleSpeakingChange}
+                          />
+                        </span>
+                      )}
                       <button type="button" onClick={expandMini}
                         aria-label="Abrir a conversa inteira com o Bino"
                         className="max-w-[95%] self-start px-1 py-1 text-left text-sm leading-relaxed text-foreground transition active:scale-[0.99]">
@@ -5482,7 +5641,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   >
                     <FontAwesomeIcon icon={iconArrowLeft} className="h-4 w-4" />
                   </button>
-                  <BinoAvatar size="lg" situation={headerSituation({ recording, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error) || failedSends.some((entry) => entry.conversationId === active.id), reaction, online })} />
+                  <BinoAvatar size="lg" situation={headerSituation({ recording, speaking: speakingCount > 0, sending, thinkingLong, typing: Boolean(typingMessageId), error: Boolean(error) || failedSends.some((entry) => entry.conversationId === active.id), reaction, online })} />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-base font-semibold leading-tight text-foreground">
                       Bino
@@ -5552,6 +5711,23 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         }`}
                       >
                         {message.role === "bino" ? (
+                          <>
+                            {message.voiceAudioUrl && (
+                              <span className="mb-2 block max-w-sm rounded-[1.4rem] rounded-bl-md bg-muted px-4 py-3">
+                                <BinoAudioBubble
+                                  src={message.voiceAudioUrl}
+                                  durationSeconds={message.voiceDurationSeconds ?? 0}
+                                  transcript=""
+                                  voiceLabel="Minha voz"
+                                  onPlayingChange={handleSpeakingChange}
+                                />
+                              </span>
+                            )}
+                            {message.voiceFallback && (
+                              <span role="status" className="mb-2 block text-[12px] text-muted-foreground">
+                                Minha voz falhou agora — toca em Ouvir que eu falo com a voz do celular.
+                              </span>
+                            )}
                           <BinoMessage
                             text={message.text}
                             animate={message.id === typingMessageId}
@@ -5561,6 +5737,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                               )
                             }
                           />
+                          </>
                         ) : message.imageAttached ? (
                           <span className="block">
                             {message.imageUrl ? (
@@ -5691,6 +5868,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           onCopy={() => void copyReply(message)}
                           onRate={(feedback) => rateReply(message.id, feedback)}
                           onRegenerate={(mode) => void regenerateReply(message, mode)}
+                          onSpeakingChange={handleSpeakingChange}
                         />
                       )}
                       </div>

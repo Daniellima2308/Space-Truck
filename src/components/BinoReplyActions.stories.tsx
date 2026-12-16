@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { BinoReplyActions } from "@/components/BinoChat";
+import { BinoAudioBubble, BinoReplyActions } from "@/components/BinoChat";
 import type { BinoChatMessage } from "@/lib/binoChat";
 
 const baseMessage: BinoChatMessage = {
@@ -45,3 +45,33 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 export const Padrao: Story = {};
+
+function VoiceDemo() {
+  return (
+    <div className="flex w-full max-w-md flex-col">
+      <span className="mb-2 block rounded-[1.4rem] rounded-bl-md bg-muted px-4 py-3">
+        <BinoAudioBubble
+          src="data:audio/wav;base64,AAAA"
+          durationSeconds={8}
+          transcript=""
+          voiceLabel="Minha voz"
+        />
+      </span>
+      <div className="text-[15px] leading-relaxed text-foreground">
+        {baseMessage.text}
+      </div>
+      <BinoReplyActions
+        message={baseMessage}
+        copied={false}
+        redoDisabled={false}
+        onCopy={() => undefined}
+        onRate={() => undefined}
+        onRegenerate={() => undefined}
+      />
+    </div>
+  );
+}
+
+export const RespostaFalada: Story = {
+  render: () => <VoiceDemo />,
+};

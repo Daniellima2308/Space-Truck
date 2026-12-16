@@ -92,6 +92,8 @@ export const BINO_SITUATIONS = {
   digitando: ["digitando"],
   /** Gravando áudio: mão na orelha, ouvindo. */
   ouvindo: ["ouvindo"],
+  /** Falando a resposta em voz alta: acenando, conversando. */
+  falando: ["acenando"],
   /** Erro que surpreende: mãos nas bochechas, boca aberta. */
   erro: ["surpreso", "pensando"],
   /** Aviso de "não deu": dedo levantado de espera/negação. */
