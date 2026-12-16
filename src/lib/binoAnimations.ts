@@ -74,8 +74,12 @@ export const BINO_SITUATIONS = {
     "inclinando-cabeca",
     "inclinando-cabeca-v2",
   ],
-  /** Cabeçalho grande da lista: os closes, que leem bem maiores. */
-  "repouso-perto": ["idle-close", "idle-close-v2"],
+  // Os closes 01/02 (só a cabeça cortada) NÃO entram em situação
+  // nenhuma: Daniel apontou que cabeça solta no círculo não faz
+  // sentido com o lugar. Repouso é sempre o personagem inteiro
+  // normalizado, em qualquer tamanho de avatar. Os arquivos seguem
+  // no pacote offline (~186 KB) de propósito: são poses geradas do
+  // Bino e podem voltar se um lugar fizer sentido pra elas.
   /** Recepção: conversa vazia, primeira vez. */
   recepcao: ["acenando"],
   /** Busca sem resultado: olhando pro lado, procurando. */
@@ -127,3 +131,23 @@ export function pickBinoAnimation(
 export const BINO_ANIMATION_FILES: string[] = Object.values(
   BINO_ANIMATIONS,
 ).flatMap((file) => [`${BASE}/${file}.webp`, `${BASE}/${file}.png`]);
+
+/**
+ * Ritmo do movimento (pedido de Daniel vendo o vídeo de uso real):
+ * cada gesto toca UMA vez, devagar, pausa no pôster e só então
+ * entra outro gesto — intercalando, nunca o mesmo loop 8-10 vezes
+ * seguidas, que enjoa. Os WebP foram reencodados a 170ms/quadro
+ * (29 quadros ≈ 4,9s por gesto; antes 80ms ≈ 2,3s, rápido demais).
+ */
+export const BINO_GESTURE_FRAMES = 29;
+export const BINO_FRAME_MS = 170;
+export const BINO_GESTURE_MS = BINO_GESTURE_FRAMES * BINO_FRAME_MS;
+
+/** Pausa parado entre um gesto e outro, por tipo de situação. */
+export function binoPauseMs(situation: BinoSituation): number {
+  // Repouso e espera longa: pausa maior, ele só está ali.
+  if (situation === "repouso" || situation === "sem-sinal") return 4200;
+  // Situação ativa (pensando, ouvindo, digitando…): pausa curta
+  // pra expressão não sumir, mas ainda sem loop contínuo.
+  return 1600;
+}
