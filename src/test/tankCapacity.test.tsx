@@ -321,6 +321,12 @@ describe("card v2 — autonomia herói, capacidade discreta", () => {
     const button = screen.getByRole("button", { expanded: false });
     expect(button).toHaveTextContent("Ainda não sei quanto tem no tanque");
     expect(button).not.toHaveTextContent("Dá pra rodar");
+    // Nível desconhecido nunca vira leitura de tanque vazio.
+    expect(button).toHaveTextContent("Nível desconhecido");
+    expect(button).not.toHaveTextContent("0% do tanque");
+    expect(
+      screen.getByLabelText("Nível do tanque desconhecido"),
+    ).toBeTruthy();
   });
 
   it("expandido: simulador primeiro, explicação curta depois", () => {

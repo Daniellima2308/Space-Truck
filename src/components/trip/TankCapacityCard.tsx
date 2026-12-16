@@ -78,13 +78,14 @@ function lastFuelingAgeDays(
  * nas pontas liam como eixo horizontal e brigavam com o desenho.
  * Altura e brilho contidos pra não competir com a autonomia (418 km).
  */
-function TankVisual({ pct, low }: { pct: number; low: boolean }) {
+function TankVisual({ pct, low }: { pct: number | null; low: boolean }) {
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
   const clipId = `tank-clip-${uid}`;
   const liquidId = `tank-liquid-${uid}`;
   const shellId = `tank-shell-${uid}`;
   // Interior do tanque: x 36..304, y 34..98 (altura 64, discreto).
-  const levelY = 98 - (pct / 100) * 64;
+  const known = pct !== null;
+  const levelY = known ? 98 - (pct / 100) * 64 : 98;
   const liquidTop = low ? "#fbbf24" : "#a3e635";
   const liquidBottom = low ? "#b45309" : "#4d7c0f";
   return (
@@ -100,7 +101,7 @@ function TankVisual({ pct, low }: { pct: number; low: boolean }) {
         viewBox="0 0 340 124"
         className="relative block w-full"
         role="img"
-        aria-label={`Nível estimado: ${pct}% do tanque`}
+        aria-label={known ? `Nível estimado: ${pct}% do tanque` : "Nível do tanque desconhecido"}
       >
         <defs>
           <clipPath id={clipId}>
@@ -136,11 +137,8 @@ function TankVisual({ pct, low }: { pct: number; low: boolean }) {
         {/* líquido na altura real do nível, com onda suave */}
         <g clipPath={`url(#${clipId})`}>
           <g
-            style={{
-              transform: `translateY(${levelY}px)`,
-              transition: "transform 800ms cubic-bezier(0.22, 1, 0.36, 1)",
-            }}
-            className="motion-reduce:transition-none"
+            style={{ transform: `translateY(${levelY}px)` }}
+            className="transition-transform duration-[800ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
           >
             <path
               className="tank-wave"
@@ -196,7 +194,7 @@ function TankVisual({ pct, low }: { pct: number; low: boolean }) {
         </g>
       </svg>
       <span className="mt-1 block text-center text-base font-extrabold tabular-nums text-foreground">
-        {pct}% do tanque
+        {known ? `${pct}% do tanque` : "Nível desconhecido"}
       </span>
     </span>
   );
@@ -370,7 +368,7 @@ export function TankCapacityCard({
               Ainda não sei quanto tem no tanque
             </span>
             <span className="mt-3 block opacity-70">
-              <TankVisual pct={0} low={false} />
+              <TankVisual pct={null} low={false} />
             </span>
             <span className="mt-2 block text-base font-medium leading-relaxed text-foreground/85 dark:text-foreground">
               Enche até a boca e lança o km. Na segunda vez que tu encher

@@ -377,7 +377,7 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
         return (
           <div key={f.id} className="space-y-0">
             <div className={`gradient-card p-4 ${isExpanded ? "rounded-t-2xl" : "rounded-2xl"}`}>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
                 <div className="flex items-center gap-2.5">
                   <div className={`p-1.5 rounded-md ${isFullTank ? "bg-profit/15" : "bg-warning/15"}`}>
                     {isFullTank ? <FontAwesomeIcon icon={iconFuel} className="w-4 h-4 text-profit" /> : <FontAwesomeIcon icon={iconDroplets} className="w-4 h-4 text-warning" />}
