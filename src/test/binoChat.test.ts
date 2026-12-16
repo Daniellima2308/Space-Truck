@@ -1777,6 +1777,16 @@ describe("voz do Bino (Gemini TTS)", () => {
     expect(mapBinoChatError("voz_indisponivel")).toContain("Minha voz falhou");
   });
 
+  it("voz invalida na resposta a audio vira fallback, nunca silencio", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Resposta.", transcript: "oi", voiceAudio: { data: "!!!", mimeType: "audio/wav" } },
+      error: null,
+    });
+    const out = await callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []);
+    expect(out.voiceAudio).toBeUndefined();
+    expect(out.voiceFallback).toBe(true);
+  });
+
   it("voz falada não fica guardada no celular ao salvar", () => {
     const chat = createBinoConversation("conta-a");
     chat.messages = [
