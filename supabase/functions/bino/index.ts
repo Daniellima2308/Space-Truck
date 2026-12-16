@@ -97,7 +97,10 @@
 //                              ATENÇÃO: o ID no Workers AI inclui o prefixo
 //                              "@cf/". Sem ele o Cloudflare devolve 404.
 //   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,groq,openrouter,cloudflare")
+//   BINO_GEMINI_TTS_MODEL         (opcional, padrão "gemini-3.8-flash-lite-tts")
+//   BINO_GEMINI_TTS_VOICE         (opcional, padrão "Puck")
 //   BINO_DAILY_LIMIT_CHAT         (opcional, padrão 30)
+//   BINO_DAILY_LIMIT_VOICE        (opcional, padrão 60 falas do botão Ouvir)
 //   BINO_DAILY_LIMIT_MODERATION   (opcional, padrão 100)
 //   BINO_ADMIN_USER_IDS       (opcional, user_ids separados por vírgula)
 //
@@ -479,12 +482,13 @@ export function sanitizeText(text: string): SanitizeResult {
 // mapa, e o contador zera se a instância reiniciar. O limite persistente em
 // tabela (ai_usage) vem numa migração da Fase 2 — não criar migration aqui.
 
-export type RateLimitBucket = "chat" | "moderacao";
+export type RateLimitBucket = "chat" | "moderacao" | "voz";
 
 interface RateLimitEntry {
   day: string; // YYYY-MM-DD (UTC)
   chat: number;
   moderacao: number;
+  voz: number;
 }
 
 const rateLimitStore = new Map<string, RateLimitEntry>();
@@ -505,6 +509,7 @@ export interface RateLimitResult {
 export function getDailyLimits(): {
   chat: number;
   moderacao: number;
+  voz: number;
 } {
   const chat = Number.parseInt(
     Deno.env.get("BINO_DAILY_LIMIT_CHAT") ?? "",
@@ -514,18 +519,25 @@ export function getDailyLimits(): {
     Deno.env.get("BINO_DAILY_LIMIT_MODERATION") ?? "",
     10,
   );
+  const voz = Number.parseInt(Deno.env.get("BINO_DAILY_LIMIT_VOICE") ?? "", 10);
   return {
     chat: Number.isFinite(chat) && chat > 0 ? chat : DEFAULT_DAILY_LIMIT_CHAT,
     moderacao: Number.isFinite(moderacao) && moderacao > 0
       ? moderacao
       : DEFAULT_DAILY_LIMIT_MODERATION,
+    voz: Number.isFinite(voz) && voz > 0 ? voz : 60,
   };
 }
 
 export function checkRateLimit(
   userId: string,
   role: BinoRole,
-  opts?: { chatLimit?: number; moderationLimit?: number; today?: string },
+  opts?: {
+    chatLimit?: number;
+    moderationLimit?: number;
+    voiceLimit?: number;
+    today?: string;
+  },
 ): RateLimitResult {
   const bucket: RateLimitBucket = role === "chat" ? "chat" : "moderacao";
   const defaults = getDailyLimits();
@@ -537,7 +549,7 @@ export function checkRateLimit(
   const entry = rateLimitStore.get(userId);
   const fresh: RateLimitEntry = entry && entry.day === day
     ? entry
-    : { day, chat: 0, moderacao: 0 };
+    : { day, chat: 0, moderacao: 0, voz: 0 };
 
   const used = fresh[bucket];
   if (used >= limit) {
@@ -571,6 +583,45 @@ export function refundRateLimit(
   const entry = rateLimitStore.get(userId);
   if (!entry || entry.day !== today || entry[bucket] <= 0) return;
   entry[bucket] -= 1;
+  rateLimitStore.set(userId, entry);
+}
+
+
+// Botão Ouvir tem cota própria: ouvir de novo não come conversa do
+// limite do chat, mas também não vira torneira aberta de TTS. Resposta
+// a áudio enviado já pagou a conversa; só o Ouvir avulso entra aqui.
+export function checkVoiceRateLimit(
+  userId: string,
+  opts?: { voiceLimit?: number; today?: string },
+): RateLimitResult {
+  const limit = opts?.voiceLimit ?? getDailyLimits().voz;
+  const day = opts?.today ?? new Date().toISOString().slice(0, 10);
+  const entry = rateLimitStore.get(userId);
+  const fresh: RateLimitEntry = entry && entry.day === day
+    ? entry
+    : { day, chat: 0, moderacao: 0, voz: 0 };
+  const used = fresh.voz;
+  if (used >= limit) {
+    rateLimitStore.set(userId, fresh);
+    return { allowed: false, bucket: "voz", limit, used, remaining: 0, day };
+  }
+  fresh.voz = used + 1;
+  rateLimitStore.set(userId, fresh);
+  return {
+    allowed: true,
+    bucket: "voz",
+    limit,
+    used: fresh.voz,
+    remaining: limit - fresh.voz,
+    day,
+  };
+}
+
+export function refundVoiceRateLimit(userId: string, day?: string): void {
+  const today = day ?? new Date().toISOString().slice(0, 10);
+  const entry = rateLimitStore.get(userId);
+  if (!entry || entry.day !== today || entry.voz <= 0) return;
+  entry.voz -= 1;
   rateLimitStore.set(userId, entry);
 }
 
@@ -4316,6 +4367,226 @@ export async function analyzeImage(
 }
 
 // ---------------------------------------------------------------------------
+// Voz do Bino — Gemini TTS (Ouvir + resposta a áudio)
+// ---------------------------------------------------------------------------
+// Mesma chave do Gemini, modelo de voz próprio. O padrão é o
+// Flash-Lite TTS atual (o preview 2.5 aposenta em 18/12/2026) com a
+// voz Puck, a mesma voz temporária dos vídeos: animada, jovem e
+// consistente em todo lugar onde o Bino fala. O texto é sanitizado
+// ANTES de falar (CPF/placa/telefone nunca são falados), o áudio
+// gerado volta inline e não fica guardado no servidor. Falha de voz
+// nunca derruba a conversa: quem chama devolve o texto e o app cai
+// pra voz do celular avisando.
+
+export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
+export const DEFAULT_GEMINI_TTS_VOICE = "Puck";
+export const MAX_VOICE_TEXT_LENGTH = 1200;
+const TTS_TIMEOUT_MS = 30_000;
+const TTS_SAMPLE_RATE = 24_000;
+
+export interface BinoVoiceAudio {
+  data: string;
+  mimeType: "audio/wav";
+  durationSeconds: number;
+  provider: "gemini";
+  model: string;
+  voice: string;
+}
+
+export interface SynthesizeResult {
+  ok: boolean;
+  audio?: BinoVoiceAudio;
+  status?: number;
+  reasonCode?: string;
+  definitive?: boolean;
+  usage?: { promptTokens: number; audioTokens: number };
+}
+
+/** Texto pronto pra falar: sem markdown, sem dado pessoal, curto. */
+export function voiceText(text: string): string {
+  const clean = sanitizeText(text).text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*_#>`~]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (clean.length <= MAX_VOICE_TEXT_LENGTH) return clean;
+  const cut = clean.slice(0, MAX_VOICE_TEXT_LENGTH);
+  const lastSentence = Math.max(
+    cut.lastIndexOf(". "),
+    cut.lastIndexOf("! "),
+    cut.lastIndexOf("? "),
+  );
+  return (lastSentence > 200 ? cut.slice(0, lastSentence + 1) : cut).trim();
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/** PCM cru do Gemini (16-bit, 24 kHz, mono) vira WAV tocável no celular. */
+export function pcmToWavBase64(pcm: Uint8Array): string {
+  const header = new ArrayBuffer(44);
+  const view = new DataView(header);
+  const writeText = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+  writeText(0, "RIFF");
+  view.setUint32(4, 36 + pcm.length, true);
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, TTS_SAMPLE_RATE, true);
+  view.setUint32(28, TTS_SAMPLE_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, "data");
+  view.setUint32(40, pcm.length, true);
+  const wav = new Uint8Array(44 + pcm.length);
+  wav.set(new Uint8Array(header), 0);
+  wav.set(pcm, 44);
+  return bytesToBase64(wav);
+}
+
+export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> {
+  const spoken = voiceText(text);
+  if (!spoken) {
+    return { ok: false, status: 422, reasonCode: "voz_sem_texto", definitive: true };
+  }
+  const gemini = getProviderConfigs().find((provider) => provider.name === "gemini");
+  if (!gemini?.apiKey) {
+    return { ok: false, status: 502, reasonCode: "voz_configuracao", definitive: true };
+  }
+  const model = Deno.env.get("BINO_GEMINI_TTS_MODEL") ?? DEFAULT_GEMINI_TTS_MODEL;
+  const voice = Deno.env.get("BINO_GEMINI_TTS_VOICE") ?? DEFAULT_GEMINI_TTS_VOICE;
+  let response: Response;
+  try {
+    response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": gemini.apiKey },
+        body: JSON.stringify({
+          contents: [{
+            role: "user",
+            parts: [{
+              text:
+                "Fale em português brasileiro, com voz jovem, animada e natural, " +
+                `ritmo de conversa, sem ler pontuação: ${spoken}`,
+            }],
+          }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
+            },
+          },
+        }),
+        signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+      },
+    );
+  } catch (error) {
+    console.error("[bino] tts_error", {
+      model,
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
+  }
+  if (!response.ok) {
+    console.error("[bino] tts_failed", { model, status: response.status });
+    return {
+      ok: false,
+      status: response.status === 429 ? 429 : 503,
+      reasonCode: "voz_indisponivel",
+      definitive: [400, 401, 403, 404].includes(response.status),
+    };
+  }
+  let data: {
+    candidates?: Array<{
+      content?: { parts?: Array<Record<string, unknown>> };
+    }>;
+    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  };
+  try {
+    data = await response.json() as typeof data;
+  } catch {
+    return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
+  }
+  const parts = data.candidates?.[0]?.content?.parts ?? [];
+  for (const part of parts) {
+    const inline = (part.inlineData ?? part.inline_data) as
+      | { data?: unknown; mimeType?: unknown; mime_type?: unknown }
+      | undefined;
+    if (!inline || typeof inline.data !== "string" || !inline.data) continue;
+    let pcm: Uint8Array;
+    try {
+      pcm = base64ToBytes(inline.data);
+    } catch {
+      return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
+    }
+    // WAV já pronto (cabeçalho RIFF) volta como veio; PCM cru ganha
+    // cabeçalho. Menos de 0,1s é lixo, não fala.
+    const isWav = pcm.length > 44 &&
+      pcm[0] === 0x52 && pcm[1] === 0x49 && pcm[2] === 0x46 && pcm[3] === 0x46;
+    const pcmBytes = isWav ? pcm.length - 44 : pcm.length;
+    if (pcmBytes < TTS_SAMPLE_RATE * 2 * 0.1) {
+      return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
+    }
+    return {
+      ok: true,
+      audio: {
+        data: isWav ? inline.data : pcmToWavBase64(pcm),
+        mimeType: "audio/wav",
+        durationSeconds: Math.round((pcmBytes / (TTS_SAMPLE_RATE * 2)) * 10) / 10,
+        provider: "gemini",
+        model,
+        voice,
+      },
+      usage: {
+        promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
+        audioTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
+      },
+    };
+  }
+  return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
+}
+
+/** Voz pra resposta a áudio: falha vira aviso, nunca quebra a conversa. */
+async function voiceForReply(
+  reply: string,
+): Promise<{ voiceAudio?: BinoVoiceAudio; voiceFallback?: boolean }> {
+  const spoken = await synthesizeSpeech(reply);
+  if (spoken.ok && spoken.audio) {
+    logBino({
+      decision: "allow",
+      voice: true,
+      model: spoken.audio.model,
+      promptTokens: spoken.usage?.promptTokens ?? null,
+      audioTokens: spoken.usage?.audioTokens ?? null,
+    });
+    return { voiceAudio: spoken.audio };
+  }
+  logBino({ decision: "error", reason: spoken.reasonCode, voice: true });
+  return { voiceFallback: true };
+}
+
+// ---------------------------------------------------------------------------
 // Log estruturado (nunca loga o texto do usuário nem dados removidos)
 // ---------------------------------------------------------------------------
 
@@ -4398,6 +4669,59 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
     if (bodyRecord.action === "desfazer_lancamento") {
       return handleUndoLaunch(token, userId, bodyRecord);
+    }
+    if (bodyRecord.action === "falar_resposta") {
+      // Botão Ouvir: fala uma resposta já mostrada. Cota própria de
+      // voz; texto sanitizado antes de falar; falha devolve código
+      // pro app cair pra voz do celular avisando.
+      const rawText = bodyRecord.text;
+      if (typeof rawText !== "string" || !rawText.trim()) {
+        return jsonResponse(
+          { ok: false, reason: "Nada pra falar.", reasonCode: "voz_sem_texto" },
+          400,
+        );
+      }
+      if (rawText.length > MAX_TEXT_LENGTH) {
+        return jsonResponse(
+          { ok: false, reason: "Texto longo demais pra falar.", reasonCode: "voz_sem_texto" },
+          400,
+        );
+      }
+      const voiceRate = checkVoiceRateLimit(userId);
+      if (!voiceRate.allowed) {
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Já falei bastante hoje. Amanhã eu volto a falar.",
+            reasonCode: "limite_voz",
+            limit: voiceRate.limit,
+          },
+          429,
+        );
+      }
+      const spoken = await synthesizeSpeech(rawText);
+      if (!spoken.ok || !spoken.audio) {
+        if (spoken.definitive) refundVoiceRateLimit(userId, voiceRate.day);
+        logBino({ role: "chat", user_id: userId, decision: "error", reason: spoken.reasonCode, voice: true });
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Minha voz falhou agora.",
+            reasonCode: spoken.reasonCode ?? "voz_indisponivel",
+          },
+          spoken.status ?? 503,
+        );
+      }
+      logBino({
+        role: "chat",
+        user_id: userId,
+        decision: "allow",
+        voice: true,
+        model: spoken.audio.model,
+        promptTokens: spoken.usage?.promptTokens ?? null,
+        audioTokens: spoken.usage?.audioTokens ?? null,
+      });
+      return jsonResponse({ ok: true, voiceAudio: spoken.audio });
     }
     return jsonResponse(
       { ok: false, reason: "Ação inválida.", reasonCode: "acao_invalida" },
@@ -4509,6 +4833,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({
       ok: true,
       decision: "reject",
+      ...(audio ? await voiceForReply(rules.reason ?? "") : {}),
       verdict: "reject",
       reason: rules.reason,
       category: rules.category,
@@ -4533,6 +4858,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       return jsonResponse({
         ok: true,
         decision: "hold",
+        ...(audio ? await voiceForReply(rules.reason ?? "") : {}),
         verdict: "hold",
         reason: rules.reason,
         category: rules.category,
@@ -4583,18 +4909,23 @@ export async function handleRequest(req: Request): Promise<Response> {
     // ele que inventava menu, sermão e confundia registro antigo).
     // Resposta determinística de texto não consome o limite do dia;
     // áudio já consumiu a transcrição, então não estorna.
-    const deterministic = (
+    const deterministic = async (
       reply: string,
       extra: Record<string, unknown> = {},
     ) => {
       if (!audio) refundRateLimit(userId, role, rate.day);
       logBino({ role, user_id: userId, decision: "allow", deterministic: true });
+      // Mandou áudio, recebe áudio — também na coleta guiada e no
+      // cartão (a fala é o texto da resposta, o cartão ele confere
+      // na tela). Falha de voz não quebra: volta voiceFallback.
+      const voice = audio ? await voiceForReply(reply) : {};
       return jsonResponse({
         ok: true,
         decision: "allow",
         role,
         reply,
         ...(transcript ? { transcript } : {}),
+        ...voice,
         ...extra,
       });
     };
@@ -4602,7 +4933,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     const commandReply = chatCommandReply(sanitized.text);
     if (commandReply) {
       chatCommand = true;
-      if (!image) return deterministic(commandReply);
+      if (!image) return await deterministic(commandReply);
       deterministicSuffix = commandReply;
     }
 
@@ -4628,7 +4959,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       );
     }
     if (flow.kind === "cancelled" || flow.kind === "question") {
-      if (!image) return deterministic(flow.reply);
+      if (!image) return await deterministic(flow.reply);
       deterministicSuffix = flow.reply;
     }
 
@@ -4644,7 +4975,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         if (!userData.trip) {
           const reply =
             "Pra eu lançar, precisa ter uma viagem aberta. Abre em Operação → Nova Viagem e me pede de novo que eu monto o cartão.";
-          if (!image) return deterministic(reply);
+          if (!image) return await deterministic(reply);
           deterministicSuffix = reply;
         } else {
           proposal = proposalFromDraft(flow.draft, {
@@ -4656,7 +4987,7 @@ export async function handleRequest(req: Request): Promise<Response> {
           // sabendo do cartão (proposalPending) e a proposta volta
           // junto da resposta, para confirmar no cartão.
           if (proposal && !image) {
-            return deterministic(
+            return await deterministic(
               "Montei o lançamento pra ti. Confere o cartão aí embaixo e confirma se tiver certo — nada entra antes do teu toque.",
               { proposal },
             );
@@ -4681,7 +5012,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       if (flow.kind === "complete") {
         const reply =
           "Não consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço contigo.";
-        if (!image) return deterministic(reply);
+        if (!image) return await deterministic(reply);
         deterministicSuffix = reply;
       }
       proposal = null;
@@ -4941,18 +5272,20 @@ export async function handleRequest(req: Request): Promise<Response> {
     });
   }
 
+  const finalReply = deterministicSuffix
+    ? `${sanitizedReply.text}\n\n${deterministicSuffix}`
+    : sanitizedReply.text;
   return jsonResponse({
     ok: true,
     decision: "allow",
     role,
+    ...(audio ? await voiceForReply(finalReply) : {}),
     // Guarda final já aplicada acima: frase genérica de encerramento
     // cortada e dado pessoal mascarado. A foto nunca é ecoada aqui —
     // a resposta é só texto, no mesmo formato do chat de sempre.
     // O sufixo determinístico (só com foto) é texto fixo nosso, sem
     // dado do usuário, e entra depois da sanitização da análise.
-    reply: deterministicSuffix
-      ? `${sanitizedReply.text}\n\n${deterministicSuffix}`
-      : sanitizedReply.text,
+    reply: finalReply,
     model: brain.model,
     provider: brain.provider,
     ...(transcript ? { transcript } : {}),

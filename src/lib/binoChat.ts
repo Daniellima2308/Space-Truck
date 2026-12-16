@@ -96,6 +96,16 @@ export interface BinoChatMessage {
   audioUrl?: string;
   audioDurationSeconds?: number;
   /**
+   * Resposta falada com minha voz (Gemini), quando o usuário mandou
+   * áudio. Só nesta sessão: WAV é grande demais pro armazenamento
+   * do celular — ao salvar, sai e fica a transcrição; o botão Ouvir
+   * gera de novo quando quiser.
+   */
+  voiceAudioUrl?: string;
+  voiceDurationSeconds?: number;
+  /** Minha voz falhou: a resposta veio em texto e o Ouvir usa a do celular. */
+  voiceFallback?: boolean;
+  /**
    * Foto que o usuário mandou, já comprimida neste celular
    * (data:image/jpeg;base64,…). Fica guardada junto da conversa
    * neste celular, com o mesmo cuidado de quota do áudio: se não
@@ -719,6 +729,9 @@ export function saveBinoConversations(
         if (clean.audioUrl && !clean.audioUrl.startsWith("data:")) {
           clean = { ...clean, audioUrl: undefined };
         }
+        if (clean.voiceAudioUrl) {
+          clean = { ...clean, voiceAudioUrl: undefined, voiceDurationSeconds: undefined };
+        }
         if (clean.imageUrl && !isValidBinoImageDataUrl(clean.imageUrl)) {
           clean = { ...clean, imageUrl: undefined, imageAttached: true };
         }
@@ -1248,6 +1261,12 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   if (/audio_configuracao/.test(haystack)) {
     return "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.";
   }
+  if (/limite_voz/.test(haystack)) {
+    return "Já falei bastante hoje. Amanhã eu volto a falar.";
+  }
+  if (/voz_/.test(haystack)) {
+    return "Minha voz falhou agora.";
+  }
   if (/audio_indisponivel/.test(haystack)) {
     return "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.";
   }
@@ -1293,6 +1312,34 @@ interface BinoChatResponse {
   alreadySaved?: boolean;
   /** Desfazer de registro que já não existia: já estava desfeito. */
   alreadyUndone?: boolean;
+  voiceAudio?: unknown;
+  voiceFallback?: boolean;
+}
+
+export interface BinoVoiceAudio {
+  /** data:audio/wav;base64,… pronto pro player. */
+  dataUrl: string;
+  durationSeconds: number;
+}
+
+/** Confere a voz que veio da função antes de tocar: WAV em base64, tamanho são. */
+export function parseBinoVoiceAudio(raw: unknown): BinoVoiceAudio | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const data = raw as Record<string, unknown>;
+  if (data.mimeType !== "audio/wav") return undefined;
+  if (typeof data.data !== "string" || data.data.length < 100) return undefined;
+  // ~2 MB de WAV ≈ 40s de fala: acima disso é resposta torta, não toca.
+  if (data.data.length > 3_000_000 || !/^[A-Za-z0-9+/=]+$/.test(data.data)) {
+    return undefined;
+  }
+  const duration = data.durationSeconds;
+  return {
+    dataUrl: `data:audio/wav;base64,${data.data}`,
+    durationSeconds:
+      typeof duration === "number" && Number.isFinite(duration) && duration > 0
+        ? duration
+        : 0,
+  };
 }
 
 async function readErrorReasonCode(error: unknown): Promise<string | undefined> {
@@ -1426,6 +1473,9 @@ export async function callBinoChat(
 
 export interface BinoAudioResult {
   reply: string;
+  /** Minha voz falando a resposta, quando gerou. */
+  voiceAudio?: BinoVoiceAudio;
+  voiceFallback?: boolean;
   /** O que o Bino ouviu, para mostrar na conversa. */
   transcript: string;
   /** Lançamento para o motorista confirmar, quando eu montei um. */
@@ -1445,10 +1495,17 @@ export async function callBinoAudio(
   const data = await invokeBino({ role: "chat", audio, history });
   const transcript = typeof data.transcript === "string" ? data.transcript.trim() : "";
 
+  const voiceAudio = parseBinoVoiceAudio(data.voiceAudio);
+  const voice = voiceAudio
+    ? { voiceAudio }
+    : data.voiceFallback
+      ? { voiceFallback: true }
+      : {};
   if (data.decision === "reject" || data.decision === "hold") {
     return {
       reply: data.reason ?? "Não consegui responder isso agora.",
       transcript,
+      ...voice,
     };
   }
 
@@ -1460,11 +1517,28 @@ export async function callBinoAudio(
         reply: "Montei o lançamento pra ti. Confere aí embaixo e confirma se tiver certo.",
         transcript,
         proposal,
+        ...voice,
       };
     }
     throw new BinoChatError(mapBinoChatError());
   }
-  return proposal ? { reply, transcript, proposal } : { reply, transcript };
+  return proposal
+    ? { reply, transcript, proposal, ...voice }
+    : { reply, transcript, ...voice };
+}
+
+/**
+ * Botão Ouvir: pede minha voz (Gemini) falando esta resposta.
+ * Erro vira BinoChatError e quem chama cai pra voz do celular.
+ */
+export async function callBinoVoice(
+  text: string,
+  signal?: AbortSignal,
+): Promise<BinoVoiceAudio> {
+  const data = await invokeBino({ action: "falar_resposta", text }, signal);
+  const voiceAudio = parseBinoVoiceAudio(data.voiceAudio);
+  if (!voiceAudio) throw new BinoChatError("Minha voz falhou agora.", "voz_indisponivel");
+  return voiceAudio;
 }
 
 /**
