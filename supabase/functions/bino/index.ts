@@ -4380,7 +4380,7 @@ export async function analyzeImage(
 
 export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
 export const DEFAULT_GEMINI_TTS_VOICE = "Puck";
-export const MAX_VOICE_TEXT_LENGTH = 1200;
+export const MAX_VOICE_TEXT_LENGTH = 600;
 const TTS_TIMEOUT_MS = 30_000;
 const TTS_SAMPLE_RATE = 24_000;
 

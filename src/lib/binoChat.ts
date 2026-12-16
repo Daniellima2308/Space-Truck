@@ -1328,8 +1328,9 @@ export function parseBinoVoiceAudio(raw: unknown): BinoVoiceAudio | undefined {
   const data = raw as Record<string, unknown>;
   if (data.mimeType !== "audio/wav") return undefined;
   if (typeof data.data !== "string" || data.data.length < 100) return undefined;
-  // ~2 MB de WAV ≈ 40s de fala: acima disso é resposta torta, não toca.
-  if (data.data.length > 3_000_000 || !/^[A-Za-z0-9+/=]+$/.test(data.data)) {
+  // Teto são: ~70s de WAV em base64. O servidor corta o texto falado
+  // em 600 caracteres (~40s), então voz legítima nunca bate aqui.
+  if (data.data.length > 4_500_000 || !/^[A-Za-z0-9+/=]+$/.test(data.data)) {
     return undefined;
   }
   const duration = data.durationSeconds;
@@ -1496,9 +1497,11 @@ export async function callBinoAudio(
   const transcript = typeof data.transcript === "string" ? data.transcript.trim() : "";
 
   const voiceAudio = parseBinoVoiceAudio(data.voiceAudio);
+  // Voz veio mas não passou na conferência: aviso de fallback, nunca
+  // silêncio sem explicação.
   const voice = voiceAudio
     ? { voiceAudio }
-    : data.voiceFallback
+    : data.voiceFallback || data.voiceAudio
       ? { voiceFallback: true }
       : {};
   if (data.decision === "reject" || data.decision === "hold") {

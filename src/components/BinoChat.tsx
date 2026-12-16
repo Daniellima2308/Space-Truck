@@ -255,6 +255,15 @@ export function BinoAudioBubble({
     Number.isFinite(realDuration) && realDuration > 0
       ? Math.round(realDuration)
       : durationSeconds;
+  const playingRef = useRef(false);
+  useEffect(
+    () => () => {
+      // Desmontou tocando: avisa pra o contador do cabeçalho não travar.
+      if (playingRef.current) onPlayingChange?.(false);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   return (
     <span className="block min-w-[220px]">
       <audio
@@ -272,15 +281,22 @@ export function BinoAudioBubble({
         }}
         onPlay={() => {
           setPlaying(true);
+          playingRef.current = true;
           onPlayingChange?.(true);
         }}
         onPause={() => {
           setPlaying(false);
-          onPlayingChange?.(false);
+          if (playingRef.current) {
+            playingRef.current = false;
+            onPlayingChange?.(false);
+          }
         }}
         onEnded={() => {
           setPlaying(false);
-          onPlayingChange?.(false);
+          if (playingRef.current) {
+            playingRef.current = false;
+            onPlayingChange?.(false);
+          }
           setProgress(0);
         }}
       />
@@ -675,7 +691,10 @@ export function BinoReplyActions({
   const voiceAbortRef = useRef<AbortController | null>(null);
   const canSpeakFallback =
     typeof window !== "undefined" && "speechSynthesis" in window;
+  const speakingRef = useRef(false);
   const setSpeaking = (value: boolean) => {
+    if (speakingRef.current === value) return;
+    speakingRef.current = value;
     setSpeakingState(value);
     onSpeakingChange?.(value);
   };
@@ -695,7 +714,7 @@ export function BinoReplyActions({
       voiceAbortRef.current?.abort();
       voiceAudioRef.current?.pause();
       if (canSpeakFallback) window.speechSynthesis.cancel();
-      onSpeakingChange?.(false);
+      if (speakingRef.current) onSpeakingChange?.(false);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
