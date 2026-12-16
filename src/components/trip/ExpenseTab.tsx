@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { projectExpenseChanges, type PendingExpenseChange } from "@/lib/pendingExpenseChanges";
 import { Trip, Expense, ExpenseCategory, EXPENSE_CATEGORY_LABELS } from "@/types";
 import { formatCurrency, formatDate } from "@/lib/calculations";
@@ -42,14 +42,6 @@ function ExpenseForm({
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(initial?.receiptUrl);
   const [receiptBusy, setReceiptBusy] = useState(false);
 
-  useEffect(() => {
-    setCat(initial?.category ?? "");
-    setCatTouched(!!initial?.category);
-    setDesc(initial?.description ?? "");
-    setValue(initial?.value != null ? formatCurrency(initial.value) : "");
-    setDate(initial?.date ?? new Date().toISOString().slice(0, 10));
-    setReceiptUrl(initial?.receiptUrl);
-  }, [initial]);
 
   const moveValueCaretToEnd = () => {
     const input = valueInputRef.current;
@@ -100,7 +92,7 @@ function ExpenseForm({
           {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
         {!cat && (
-          <p className="col-span-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+          <p className="col-span-2 text-xs font-semibold text-warning">
             Escolhe a categoria pra salvar a despesa.
           </p>
         )}
@@ -233,6 +225,7 @@ export function ExpenseTab({ trip, isOpen, showForm, setShowForm, addExpense, up
           {expandedId === e.id && !pendingIds.has(e.id) && (
             <div className="border border-t-0 border-border rounded-b-lg overflow-hidden">
               <ExpenseForm
+                key={e.id}
                 initial={e}
                 isEdit
                 isSubmitting={submittingKey === e.id}
