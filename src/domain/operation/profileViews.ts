@@ -36,7 +36,7 @@ function buildOwnerWithDriverView(trip: Trip): ProfileView {
   return {
     profile: "owner_with_driver",
     primaryLabel: "Resultado do caminhão",
-    primaryValue: financial.netRevenue + financial.totalPersonalExpenses,
+    primaryValue: financial.netRevenue,
     secondaryLabel: "Comissão do motorista",
     secondaryValue: financial.totalCommissions,
   };

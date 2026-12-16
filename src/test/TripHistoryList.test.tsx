@@ -53,7 +53,16 @@ const finishedTrip: Trip = {
       date: "2026-03-19",
     },
   ],
-  personalExpenses: [],
+  personalExpenses: [
+    {
+      id: "personal-1",
+      tripId: "trip-1",
+      category: "outros",
+      description: "Mercado",
+      value: 45,
+      date: "2026-03-19",
+    },
+  ],
   freights: [
     {
       id: "freight-1",
@@ -98,9 +107,12 @@ describe("TripHistoryList", () => {
       </MemoryRouter>,
     );
 
-    expect(
-      screen.getByText(/ABC1D23 • Volvo FH → Curitiba/),
-    ).toBeInTheDocument();
+    expect(screen.getByText("Campinas → Curitiba")).toBeInTheDocument();
+    expect(screen.getByText(/ABC1D23 • Volvo FH/)).toBeInTheDocument();
+    expect(screen.getByText(/1\.400 km rodados/)).toBeInTheDocument();
+    // Líquido sem o gasto pessoal de 45; ele aparece em linha separada.
     expect(screen.getByText((content) => content.includes("R$") && content.includes("500,00"))).toBeInTheDocument();
+    expect(screen.getByText(/Diário de Gastos \(fora do líquido\): − R\$ 45,00/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Abrir viagem Campinas/ })).toBeInTheDocument();
   });
 });

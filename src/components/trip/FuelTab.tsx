@@ -118,7 +118,7 @@ function FuelForm({
   const calcPricePerLiter = () => {
     const v = parseCurrencyInputValue(value);
     const l = parseDecimalPtBrValue(liters);
-    if (v > 0 && l > 0) return (v / l).toFixed(3);
+    if (v > 0 && l > 0) return formatCurrency(v / l);
     return "";
   };
 
@@ -217,7 +217,7 @@ function FuelForm({
       {calcPricePerLiter() && (
         <div className="flex items-center gap-2 px-1 py-1.5 rounded-md bg-profit/10">
           <FontAwesomeIcon icon={iconFuel} className="w-3.5 h-3.5 text-profit" />
-          <span className="text-xs font-semibold text-profit">Preço/L: R$ {calcPricePerLiter()}</span>
+          <span className="text-xs font-semibold text-profit">Preço/L: {calcPricePerLiter()}</span>
         </div>
       )}
       <div className="py-1">
@@ -418,7 +418,14 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
                         return <p className="text-xs font-semibold text-profit">Média do trecho: {formatNumber(f.average)} km/l</p>;
                       }
                       if (!isFullTank) {
-                        return <p className="text-xs text-warning">Este lançamento entrou no custo, mas a média só fecha depois de um tanque cheio válido.</p>;
+                        const cycleClosed = trip.fuelings.some(
+                          (other) => other.fullTank && other.kmCurrent > f.kmCurrent,
+                        );
+                        return cycleClosed ? (
+                          <p className="text-xs font-semibold text-profit">Parcial já contado na média do trecho que fechou depois.</p>
+                        ) : (
+                          <p className="text-xs text-warning">Este lançamento entrou no custo, mas a média só fecha depois de um tanque cheio válido.</p>
+                        );
                       }
                       return null;
                     })()}

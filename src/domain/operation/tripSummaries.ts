@@ -48,22 +48,29 @@ export function getTripFreightEstimatedKmTotal(trip: Trip): number {
   return getFreightEstimatedKmSum(trip.freights);
 }
 
-export function getTripActualKmToDate(trip: Trip): number {
+export function getTripActualKmToDate(trip: Trip, vehicleCurrentKm = 0): number {
   const checkpoints = [
     ...trip.fuelings.map((f) => f.kmCurrent),
     ...getOperationalFreights(trip).map((f) => f.kmInitial),
-  ];
-
+  ].filter((km) => km > 0);
+  // Km lançado só no veículo (edição manual) também é odômetro real:
+  // entra como checkpoint quando está à frente do início da viagem.
+  if (vehicleCurrentKm > 0 && checkpoints.length > 0 && vehicleCurrentKm > Math.min(...checkpoints)) {
+    checkpoints.push(vehicleCurrentKm);
+  }
   return getKmFromCheckpoints(checkpoints);
 }
 
 export function getTripActualKmTotal(trip: Trip): number {
+  const checkpointKm = getTripActualKmToDate(trip);
   if (trip.status === "finished") {
-    const finalDistanceSnapshot = getTripFinalDistanceSnapshot(trip);
-    if (finalDistanceSnapshot > 0) return finalDistanceSnapshot;
+    // O snapshot final pode ter nascido da estimativa de rota quando a
+    // viagem fechou sem km de chegada. Odômetro lançado maior que ele
+    // é o rodado real e manda (nunca travar em 1.035 km estimados).
+    return Math.max(getTripFinalDistanceSnapshot(trip), checkpointKm);
   }
 
-  return getTripActualKmToDate(trip);
+  return checkpointKm;
 }
 
 export function getTripLatestCheckpointKm(trip: Trip): number {
@@ -94,8 +101,8 @@ export function getTripEstimatedKmToDate(trip: Trip): number {
   );
 }
 
-export function getTripKmBasisToDate(trip: Trip): KmBasis {
-  const actual = getTripActualKmToDate(trip);
+export function getTripKmBasisToDate(trip: Trip, vehicleCurrentKm = 0): KmBasis {
+  const actual = getTripActualKmToDate(trip, vehicleCurrentKm);
   if (actual > 0) return { km: actual, source: "actual" };
 
   const estimated = getTripEstimatedKmToDate(trip);
@@ -124,13 +131,15 @@ export function getTripFinalDistanceSnapshot(trip: Trip): number {
 
 export function getTripKmBasisTotal(trip: Trip): KmBasis {
   const actual = getTripActualKmTotal(trip);
-  if (trip.status === "finished" && actual > 0) return { km: actual, source: "actual" };
-
   const estimated = getTripEstimatedKmTotal(trip);
+  // Odômetro manda: viagem encerrada usa o rodado; viagem aberta usa a
+  // estimativa como projeção, mas se o rodado já passou dela, o número
+  // real é o rodado (nunca travar na estimativa de rota).
+  if (actual > 0 && (trip.status === "finished" || actual >= estimated)) {
+    return { km: actual, source: "actual" };
+  }
   if (estimated > 0) return { km: estimated, source: "estimated" };
-
   if (actual > 0) return { km: actual, source: "actual" };
-
   return { km: 0, source: "none" };
 }
 

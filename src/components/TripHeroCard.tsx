@@ -20,15 +20,17 @@ export function TripHeroCard({ trip, vehicle }: TripHeroCardProps) {
   const heroReferenceKm = Math.max(vehicleOdometerKm, tripLatestKm);
 
   const freightEstimated = currentFreight?.estimatedDistance || 0;
-  const rawProgressKm = currentFreight ? heroReferenceKm - currentFreight.kmInitial : 0;
-  const progressedKm = Math.max(0, rawProgressKm);
-  const cappedProgressKm = freightEstimated > 0 ? Math.min(progressedKm, freightEstimated) : progressedKm;
-  const remainingKm = freightEstimated > 0 ? Math.max(0, freightEstimated - cappedProgressKm) : 0;
-  const progressPercent = freightEstimated > 0 ? Math.min(100, (cappedProgressKm / freightEstimated) * 100) : 0;
+  // Rodado real = odômetro lançado menos km inicial do frete. Sem km
+  // inicial válido não há rodado: mostra só a rota estimada, rotulada.
+  const hasRealProgress = !!currentFreight && currentFreight.kmInitial > 0 && heroReferenceKm >= currentFreight.kmInitial;
+  const progressedKm = hasRealProgress ? heroReferenceKm - currentFreight.kmInitial : 0;
+  const remainingKm = freightEstimated > 0 ? Math.max(0, freightEstimated - progressedKm) : 0;
+  const progressPercent = freightEstimated > 0 ? Math.min(100, (progressedKm / freightEstimated) * 100) : 0;
+  const passedEstimate = freightEstimated > 0 && progressedKm > freightEstimated;
 
   const arrivalEstimate = remainingKm > 0 ? calculateEta(remainingKm, AVG_SPEED_KMH) : null;
 
-  const shouldShowArrivalEstimate = !!currentFreight && freightEstimated > 0;
+  const shouldShowArrivalEstimate = !!currentFreight && freightEstimated > 0 && hasRealProgress;
 
   return (
     <div className="rounded-[12px] border border-border bg-card p-4 space-y-3 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.35)] dark:bg-gradient-to-b dark:from-card dark:to-background">
@@ -75,24 +77,32 @@ export function TripHeroCard({ trip, vehicle }: TripHeroCardProps) {
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-foreground">
                   <span className="inline-flex items-center gap-1 font-semibold font-mono">
                     <FontAwesomeIcon icon={iconRoute} className="w-3 h-3 text-muted-foreground" />
-                    {formatNumber(cappedProgressKm)} / {formatNumber(freightEstimated)} km
+                    {formatNumber(progressedKm)} km rodados de ≈{formatNumber(freightEstimated)} km estimados
                   </span>
                   <span className="text-muted-foreground">•</span>
                   <span className="inline-flex items-center gap-1">
                     <FontAwesomeIcon icon={iconClock3} className="w-3 h-3 text-muted-foreground" />
-                    {arrivalEstimate?.durationLabel ?? "Chegando"}
+                    {passedEstimate ? "passou da rota estimada" : `faltam ≈${formatNumber(remainingKm)} km · ${arrivalEstimate?.durationLabel ?? "chegando"}`}
                   </span>
-                  <span className="text-muted-foreground">•</span>
-                  <span className="inline-flex items-center gap-1">
-                    <FontAwesomeIcon icon={iconMapPin} className="w-3 h-3 text-muted-foreground" />
-                    {arrivalEstimate?.arrivalLabel ?? "Agora"}
-                  </span>
+                  {!passedEstimate && arrivalEstimate && (
+                    <>
+                      <span className="text-muted-foreground">•</span>
+                      <span className="inline-flex items-center gap-1">
+                        <FontAwesomeIcon icon={iconMapPin} className="w-3 h-3 text-muted-foreground" />
+                        {arrivalEstimate.arrivalLabel}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
             </>
           ) : (
             <div className="border-l-4 border-warning pl-3 py-1">
-              <p className="text-xs font-semibold text-foreground">Sem previsão de chegada ainda.</p>
+              <p className="text-xs font-semibold text-foreground">
+                {freightEstimated > 0
+                  ? `Rota estimada de ≈${formatNumber(freightEstimated)} km. Lança um abastecimento ou o km pra eu contar o rodado.`
+                  : "Sem previsão de chegada ainda."}
+              </p>
             </div>
           )}
         </div>

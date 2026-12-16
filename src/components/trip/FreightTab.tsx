@@ -218,6 +218,7 @@ export function FreightTab({
   const [origin, setOrigin] = useState("");
   const [dest, setDest] = useState("");
   const [km, setKm] = useState("");
+  const [kmBelowOdometerConfirmed, setKmBelowOdometerConfirmed] = useState(false);
   const [gross, setGross] = useState("");
   const [isModeChooserOpen, setIsModeChooserOpen] = useState(false);
   const [selectedModeChoice, setSelectedModeChoice] = useState<"off" | "basic" | "complete" | null>(null);
@@ -360,6 +361,7 @@ export function FreightTab({
   };
 
   const handleKmInputChange = (value: string) => {
+    setKmBelowOdometerConfirmed(false);
     setKm(formatKmIntegerInput(value));
     requestAnimationFrame(moveKmCaretToEnd);
   };
@@ -618,6 +620,23 @@ export function FreightTab({
         title: "KM inicial inválido",
         description: "Informe um KM inicial válido, sem casas decimais.",
         variant: "destructive",
+      });
+      return;
+    }
+
+    // Km inicial abaixo do odômetro atual costuma ser dígito trocado:
+    // avisa e pede um segundo toque pra confirmar, sem travar de vez.
+    const vehicleOdometerKm = vehicle?.currentKm || 0;
+    if (
+      parsedKmInitial > 0 &&
+      vehicleOdometerKm > 0 &&
+      parsedKmInitial < vehicleOdometerKm &&
+      !kmBelowOdometerConfirmed
+    ) {
+      setKmBelowOdometerConfirmed(true);
+      toast({
+        title: "KM inicial abaixo do odômetro",
+        description: `O painel do caminhão já marca ${vehicleOdometerKm.toLocaleString("pt-BR")} km. Se o km inicial é esse mesmo, toca em Salvar de novo pra confirmar.`,
       });
       return;
     }
@@ -2090,6 +2109,11 @@ export function FreightTab({
                 <p className="text-[11px] text-muted-foreground">
                   Use o KM do painel no momento de iniciar este frete.
                 </p>
+                {kmBelowOdometerConfirmed && vehicle && vehicle.currentKm > 0 && (
+                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    Abaixo do odômetro atual ({vehicle.currentKm.toLocaleString("pt-BR")} km). Toca em Salvar de novo pra confirmar.
+                  </p>
+                )}
               </div>
               <div className="space-y-1">
                 <input
@@ -2143,7 +2167,7 @@ export function FreightTab({
               </p>
             )}
 
-            {showCommissionInput && (
+            {showCommissionInput && !usesFixedCommission && (
               <input
                 placeholder={
                   isDriverOwnerProfile ? "Retirada (%)" : "Comissão (%)"

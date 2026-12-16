@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   FontAwesomeIcon,
   iconAlertTriangle,
@@ -244,6 +244,16 @@ export function TankCapacityCard({
   const [open, setOpen] = useState(false);
   const [currentKmInput, setCurrentKmInput] = useState("");
   const [extraKmInput, setExtraKmInput] = useState("");
+  // Abastecimento novo muda a base da conta: km informado antigo sai,
+  // senão o card fechado diverge do simulador ao voltar pra aba.
+  const fuelingsSignature = fuelings.map((f) => `${f.kmCurrent}:${f.date ?? ""}`).join("|");
+  const lastSignature = useRef(fuelingsSignature);
+  useEffect(() => {
+    if (lastSignature.current !== fuelingsSignature) {
+      lastSignature.current = fuelingsSignature;
+      setCurrentKmInput("");
+    }
+  }, [fuelingsSignature]);
   const parseKm = (value: string) => {
     const parsed = Number(value.replace(/\D/g, ""));
     return parsed > 0 ? parsed : undefined;
@@ -423,7 +433,10 @@ export function TankCapacityCard({
                         inputMode="numeric"
                         placeholder={`Ex.: ${fmt(level.referenceKm)}`}
                         value={currentKmInput}
-                        onChange={(e) => setCurrentKmInput(e.target.value)}
+                        onChange={(e) => {
+                          const digits = e.target.value.replace(/\D/g, "");
+                          setCurrentKmInput(digits ? fmt(Number(digits)) : "");
+                        }}
                         className="input-field min-h-[52px] w-full border-2 border-foreground/30 bg-background pr-11 text-lg font-bold tabular-nums placeholder:text-foreground/70 dark:placeholder:text-foreground/85 focus:border-primary"
                       />
                       <FontAwesomeIcon
@@ -573,6 +586,13 @@ export function TankCapacityCard({
           <p className="border-t border-border pt-3.5 text-sm font-semibold leading-relaxed text-foreground/85 dark:text-foreground">
             {capacityFooter(estimate)}
           </p>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="mt-3 flex min-h-12 w-full items-center justify-center rounded-full bg-secondary text-base font-extrabold text-foreground ring-1 ring-border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Toque pra fechar
+          </button>
         </div>
       )}
     </section>

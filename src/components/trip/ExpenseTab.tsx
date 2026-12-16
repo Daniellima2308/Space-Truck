@@ -31,7 +31,10 @@ function ExpenseForm({
   isSubmitting: boolean;
 }) {
   const valueInputRef = useRef<HTMLInputElement | null>(null);
-  const [cat, setCat] = useState<ExpenseCategory>(initial?.category ?? "pedagio");
+  // Sem pré-marcação: "Pedágio" escolhido sozinho contaminava lançamento
+  // de alimentação. A descrição sugere a categoria; o motorista confirma.
+  const [cat, setCat] = useState<ExpenseCategory | "">(initial?.category ?? "");
+  const [catTouched, setCatTouched] = useState(!!initial?.category);
   const [desc, setDesc] = useState(initial?.description ?? "");
   const [value, setValue] = useState(initial?.value != null ? formatCurrency(initial.value) : "");
   const [date, setDate] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
@@ -39,7 +42,8 @@ function ExpenseForm({
   const [receiptBusy, setReceiptBusy] = useState(false);
 
   useEffect(() => {
-    setCat(initial?.category ?? "pedagio");
+    setCat(initial?.category ?? "");
+    setCatTouched(!!initial?.category);
     setDesc(initial?.description ?? "");
     setValue(initial?.value != null ? formatCurrency(initial.value) : "");
     setDate(initial?.date ?? new Date().toISOString().slice(0, 10));
@@ -71,9 +75,20 @@ function ExpenseForm({
   const submitLabel = isEdit ? "Atualizar despesa" : "Salvar despesa";
   const pendingLabel = isEdit ? "Atualizando..." : "Salvando...";
 
+  const suggestCategory = (text: string): ExpenseCategory | "" => {
+    const normalized = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (/pedagio|praca/.test(normalized)) return "pedagio";
+    if (/comida|almoco|janta|lanche|restaurante|marmita|cafe/.test(normalized)) return "alimentacao";
+    if (/hotel|pernoite|pousada/.test(normalized)) return "hospedagem";
+    if (/estacionamento/.test(normalized)) return "estacionamento";
+    if (/multa/.test(normalized)) return "multa";
+    if (/oficina|pneu|oleo|manutencao|borracharia/.test(normalized)) return "manutencao";
+    return "";
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!value || isSubmitting || receiptBusy) return;
+    if (!value || !cat || isSubmitting || receiptBusy) return;
     const expenseValue = parseCurrencyInputValue(value);
     if (!(expenseValue > 0)) return;
     const finalDesc = desc.trim() || EXPENSE_CATEGORY_LABELS[cat];
@@ -89,10 +104,11 @@ function ExpenseForm({
   return (
     <form onSubmit={handleSubmit} className="gradient-card rounded-xl p-4 space-y-3">
       <div className="grid grid-cols-2 gap-3">
-        <select value={cat} onChange={(e) => setCat(e.target.value as ExpenseCategory)} className="input-field col-span-2" disabled={isSubmitting}>
+        <select aria-label="Categoria da despesa" value={cat} onChange={(e) => { setCat(e.target.value as ExpenseCategory); setCatTouched(true); }} className="input-field col-span-2" disabled={isSubmitting}>
+          <option value="" disabled>Escolhe a categoria</option>
           {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <input placeholder="Descrição (opcional)" value={desc} onChange={(e) => setDesc(e.target.value)} className="input-field col-span-2" disabled={isSubmitting} />
+        <input placeholder="Descrição (opcional)" value={desc} onChange={(e) => { setDesc(e.target.value); if (!catTouched) setCat(suggestCategory(e.target.value)); }} className="input-field col-span-2" disabled={isSubmitting} />
         <input
           ref={valueInputRef}
           placeholder="Valor (R$)"
@@ -114,7 +130,7 @@ function ExpenseForm({
       </div>
       <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} onBusyChange={setReceiptBusy} disabled={isSubmitting} />
       <div className="flex gap-2">
-        <button type="submit" disabled={isSubmitting || receiptBusy} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
+        <button type="submit" disabled={isSubmitting || receiptBusy || !cat} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
         <button type="button" onClick={onCancel} disabled={isSubmitting} className="px-4 py-2.5 bg-secondary rounded-lg text-sm font-medium min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed">Cancelar</button>
       </div>
     </form>

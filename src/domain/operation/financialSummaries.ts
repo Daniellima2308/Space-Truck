@@ -47,11 +47,13 @@ export function getTripTotalPersonalExpenses(trip: Trip): number {
 }
 
 export function getTripNetRevenue(trip: Trip): number {
-  return getTripGrossRevenue(trip) - getTripTotalCommissions(trip) - getTripTotalExpenses(trip) - getTripTotalPersonalExpenses(trip);
+  // Gasto pessoal (Diário de Gastos) NÃO é custo da viagem: fica fora do
+  // líquido operacional e aparece em linha separada onde a tela mostra.
+  return getTripGrossRevenue(trip) - getTripTotalCommissions(trip) - getTripTotalExpenses(trip);
 }
 
 export function getTripNetRevenueToDate(trip: Trip): number {
-  return getTripGrossRevenueToDate(trip) - getTripTotalCommissionsToDate(trip) - getTripTotalExpenses(trip) - getTripTotalPersonalExpenses(trip);
+  return getTripGrossRevenueToDate(trip) - getTripTotalCommissionsToDate(trip) - getTripTotalExpenses(trip);
 }
 
 export function getTripFinancialSummary(trip: Trip): TripFinancialSummary {
@@ -74,8 +76,8 @@ export function getTripFinancialSummary(trip: Trip): TripFinancialSummary {
     totalExpenses,
     totalPersonalExpenses,
     netRevenue:
-      grossRevenue - totalCommissions - totalExpenses - totalPersonalExpenses,
+      grossRevenue - totalCommissions - totalExpenses,
     netRevenueToDate:
-      grossRevenueToDate - totalCommissionsToDate - totalExpenses - totalPersonalExpenses,
+      grossRevenueToDate - totalCommissionsToDate - totalExpenses,
   };
 }

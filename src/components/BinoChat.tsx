@@ -20,7 +20,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, u
 import { useAuth } from "@/context/auth-context";
 import { AppContext } from "@/context/app-context";
 import { reprocessFuelingsForTrip } from "@/context/mutations/helpers";
-import { useInRouterContext, useLocation } from "react-router-dom";
+import { appPath } from "@/lib/routes";
+import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 import {
   FontAwesomeIcon,
   iconArrowLeft,
@@ -1195,7 +1196,7 @@ export function BinoProposalCard({
             key={detail.label}
             className="flex items-baseline justify-between gap-4 border-t border-border/60 py-2 first:border-t-0 first:pt-0"
           >
-            <dt className="shrink-0 text-xs font-semibold text-muted-foreground">
+            <dt className="min-w-0 flex-1 text-xs font-semibold text-muted-foreground">
               {detail.label}
             </dt>
             <dd className="min-w-0 break-words text-right text-sm font-bold tabular-nums text-foreground">
@@ -1328,10 +1329,10 @@ export function BinoProposalCard({
       )}
 
       {status === "salvo" && (
-        <div className="mt-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
           <p
             role="status"
-            className="flex items-center gap-1.5 text-sm font-bold text-primary-text"
+            className="mr-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-bold text-primary-text"
           >
             <FontAwesomeIcon icon={iconCircleCheck} className="h-4 w-4 shrink-0" aria-hidden="true" />
             Tá lançado
@@ -1397,6 +1398,7 @@ export function BinoSkillCard({
   onConfirm,
   onCancel,
   onUndo,
+  onOpenTrip,
 }: {
   message: BinoChatMessage;
   /** Desfazer em andamento (o estado "salvo" continua na tela). */
@@ -1404,6 +1406,8 @@ export function BinoSkillCard({
   onConfirm: () => void;
   onCancel: () => void;
   onUndo: () => void;
+  /** Vai direto pra viagem aberta (menos toques depois de confirmar). */
+  onOpenTrip?: (tripId: string) => void;
 }) {
   const skill = message.skillProposal;
   if (!skill) return null;
@@ -1516,14 +1520,25 @@ export function BinoSkillCard({
       )}
 
       {status === "salvo" && (
-        <div className="mt-2 flex items-center justify-between gap-3 border-t border-border/60 pt-2">
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
           <p
             role="status"
-            className="flex items-center gap-1.5 text-sm font-bold text-primary-text"
+            className="mr-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-bold text-primary-text"
           >
             <FontAwesomeIcon icon={iconCircleCheck} className="h-4 w-4 shrink-0" aria-hidden="true" />
             Tá aberta
           </p>
+          {onOpenTrip && message.savedRecord && (
+            <button
+              type="button"
+              data-testid="bino-skill-open-trip"
+              aria-label="Abrir a viagem que acabei de abrir"
+              onClick={() => onOpenTrip(String(message.savedRecord?.id))}
+              className="order-3 flex min-h-11 w-full items-center justify-center whitespace-nowrap rounded-full bg-primary px-4 text-sm font-black text-primary-foreground transition-all duration-150 hover:brightness-105 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Abrir a viagem
+            </button>
+          )}
           <button
             type="button"
             data-testid="bino-skill-undo"
@@ -1611,8 +1626,14 @@ export function BinoSummaryCard({ summary }: { summary: BinoTripSummary }) {
   }
   if (summary.distanceKm !== null) {
     rows.push({
-      label: "Distância",
-      value: `${formatNumber(summary.distanceKm)} km`,
+      label: summary.distanceSource === "estimada" ? "Rota estimada" : "Distância rodada",
+      value: `${summary.distanceSource === "estimada" ? "≈" : ""}${formatNumber(summary.distanceKm)} km`,
+    });
+  }
+  if ((summary.personalExpensesTotal ?? 0) > 0) {
+    rows.push({
+      label: "Diário de Gastos (fora do saldo)",
+      value: `− ${formatCurrency(summary.personalExpensesTotal ?? 0)}`,
     });
   }
 
@@ -1658,11 +1679,11 @@ export function BinoSummaryCard({ summary }: { summary: BinoTripSummary }) {
             key={row.label}
             className="flex items-baseline justify-between gap-4 border-t border-border/60 py-2 first:border-t-0 first:pt-0"
           >
-            <dt className="shrink-0 text-xs font-semibold text-muted-foreground">
+            <dt className="min-w-0 flex-1 text-xs font-semibold text-muted-foreground">
               {row.label}
             </dt>
             <dd
-              className={`min-w-0 break-words text-right text-sm font-bold tabular-nums ${
+              className={`shrink-0 whitespace-nowrap text-right text-sm font-bold tabular-nums ${
                 row.positive ? "text-profit" : "text-foreground"
               }`}
             >
@@ -1682,10 +1703,16 @@ export function BinoChat() {
 
 function BinoChatRouted() {
   const { pathname } = useLocation();
-  return <BinoChatInner pathname={pathname} />;
+  const navigate = useNavigate();
+  return (
+    <BinoChatInner
+      pathname={pathname}
+      onOpenTrip={(tripId) => navigate(appPath(`/trip/${tripId}`))}
+    />
+  );
 }
 
-function BinoChatInner({ pathname }: { pathname: string }) {
+function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?: (tripId: string) => void }) {
   const { user } = useAuth();
   // Reconcilia viagem/financeiro depois de confirmar/desfazer pelo
   // cartão. useContext direto (sem useApp) porque fora do
@@ -5184,6 +5211,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                             onConfirm={() => void confirmCard(miniId, message)}
                             onCancel={() => cancelCard(miniId, message)}
                             onUndo={() => void undoCard(miniId, message)}
+                            onOpenTrip={onOpenTrip ? (tripId) => { closeMini(); onOpenTrip(tripId); } : undefined}
                           />
                         </div>
                       )}
@@ -5314,7 +5342,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                   (attachedImage.conversationId === "mini" ||
                     attachedImage.conversationId === miniId)
                     ? "Legenda (opcional)…"
-                    : "Fala ou digita pra mim…"
+                    : "Fala ou digita…"
                 }
                 className="h-11 min-w-0 flex-1 rounded-full bg-muted/70 px-4 text-[15px] text-foreground outline-none transition focus:bg-muted placeholder:text-muted-foreground"
               />
@@ -6344,6 +6372,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           onConfirm={() => void confirmCard(active.id, message)}
                           onCancel={() => cancelCard(active.id, message)}
                           onUndo={() => void undoCard(active.id, message)}
+                          onOpenTrip={onOpenTrip ? (tripId) => { setOpen(false); onOpenTrip(tripId); } : undefined}
                         />
                       )}
                       {message.role === "bino" && message.summary && (

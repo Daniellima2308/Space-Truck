@@ -83,7 +83,7 @@ describe("estimativa de capacidade do tanque", () => {
     expect(
       screen.getByText("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
     ).toBeTruthy();
-    expect(screen.queryByText("Toque pra fechar")).toBeNull();
+    expect(screen.getByText("Toque pra fechar")).toBeTruthy();
   });
 });
 
@@ -340,11 +340,11 @@ describe("card v2 — autonomia herói, capacidade discreta", () => {
       text.indexOf("Como eu fiz a conta"),
     );
     // Rodapé de capacidade continua visível expandido, por último,
-    // e o "Toque pra fechar" duplicado sumiu.
+    // e o fechamento é explícito no fim do expandido.
     expect(
       screen.getByText("Tanque estimado em 275 litros (6 abastecimentos cheios)"),
     ).toBeTruthy();
-    expect(screen.queryByText("Toque pra fechar")).toBeNull();
+    expect(screen.getByText("Toque pra fechar")).toBeTruthy();
     expect(screen.queryByText("Pra encher agora")).toBeNull();
     // Sem til nos números grandes e margem da autonomia em km.
     expect(container.textContent).not.toContain("~");

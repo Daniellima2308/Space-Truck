@@ -2238,6 +2238,7 @@ export interface BinoTripRow {
 }
 
 export interface BinoFreightRow {
+  status?: string | null;
   origin?: string | null;
   destination?: string | null;
   km_initial?: number | string | null;
@@ -2284,8 +2285,14 @@ export interface BinoMaintenanceRow {
   interval_km?: number | string | null;
 }
 
+export interface BinoPersonalExpenseRow {
+  value?: number | string | null;
+}
+
 export interface BinoUserData {
   trip: BinoTripRow | null;
+  /** Diário de Gastos: fora do saldo da viagem, só pra linha separada. */
+  personalExpenses?: BinoPersonalExpenseRow[];
   freights: BinoFreightRow[];
   expenses: BinoExpenseRow[];
   fuelings: BinoFuelingRow[];
@@ -2342,6 +2349,38 @@ const DATA_BLOCK_INSTRUCTION =
   "Use SOMENTE os números deste bloco para falar dos valores, da viagem e do caminhão do usuário. " +
   "Se perguntarem algo que não está aqui, diga que não tem esse dado — nunca invente número, prazo ou lançamento. " +
   "Nunca cite placa, CPF, telefone ou dado de banco.";
+
+
+/**
+ * Distância da viagem: odômetro lançado manda (km inicial dos fretes
+ * operacionais + km dos abastecimentos + km atual do veículo à frente
+ * do início). Sem checkpoint suficiente, cai pra rota estimada —
+ * sempre dizendo qual das duas é.
+ */
+export function tripDistance(
+  data: BinoUserData,
+): { km: number; source: "rodada" | "estimada" } | null {
+  const checkpoints = [
+    ...data.freights
+      .filter((freight) => freight.status !== "planned")
+      .map((freight) => num(freight.km_initial)),
+    ...data.fuelings.map((fueling) => num(fueling.km_current)),
+  ].filter((km) => km > 0);
+  const vehicleKm = num(data.vehicle?.current_km);
+  if (
+    vehicleKm > 0 && checkpoints.length > 0 &&
+    vehicleKm > Math.min(...checkpoints)
+  ) {
+    checkpoints.push(vehicleKm);
+  }
+  if (checkpoints.length >= 2) {
+    const rodada = Math.max(...checkpoints) - Math.min(...checkpoints);
+    if (rodada > 0) return { km: round2(rodada), source: "rodada" };
+  }
+  const estimated = num(data.trip?.estimated_distance);
+  if (estimated > 0) return { km: round2(estimated), source: "estimada" };
+  return null;
+}
 
 export function buildUserDataSummary(data: BinoUserData): string {
   const lines: string[] = [];
@@ -2409,17 +2448,23 @@ export function buildUserDataSummary(data: BinoUserData): string {
       `- Saldo da viagem (fretes − comissões − despesas − abastecimentos): ${formatBRL(balance)}.`,
     );
 
-    const freightKm = data.freights.reduce((sum, freight) => {
-      const diff = num(freight.km_final) - num(freight.km_initial);
-      return diff > 0 ? sum + diff : sum;
-    }, 0);
-    const distance = freightKm > 0
-      ? freightKm
-      : num(data.trip.estimated_distance);
-    if (distance > 0 && totalExpenses + totalFuelings > 0) {
+    const personalTotal = (data.personalExpenses ?? []).reduce(
+      (sum, expense) => sum + num(expense.value),
+      0,
+    );
+    if (personalTotal > 0) {
       lines.push(
-        `- Custo por km (despesas + abastecimentos ÷ ${distance.toLocaleString("pt-BR")} km): ${
-          formatBRL((totalExpenses + totalFuelings) / distance)
+        `- Diário de Gastos (gasto pessoal, FORA do saldo da viagem): ${formatBRL(personalTotal)}.`,
+      );
+    }
+    const distance = tripDistance(data);
+    if (distance && totalExpenses + totalFuelings > 0) {
+      const distanceLabel = distance.source === "rodada"
+        ? `${distance.km.toLocaleString("pt-BR")} km rodados lançados`
+        : `${distance.km.toLocaleString("pt-BR")} km estimados de rota`;
+      lines.push(
+        `- Custo por km (despesas + abastecimentos ÷ ${distanceLabel}): ${
+          formatBRL((totalExpenses + totalFuelings) / distance.km)
         } por km.`,
       );
     }
@@ -2712,11 +2757,11 @@ export async function fetchUserData(
   const multipleVehicles = !trip?.vehicle_id && vehicles.length > 1;
   const vehicle = multipleVehicles ? null : vehicles[0] ?? null;
 
-  const [freights, expenses, fuelings, maintenance, vehicleFuelings] =
+  const [freights, expenses, fuelings, maintenance, personalExpenses, vehicleFuelings] =
     await Promise.all([
       trip
         ? postgrest(
-          `freights?select=origin,destination,km_initial,km_final,gross_value,commission_value&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `freights?select=status,origin,destination,km_initial,km_final,gross_value,commission_value&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoFreightRow>(result))
         : Promise.resolve([] as BinoFreightRow[]),
@@ -2738,6 +2783,12 @@ export async function fetchUserData(
           token,
         ).then((result) => rows<BinoMaintenanceRow>(result))
         : Promise.resolve([] as BinoMaintenanceRow[]),
+      trip
+        ? postgrest(
+          `personal_expenses?select=value&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}`,
+          token,
+        ).then((result) => rows<BinoPersonalExpenseRow>(result))
+        : Promise.resolve([] as BinoPersonalExpenseRow[]),
       // Histórico do veículo inteiro (todas as viagens dele): é dele que
       // saem capacidade estimada, média e nível do tanque.
       vehicle?.id
@@ -2763,6 +2814,7 @@ export async function fetchUserData(
 
   return {
     trip,
+    personalExpenses,
     freights,
     expenses,
     fuelings,
@@ -3445,6 +3497,10 @@ export interface BinoTripSummary {
   balance: number;
   averageKmPerLiter: number | null;
   distanceKm: number | null;
+  /** "rodada" = odômetro lançado; "estimada" = rota estimada. */
+  distanceSource: "rodada" | "estimada" | null;
+  /** Diário de Gastos da viagem, fora do saldo. */
+  personalExpensesTotal: number;
 }
 
 // "Abre uma viagem", "inicia uma viagem pra mim", "quero abrir viagem",
@@ -3534,14 +3590,15 @@ export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
   const litersTotal = round2(
     data.fuelings.reduce((sum, fueling) => sum + num(fueling.liters), 0),
   );
-  const freightKm = data.freights.reduce((sum, freight) => {
-    const diff = num(freight.km_final) - num(freight.km_initial);
-    return diff > 0 ? sum + diff : sum;
-  }, 0);
-  const rawDistance = freightKm > 0
-    ? freightKm
-    : num(data.trip.estimated_distance);
-  const distanceKm = rawDistance > 0 ? round2(rawDistance) : null;
+  const distance = tripDistance(data);
+  const distanceKm = distance?.km ?? null;
+  const distanceSource = distance?.source ?? null;
+  const personalExpensesTotal = round2(
+    (data.personalExpenses ?? []).reduce(
+      (sum, expense) => sum + num(expense.value),
+      0,
+    ),
+  );
   // Média ponderada das médias gravadas (average) dos fechamentos
   // de tanque cheio, com peso nos litros do trecho inteiro (parciais
   // entre um fechamento e outro somam no peso do fechamento) —
@@ -3580,6 +3637,8 @@ export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
     ),
     averageKmPerLiter,
     distanceKm,
+    distanceSource,
+    personalExpensesTotal,
   };
 }
 
