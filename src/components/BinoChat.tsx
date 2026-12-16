@@ -994,9 +994,9 @@ export function BinoProposalCard({
           <div className="mt-3 border-t border-border/60 pt-3">
             <p className="text-sm font-bold text-foreground">
               Foi tanque cheio?
-              <span className="block text-xs font-semibold text-muted-foreground">
-                Isso decide se a média fecha.
-              </span>
+            </p>
+            <p className="text-xs font-semibold text-muted-foreground">
+              Isso decide se a média fecha.
             </p>
             <div
               className="mt-2 grid grid-cols-2 gap-2"
@@ -1020,7 +1020,7 @@ export function BinoProposalCard({
                         : "bino-proposal-tank-partial"
                     }
                     aria-pressed={selected}
-                    disabled={status === "salvando"}
+                    disabled={status === "salvando" || uncertain}
                     onClick={() => setFullTankChoice(option.value)}
                     className={`flex min-h-11 items-center justify-center rounded-full border px-3 text-sm font-bold transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50 ${
                       selected
@@ -1039,7 +1039,7 @@ export function BinoProposalCard({
                 data-testid="bino-proposal-km"
                 inputMode="numeric"
                 value={kmText}
-                disabled={status === "salvando"}
+                disabled={status === "salvando" || uncertain}
                 onChange={(event) =>
                   setKmText(event.target.value.replace(/\D/g, "").slice(0, 7))
                 }

@@ -223,9 +223,9 @@ function FuelForm({
       <div className="py-1">
         <p className="text-sm font-bold text-foreground">
           Foi tanque cheio?
-          <span className="block text-xs font-semibold text-muted-foreground">
-            Isso decide se a média fecha. Escolhe um pra salvar.
-          </span>
+        </p>
+        <p className="text-xs font-semibold text-muted-foreground">
+          Isso decide se a média fecha. Escolhe um pra salvar.
         </p>
         <div
           className="mt-2 grid grid-cols-2 gap-2"
