@@ -95,7 +95,8 @@ describe("AppProvider: isolamento entre contas", () => {
     const read = {
       select: () => read,
       eq: () => read,
-      order: async () => ({data:[],error:null}),
+      order: () => read,
+      range: async () => ({data:[],error:null}),
       single: async () => ({data:null,error:null}),
     };
     mocks.from.mockReturnValue(read);
@@ -123,7 +124,8 @@ describe("AppProvider: isolamento entre contas", () => {
     const read = {
       select: () => read,
       eq: () => read,
-      order: async () => ({ data: [], error: null }),
+      order: () => read,
+      range: async () => ({ data: [], error: null }),
       single: async () => ({ data: null, error: null }),
       insert,
     };
@@ -146,7 +148,8 @@ describe("AppProvider: isolamento entre contas", () => {
     const read = {
       select: () => read,
       eq: () => read,
-      order: async () => ({ data: [], error: null }),
+      order: () => read,
+      range: async () => ({ data: [], error: null }),
       single: async () => ({ data: null, error: null }),
       insert,
     };

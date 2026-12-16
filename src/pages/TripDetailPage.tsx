@@ -19,6 +19,7 @@ import {
   getTripTotalPersonalExpenses,
   getTripFreightEstimatedKmTotal,
   getTripFinalDistanceSnapshot,
+  getEmptyKmStatus,
   formatCurrency,
   formatNumber,
 } from "@/lib/calculations";
@@ -219,6 +220,7 @@ const TripDetailPage = () => {
   const netTotal = getTripNetRevenue(trip);
   const netToDate = getTripNetRevenueToDate(trip);
   const avgConsumption = getTripAverageConsumption(trip);
+  const emptyKmStatus = getEmptyKmStatus(trip);
   const totalOperationalCosts = getTripTotalExpenses(trip);
   const personalExpenses = getTripTotalPersonalExpenses(trip);
   const fuelingCost = trip.fuelings.reduce(
@@ -625,6 +627,9 @@ const TripDetailPage = () => {
         {tab === "fuel" && (
           <FuelTab
             trip={trip}
+            vehicleFuelings={data.trips
+              .filter((t) => t.vehicleId === trip.vehicleId)
+              .flatMap((t) => t.fuelings)}
             isOpen={isOpen}
             addFueling={addFueling}
             updateFueling={updateFueling}
@@ -907,6 +912,44 @@ const TripDetailPage = () => {
                     avgConsumption > 0
                       ? "Essa média usa os trechos fechados nesta viagem (do tanque cheio anterior até o fechamento, somando os parciais) e pondera pelos litros de cada trecho."
                       : "Média ainda não disponível. Ela aparece quando já existe um tanque cheio anterior válido para comparação.",
+                })
+              }
+            />
+
+            <MetricCard
+              label="Km vazio"
+              state={emptyKmStatus.emptyKm != null ? "LANÇADO" : "ATUAL"}
+              value={
+                emptyKmStatus.emptyKm != null
+                  ? `${formatNumber(emptyKmStatus.emptyKm)} km`
+                  : emptyKmStatus.freightsMissingKm > 0
+                    ? "Falta km"
+                    : "Aguardando"
+              }
+              icon={<FontAwesomeIcon icon={iconRoute} className="w-4 h-4" />}
+              valueClass={
+                emptyKmStatus.emptyKm != null
+                  ? "text-foreground"
+                  : "text-muted-foreground"
+              }
+              helperText={
+                emptyKmStatus.emptyKm != null
+                  ? "Km rodado sem frete nesta viagem."
+                  : emptyKmStatus.freightsMissingKm > 0
+                    ? `Falta o km de ${emptyKmStatus.freightsMissingKm} ${emptyKmStatus.freightsMissingKm === 1 ? "frete" : "fretes"} pra eu fechar o km vazio. Sem ele, o número sairia pela metade.`
+                    : "Aparece quando a viagem tiver km real e frete com km."
+              }
+              onClick={() =>
+                setActiveDetail({
+                  title: "Km vazio",
+                  value:
+                    emptyKmStatus.emptyKm != null
+                      ? `${formatNumber(emptyKmStatus.emptyKm)} km`
+                      : "Falta km",
+                  description:
+                    emptyKmStatus.emptyKm != null
+                      ? "É o km real rodado menos o km dos fretes. É o trecho que tu rodou sem carga pagando."
+                      : "Pra fechar o km vazio eu preciso do km de cada frete. Completa o km inicial e a distância do frete que a conta fecha sozinha.",
                 })
               }
             />

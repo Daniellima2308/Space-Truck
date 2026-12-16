@@ -13,6 +13,7 @@ import {
 } from "@/lib/fueling";
 import { mapFreightRow, type FreightRow } from "@/lib/mappers";
 import { normalizeTripFreights } from "@/lib/freightStatus";
+import { fetchAllRows } from "@/lib/pagination";
 
 const VALID_TRIP_STATUSES: ReadonlySet<string> = new Set<TripStatus>(["open", "finished"]);
 
@@ -254,42 +255,49 @@ export interface VehicleFuelingSnapshot {
 }
 
 export async function getVehicleFuelingSnapshot(vehicleId: string): Promise<VehicleFuelingSnapshot> {
-  const { data: vehicleTrips, error: tripsError } = await supabase
-    .from("trips")
-    .select("id,status,created_at,finished_at,estimated_distance")
-    .eq("vehicle_id", vehicleId);
+  // Paginado: sem range(), o PostgREST corta em 1.000 linhas e o recálculo
+  // enxergaria só parte do histórico do veículo.
+  const vehicleTrips = await fetchAllRows<{
+    id: string;
+    status: string;
+    created_at: string;
+    finished_at: string | null;
+    estimated_distance: number | null;
+  }>((from, to) =>
+    supabase
+      .from("trips")
+      .select("id,status,created_at,finished_at,estimated_distance")
+      .eq("vehicle_id", vehicleId)
+      .order("created_at", { ascending: true })
+      .range(from, to) as never,
+  );
 
-  if (tripsError) {
-    throw new Error(tripsError.message || "Falha ao carregar viagens do veículo.");
-  }
-
-  const tripIds = (vehicleTrips || []).map((trip) => trip.id);
+  const tripIds = vehicleTrips.map((trip) => trip.id);
   if (tripIds.length === 0) {
     return { trips: [], tripIds: [], fuelings: [] };
   }
 
-  const [{ data: freights, error: freightsError }, { data: fuelings, error: fuelingsError }] =
-    await Promise.all([
+  const [freights, fuelings] = await Promise.all([
+    fetchAllRows<Record<string, unknown> & { trip_id: string }>((from, to) =>
       supabase
         .from("freights")
         .select("id,trip_id,origin,destination,km_initial,gross_value,commission_percent,commission_value,status,estimated_distance,payment_due_date,receivable_mode,receivable_plan_type,amount_received,advance_amount,payer_name,delivery_proof_status,balance_release_mode,balance_adjustments,created_at")
-        .in("trip_id", tripIds),
+        .in("trip_id", tripIds)
+        .order("created_at", { ascending: true })
+        .range(from, to) as never,
+    ),
+    fetchAllRows<VehicleFuelingSnapshot["fuelings"][number]>((from, to) =>
       supabase
         .from("fuelings")
         .select("id,trip_id,station,total_value,liters,km_current,full_tank,date,receipt_url,original_total_value")
-        .in("trip_id", tripIds),
-    ]);
-
-  if (freightsError) {
-    throw new Error(freightsError.message || "Falha ao carregar fretes para revisar combustível.");
-  }
-
-  if (fuelingsError) {
-    throw new Error(fuelingsError.message || "Falha ao carregar abastecimentos do veículo.");
-  }
+        .in("trip_id", tripIds)
+        .order("created_at", { ascending: true })
+        .range(from, to) as never,
+    ),
+  ]);
 
   const freightsByTrip = new Map<string, Freight[]>();
-  (freights || []).forEach((freight) => {
+  freights.forEach((freight) => {
     const normalized = mapFreightRow(freight as unknown as FreightRow);
     const existing = freightsByTrip.get(freight.trip_id);
     if (existing) {

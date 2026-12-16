@@ -31,6 +31,7 @@ export {
   getTripCostPerKmToDate,
   getTripProfitPerKm,
   getTripProfitPerKmToDate,
+  getEmptyKmStatus,
 } from "@/domain/operation";
 
 export function getTripTotalKm(trip: Trip): number {
