@@ -734,6 +734,7 @@ export function BinoReplyActions({
       voiceAudioRef.current = audio;
       audio.onended = () => setSpeaking(false);
       audio.onerror = () => {
+        if (voiceAudioRef.current !== audio) return;
         setSpeaking(false);
         speakWithPhoneVoice();
       };
@@ -741,6 +742,9 @@ export function BinoReplyActions({
       try {
         await audio.play();
       } catch {
+        // Parar/desmontar rejeita o play(): cancelamento não é falha,
+        // não religa a voz do celular depois que ele mandou parar.
+        if (voiceAudioRef.current !== audio) return;
         setSpeaking(false);
         speakWithPhoneVoice();
       }
@@ -763,6 +767,7 @@ export function BinoReplyActions({
       voiceAudioRef.current = audio;
       audio.onended = () => setSpeaking(false);
       audio.onerror = () => {
+        if (voiceAudioRef.current !== audio) return;
         setSpeaking(false);
         speakWithPhoneVoice();
       };
