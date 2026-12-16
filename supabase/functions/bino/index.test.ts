@@ -4613,3 +4613,38 @@ Deno.test("foto: JSON escalar nunca vaza cru pro motorista", async () => {
     restoreEnv();
   }
 });
+
+Deno.test("notinha handler: nome do posto com palavra de categoria não troca o tipo", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "abastecimento",
+        value: 700,
+        liters: 150,
+        station: "Graal",
+        date: "2026-12-14",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-19", {
+      role: "chat",
+      message: "no posto Café da Estrada",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const body = await response.json() as {
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(body.proposal?.kind, "abastecimento");
+    assertEquals(body.proposal?.liters, 150);
+    assertEquals(body.proposal?.station, "Café da Estrada");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});

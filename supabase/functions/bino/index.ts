@@ -1278,7 +1278,12 @@ export function parseProposal(
     };
   }
 
-  const category = extractExpenseCategory(normalized);
+  const stationName = extractStation(text);
+  const category = extractExpenseCategory(
+    stationName
+      ? normalized.replace(normalizeForRules(stationName), " ")
+      : normalized,
+  );
   if (category) {
     return {
       ...base,
@@ -1409,13 +1414,22 @@ function mergeLaunchText(
     }
   }
 
+  // Nome do posto não é categoria: "posto Café da Estrada" não
+  // transforma abastecimento em despesa de alimentação.
+  const stationName = extractStation(text);
+  const normalizedForCategory = stationName
+    ? normalized.replace(normalizeForRules(stationName), " ")
+    : normalized;
+
   if (/\b(diesel|combustivel|abastec\w*)\b/.test(normalized)) {
     next.kind = "abastecimento";
   } else if (/\bfrete\b/.test(normalized)) {
     next.kind = "frete";
   } else if (
     /\b(despesa|gasto)\b/.test(normalized) ||
-    EXPENSE_KEYWORDS.some(({ pattern }) => pattern.test(normalized))
+    EXPENSE_KEYWORDS.some(({ pattern }) =>
+      pattern.test(normalizedForCategory)
+    )
   ) {
     next.kind = next.kind ?? "despesa";
     if (next.kind === "despesa" || answering) next.kind = "despesa";
@@ -1447,7 +1461,7 @@ function mergeLaunchText(
     // foi pedágio", "sim, mas foi pedágio") também vale: sem isto
     // o retorno antecipado registrava na categoria rejeitada.
     if (next.kind === "despesa") {
-      const category = extractExpenseCategory(normalized);
+      const category = extractExpenseCategory(normalizedForCategory);
       if (category) {
         if (next.category !== category) next.description = undefined;
         next.category = category;
@@ -1557,7 +1571,7 @@ function mergeLaunchText(
     next.origin = route.origin;
     next.destination = route.destination;
   }
-  const category = extractExpenseCategory(normalized);
+  const category = extractExpenseCategory(normalizedForCategory);
   if (category) {
     if (next.category !== category) next.description = undefined;
     next.category = category;
@@ -4768,14 +4782,12 @@ export async function handleRequest(req: Request): Promise<Response> {
           draft.liters = undefined;
           draft.station = undefined;
           draft.description = undefined;
-          draft.category = captionDraft.category ?? draft.category;
+          draft.category = captionDraft.category;
         } else {
           draft.category = undefined;
           draft.description = undefined;
-          // Legenda que só corrige o tipo não apaga litros/posto
-          // que a foto leu.
-          draft.liters = captionDraft.liters ?? draft.liters;
-          draft.station = captionDraft.station ?? draft.station;
+          draft.liters = captionDraft.liters;
+          draft.station = captionDraft.station;
         }
       } else if (
         captionDraft?.category &&
