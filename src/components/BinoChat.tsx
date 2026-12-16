@@ -544,6 +544,13 @@ function BinoAvatar({
   const stateRef = useRef(state);
   stateRef.current = state;
   const gestureKey = `${state}-${cycle}`;
+  const showPoster = reducedMotion || !animated || !playing;
+  // Voltou pro pôster (pausa ou outro Bino virou protagonista):
+  // descarta o load confirmado, pra próxima animação esperar o
+  // WebP carregar de novo em vez de armar o relógio no escuro.
+  useEffect(() => {
+    if (showPoster) setLoadedKey(null);
+  }, [showPoster]);
   useEffect(() => {
     if (reducedMotion || !animated) return;
     if (playing && loadedKey !== gestureKey) return;
@@ -559,7 +566,6 @@ function BinoAvatar({
     }
     return () => window.clearTimeout(timer);
   }, [playing, cycle, gestureKey, loadedKey, reducedMotion, animated]);
-  const showPoster = reducedMotion || !animated || !playing;
   return (
     <img
       key={gestureKey}

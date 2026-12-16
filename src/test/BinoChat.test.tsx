@@ -109,6 +109,37 @@ describe("chat do Bino", () => {
     localStorage.clear();
   });
 
+  it("gesto toca uma vez depois do load, pausa no pôster e intercala outro", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<BinoChat />);
+      const avatar = () =>
+        container.querySelector("[data-bino-situation]") as HTMLImageElement;
+      const firstSrc = avatar().getAttribute("src") ?? "";
+      expect(firstSrc.endsWith(".webp")).toBe(true);
+      expect(avatar().dataset.binoAnimated).toBe("true");
+      // Sem o WebP carregar, o relógio do gesto não anda.
+      act(() => vi.advanceTimersByTime(10000));
+      expect(avatar().getAttribute("src")).toBe(firstSrc);
+      fireEvent.load(avatar());
+      act(() => vi.advanceTimersByTime(4930));
+      // Pausa no pôster da mesma expressão.
+      expect(avatar().getAttribute("src")).toBe(firstSrc.replace(".webp", ".png"));
+      expect(avatar().dataset.binoAnimated).toBe("false");
+      fireEvent.load(avatar());
+      act(() => vi.advanceTimersByTime(4200));
+      // Outro gesto intercalado, sem repetir o anterior.
+      const nextSrc = avatar().getAttribute("src") ?? "";
+      expect(nextSrc.endsWith(".webp")).toBe(true);
+      expect(nextSrc).not.toBe(firstSrc);
+      // Erro de carga não trava: cai pra pausa no pôster.
+      fireEvent.error(avatar());
+      expect(avatar().getAttribute("src")).toBe(nextSrc.replace(".webp", ".png"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("mostra o botão do Bino e abre o chat com a saudação da primeira vez", () => {
     render(<BinoChat />);
 
