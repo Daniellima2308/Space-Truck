@@ -27,6 +27,7 @@ import {
   DEFAULT_OPENROUTER_MODEL,
   DEFAULT_OPENROUTER_MODEL_FALLBACK,
   endsWithClosingPhrase,
+  extractFullTank,
   fetchUserData,
   freightStatusForInsert,
   handleConfirmLaunch,
@@ -1941,7 +1942,7 @@ Deno.test("proposta: despesa de pedágio com verbo e valor", () => {
 
 Deno.test("proposta: abastecimento com posto e litros", () => {
   const proposal = parseProposal(
-    "registra abastecimento de R$ 1.240 no posto Graal, 200 litros de diesel",
+    "registra abastecimento de R$ 1.240 no posto Graal, 200 litros de diesel, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
@@ -1952,7 +1953,7 @@ Deno.test("proposta: abastecimento com posto e litros", () => {
 });
 
 Deno.test("proposta: abastecimento sem posto nem litros ainda propõe", () => {
-  const proposal = parseProposal("anota 300 reais de diesel", PROPOSAL_CTX);
+  const proposal = parseProposal("anota 300 reais de diesel, foi parcial", PROPOSAL_CTX);
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 300);
@@ -1983,14 +1984,14 @@ Deno.test("proposta: sem verbo de lançamento não propõe", () => {
 
 Deno.test("proposta: abasteci/abastecer também é verbo de lançamento", () => {
   const proposal = parseProposal(
-    "abasteci 300 de diesel no posto Graal",
+    "abasteci 300 de diesel no posto Graal, enchi o tanque",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 300);
   assertEquals(proposal.station, "Graal");
-  const infinitive = parseProposal("abastecer 250 reais de diesel", PROPOSAL_CTX);
+  const infinitive = parseProposal("abastecer 250 reais de diesel, tanque cheio", PROPOSAL_CTX);
   assert(infinitive !== null);
   assertEquals(infinitive.kind, "abastecimento");
   assertEquals(infinitive.value, 250);
@@ -2417,7 +2418,7 @@ Deno.test("sem viagem e com 2 caminhões, nenhum é escolhido no chute", async (
 
 Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inventa", () => {
   const proposal = parseProposal(
-    "registra abastecimento de 120 L de diesel por 600 reais",
+    "registra abastecimento de 120 L de diesel por 600 reais, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
@@ -2426,7 +2427,7 @@ Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inv
   assertEquals(proposal.liters, 120);
 
   const colado = parseProposal(
-    "abasteci 120L de diesel, paguei 600 reais",
+    "abasteci 120L de diesel, paguei 600 reais, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(colado !== null);
@@ -2441,7 +2442,7 @@ Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inv
 
   // Ponto decimal não é milhar: "1.5 L" é 1,5 litro, nunca 15.
   const decimal = parseProposal(
-    "abasteci 1.5 litros de diesel, paguei 10 reais",
+    "abasteci 1.5 litros de diesel, paguei 10 reais, foi parcial",
     PROPOSAL_CTX,
   );
   assert(decimal !== null);
@@ -2487,7 +2488,7 @@ Deno.test("proposta: ontem na frase vira a data de ontem; sem data, hoje", () =>
   assertEquals(virada.date, "2026-02-28");
 
   const anteontem = parseProposal(
-    "registra abastecimento de 300 reais de diesel anteontem",
+    "registra abastecimento de 300 reais de diesel anteontem, tanque cheio",
     PROPOSAL_CTX,
   );
   assert(anteontem !== null);
@@ -2593,6 +2594,7 @@ Deno.test("confirmação: data inexistente e valor que arredonda pra zero são r
 
   const fuelBase = {
     kind: "abastecimento",
+    fullTank: true,
     idempotencyKey: PROPOSAL_CTX.idempotencyKey,
     tripId: PROPOSAL_CTX.tripId,
     value: 600,
@@ -2689,7 +2691,22 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", 
       text: "Em qual posto foi? Se não lembrar, fala \"não sei\" que eu sigo sem.",
     },
   ];
-  const flow = launchFlow("posto Graal", history);
+  const tankQuestion = launchFlow("posto Graal", history);
+  assertEquals(tankQuestion.kind, "question");
+  if (tankQuestion.kind === "question") {
+    assertEquals(
+      tankQuestion.reply,
+      "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+    );
+  }
+  const flow = launchFlow("tanque cheio", [
+    ...history,
+    { role: "user" as const, text: "posto Graal" },
+    {
+      role: "bino" as const,
+      text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+    },
+  ]);
   assertEquals(flow.kind, "complete");
   if (flow.kind === "complete") {
     const proposal = proposalFromDraft(flow.draft, PROPOSAL_CTX);
@@ -2698,6 +2715,7 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", 
     assertEquals(proposal.value, 300);
     assertEquals(proposal.liters, 50);
     assertEquals(proposal.station, "Graal");
+    assertEquals(proposal.fullTank, true);
     // "amanhã" respeitado: hoje do contexto é 2026-12-15.
     assertEquals(proposal.date, "2026-12-16");
   }
@@ -3690,6 +3708,7 @@ Deno.test("notinha handler: abastecimento completo monta cartão pré-preenchido
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -3787,6 +3806,7 @@ Deno.test("notinha handler: valor borrado pede confirmação, nunca chuta", asyn
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -3864,6 +3884,7 @@ Deno.test("notinha: leitura inválida ou com dado pessoal não vira lançamento"
   assertEquals(validateReceipt({ kind: "despesa", value: "85" }), null);
   const comPlaca = validateReceipt({
     kind: "abastecimento",
+    fullTank: true,
     value: 700,
     liters: 150,
     station: "Posto ABC1D23",
@@ -3912,6 +3933,7 @@ Deno.test("notinha handler: data da legenda manda mais que a da foto", async () 
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4008,7 +4030,7 @@ Deno.test("notinha: negar o valor borrado não confirma o candidato", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (const negacao of ["não é esse", "não, esse valor não está certo"]) {
@@ -4032,7 +4054,7 @@ Deno.test("notinha: confirmação com 'não' depois ainda confirma", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4056,6 +4078,7 @@ Deno.test("notinha handler: correção na legenda sem verbo de lançamento vale"
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4088,7 +4111,7 @@ Deno.test("notinha: negação iniciada por 'isso' e repetir negando não confirm
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4123,6 +4146,7 @@ Deno.test("notinha handler: posto com número e data explícita na legenda", asy
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4204,6 +4228,7 @@ Deno.test("notinha handler: 'cancela' na legenda e foto nova sem legenda não he
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4275,6 +4300,7 @@ Deno.test("notinha handler: foto nova com legenda 'hoje' não completa coleta an
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4318,6 +4344,7 @@ Deno.test("notinha handler: valor depois do posto na legenda é correção", asy
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Outro",
@@ -4429,6 +4456,7 @@ Deno.test("notinha handler: valor em reais depois do posto na legenda é correç
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Outro",
@@ -4487,6 +4515,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
   const restoreSupabase = setSupabaseEnv();
   let receipt: unknown = {
     kind: "abastecimento",
+    fullTank: true,
     value: 700,
     liters: 150,
     station: "Graal",
@@ -4523,7 +4552,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
     const abastecimento = await handleRequest(
       binoChatRequest("usuario-notinha-16", {
         role: "chat",
-        message: "foi abastecimento, 150 litros no posto Graal",
+        message: "foi abastecimento, 150 litros no posto Graal, tanque cheio",
         image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
       }),
     );
@@ -4548,7 +4577,7 @@ Deno.test("notinha: negar o candidato e afirmar outro valor corrige o borrado", 
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4572,6 +4601,7 @@ Deno.test("notinha handler: data dia/mês na legenda manda mais que a da foto", 
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4633,6 +4663,7 @@ Deno.test("notinha handler: nome do posto com palavra de categoria não troca o 
     "generativelanguage.googleapis.com": () =>
       geminiReceipt({
         kind: "abastecimento",
+        fullTank: true,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4773,6 +4804,10 @@ Deno.test("resumo: intenções disparam, pergunta específica não é resumo", (
       "quanto gastei em comida?",
       "quanto gastei em pedágio?",
       "quanto gastei pra comida?",
+    "quanto gastei nos pedágios?",
+    "quanto gastei nas despesas?",
+    "quanto gastei do pedágio?",
+    "quanto gastei pro posto?",
       "quanto gastei para comida?",
       "quanto já ganhei com frete?",
       "como vejo o resumo da viagem?",
@@ -5519,6 +5554,154 @@ Deno.test("habilidades handler: legenda de foto não dispara habilidade", async 
     assertEquals(body.skillProposal, undefined);
     assertEquals(body.summary, undefined);
     assert(body.reply.includes("Vi tua foto"));
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
+  // Sem dizer: coleta pergunta, um pedaço por vez.
+  const flow = launchFlow(
+    "lança abastecimento de 700 reais, 150 litros no posto Graal",
+    [],
+  );
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assertEquals(
+      flow.reply,
+      "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+    );
+  }
+  const history = [
+    {
+      role: "user" as const,
+      text: "lança abastecimento de 700 reais, 150 litros no posto Graal",
+    },
+    {
+      role: "bino" as const,
+      text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+    },
+  ];
+  const parcial = launchFlow("foi parcial", history);
+  assertEquals(parcial.kind, "complete");
+  if (parcial.kind === "complete") {
+    assertEquals(
+      proposalFromDraft(parcial.draft, PROPOSAL_CTX)?.fullTank,
+      false,
+    );
+  }
+  const cheio = launchFlow("tanque cheio", history);
+  assertEquals(cheio.kind, "complete");
+  if (cheio.kind === "complete") {
+    assertEquals(proposalFromDraft(cheio.draft, PROPOSAL_CTX)?.fullTank, true);
+  }
+  // "não sei" não pula: sem resposta, sem cartão.
+  assertEquals(launchFlow("não sei", history).kind, "question");
+  // Negação nunca vira cheio.
+  assertEquals(extractFullTank("nao foi tanque cheio"), false);
+  assertEquals(extractFullTank("enchi o tanque"), true);
+  assertEquals(extractFullTank("abasteci 700 reais"), undefined);
+  // Confirmação sem o campo é recusada no servidor.
+  assertEquals(
+    validateProposalInput({
+      kind: "abastecimento",
+      idempotencyKey: PROPOSAL_CTX.idempotencyKey,
+      tripId: PROPOSAL_CTX.tripId,
+      value: 700,
+      liters: 150,
+      date: "2026-12-15",
+    }).ok,
+    false,
+  );
+});
+
+Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-marca", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  let receipt: unknown = {
+    kind: "abastecimento",
+    value: 700,
+    liters: 150,
+    station: "Graal",
+    date: "2026-12-14",
+    uncertainFields: [],
+  };
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () => geminiReceipt(receipt),
+  });
+  try {
+    const semIndicacao = await handleRequest(
+      binoChatRequest("usuario-tanque-1", {
+        role: "chat",
+        image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+      }),
+    );
+    const bodySem = await semIndicacao.json() as {
+      reply: string;
+      proposal?: unknown;
+    };
+    assertEquals(bodySem.proposal, undefined);
+    assert(
+      bodySem.reply.endsWith(
+        "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+      ),
+    );
+    // Resposta na coleta fecha com parcial gravado como parcial.
+    const flow = launchFlow("foi parcial", [
+      { role: "user" as const, text: "[Foto]" },
+      { role: "bino" as const, text: bodySem.reply },
+    ]);
+    assertEquals(flow.kind, "complete");
+    if (flow.kind === "complete") {
+      const proposal = proposalFromDraft(flow.draft, PROPOSAL_CTX);
+      assertEquals(proposal?.fullTank, false);
+      assertEquals(proposal?.value, 700);
+    }
+
+    receipt = {
+      kind: "abastecimento",
+      fullTank: true,
+      value: 700,
+      liters: 150,
+      station: "Graal",
+      date: "2026-12-14",
+      uncertainFields: [],
+    };
+    const comIndicacao = await handleRequest(
+      binoChatRequest("usuario-tanque-2", {
+        role: "chat",
+        image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+      }),
+    );
+    const bodyCom = await comIndicacao.json() as {
+      reply: string;
+      proposal?: Record<string, unknown>;
+    };
+    assert(bodyCom.reply.includes("tanque cheio"));
+    assertEquals(bodyCom.proposal?.fullTank, true);
+
+    // Indicação incerta não pré-marca: pergunta.
+    receipt = {
+      kind: "abastecimento",
+      fullTank: true,
+      value: 700,
+      liters: 150,
+      station: "Graal",
+      date: "2026-12-14",
+      uncertainFields: ["fullTank"],
+    };
+    const incerta = await handleRequest(
+      binoChatRequest("usuario-tanque-3", {
+        role: "chat",
+        image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+      }),
+    );
+    const bodyIncerta = await incerta.json() as { proposal?: unknown };
+    assertEquals(bodyIncerta.proposal, undefined);
   } finally {
     restore();
     restoreSupabase();

@@ -115,37 +115,6 @@ describe("chat do Bino", () => {
     localStorage.clear();
   });
 
-  it("gesto toca uma vez depois do load, pausa no pôster e intercala outro", () => {
-    vi.useFakeTimers();
-    try {
-      const { container } = render(<BinoChat />);
-      const avatar = () =>
-        container.querySelector("[data-bino-situation]") as HTMLImageElement;
-      const firstSrc = avatar().getAttribute("src") ?? "";
-      expect(firstSrc.endsWith(".webp")).toBe(true);
-      expect(avatar().dataset.binoAnimated).toBe("true");
-      // Sem o WebP carregar, o relógio do gesto não anda.
-      act(() => vi.advanceTimersByTime(10000));
-      expect(avatar().getAttribute("src")).toBe(firstSrc);
-      fireEvent.load(avatar());
-      act(() => vi.advanceTimersByTime(4930));
-      // Pausa no pôster da mesma expressão.
-      expect(avatar().getAttribute("src")).toBe(firstSrc.replace(".webp", ".png"));
-      expect(avatar().dataset.binoAnimated).toBe("false");
-      fireEvent.load(avatar());
-      act(() => vi.advanceTimersByTime(4200));
-      // Outro gesto intercalado, sem repetir o anterior.
-      const nextSrc = avatar().getAttribute("src") ?? "";
-      expect(nextSrc.endsWith(".webp")).toBe(true);
-      expect(nextSrc).not.toBe(firstSrc);
-      // Erro de carga não trava: cai pra pausa no pôster.
-      fireEvent.error(avatar());
-      expect(avatar().getAttribute("src")).toBe(nextSrc.replace(".webp", ".png"));
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("mostra o botão do Bino e abre o chat com a saudação da primeira vez", () => {
     render(<BinoChat />);
 
@@ -3888,6 +3857,37 @@ describe("cartão de lançamento do Bino", () => {
     localStorage.clear();
   });
 
+  it("gesto toca uma vez depois do load, pausa no pôster e intercala outro", () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<BinoChat />);
+      const avatar = () =>
+        container.querySelector("[data-bino-situation]") as HTMLImageElement;
+      const firstSrc = avatar().getAttribute("src") ?? "";
+      expect(firstSrc.endsWith(".webp")).toBe(true);
+      expect(avatar().dataset.binoAnimated).toBe("true");
+      // Sem o WebP carregar, o relógio do gesto não anda.
+      act(() => vi.advanceTimersByTime(10000));
+      expect(avatar().getAttribute("src")).toBe(firstSrc);
+      fireEvent.load(avatar());
+      act(() => vi.advanceTimersByTime(4930));
+      // Pausa no pôster da mesma expressão.
+      expect(avatar().getAttribute("src")).toBe(firstSrc.replace(".webp", ".png"));
+      expect(avatar().dataset.binoAnimated).toBe("false");
+      fireEvent.load(avatar());
+      act(() => vi.advanceTimersByTime(4200));
+      // Outro gesto intercalado, sem repetir o anterior.
+      const nextSrc = avatar().getAttribute("src") ?? "";
+      expect(nextSrc.endsWith(".webp")).toBe(true);
+      expect(nextSrc).not.toBe(firstSrc);
+      // Erro de carga não trava: cai pra pausa no pôster.
+      fireEvent.error(avatar());
+      expect(avatar().getAttribute("src")).toBe(nextSrc.replace(".webp", ".png"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("mostra o cartão com valor, categoria, data e viagem", async () => {
     const card = await sendAndGetCard();
     expect(within(card).getByText("Lançar despesa")).toBeInTheDocument();
@@ -3906,6 +3906,34 @@ describe("cartão de lançamento do Bino", () => {
     ).toBeInTheDocument();
     // Nada foi lançado só por mostrar o cartão.
     expect(confirmBinoProposalMock).not.toHaveBeenCalled();
+  });
+
+  it("cartão de abastecimento pergunta tanque e só confirma depois de escolher", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei o abastecimento pra ti. Confere aí:",
+      proposal: {
+        ...proposal,
+        kind: "abastecimento",
+        category: undefined,
+        categoryLabel: undefined,
+        description: undefined,
+        station: "Graal",
+        liters: 150,
+        value: 700,
+      },
+    });
+    const card = await sendAndGetCard();
+    expect(within(card).getByText("Foi tanque cheio?")).toBeInTheDocument();
+    expect(within(card).getByTestId("bino-proposal-confirm")).toBeDisabled();
+    expect(within(card).getByTestId("bino-proposal-tank-full")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(within(card).getByTestId("bino-proposal-tank-full"));
+    expect(within(card).getByTestId("bino-proposal-confirm")).toBeEnabled();
+    fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
+    expect(await within(card).findByText(/Tá lançado/i)).toBeInTheDocument();
+    expect(confirmBinoProposalMock).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "abastecimento", fullTank: true }),
+    );
+    expect(within(card).getByText("Cheio")).toBeInTheDocument();
   });
 
   it("confirmar lança, mostra Lançado com Desfazer, e desfazer volta", async () => {
