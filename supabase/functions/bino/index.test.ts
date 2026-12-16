@@ -8,6 +8,7 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   analyzeImage,
+  appendPxBeep,
   applyRules,
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
@@ -56,6 +57,9 @@ import {
   parseTankLevelQuestion,
   parseProposal,
   proposalFromDraft,
+  PX_BEEP_DURATION_MS,
+  PX_BEEP_FREQUENCY_HZ,
+  PX_BEEP_PAUSE_MS,
   refundRateLimit,
   refundVoiceRateLimit,
   removeTrailingClosingPhrase,
@@ -5746,9 +5750,12 @@ Deno.test("voz: WAV com C2PA sai só com a fala, sem ruído no final", async () 
     const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
     assertEquals(result.ok, true);
     assertEquals(result.audio?.voice, "Fenrir");
-    assertEquals(result.audio?.durationSeconds, 0.5);
+    // 0,5s de fala + pausa + bip de PX no fim (0,74s → 0,7).
+    assertEquals(result.audio?.durationSeconds, 0.7);
     const decoded = atob(result.audio!.data);
-    assertEquals(decoded.length, 44 + fala.length);
+    const beepBytes =
+      Math.round((24_000 * (PX_BEEP_PAUSE_MS + PX_BEEP_DURATION_MS)) / 1_000) * 2;
+    assertEquals(decoded.length, 44 + fala.length + beepBytes);
     assertEquals(decoded.includes("C2PA"), false);
   } finally {
     restore();
@@ -5772,6 +5779,51 @@ Deno.test("voz: limpeza apara silêncio do final e faz fade sem cortar fala", ()
   assertEquals(ateOFim.length, 24_000 * 2);
 });
 
+Deno.test("voz: bip de PX emenda pausa e tom depois da fala, sem cortar nada", () => {
+  const fala = pcmDeTeste(0.5, 8_000);
+  const comBip = appendPxBeep(fala, 24_000);
+  const pauseSamples = Math.round((24_000 * PX_BEEP_PAUSE_MS) / 1_000);
+  const beepSamples = Math.round((24_000 * PX_BEEP_DURATION_MS) / 1_000);
+  // Duração exata: fala + pausa + bip, nada a mais.
+  assertEquals(
+    comBip.length,
+    fala.length + (pauseSamples + beepSamples) * 2,
+  );
+  // A fala sai byte a byte igual na frente: o bip não corta sílaba.
+  assertEquals(comBip.subarray(0, fala.length), fala);
+  const view = new DataView(comBip.buffer, comBip.byteOffset, comBip.length);
+  const sample = (index: number) => view.getInt16(index * 2, true);
+  const falaSamples = fala.length / 2;
+  // Pausa é silêncio de verdade entre a fala e o bip.
+  for (let i = 0; i < pauseSamples; i += 1) {
+    assertEquals(sample(falaSamples + i), 0);
+  }
+  const beepStart = falaSamples + pauseSamples;
+  // Envelope suave: nasce e morre em zero, sem clique.
+  assertEquals(sample(beepStart), 0);
+  assertEquals(sample(beepStart + beepSamples - 1), 0);
+  let peak = 0;
+  let cycles = 0;
+  for (let i = 0; i < beepSamples; i += 1) {
+    peak = Math.max(peak, Math.abs(sample(beepStart + i)));
+    if (i > 0 && sample(beepStart + i - 1) < 0 && sample(beepStart + i) >= 0) {
+      cycles += 1;
+    }
+  }
+  // Audível, mas abaixo do pico da fala de teste (8.000).
+  assert(peak > 5_000 && peak < 8_000);
+  // Tom na frequência do PX: ciclos ≈ frequência × duração.
+  const expectedCycles = (PX_BEEP_FREQUENCY_HZ * PX_BEEP_DURATION_MS) / 1_000;
+  assert(Math.abs(cycles - expectedCycles) <= 2);
+  // Sem fala, sem bip solto; outra taxa escala pausa e bip juntos.
+  assertEquals(appendPxBeep(new Uint8Array(0), 24_000).length, 0);
+  assertEquals(
+    appendPxBeep(pcmDeTeste(0.5, 8_000), 16_000).length,
+    fala.length +
+      Math.round((16_000 * (PX_BEEP_PAUSE_MS + PX_BEEP_DURATION_MS)) / 1_000) * 2,
+  );
+});
+
 Deno.test("voz: texto falado sai sanitizado e sem markdown", () => {
   const spoken = voiceText("**Opa!** Teu CPF 123.456.789-09 e a placa ABC1D23 não vão pra fala.");
   assert(!spoken.includes("123.456.789-09"));
@@ -5789,7 +5841,8 @@ Deno.test("voz: Gemini TTS com Fenrir devolve WAV tocável e uso", async () => {
     assertEquals(result.ok, true);
     assertEquals(result.audio?.mimeType, "audio/wav");
     assertEquals(result.audio?.voice, "Fenrir");
-    assertEquals(result.audio?.durationSeconds, 0.5);
+    // 0,5s de fala + pausa + bip de PX (0,74s → 0,7).
+    assertEquals(result.audio?.durationSeconds, 0.7);
     assertEquals(result.usage?.audioTokens, 13);
     assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
     const config = calls[0].body.generationConfig as {

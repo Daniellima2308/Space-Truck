@@ -5666,7 +5666,8 @@ export async function analyzeImage(
 // ANTES de falar (CPF/placa/telefone nunca são falados), o áudio
 // gerado volta inline e não fica guardado no servidor. Falha de voz
 // nunca derruba a conversa: quem chama devolve o texto e o app cai
-// pra voz do celular avisando.
+// pra voz do celular avisando. Toda fala termina com bip de rádio
+// PX emendado no áudio (appendPxBeep).
 
 export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
 export const DEFAULT_GEMINI_TTS_VOICE = "Fenrir";
@@ -5842,6 +5843,69 @@ export function cleanVoicePcm(
   return out;
 }
 
+// Bip de rádio PX (roger beep) no fim de cada fala, pedido do
+// Daniel: terminou de falar, "bip" — igual soltar o PTT. Gerado em
+// código e emendado no PCM aqui no servidor, antes de embrulhar o
+// WAV: um lugar só cobre o Ouvir e a resposta a áudio, na bolha e
+// na miniatura, sem depender de WebAudio/autoplay no celular e sem
+// arquivo de áudio. Parar a voz no meio nunca chega no bip, porque
+// ele é literalmente o fim do arquivo. A voz do celular (fallback)
+// ganha o mesmo bip no cliente, via WebAudio.
+export const PX_BEEP_FREQUENCY_HZ = 1_200;
+export const PX_BEEP_DURATION_MS = 150;
+/** Pausa extra depois da fala, além da folga de 100 ms da limpeza. */
+export const PX_BEEP_PAUSE_MS = 90;
+// ~22% do fundo de escala: audível na cabine, abaixo do pico da voz.
+const PX_BEEP_AMPLITUDE = 7_200;
+
+/**
+ * Emenda pausa + bip PX depois da fala, sem tocar num sample dela:
+ * a fala sai byte a byte igual na frente, o bip vem atrás. Envelope
+ * suave (ataque e queda em cosseno) pra não estalar nas pontas.
+ * PCM vazio volta vazio — bip sozinho, sem fala, não existe.
+ */
+export function appendPxBeep(
+  pcm: Uint8Array,
+  sampleRate: number = TTS_SAMPLE_RATE,
+): Uint8Array {
+  const speechSamples = Math.floor(pcm.length / 2);
+  if (speechSamples === 0 || sampleRate <= 0) return pcm.slice(0, 0);
+  const pauseSamples = Math.round((sampleRate * PX_BEEP_PAUSE_MS) / 1_000);
+  const beepSamples = Math.round((sampleRate * PX_BEEP_DURATION_MS) / 1_000);
+  const attackSamples = Math.min(
+    beepSamples,
+    Math.round(sampleRate * 0.012),
+  );
+  const releaseSamples = Math.min(
+    beepSamples,
+    Math.round(sampleRate * 0.04),
+  );
+  const out = new Uint8Array((speechSamples + pauseSamples + beepSamples) * 2);
+  out.set(pcm.subarray(0, speechSamples * 2), 0);
+  const view = new DataView(out.buffer);
+  const beepStart = speechSamples + pauseSamples;
+  for (let i = 0; i < beepSamples; i += 1) {
+    let gain = 1;
+    if (i < attackSamples) {
+      gain = Math.min(gain, 0.5 - 0.5 * Math.cos((Math.PI * i) / attackSamples));
+    }
+    const fromEnd = beepSamples - 1 - i;
+    if (fromEnd < releaseSamples) {
+      gain = Math.min(
+        gain,
+        0.5 - 0.5 * Math.cos((Math.PI * fromEnd) / releaseSamples),
+      );
+    }
+    const wave = Math.sin((2 * Math.PI * PX_BEEP_FREQUENCY_HZ * i) / sampleRate);
+    view.setInt16(
+      (beepStart + i) * 2,
+      Math.round(PX_BEEP_AMPLITUDE * gain * wave),
+      true,
+    );
+  }
+  return out;
+}
+
 export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> {
   const spoken = voiceText(text);
   if (!spoken) {
@@ -5933,13 +5997,15 @@ export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> 
     if (rawPcm.length < sampleRate * 2 * 0.1) {
       return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
     }
-    const cleanPcm = cleanVoicePcm(rawPcm, sampleRate);
+    // Fala limpa + bip de PX no fim: a duração que o app mostra já
+    // conta pausa e bip, senão a barra de progresso mente no final.
+    const finalPcm = appendPxBeep(cleanVoicePcm(rawPcm, sampleRate), sampleRate);
     return {
       ok: true,
       audio: {
-        data: pcmToWavBase64(cleanPcm, sampleRate),
+        data: pcmToWavBase64(finalPcm, sampleRate),
         mimeType: "audio/wav",
-        durationSeconds: Math.round((cleanPcm.length / (sampleRate * 2)) * 10) / 10,
+        durationSeconds: Math.round((finalPcm.length / (sampleRate * 2)) * 10) / 10,
         provider: "gemini",
         model,
         voice,

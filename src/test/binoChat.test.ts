@@ -7,6 +7,8 @@ import {
   callBinoAudio,
   callBinoVoice,
   parseBinoVoiceAudio,
+  playBinoPxBeep,
+  BINO_PX_BEEP_FREQUENCY_HZ,
   callBinoChat,
   binoImagePayloadFromDataUrl,
   callBinoImage,
@@ -2108,6 +2110,59 @@ describe("voz do Bino (Gemini TTS)", () => {
     const out = await callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []);
     expect(out.voiceAudio).toBeUndefined();
     expect(out.voiceFallback).toBe(true);
+  });
+
+  it("bip de PX do fallback: tom curto gerado, sem arquivo", () => {
+    const oscillators: Array<{
+      type: string;
+      frequency: { setValueAtTime: ReturnType<typeof vi.fn> };
+      connect: ReturnType<typeof vi.fn>;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+    }> = [];
+    class FakeAudioContext {
+      state = "running";
+      currentTime = 10;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator() {
+        const oscillator = {
+          type: "",
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+        };
+        oscillators.push(oscillator);
+        return oscillator;
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+        };
+      }
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: FakeAudioContext,
+    });
+    expect(playBinoPxBeep()).toBe(true);
+    expect(oscillators).toHaveLength(1);
+    expect(oscillators[0].type).toBe("sine");
+    expect(oscillators[0].frequency.setValueAtTime).toHaveBeenCalledWith(
+      BINO_PX_BEEP_FREQUENCY_HZ,
+      expect.any(Number),
+    );
+    // Começa depois da pausinha e dura ~150 ms.
+    const start = oscillators[0].start.mock.calls[0][0] as number;
+    const stop = oscillators[0].stop.mock.calls[0][0] as number;
+    expect(start).toBeGreaterThan(10);
+    expect(stop - start).toBeGreaterThan(0.14);
+    expect(stop - start).toBeLessThan(0.2);
   });
 
   it("voz falada não fica guardada no celular ao salvar", () => {

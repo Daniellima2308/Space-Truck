@@ -3630,6 +3630,36 @@ describe("cobertura do chat do Bino", () => {
     });
     // O componente lê o construtor global, igual ao navegador.
     vi.stubGlobal("SpeechSynthesisUtterance", UtteranceMock);
+    // Bip de PX do fallback: conta os osciladores que tocaram.
+    const beepStarts: number[] = [];
+    class FakeBeepContext {
+      state = "running";
+      currentTime = 0;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator() {
+        return {
+          type: "",
+          frequency: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          start: (when: number) => beepStarts.push(when),
+          stop: vi.fn(),
+        };
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+        };
+      }
+    }
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      value: FakeBeepContext,
+    });
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.change(screen.getByTestId("bino-chat-input"), {
@@ -3666,6 +3696,17 @@ describe("cobertura do chat do Bino", () => {
     fireEvent.click(listen);
     expect(cancelSpeech).toHaveBeenCalled();
     expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+    // Parou no meio: o onend do cancelamento NÃO bipa.
+    speak.mock.calls[0][0].onend?.();
+    expect(beepStarts).toHaveLength(0);
+    // Ouvir de novo e deixar terminar: aí sim, bip de PX no fim.
+    fireEvent.click(listen);
+    await waitFor(() => expect(speak).toHaveBeenCalledTimes(2));
+    speak.mock.calls[1][0].onend?.();
+    expect(beepStarts).toHaveLength(1);
+    await waitFor(() =>
+      expect(listen).toHaveAttribute("aria-label", "Ouvir resposta"),
+    );
 
     const likes = screen.getAllByTestId("bino-action-like");
     fireEvent.click(likes[likes.length - 1]);

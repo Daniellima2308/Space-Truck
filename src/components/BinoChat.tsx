@@ -91,6 +91,8 @@ import {
   mapBinoChatError,
   markBinoAsUsed,
   markPendingBinoMessageManualOnly,
+  playBinoPxBeep,
+  primeBinoPxBeep,
   queueBinoMessageForChat,
   removePendingBinoMessage,
   renameBinoConversation,
@@ -716,6 +718,10 @@ export function BinoReplyActions({
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const voiceAbortRef = useRef<AbortController | null>(null);
+  // Fala da voz do celular em andamento. Parar limpa isto ANTES de
+  // cancelar: o onend que o cancelamento dispara não pode bipar —
+  // bip de PX é só quando a fala termina de verdade.
+  const phoneVoiceRef = useRef<object | null>(null);
   const canSpeakFallback =
     typeof window !== "undefined" && "speechSynthesis" in window;
   const speakingRef = useRef(false);
@@ -728,6 +734,7 @@ export function BinoReplyActions({
   const stopSpeaking = () => {
     voiceAbortRef.current?.abort();
     voiceAbortRef.current = null;
+    phoneVoiceRef.current = null;
     if (voiceAudioRef.current) {
       voiceAudioRef.current.pause();
       voiceAudioRef.current = null;
@@ -741,6 +748,7 @@ export function BinoReplyActions({
   useEffect(
     () => () => {
       voiceAbortRef.current?.abort();
+      phoneVoiceRef.current = null;
       // Limpa a referência antes de pausar: a rejeição do play()
       // pendente vira cancelamento, não fallback depois de sair.
       const audio = voiceAudioRef.current;
@@ -759,6 +767,9 @@ export function BinoReplyActions({
       return;
     }
     setVoiceNotice("Minha voz falhou agora — vou falar com a voz do celular.");
+    // Acorda o WebAudio já no começo: no fim da fala o bip de PX
+    // precisa tocar sem gesto novo. Na minha voz ele já vem no áudio.
+    primeBinoPxBeep();
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(
       stripBinoMarkdown(message.text),
@@ -768,8 +779,20 @@ export function BinoReplyActions({
       .getVoices()
       .find((candidate) => candidate.lang.toLowerCase().startsWith("pt"));
     if (voice) utterance.voice = voice;
-    utterance.onend = () => setSpeaking(false);
-    utterance.onerror = () => setSpeaking(false);
+    const phoneVoice = {};
+    phoneVoiceRef.current = phoneVoice;
+    utterance.onend = () => {
+      // Parou no meio (ou outra voz tomou o lugar): sem bip.
+      if (phoneVoiceRef.current !== phoneVoice) return;
+      phoneVoiceRef.current = null;
+      playBinoPxBeep();
+      setSpeaking(false);
+    };
+    utterance.onerror = () => {
+      if (phoneVoiceRef.current !== phoneVoice) return;
+      phoneVoiceRef.current = null;
+      setSpeaking(false);
+    };
     setSpeaking(true);
     window.speechSynthesis.speak(utterance);
   };

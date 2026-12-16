@@ -1592,6 +1592,75 @@ export function parseBinoVoiceAudio(raw: unknown): BinoVoiceAudio | undefined {
   };
 }
 
+/**
+ * Bip de rádio PX no fim da fala. Na minha voz de verdade ele já vem
+ * emendado no áudio pelo servidor; aqui é só pro fallback da voz do
+ * celular, que não tem arquivo pra emendar — mesmo tom, mesma
+ * duração, gerado via WebAudio, sem arquivo. Falha em silêncio:
+ * bip é enfeite, nunca pode quebrar a fala.
+ */
+export const BINO_PX_BEEP_FREQUENCY_HZ = 1_200;
+export const BINO_PX_BEEP_DURATION_SECONDS = 0.15;
+const BINO_PX_BEEP_PAUSE_SECONDS = 0.09;
+const BINO_PX_BEEP_VOLUME = 0.18;
+
+let pxBeepContext: AudioContext | null = null;
+
+function getPxBeepContext(): AudioContext | null {
+  if (typeof window === "undefined") return null;
+  if (pxBeepContext && pxBeepContext.state !== "closed") return pxBeepContext;
+  const AudioCtor =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtor) return null;
+  try {
+    pxBeepContext = new AudioCtor();
+  } catch {
+    return null;
+  }
+  return pxBeepContext;
+}
+
+/**
+ * Acorda o WebAudio ainda no toque que começou a fala: contexto
+ * criado só no fim da fala nasce suspenso no celular e o bip some.
+ */
+export function primeBinoPxBeep(): void {
+  const context = getPxBeepContext();
+  if (context?.state === "suspended") {
+    void context.resume().catch(() => undefined);
+  }
+}
+
+export function playBinoPxBeep(): boolean {
+  const context = getPxBeepContext();
+  if (!context) return false;
+  try {
+    if (context.state === "suspended") {
+      void context.resume().catch(() => undefined);
+    }
+    const start = context.currentTime + BINO_PX_BEEP_PAUSE_SECONDS;
+    const end = start + BINO_PX_BEEP_DURATION_SECONDS;
+    const oscillator = context.createOscillator();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(BINO_PX_BEEP_FREQUENCY_HZ, start);
+    const gain = context.createGain();
+    // Envelope suave nas pontas pra não estalar, igual ao do servidor.
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(BINO_PX_BEEP_VOLUME, start + 0.012);
+    gain.gain.setValueAtTime(BINO_PX_BEEP_VOLUME, end - 0.04);
+    gain.gain.linearRampToValueAtTime(0, end);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(start);
+    oscillator.stop(end + 0.02);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function readErrorReasonCode(error: unknown): Promise<string | undefined> {
   const context = (error as { context?: unknown } | null)?.context;
   if (context && typeof (context as Response).json === "function") {
