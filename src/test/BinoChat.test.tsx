@@ -19,6 +19,8 @@ const callBinoImageMock = vi.hoisted(() => vi.fn());
 const compressBinoImageMock = vi.hoisted(() => vi.fn());
 const confirmBinoProposalMock = vi.hoisted(() => vi.fn());
 const undoBinoRecordMock = vi.hoisted(() => vi.fn());
+const confirmBinoSkillMock = vi.hoisted(() => vi.fn());
+const undoBinoSkillMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/context/auth-context", () => ({
   useAuth: () => ({ user: authMock.user }),
@@ -44,6 +46,8 @@ vi.mock("@/lib/binoChat", async (importOriginal) => {
     compressBinoImage: compressBinoImageMock,
     confirmBinoProposal: confirmBinoProposalMock,
     undoBinoRecord: undoBinoRecordMock,
+    confirmBinoSkill: confirmBinoSkillMock,
+    undoBinoSkill: undoBinoSkillMock,
   };
 });
 
@@ -81,7 +85,9 @@ vi.mock("@/lib/icons", () => ({
   iconThumbsUp: {},
   iconThumbsUpOutline: {},
   iconTrash2: {},
+  iconTruck: {},
   iconVolume2: {},
+  iconWallet: {},
   iconX: {},
 }));
 
@@ -4943,4 +4949,208 @@ describe("foto e memória do Bino", () => {
     expect(callBinoChatMock).not.toHaveBeenCalled();
   });
 
+});
+
+describe("cartões de habilidade e resumo do Bino", () => {
+  const skill = {
+    name: "abrir_viagem" as const,
+    idempotencyKey: "77777777-7777-4777-8777-777777777777",
+    vehicleId: "88888888-8888-4888-8888-888888888888",
+    vehicleLabel: "1513 truck grade baixa",
+  };
+  const summary = {
+    tripLabel: "Osório → São Paulo",
+    freightsCount: 3,
+    freightsTotal: 12450,
+    commissionsTotal: 2116.5,
+    expensesCount: 7,
+    expensesTotal: 843.2,
+    fuelingsCount: 4,
+    fuelingsTotal: 2890.4,
+    litersTotal: 462,
+    balance: 6599.9,
+    averageKmPerLiter: 3.2,
+    distanceKm: 1478,
+  };
+
+  const send = async (text: string, refreshData?: () => Promise<void>) => {
+    render(
+      refreshData ? (
+        <AppContext.Provider
+          value={{ refreshData } as unknown as AppContextType}
+        >
+          <BinoChat />
+        </AppContext.Provider>
+      ) : (
+        <BinoChat />
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: text },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    authMock.user = { id: "conta-a" };
+    callBinoChatWithProposalMock.mockReset();
+    confirmBinoSkillMock.mockReset();
+    confirmBinoSkillMock.mockResolvedValue({
+      record: { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+      alreadySaved: false,
+    });
+    undoBinoSkillMock.mockReset();
+    undoBinoSkillMock.mockResolvedValue(undefined);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    callBinoChatWithProposalMock.mockReset();
+    callBinoChatWithProposalMock.mockImplementation(
+      async (text: string, history: unknown, signal?: AbortSignal) => ({
+        reply: signal
+          ? await callBinoChatMock(text, history, signal)
+          : await callBinoChatMock(text, history),
+      }),
+    );
+    vi.restoreAllMocks();
+    localStorage.clear();
+  });
+
+  it("mostra o cartão Abrir viagem, confirmar abre e desfazer volta", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei a abertura da viagem pra ti. Confere aí:",
+      skillProposal: skill,
+    });
+    const refreshData = vi.fn().mockResolvedValue(undefined);
+    await send("Abre uma viagem pra mim", refreshData);
+    const card = await screen.findByTestId("bino-skill-card");
+    expect(within(card).getByText("Abrir viagem")).toBeInTheDocument();
+    expect(within(card).getByTestId("bino-skill-vehicle")).toHaveTextContent(
+      "1513 truck grade baixa",
+    );
+    // Nada foi aberto só por mostrar o cartão.
+    expect(confirmBinoSkillMock).not.toHaveBeenCalled();
+
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+    expect(await within(card).findByText(/Tá aberta/i)).toBeInTheDocument();
+    expect(confirmBinoSkillMock).toHaveBeenCalledWith(skill);
+    expect(refreshData).toHaveBeenCalled();
+
+    fireEvent.click(within(card).getByTestId("bino-skill-undo"));
+    expect(await within(card).findByText(/^Desfeito$/i)).toBeInTheDocument();
+    expect(undoBinoSkillMock).toHaveBeenCalledWith({
+      table: "trips",
+      id: "99999999-9999-4999-8999-999999999999",
+    });
+  });
+
+  it("cancelar o cartão de viagem não abre nada", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei a abertura da viagem pra ti. Confere aí:",
+      skillProposal: skill,
+    });
+    await send("Abre uma viagem pra mim");
+    const card = await screen.findByTestId("bino-skill-card");
+    fireEvent.click(within(card).getByTestId("bino-skill-cancel"));
+    expect(await within(card).findByText(/^Cancelado$/i)).toBeInTheDocument();
+    expect(card.className).toContain("opacity-60");
+    expect(confirmBinoSkillMock).not.toHaveBeenCalled();
+  });
+
+  it("erro incerto ao abrir tira o Cancelar e tentar de novo abre", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei a abertura da viagem pra ti. Confere aí:",
+      skillProposal: skill,
+    });
+    confirmBinoSkillMock.mockRejectedValueOnce(
+      new BinoChatError(
+        "Não sei se abri essa viagem. Toca em tentar de novo — se já tiver aberto, não abre duas vezes.",
+      ),
+    );
+    await send("Abre uma viagem pra mim");
+    const card = await screen.findByTestId("bino-skill-card");
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+    expect(await within(card).findByTestId("bino-skill-error")).toHaveTextContent(
+      /Não sei se abri essa viagem/i,
+    );
+    expect(within(card).queryByTestId("bino-skill-cancel")).not.toBeInTheDocument();
+    expect(within(card).getByText(/Não sei se abriu/i)).toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+    expect(await within(card).findByText(/Tá aberta/i)).toBeInTheDocument();
+    expect(confirmBinoSkillMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("mostra o resumo com saldo, linhas e média", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Fechei as contas da viagem pra ti. Olha como tá:",
+      summary,
+    });
+    await send("Como tá a viagem?");
+    const card = await screen.findByTestId("bino-summary-card");
+    expect(within(card).getByText("Resumo da viagem")).toBeInTheDocument();
+    expect(within(card).getByText("Osório → São Paulo")).toBeInTheDocument();
+    expect(within(card).getByTestId("bino-summary-balance")).toHaveTextContent(
+      /\+.*6\.599,90/,
+    );
+    expect(within(card).getByText("Fretes (3)")).toBeInTheDocument();
+    expect(within(card).getByText(/12\.450,00/)).toBeInTheDocument();
+    expect(within(card).getByText("Comissões")).toBeInTheDocument();
+    expect(within(card).getByText("Despesas (7)")).toBeInTheDocument();
+    expect(within(card).getByText("Abastecimentos (4)")).toBeInTheDocument();
+    expect(within(card).getByText(/462 L/)).toBeInTheDocument();
+    expect(within(card).getByText("Média")).toBeInTheDocument();
+    expect(within(card).getByText(/3,2 km\/L/)).toBeInTheDocument();
+    expect(within(card).getByText("Distância")).toBeInTheDocument();
+    expect(within(card).getByText(/1\.478 km/)).toBeInTheDocument();
+  });
+
+  it("resumo sem média não mostra média nem distância; saldo negativo tem sinal", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Olha como tá:",
+      summary: {
+        ...summary,
+        balance: -1409.6,
+        averageKmPerLiter: null,
+        distanceKm: null,
+      },
+    });
+    await send("Como tá a viagem?");
+    const card = await screen.findByTestId("bino-summary-card");
+    expect(within(card).getByTestId("bino-summary-balance")).toHaveTextContent(
+      /−.*1\.409,60/,
+    );
+    expect(within(card).queryByText("Média")).not.toBeInTheDocument();
+    expect(within(card).queryByText(/km\/L/)).not.toBeInTheDocument();
+    expect(within(card).queryByText("Distância")).not.toBeInTheDocument();
+  });
+
+  it("refazer troca o resumo junto do texto, sem duplicar cartão", async () => {
+    callBinoChatWithProposalMock
+      .mockResolvedValueOnce({ reply: "Olha como tá:", summary })
+      .mockResolvedValueOnce({
+        reply: "Refiz as contas:",
+        summary: { ...summary, balance: 7000, freightsTotal: 12850.1 },
+      });
+    await send("Como tá a viagem?");
+    const card = await screen.findByTestId("bino-summary-card");
+    expect(within(card).getByTestId("bino-summary-balance")).toHaveTextContent(
+      /6\.599,90/,
+    );
+
+    const menus = screen.getAllByTestId("bino-action-redo-menu");
+    fireEvent.click(menus[menus.length - 1]);
+    const redos = screen.getAllByTestId("bino-action-redo");
+    fireEvent.click(redos[redos.length - 1]);
+
+    expect(await screen.findByText("Refiz as contas:")).toBeInTheDocument();
+    const cards = screen.getAllByTestId("bino-summary-card");
+    expect(cards).toHaveLength(1);
+    expect(within(cards[0]).getByTestId("bino-summary-balance")).toHaveTextContent(
+      /7\.000,00/,
+    );
+  });
 });

@@ -11,8 +11,10 @@ import {
   applyRules,
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
+  BINO_SKILLS,
   buildImagePrompt,
   buildTripLabel,
+  buildTripSummary,
   buildUserDataSummary,
   chatCommandReply,
   callBrain,
@@ -28,12 +30,19 @@ import {
   fetchUserData,
   freightStatusForInsert,
   handleConfirmLaunch,
+  handleConfirmSkill,
   handleRequest,
   handleUndoLaunch,
+  handleUndoSkill,
   hasSensitiveData,
   isAdminUserId,
   isLaunchIntent,
+  isOpenTripIntent,
+  isTripSummaryIntent,
   launchFlow,
+  matchVehicleAnswer,
+  openTripFlow,
+  parseVehicleChoiceQuestion,
   isTransientProviderStatus,
   MAX_AUDIO_BYTES,
   MAX_HISTORY_MESSAGES,
@@ -54,6 +63,7 @@ import {
   validateReceipt,
   validateBinoHistory,
   validateProposalInput,
+  validateSkillProposalInput,
 } from "./index.ts";
 
 // ---------------------------------------------------------------------------
@@ -2511,8 +2521,8 @@ Deno.test("resumo: abastecimento rateado usa allocated_value nos totais", () => 
   });
   assert(summary.includes("Abastecimentos da viagem: 2, total R$\u00a0500,00") ||
     summary.includes("total R$ 500,00"));
-  // Saldo e custo por km também usam o rateado: 5000 - 500 = 4500.
-  assert(summary.includes("4.500"));
+  // Saldo usa o rateado e desconta comissão: 5000 - 850 - 500 = 3650.
+  assert(summary.includes("3.650"));
   assert(summary.includes("R$\u00a00,50 por km") || summary.includes("R$ 0,50 por km"));
 });
 
@@ -4642,6 +4652,788 @@ Deno.test("notinha handler: nome do posto com palavra de categoria não troca o 
     assertEquals(body.proposal?.kind, "abastecimento");
     assertEquals(body.proposal?.liters, 150);
     assertEquals(body.proposal?.station, "Café da Estrada");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Habilidades do Bino (abrir viagem + resumo, docs/bino-habilidades.md)
+// ---------------------------------------------------------------------------
+
+const SKILL_VEHICLE_1 = {
+  id: "33333333-3333-4333-8333-333333333333",
+  brand: "Scania",
+  model: "R450",
+  year: 2021,
+};
+const SKILL_VEHICLE_2 = {
+  id: "44444444-4444-4444-8444-444444444444",
+  brand: "Volvo",
+  model: "FH",
+  year: 2020,
+};
+const SKILL_KEY = "55555555-5555-4555-8555-555555555555";
+
+Deno.test("habilidades: catálogo cobre agora e depois, com risco e confirmação", () => {
+  const byName = new Map(BINO_SKILLS.map((skill) => [skill.name, skill]));
+  for (
+    const name of [
+      "lancar_despesa",
+      "lancar_abastecimento",
+      "lancar_frete",
+      "abrir_viagem",
+      "resumo_viagem",
+    ]
+  ) {
+    assertEquals(byName.get(name)?.status, "ativa", name);
+  }
+  for (
+    const name of [
+      "fechar_viagem",
+      "consultar_media_nivel",
+      "manutencao",
+      "veiculos",
+      "space_px",
+    ]
+  ) {
+    assertEquals(byName.get(name)?.status, "depois", name);
+  }
+  for (const skill of BINO_SKILLS) {
+    assert(skill.description.length > 10, skill.name);
+    assert(["baixo", "medio", "alto"].includes(skill.risk), skill.name);
+    // Escrita sempre confirma no cartão; leitura nunca pede confirmação.
+    assertEquals(
+      skill.requiresConfirmation,
+      skill.kind === "escrita",
+      skill.name,
+    );
+  }
+  assertEquals(byName.get("abrir_viagem")?.params, ["vehicleId"]);
+});
+
+Deno.test("abrir viagem: intenções da fala real disparam, como e negação não", () => {
+  for (
+    const fala of [
+      "abre uma viagem",
+      "inicia uma viagem pra mim",
+      "quero abrir viagem",
+      "começa uma viagem nova",
+      "Abre viagem aí pra mim",
+      "preciso de uma viagem nova",
+      "cria uma viagem",
+      "pode abrir uma viagem pra mim?",
+      "quero que tu abra uma viagem",
+    ]
+  ) {
+    assert(isOpenTripIntent(fala), fala);
+  }
+  for (
+    const fala of [
+      "como abro uma viagem?",
+      "como faço pra abrir uma viagem?",
+      "onde abre uma viagem?",
+      "não quero abrir viagem agora",
+      "não abre viagem ainda",
+      "abri uma viagem ontem",
+      "abre o aplicativo pra mim",
+      "a viagem tá aberta?",
+    ]
+  ) {
+    assert(!isOpenTripIntent(fala), fala);
+  }
+});
+
+Deno.test("resumo: intenções disparam, pergunta específica não é resumo", () => {
+  for (
+    const fala of [
+      "como tá indo",
+      "como está a viagem?",
+      "resumo da viagem",
+      "quanto já gastei",
+      "quanto já ganhei nessa viagem?",
+      "saldo da viagem",
+      "me mostra o resumo",
+      "quanto eu já gastei?",
+    ]
+  ) {
+    assert(isTripSummaryIntent(fala), fala);
+  }
+  for (
+    const fala of [
+      "quanto gastei de pedágio ontem?",
+      "como vejo o resumo da viagem?",
+      "onde fica o resumo?",
+      "não quero o resumo da viagem",
+      "como tá o tempo na estrada?",
+    ]
+  ) {
+    assert(!isTripSummaryIntent(fala), fala);
+  }
+});
+
+Deno.test("abrir viagem: sem caminhão orienta cadastrar, sem cartão", () => {
+  const flow = openTripFlow("abre uma viagem", [], [], [], SKILL_KEY);
+  assertEquals(flow.kind, "info");
+  if (flow.kind === "info") assert(flow.reply.includes("Veículos"));
+});
+
+Deno.test("abrir viagem: um caminhão livre monta o cartão direto", () => {
+  const flow = openTripFlow(
+    "inicia uma viagem pra mim",
+    [],
+    [SKILL_VEHICLE_1],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "proposal");
+  if (flow.kind === "proposal") {
+    assertEquals(flow.skillProposal, {
+      name: "abrir_viagem",
+      idempotencyKey: SKILL_KEY,
+      vehicleId: SKILL_VEHICLE_1.id,
+      vehicleLabel: "Scania R450 2021",
+    });
+  }
+});
+
+Deno.test("abrir viagem: único caminhão já com viagem aberta não monta cartão", () => {
+  const flow = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1],
+    [{ id: PROPOSAL_CTX.tripId, vehicle_id: SKILL_VEHICLE_1.id, status: "open" }],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "info");
+  if (flow.kind === "info") {
+    assert(flow.reply.includes("já tem uma viagem aberta"));
+    assert(flow.reply.includes("Scania R450 2021"));
+  }
+});
+
+Deno.test("abrir viagem: vários livres pergunta com lista numerada", () => {
+  const flow = openTripFlow(
+    "quero abrir viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "question");
+  if (flow.kind === "question") {
+    assert(flow.reply.includes("1) Scania R450 2021"));
+    assert(flow.reply.includes("2) Volvo FH 2020"));
+    const parsed = parseVehicleChoiceQuestion(flow.reply);
+    assertEquals(parsed?.labels, ["Scania R450 2021", "Volvo FH 2020"]);
+    assertEquals(parsed?.repeat, false);
+  }
+});
+
+Deno.test("abrir viagem: escolha por número, ordinal e nome monta o cartão", () => {
+  const question = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(question.kind, "question");
+  if (question.kind !== "question") return;
+  const history = [
+    { role: "user" as const, text: "abre uma viagem" },
+    { role: "bino" as const, text: question.reply },
+  ];
+  for (
+    const [resposta, vehicle] of [
+      ["2", SKILL_VEHICLE_2],
+      ["o segundo", SKILL_VEHICLE_2],
+      ["o Volvo", SKILL_VEHICLE_2],
+      ["FH", SKILL_VEHICLE_2],
+      ["1", SKILL_VEHICLE_1],
+      ["Scania", SKILL_VEHICLE_1],
+      ["R450", SKILL_VEHICLE_1],
+    ] as const
+  ) {
+    const flow = openTripFlow(
+      resposta,
+      history,
+      [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+      [],
+      SKILL_KEY,
+    );
+    assertEquals(flow.kind, "proposal", resposta);
+    if (flow.kind === "proposal") {
+      assertEquals(flow.skillProposal.vehicleId, vehicle.id, resposta);
+    }
+  }
+  // Nome ambíguo entre dois do mesmo modelo nunca chuta.
+  assertEquals(
+    matchVehicleAnswer("Scania", ["Scania R450 2021", "Scania P360 2019"]),
+    null,
+  );
+  assertEquals(matchVehicleAnswer("3", ["Scania R450 2021", "Volvo FH 2020"]), null);
+});
+
+Deno.test("abrir viagem: cancelar a escolha encerra sem cartão", () => {
+  const question = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(question.kind, "question");
+  if (question.kind !== "question") return;
+  const history = [
+    { role: "user" as const, text: "abre uma viagem" },
+    { role: "bino" as const, text: question.reply },
+  ];
+  for (const resposta of ["cancela", "deixa pra lá"]) {
+    const flow = openTripFlow(
+      resposta,
+      history,
+      [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+      [],
+      SKILL_KEY,
+    );
+    assertEquals(flow.kind, "cancelled", resposta);
+  }
+});
+
+Deno.test("abrir viagem: resposta que não casa repete uma vez e depois desiste", () => {
+  const question = openTripFlow(
+    "abre uma viagem",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(question.kind, "question");
+  if (question.kind !== "question") return;
+  const history = [
+    { role: "user" as const, text: "abre uma viagem" },
+    { role: "bino" as const, text: question.reply },
+    { role: "user" as const, text: "o azul" },
+  ];
+  const repeat = openTripFlow(
+    "o azul",
+    history.slice(0, 2),
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(repeat.kind, "question");
+  if (repeat.kind !== "question") return;
+  assertEquals(parseVehicleChoiceQuestion(repeat.reply)?.repeat, true);
+  const desiste = openTripFlow(
+    "sei lá",
+    [...history, { role: "bino" as const, text: repeat.reply }],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(desiste.kind, "info");
+});
+
+Deno.test("abrir viagem: caminhão citado pelo nome dispensa a pergunta", () => {
+  const flow = openTripFlow(
+    "abre uma viagem no Volvo",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [],
+    SKILL_KEY,
+  );
+  assertEquals(flow.kind, "proposal");
+  if (flow.kind === "proposal") {
+    assertEquals(flow.skillProposal.vehicleId, SKILL_VEHICLE_2.id);
+  }
+  // Citado mas já com viagem aberta: avisa, sem cartão.
+  const ocupado = openTripFlow(
+    "abre uma viagem no Volvo",
+    [],
+    [SKILL_VEHICLE_1, SKILL_VEHICLE_2],
+    [{ id: PROPOSAL_CTX.tripId, vehicle_id: SKILL_VEHICLE_2.id, status: "open" }],
+    SKILL_KEY,
+  );
+  assertEquals(ocupado.kind, "info");
+});
+
+Deno.test("resumo: totais, saldo com rateio e média só com distância e litros", () => {
+  const summary = buildTripSummary({
+    trip: {
+      id: PROPOSAL_CTX.tripId,
+      status: "open",
+      estimated_distance: 900,
+      created_at: "2026-12-14T10:00:00Z",
+    },
+    freights: [{
+      origin: "Osório",
+      destination: "São Paulo",
+      km_initial: 100000,
+      km_final: 101000,
+      gross_value: 5000,
+      commission_value: 850,
+    }],
+    expenses: [{ category: "pedagio", value: 200 }],
+    fuelings: [
+      { station: "Graal", total_value: 800, allocated_value: 300, liters: 100 },
+      { station: "Outro", total_value: 200, allocated_value: null, liters: 100 },
+    ],
+    vehicle: null,
+    maintenance: [],
+  });
+  assert(summary !== null);
+  assertEquals(summary.tripLabel, "Osório → São Paulo");
+  assertEquals(summary.freightsTotal, 5000);
+  assertEquals(summary.commissionsTotal, 850);
+  assertEquals(summary.expensesTotal, 200);
+  // Rateio manda: 300 + 200, nunca os 800 inteiros.
+  assertEquals(summary.fuelingsTotal, 500);
+  assertEquals(summary.litersTotal, 200);
+  assertEquals(summary.balance, 3450);
+  // Distância dos km do frete manda sobre a estimada: 1000 km.
+  assertEquals(summary.distanceKm, 1000);
+  assertEquals(summary.averageKmPerLiter, 5);
+});
+
+Deno.test("resumo: sem distância ou sem litros a média é null, nunca inventada", () => {
+  const base = {
+    trip: {
+      id: PROPOSAL_CTX.tripId,
+      status: "open",
+      estimated_distance: null,
+      created_at: "2026-12-14T10:00:00Z",
+    },
+    freights: [{ gross_value: 1000, commission_value: 0 }],
+    expenses: [],
+    vehicle: null,
+    maintenance: [],
+  };
+  const semDistancia = buildTripSummary({
+    ...base,
+    fuelings: [{ total_value: 300, liters: 50 }],
+  });
+  assertEquals(semDistancia?.distanceKm, null);
+  assertEquals(semDistancia?.averageKmPerLiter, null);
+
+  const semLitros = buildTripSummary({
+    ...base,
+    trip: { ...base.trip, estimated_distance: 800 },
+    fuelings: [{ total_value: 300, liters: 0 }],
+  });
+  assertEquals(semLitros?.distanceKm, 800);
+  assertEquals(semLitros?.averageKmPerLiter, null);
+
+  assertEquals(
+    buildTripSummary({
+      trip: null,
+      freights: [],
+      expenses: [],
+      fuelings: [],
+      vehicle: null,
+      maintenance: [],
+    }),
+    null,
+  );
+});
+
+Deno.test("confirmar habilidade: validação estrita recusa uuid torto e nome errado", () => {
+  const valid = {
+    name: "abrir_viagem",
+    idempotencyKey: SKILL_KEY,
+    vehicleId: SKILL_VEHICLE_1.id,
+    vehicleLabel: "Scania R450 2021",
+  };
+  assert(validateSkillProposalInput(valid).ok);
+  for (
+    const bad of [
+      { ...valid, name: "fechar_viagem" },
+      { ...valid, name: "pix" },
+      { ...valid, idempotencyKey: "nao-e-uuid" },
+      { ...valid, vehicleId: "123" },
+      { ...valid, vehicleLabel: "" },
+      { ...valid, vehicleLabel: "x".repeat(121) },
+      { ...valid, vehicleLabel: "ABC1D23" },
+      { ...valid, placa: "ABC1D23" },
+      null,
+      "abrir_viagem",
+    ]
+  ) {
+    const result = validateSkillProposalInput(bad);
+    assertEquals(result.ok, false, JSON.stringify(bad));
+    if (!result.ok) assertEquals(result.reasonCode, "habilidade_invalida");
+  }
+});
+
+Deno.test("confirmar habilidade: abre a viagem, grava com a idempotencyKey e loga", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "bino_action_log": () => jsonOk([]),
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "trips": (call) =>
+      call.url.endsWith("/rest/v1/trips")
+        ? jsonOk([{ id: SKILL_KEY }])
+        : jsonOk([]),
+  });
+  try {
+    const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: SKILL_KEY,
+        vehicleId: SKILL_VEHICLE_1.id,
+        vehicleLabel: "Scania R450 2021",
+      },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.json(), {
+      ok: true,
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    const insert = calls.find((call) => call.url.endsWith("/rest/v1/trips"));
+    assert(insert !== undefined);
+    assertEquals(insert.body, {
+      id: SKILL_KEY,
+      user_id: "usuario-1",
+      vehicle_id: SKILL_VEHICLE_1.id,
+      status: "open",
+    });
+    const log = calls.find((call) => call.url.includes("bino_action_log"));
+    assert(log !== undefined);
+    assertEquals(log.body.action, "abrir_viagem");
+    assertEquals(log.body.record_table, "trips");
+    assertEquals(log.body.record_id, SKILL_KEY);
+    // A consulta de veículos nunca pede a placa.
+    const vehicleCall = calls.find((call) => call.url.includes("vehicles?"));
+    assert(vehicleCall !== undefined && !vehicleCall.url.includes("plate"));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("confirmar habilidade: repetição devolve alreadySaved sem gravar de novo", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "trips": () =>
+      jsonOk([{
+        id: SKILL_KEY,
+        vehicle_id: SKILL_VEHICLE_1.id,
+        status: "open",
+      }]),
+  });
+  try {
+    const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: SKILL_KEY,
+        vehicleId: SKILL_VEHICLE_1.id,
+        vehicleLabel: "Scania R450 2021",
+      },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.json(), {
+      ok: true,
+      record: { table: "trips", id: SKILL_KEY },
+      alreadySaved: true,
+    });
+    assertEquals(calls.length, 1);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("confirmar habilidade: veículo com viagem aberta é 409", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "trips": (call) =>
+      call.url.includes("vehicle_id=eq.")
+        ? jsonOk([{ id: PROPOSAL_CTX.tripId }])
+        : jsonOk([]),
+  });
+  try {
+    const response = await handleConfirmSkill("token-de-teste", "usuario-1", {
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: SKILL_KEY,
+        vehicleId: SKILL_VEHICLE_1.id,
+        vehicleLabel: "Scania R450 2021",
+      },
+    });
+    assertEquals(response.status, 409);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.ok, false);
+    assertEquals(body.reasonCode, "veiculo_com_viagem_aberta");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("desfazer habilidade: viagem com lançamentos é recusada e nada apaga", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const { calls, restore } = stubFetch({
+    "freights?": () => jsonOk([{ id: PROPOSAL_CTX.idempotencyKey }]),
+    "expenses?": () => jsonOk([]),
+    "fuelings?": () => jsonOk([]),
+    "trips": () => jsonOk([{ id: SKILL_KEY, status: "open" }]),
+  });
+  try {
+    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    assertEquals(response.status, 409);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.ok, false);
+    assertEquals(body.reasonCode, "viagem_com_lancamentos");
+    // Só as leituras: nenhum DELETE em trips foi disparado.
+    assertEquals(calls.length, 4);
+    assertEquals(
+      calls.filter((call) => call.url.includes("/rest/v1/trips")).length,
+      1,
+    );
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("desfazer habilidade: sem lançamentos apaga e loga; repetido é alreadyUndone", async () => {
+  const restoreEnv = setSupabaseEnv();
+  let tripCalls = 0;
+  const { calls, restore } = stubFetch({
+    "bino_action_log": () => jsonOk([]),
+    "freights?": () => jsonOk([]),
+    "expenses?": () => jsonOk([]),
+    "fuelings?": () => jsonOk([]),
+    "trips": () => {
+      tripCalls += 1;
+      return tripCalls === 1
+        ? jsonOk([{ id: SKILL_KEY, status: "open" }])
+        : jsonOk([{ id: SKILL_KEY }]);
+    },
+  });
+  try {
+    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    assertEquals(response.status, 200);
+    assertEquals(await response.json(), { ok: true });
+    const log = calls.find((call) => call.url.includes("bino_action_log"));
+    assert(log !== undefined);
+    assertEquals(log.body.action, "desfazer_habilidade");
+    assertEquals(log.body.record_table, "trips");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+
+  const restoreEnv2 = setSupabaseEnv();
+  const stub2 = stubFetch({ "trips": () => jsonOk([]) });
+  try {
+    const response = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "trips", id: SKILL_KEY },
+    });
+    assertEquals(await response.json(), { ok: true, alreadyUndone: true });
+    // Tabela errada nem consulta: registro inválido.
+    const bad = await handleUndoSkill("token-de-teste", "usuario-1", {
+      record: { table: "expenses", id: SKILL_KEY },
+    });
+    assertEquals(bad.status, 400);
+  } finally {
+    stub2.restore();
+    restoreEnv2();
+  }
+});
+
+Deno.test("habilidades handler: 'abre uma viagem' devolve skillProposal no chat", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "trips?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-1", {
+      role: "chat",
+      message: "abre uma viagem pra mim",
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json() as {
+      reply: string;
+      skillProposal?: Record<string, unknown>;
+    };
+    assertEquals(body.skillProposal?.name, "abrir_viagem");
+    assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_1.id);
+    assertEquals(body.skillProposal?.vehicleLabel, "Scania R450 2021");
+    assert(body.reply.includes("nada abre antes do teu toque"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: resposta da escolha monta o cartão do segundo", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1, SKILL_VEHICLE_2]),
+    "trips?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-2", {
+      role: "chat",
+      message: "o segundo",
+      history: [
+        { role: "user", text: "abre uma viagem" },
+        {
+          role: "bino",
+          text:
+            "Qual caminhão vai nessa viagem?\n1) Scania R450 2021\n2) Volvo FH 2020\nMe fala o número ou o nome dele.",
+        },
+      ],
+    }));
+    const body = await response.json() as {
+      skillProposal?: Record<string, unknown>;
+    };
+    assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_2.id);
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: 'abre uma viagem' durante coleta interrompe com aviso", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "trips?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-3", {
+      role: "chat",
+      message: "abre uma viagem",
+      history: [
+        { role: "user", text: "Lança uma despesa" },
+        { role: "bino", text: "Bora lançar essa despesa. Quanto foi?" },
+      ],
+    }));
+    const body = await response.json() as {
+      reply: string;
+      skillProposal?: Record<string, unknown>;
+      proposal?: unknown;
+    };
+    // Precedência: pedido explícito novo vence a coleta em andamento
+    // (não vira "valor" nem descrição do lançamento), com aviso de
+    // que o rascunho ficou de lado.
+    assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_1.id);
+    assertEquals(body.proposal, undefined);
+    assert(body.reply.includes("Deixei aquele lançamento de lado"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: resumo devolve summary e fala sem repetir números", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    "trips?": () =>
+      jsonOk([{
+        id: PROPOSAL_CTX.tripId,
+        vehicle_id: SKILL_VEHICLE_1.id,
+        status: "open",
+        estimated_distance: 1000,
+        created_at: "2026-12-14T10:00:00Z",
+      }]),
+    "vehicles?": () => jsonOk([SKILL_VEHICLE_1]),
+    "freights?": () =>
+      jsonOk([{
+        origin: "Osório",
+        destination: "São Paulo",
+        km_initial: 100000,
+        km_final: 101000,
+        gross_value: 5000,
+        commission_value: 850,
+      }]),
+    "expenses?": () => jsonOk([{ category: "pedagio", value: 200 }]),
+    "fuelings?": () =>
+      jsonOk([{ station: "Graal", total_value: 500, liters: 100 }]),
+    "maintenance_services?": () => jsonOk([]),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-4", {
+      role: "chat",
+      message: "como tá indo?",
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json() as {
+      reply: string;
+      summary?: Record<string, unknown>;
+    };
+    assertEquals(body.summary?.tripLabel, "Osório → São Paulo");
+    assertEquals(body.summary?.balance, 3450);
+    assertEquals(body.summary?.averageKmPerLiter, 10);
+    assert(!body.reply.includes("5.000"));
+    assert(!body.reply.includes("4.300"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: resumo sem viagem orienta e oferece abrir", async () => {
+  resetRateLimits();
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({ ...semDadosHandlers() });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-5", {
+      role: "chat",
+      message: "resumo da viagem",
+    }));
+    const body = await response.json() as {
+      reply: string;
+      summary?: unknown;
+    };
+    assertEquals(body.summary, undefined);
+    assert(body.reply.includes("Não achei viagem aberta"));
+    assert(body.reply.includes("abre uma viagem"));
+  } finally {
+    restore();
+    restoreSupabase();
+  }
+});
+
+Deno.test("habilidades handler: legenda de foto não dispara habilidade", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-de-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...semDadosHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiOk("Vi tua foto, tá tudo certo nela."),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-hab-6", {
+      role: "chat",
+      message: "abre uma viagem",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json() as {
+      reply: string;
+      skillProposal?: unknown;
+      summary?: unknown;
+    };
+    assertEquals(body.skillProposal, undefined);
+    assertEquals(body.summary, undefined);
+    assert(body.reply.includes("Vi tua foto"));
   } finally {
     restore();
     restoreSupabase();
