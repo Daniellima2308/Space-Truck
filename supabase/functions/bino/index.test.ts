@@ -5205,6 +5205,26 @@ Deno.test("resumo: sem média gravada válida a média é null, nunca inventada"
   );
 });
 
+Deno.test("resumo: frete planejado fora do saldo e km_final conta na distância", () => {
+  const summary = buildTripSummary({
+    trip: { id: PROPOSAL_CTX.tripId, status: "open", estimated_distance: 900, created_at: "2026-12-14T10:00:00Z" },
+    freights: [
+      { status: "completed", origin: "Osório", destination: "São Paulo", km_initial: 100000, km_final: 101000, gross_value: 1000, commission_value: 170 },
+      { status: "planned", origin: "São Paulo", destination: "Curitiba", km_initial: 101000, km_final: 0, gross_value: 2000, commission_value: 340 },
+    ],
+    expenses: [],
+    fuelings: [],
+    vehicle: null,
+    maintenance: [],
+  });
+  assertEquals(summary?.freightsCount, 1);
+  assertEquals(summary?.freightsTotal, 1000);
+  assertEquals(summary?.balance, 830);
+  // Sem abastecimento nem km do veículo: km_final sustenta o rodado.
+  assertEquals(summary?.distanceKm, 1000);
+  assertEquals(summary?.distanceSource, "rodada");
+});
+
 Deno.test("confirmar habilidade: validação estrita recusa uuid torto e nome errado", () => {
   const valid = {
     name: "abrir_viagem",

@@ -616,7 +616,7 @@ export function FreightTab({
     if (showCommissionInput && !comm) return;
 
     const parsedKmInitial = parseKmInputValue(km);
-    if (!Number.isFinite(parsedKmInitial) || parsedKmInitial < 0) {
+    if (!Number.isFinite(parsedKmInitial) || parsedKmInitial <= 0) {
       toast({
         title: "KM inicial inválido",
         description: "Informe um KM inicial válido, sem casas decimais.",
@@ -981,7 +981,14 @@ export function FreightTab({
     const latestFreight = getLatestFreight(editingKmFreight.id) ?? editingKmFreight;
 
     const parsedKm = Number(editKmInitial);
-    if (!Number.isFinite(parsedKm)) return;
+    if (!Number.isFinite(parsedKm) || parsedKm <= 0) {
+      toast({
+        title: "KM inicial inválido",
+        description: "Informe um KM inicial válido, maior que zero.",
+        variant: "destructive",
+      });
+      return;
+    }
 
     // Mesmo alerta da criação: km inicial novo abaixo do odômetro atual
     // pede um segundo toque. Sem mudança, salva direto (o km inicial
@@ -2131,7 +2138,7 @@ export function FreightTab({
                   Use o KM do painel no momento de iniciar este frete.
                 </p>
                 {kmBelowOdometerConfirmed && vehicle && vehicle.currentKm > 0 && (
-                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                  <p className="text-[11px] font-semibold text-warning">
                     Abaixo do odômetro atual ({vehicle.currentKm.toLocaleString("pt-BR")} km). Toca em Salvar de novo pra confirmar.
                   </p>
                 )}
@@ -2539,7 +2546,7 @@ export function FreightTab({
               disabled={isSavingKm}
             />
             {editKmBelowOdometerConfirmed && vehicle && vehicle.currentKm > 0 && (
-              <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+              <p className="text-[11px] font-semibold text-warning">
                 Abaixo do odômetro atual ({vehicle.currentKm.toLocaleString("pt-BR")} km). Toca em Salvar ajuste de novo pra confirmar.
               </p>
             )}

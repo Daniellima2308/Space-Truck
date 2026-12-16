@@ -8,6 +8,7 @@ import { FontAwesomeIcon, iconFuel, iconDroplets, iconLoader2, iconPencil, iconT
 import { estimateTankCapacity, litersAboveTankEstimate, type TankCapacityEstimate } from "@/lib/tankCapacity";
 import { getAverageSanityWarning } from "@/lib/fieldValidation";
 import { TankCapacityCard } from "@/components/trip/TankCapacityCard";
+import { isPartialCountedInClosedCycle } from "@/lib/fueling";
 
 interface FuelTabProps {
   trip: Trip;
@@ -418,11 +419,11 @@ export function FuelTab({ trip, vehicleFuelings, isOpen, addFueling, updateFueli
                         return <p className="text-xs font-semibold text-profit">Média do trecho: {formatNumber(f.average)} km/l</p>;
                       }
                       if (!isFullTank) {
-                        // O fechamento pode estar na viagem seguinte do
-                        // mesmo veículo: olha todos os abastecimentos dele,
-                        // não só os desta viagem.
-                        const cycleClosed = allVehicleFuelings.some(
-                          (other) => other.fullTank && other.kmCurrent > f.kmCurrent,
+                        // Ciclo válido pelo domínio: base antes, fechamento
+                        // com média depois — pode estar na viagem seguinte.
+                        const cycleClosed = isPartialCountedInClosedCycle(
+                          f,
+                          allVehicleFuelings,
                         );
                         return cycleClosed ? (
                           <p className="text-xs font-semibold text-profit">Parcial já contado na média do trecho que fechou depois.</p>

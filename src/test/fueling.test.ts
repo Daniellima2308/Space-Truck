@@ -3,6 +3,7 @@ import {
   buildFuelingFinancialPlan,
   calculateFuelingPricePerLiter,
   getWeightedTripAverageConsumption,
+  isPartialCountedInClosedCycle,
 } from "@/lib/fueling";
 
 describe("fueling domain helpers", () => {
@@ -184,5 +185,20 @@ describe("trecho com parcial no meio (auditoria 2026-12-16)", () => {
         { fullTank: true, average: 6, liters: 100, segmentLiters: 100 },
       ]),
     ).toBe(3.75);
+  });
+
+  it("parcial antes do Marco Zero não entrou em média nenhuma", () => {
+    const partial = { id: "p", kmCurrent: 100500, date: "2026-12-15" };
+    const all = [
+      { ...partial, fullTank: false, average: 0 },
+      { id: "f1", kmCurrent: 101000, date: "2026-12-16", fullTank: true, average: 0 },
+    ];
+    expect(isPartialCountedInClosedCycle(partial, all)).toBe(false);
+    const closed = [
+      { id: "base", kmCurrent: 100000, date: "2026-12-14", fullTank: true, average: 0 },
+      { ...partial, fullTank: false, average: 0 },
+      { id: "f2", kmCurrent: 101800, date: "2026-12-16", fullTank: true, average: 3 },
+    ];
+    expect(isPartialCountedInClosedCycle(partial, closed)).toBe(true);
   });
 });

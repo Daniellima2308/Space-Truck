@@ -38,8 +38,14 @@ export function getTripTotalKm(trip: Trip): number {
   return getTripActualKmTotal(trip);
 }
 
-export function getEffectiveKm(trip: Trip): { km: number; isEstimate: boolean } {
-  const basis = trip.status === "open" ? getTripKmBasisToDate(trip) : getTripKmBasisTotal(trip);
+export function getEffectiveKm(
+  trip: Trip,
+  vehicleCurrentKm = 0,
+): { km: number; isEstimate: boolean } {
+  const basis =
+    trip.status === "open"
+      ? getTripKmBasisToDate(trip, vehicleCurrentKm)
+      : getTripKmBasisTotal(trip);
   return { km: basis.km, isEstimate: basis.source === "estimated" };
 }
 

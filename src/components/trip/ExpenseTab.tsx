@@ -5,6 +5,7 @@ import { formatCurrency, formatDate } from "@/lib/calculations";
 import { ReceiptUpload } from "@/components/ReceiptUpload";
 import { DeleteConfirmDialog } from "@/components/trip/DeleteConfirmDialog";
 import { FontAwesomeIcon, iconLoader2, iconPencil, iconPlus, iconTrash2 } from "@/lib/icons";
+import { suggestExpenseCategory } from "@/domain/operation/expenseCategory";
 
 interface ExpenseTabProps {
   trip: Trip;
@@ -75,16 +76,6 @@ function ExpenseForm({
   const submitLabel = isEdit ? "Atualizar despesa" : "Salvar despesa";
   const pendingLabel = isEdit ? "Atualizando..." : "Salvando...";
 
-  const suggestCategory = (text: string): ExpenseCategory | "" => {
-    const normalized = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-    if (/pedagio|praca/.test(normalized)) return "pedagio";
-    if (/comida|almoco|janta|lanche|restaurante|marmita|cafe/.test(normalized)) return "alimentacao";
-    if (/hotel|pernoite|pousada/.test(normalized)) return "hospedagem";
-    if (/estacionamento/.test(normalized)) return "estacionamento";
-    if (/multa/.test(normalized)) return "multa";
-    if (/oficina|pneu|oleo|manutencao|borracharia/.test(normalized)) return "manutencao";
-    return "";
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,7 +99,12 @@ function ExpenseForm({
           <option value="" disabled>Escolhe a categoria</option>
           {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <input placeholder="Descrição (opcional)" value={desc} onChange={(e) => { setDesc(e.target.value); if (!catTouched) setCat(suggestCategory(e.target.value)); }} className="input-field col-span-2" disabled={isSubmitting} />
+        {!cat && (
+          <p className="col-span-2 text-xs font-semibold text-amber-700 dark:text-amber-300">
+            Escolhe a categoria pra salvar a despesa.
+          </p>
+        )}
+        <input placeholder="Descrição (opcional)" value={desc} onChange={(e) => { setDesc(e.target.value); if (!catTouched) setCat(suggestExpenseCategory(e.target.value)); }} className="input-field col-span-2" disabled={isSubmitting} />
         <input
           ref={valueInputRef}
           placeholder="Valor (R$)"

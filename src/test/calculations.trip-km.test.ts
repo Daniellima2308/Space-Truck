@@ -242,4 +242,29 @@ describe("trip KM basis", () => {
     // 2000 bruto − 200 comissão − 200 despesa = 1600, sem os 45 pessoais.
     expect(getTripNetRevenue(trip)).toBe(1600);
   });
+
+  it("snapshot final sem odômetro é estimado, nunca km rodado", () => {
+    const trip: Trip = {
+      ...tripBase,
+      status: "finished",
+      estimatedDistance: 1035,
+      freights: [
+        { ...tripBase.freights[0], kmInitial: 0, estimatedDistance: 0 },
+      ],
+      fuelings: [],
+    };
+    expect(getTripActualKmTotal(trip)).toBe(0);
+    expect(getTripKmBasisTotal(trip)).toEqual({
+      km: 1035,
+      source: "estimated",
+    });
+  });
+
+  it("custo e lucro por km usam o mesmo odômetro da tela", () => {
+    // Início 1000, veículo em 2000: base 1000 km rodados.
+    // Custo: (200 despesa + 200 comissão) / 1000 = 0,40.
+    // Lucro: (2000 − 200 − 200) / 1000 = 1,60.
+    expect(getTripCostPerKmToDate(tripBase, 2000)).toBe(0.4);
+    expect(getTripProfitPerKmToDate(tripBase, 2000)).toBe(1.6);
+  });
 });

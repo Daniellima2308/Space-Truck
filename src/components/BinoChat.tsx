@@ -1626,7 +1626,12 @@ export function BinoSummaryCard({ summary }: { summary: BinoTripSummary }) {
   }
   if (summary.distanceKm !== null) {
     rows.push({
-      label: summary.distanceSource === "estimada" ? "Rota estimada" : "Distância rodada",
+      label:
+        summary.distanceSource === "estimada"
+          ? "Rota estimada"
+          : summary.distanceSource === "rodada"
+            ? "Distância rodada"
+            : "Distância",
       value: `${summary.distanceSource === "estimada" ? "≈" : ""}${formatNumber(summary.distanceKm)} km`,
     });
   }

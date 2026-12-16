@@ -230,11 +230,16 @@ describe("FuelTab - tanque cheio ou parcial", () => {
       liters: 250,
       kmCurrent: 201800,
       fullTank: true,
+      average: 3,
     };
     render(
       <FuelTab
         trip={{ ...tripBase, fuelings: [partial] }}
-        vehicleFuelings={[partial, closingNextTrip]}
+        vehicleFuelings={[
+          { ...partial, id: "fuel-base", kmCurrent: 200750, fullTank: true },
+          partial,
+          closingNextTrip,
+        ]}
         isOpen
         addFueling={vi.fn().mockResolvedValue(undefined)}
         updateFueling={vi.fn().mockResolvedValue(undefined)}

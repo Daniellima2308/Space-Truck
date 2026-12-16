@@ -2333,7 +2333,8 @@ export function buildTripLabel(
   trip: BinoTripRow,
   freights: BinoFreightRow[],
 ): string {
-  const last = freights[freights.length - 1];
+  const operational = freights.filter((freight) => freight.status !== "planned");
+  const last = operational[operational.length - 1];
   if (last?.origin && last?.destination) {
     return `${last.origin} → ${last.destination}`;
   }
@@ -2360,10 +2361,13 @@ const DATA_BLOCK_INSTRUCTION =
 export function tripDistance(
   data: BinoUserData,
 ): { km: number; source: "rodada" | "estimada" } | null {
+  const operationalFreights = data.freights.filter(
+    (freight) => freight.status !== "planned",
+  );
   const checkpoints = [
-    ...data.freights
-      .filter((freight) => freight.status !== "planned")
-      .map((freight) => num(freight.km_initial)),
+    ...operationalFreights.map((freight) => num(freight.km_initial)),
+    // Km final gravado do frete encerrado também é odômetro real.
+    ...operationalFreights.map((freight) => num(freight.km_final)),
     ...data.fuelings.map((fueling) => num(fueling.km_current)),
   ].filter((km) => km > 0);
   const vehicleKm = num(data.vehicle?.current_km);
@@ -2400,11 +2404,16 @@ export function buildUserDataSummary(data: BinoUserData): string {
   lines.push("Dados reais do usuário (só dele, lidos agora do app):");
 
   if (data.trip) {
-    const totalFreights = data.freights.reduce(
+    // Frete planejado ainda não é receita: mesma seleção operacional
+    // da tela da viagem, senão o saldo do Bino infla.
+    const operationalFreights = data.freights.filter(
+      (freight) => freight.status !== "planned",
+    );
+    const totalFreights = operationalFreights.reduce(
       (sum, freight) => sum + num(freight.gross_value),
       0,
     );
-    const totalCommissions = data.freights.reduce(
+    const totalCommissions = operationalFreights.reduce(
       (sum, freight) => sum + num(freight.commission_value),
       0,
     );
@@ -2430,7 +2439,7 @@ export function buildUserDataSummary(data: BinoUserData): string {
     lines.push(`- ${buildTripLabel(data.trip, data.freights)} (viagem aberta).`);
     lines.push("- Os totais abaixo são HISTÓRICO JÁ CONTABILIZADO nesta viagem, com data de quando entraram. Não são lançamento novo e não provam que um pedido novo já foi feito.");
     lines.push(
-      `- Fretes da viagem: ${data.freights.length}, total ${formatBRL(totalFreights)}` +
+      `- Fretes da viagem: ${operationalFreights.length}, total ${formatBRL(totalFreights)}` +
         (totalCommissions > 0
           ? `, comissões ${formatBRL(totalCommissions)}`
           : "") +
@@ -3569,11 +3578,14 @@ export function isTripSummaryIntent(text: string): boolean {
  */
 export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
   if (!data.trip) return null;
+  const operationalFreights = data.freights.filter(
+    (freight) => freight.status !== "planned",
+  );
   const freightsTotal = round2(
-    data.freights.reduce((sum, freight) => sum + num(freight.gross_value), 0),
+    operationalFreights.reduce((sum, freight) => sum + num(freight.gross_value), 0),
   );
   const commissionsTotal = round2(
-    data.freights.reduce(
+    operationalFreights.reduce(
       (sum, freight) => sum + num(freight.commission_value),
       0,
     ),
@@ -3624,7 +3636,7 @@ export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
     : null;
   return {
     tripLabel: sanitizeText(buildTripLabel(data.trip, data.freights)).text,
-    freightsCount: data.freights.length,
+    freightsCount: operationalFreights.length,
     freightsTotal,
     commissionsTotal,
     expensesCount: data.expenses.length,

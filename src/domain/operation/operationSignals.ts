@@ -16,10 +16,10 @@ export interface OperationSignalsV1 {
   isProfitable: boolean;
 }
 
-export function getOperationSignalsV1(trip: Trip): OperationSignalsV1 {
+export function getOperationSignalsV1(trip: Trip, vehicleCurrentKm = 0): OperationSignalsV1 {
   const operationalFreights = getOperationalFreights(trip);
   const plannedFreights = getPlannedFreights(trip);
-  const operationalSummary = getTripOperationalSummary(trip);
+  const operationalSummary = getTripOperationalSummary(trip, vehicleCurrentKm);
   const financialSummary = getTripFinancialSummary(trip);
   const hasFreight = trip.freights.length > 0;
   const hasFueling = trip.fuelings.length > 0;

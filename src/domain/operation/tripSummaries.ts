@@ -62,15 +62,9 @@ export function getTripActualKmToDate(trip: Trip, vehicleCurrentKm = 0): number 
 }
 
 export function getTripActualKmTotal(trip: Trip): number {
-  const checkpointKm = getTripActualKmToDate(trip);
-  if (trip.status === "finished") {
-    // O snapshot final pode ter nascido da estimativa de rota quando a
-    // viagem fechou sem km de chegada. Odômetro lançado maior que ele
-    // é o rodado real e manda (nunca travar em 1.035 km estimados).
-    return Math.max(getTripFinalDistanceSnapshot(trip), checkpointKm);
-  }
-
-  return checkpointKm;
+  // Só odômetro lançado é km rodado. O snapshot final pode ter nascido
+  // da estimativa de rota: ele entra na base como estimado, nunca aqui.
+  return getTripActualKmToDate(trip);
 }
 
 export function getTripLatestCheckpointKm(trip: Trip): number {
@@ -131,10 +125,14 @@ export function getTripFinalDistanceSnapshot(trip: Trip): number {
 
 export function getTripKmBasisTotal(trip: Trip): KmBasis {
   const actual = getTripActualKmTotal(trip);
-  const estimated = getTripEstimatedKmTotal(trip);
-  // Odômetro manda: viagem encerrada usa o rodado; viagem aberta usa a
-  // estimativa como projeção, mas se o rodado já passou dela, o número
-  // real é o rodado (nunca travar na estimativa de rota).
+  // Snapshot final sem odômetro que o sustente continua sendo estimativa.
+  const estimated = Math.max(
+    getTripEstimatedKmTotal(trip),
+    getTripFinalDistanceSnapshot(trip),
+  );
+  // Viagem encerrada com odômetro lançado: o rodado é o total real.
+  // Aberta: odômetro manda quando já passou da estimativa; abaixo dela
+  // o número maior é projeção e sai rotulado estimado.
   if (actual > 0 && (trip.status === "finished" || actual >= estimated)) {
     return { km: actual, source: "actual" };
   }
@@ -150,8 +148,8 @@ export function getTripCostPerKm(trip: Trip): number {
   return Math.round((totalCost / km) * 100) / 100;
 }
 
-export function getTripCostPerKmToDate(trip: Trip): number {
-  const { km } = getTripKmBasisToDate(trip);
+export function getTripCostPerKmToDate(trip: Trip, vehicleCurrentKm = 0): number {
+  const { km } = getTripKmBasisToDate(trip, vehicleCurrentKm);
   if (km === 0) return 0;
   // Mantém despesas totais da viagem por serem custos já incorridos no período da operação.
   // Apenas as comissões são limitadas ao recorte "to date" (fretes operacionais até o momento).
@@ -165,14 +163,17 @@ export function getTripProfitPerKm(trip: Trip): number {
   return Math.round((getTripNetRevenue(trip) / km) * 100) / 100;
 }
 
-export function getTripProfitPerKmToDate(trip: Trip): number {
-  const { km } = getTripKmBasisToDate(trip);
+export function getTripProfitPerKmToDate(trip: Trip, vehicleCurrentKm = 0): number {
+  const { km } = getTripKmBasisToDate(trip, vehicleCurrentKm);
   if (km === 0) return 0;
   return Math.round((getTripNetRevenueToDate(trip) / km) * 100) / 100;
 }
 
-export function getTripOperationalSummary(trip: Trip): TripOperationalSummary {
-  const kmBasisToDate = getTripKmBasisToDate(trip);
+export function getTripOperationalSummary(
+  trip: Trip,
+  vehicleCurrentKm = 0,
+): TripOperationalSummary {
+  const kmBasisToDate = getTripKmBasisToDate(trip, vehicleCurrentKm);
   const kmBasisTotal = getTripKmBasisTotal(trip);
 
   return {
@@ -180,16 +181,16 @@ export function getTripOperationalSummary(trip: Trip): TripOperationalSummary {
     freightEstimatedKmTotal: getTripFreightEstimatedKmTotal(trip),
     estimatedKmToDate: getTripEstimatedKmToDate(trip),
     estimatedKmTotal: getTripEstimatedKmTotal(trip),
-    actualKmToDate: getTripActualKmToDate(trip),
+    actualKmToDate: getTripActualKmToDate(trip, vehicleCurrentKm),
     actualKmTotal: getTripActualKmTotal(trip),
     latestCheckpointKm: getTripLatestCheckpointKm(trip),
     finalDistanceSnapshot: getTripFinalDistanceSnapshot(trip),
     kmBasisToDate,
     kmBasisTotal,
     costPerKmTotal: kmBasisTotal.km > 0 ? getTripCostPerKm(trip) : 0,
-    costPerKmToDate: kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip) : 0,
+    costPerKmToDate: kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip, vehicleCurrentKm) : 0,
     profitPerKmTotal: kmBasisTotal.km > 0 ? getTripProfitPerKm(trip) : 0,
-    profitPerKmToDate: kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip) : 0,
+    profitPerKmToDate: kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip, vehicleCurrentKm) : 0,
   };
 }
 

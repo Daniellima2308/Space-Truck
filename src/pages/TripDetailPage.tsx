@@ -245,10 +245,10 @@ const TripDetailPage = () => {
   const hasEstimatedKm =
     currentKmBasis.source === "estimated" && currentKmBasis.km > 0;
   const costKmTotal = kmBasisTotal.km > 0 ? getTripCostPerKm(trip) : 0;
-  const costKmToDate = kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip) : 0;
+  const costKmToDate = kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip, vehicle?.currentKm || 0) : 0;
   const profitKmTotal = kmBasisTotal.km > 0 ? getTripProfitPerKm(trip) : 0;
   const profitKmToDate =
-    kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip) : 0;
+    kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip, vehicle?.currentKm || 0) : 0;
 
   const kmLabel = hasRealKm
     ? isOpen

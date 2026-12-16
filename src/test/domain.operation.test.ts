@@ -190,6 +190,7 @@ describe("domain operation summaries", () => {
     expect(vehicleSummary.totalCommissions).toBe(900);
     expect(vehicleSummary.totalExpenses).toBe(2200);
     expect(vehicleSummary.totalNetRevenue).toBe(5900);
-    expect(vehicleSummary.currentTripOperational?.kmBasisToDate).toEqual({ km: 1138, source: "actual" });
+    // Odômetro do veículo (2400) − início (1000): mesma base da tela.
+    expect(vehicleSummary.currentTripOperational?.kmBasisToDate).toEqual({ km: 1400, source: "actual" });
   });
 });
