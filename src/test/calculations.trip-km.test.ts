@@ -13,6 +13,7 @@ import {
   getTripProfitPerKm,
   getTripProfitPerKmToDate,
   getTripTotalCommissions,
+  getEffectiveKm,
 } from "@/lib/calculations";
 import { Trip } from "@/types";
 
@@ -266,5 +267,17 @@ describe("trip KM basis", () => {
     // Lucro: (2000 − 200 − 200) / 1000 = 1,60.
     expect(getTripCostPerKmToDate(tripBase, 2000)).toBe(0.4);
     expect(getTripProfitPerKmToDate(tripBase, 2000)).toBe(1.6);
+  });
+
+  it("getEffectiveKm usa odômetro na aberta e base total na encerrada", () => {
+    expect(getEffectiveKm(tripBase, 2000)).toEqual({ km: 1000, isEstimate: false });
+    const finished: Trip = {
+      ...tripBase,
+      status: "finished",
+      estimatedDistance: 1035,
+      freights: [{ ...tripBase.freights[0], kmInitial: 0, estimatedDistance: 0 }],
+      fuelings: [],
+    };
+    expect(getEffectiveKm(finished)).toEqual({ km: 1035, isEstimate: true });
   });
 });

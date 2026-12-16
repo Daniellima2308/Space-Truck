@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { TripHistoryList } from "@/components/TripHistoryList";
@@ -140,5 +140,19 @@ describe("TripHistoryList", () => {
       </MemoryRouter>,
     );
     expect(screen.getByText("Campinas → Porto Alegre")).toBeInTheDocument();
+  });
+
+  it("item inteiro do histórico é tocável", () => {
+    appContextMock.useApp.mockReturnValue({
+      data: { vehicles: [vehicle] },
+    });
+    render(
+      <MemoryRouter>
+        <TripHistoryList trips={[finishedTrip]} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /Abrir viagem Campinas/ }),
+    );
   });
 });

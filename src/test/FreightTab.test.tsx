@@ -2961,6 +2961,36 @@ describe("FreightTab", () => {
     );
   });
 
+  it("edição rápida de KM zero é recusada sem salvar", async () => {
+    const updateFreight = vi.fn().mockResolvedValue(undefined);
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [
+            {
+              ...makeFreight("f-1", "in_progress", "2026-03-20T10:00:00.000Z"),
+              kmInitial: 200000,
+            },
+          ],
+        }}
+        vehicle={{ ...driverOwnerVehicle, currentKm: 201800 }}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        {...getDefaultProps()}
+        updateFreight={updateFreight}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Editar KM inicial" }));
+    fireEvent.change(screen.getByDisplayValue("200000"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar ajuste" }));
+    expect(updateFreight).not.toHaveBeenCalled();
+  });
+
   it("guarda impede excluir frete pendente mesmo com o diálogo já aberto (B4)", async () => {
     // O diálogo abre enquanto o frete ainda é confirmado; o frete vira
     // pendente antes da confirmação. A guarda é o que impede a exclusão —

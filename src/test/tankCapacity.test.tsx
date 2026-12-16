@@ -367,6 +367,32 @@ describe("card v2 — autonomia herói, capacidade discreta", () => {
     expect(screen.getByText(/Abastece antes/)).toBeTruthy();
   });
 
+  it("abastecimento novo limpa a simulação antiga", () => {
+    const estimate = estimateTankCapacity(fuelings)!;
+    const { rerender } = render(
+      <TankCapacityCard estimate={estimate} fuelings={fuelings} />,
+    );
+    fireEvent.click(screen.getByRole("button", { expanded: false }));
+    fireEvent.change(screen.getByLabelText(/Km atual/), {
+      target: { value: "101450" },
+    });
+    fireEvent.change(screen.getByLabelText(/Vou abastecer daqui a/), {
+      target: { value: "150" },
+    });
+    const novos = [
+      ...fuelings,
+      { liters: 100, kmCurrent: 101600, fullTank: false, date: "2026-12-16" },
+    ];
+    rerender(
+      <TankCapacityCard
+        estimate={estimateTankCapacity(novos)!}
+        fuelings={novos}
+      />,
+    );
+    expect(screen.getByLabelText(/Km atual/)).toHaveValue("");
+    expect(screen.getByLabelText(/Vou abastecer daqui a/)).toHaveValue("");
+  });
+
   it("atalhos de distância simulam sem digitar e desligam no segundo toque", () => {
     const estimate = estimateTankCapacity(fuelings)!;
     render(<TankCapacityCard estimate={estimate} fuelings={fuelings} />);
