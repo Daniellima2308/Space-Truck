@@ -70,6 +70,15 @@ export interface TankLevelEstimate {
   remainingLiters: number;
   remainingRangeLiters: [number, number];
   autonomyKm: number;
+  /** Faixa honesta da autonomia pela variação da média. */
+  autonomyRangeKm: [number, number];
+  /**
+   * Piso conservador pra serra/carga pesada: os litros que restam
+   * rodando com consumo 18% pior que a média histórica. Não repete
+   * o limite baixo da faixa (que só reflete a variação normal do
+   * histórico): serra carregada derruba a média de verdade.
+   */
+  heavyAutonomyKm: number;
   litersToFillNow: number;
   litersToFillRange: [number, number];
   /** Preenchido quando o usuário diz que abastece daqui a X km. */
@@ -85,6 +94,9 @@ export interface TankLevelEstimate {
 
 const clamp = (value: number, min: number, max: number) =>
   Math.min(max, Math.max(min, value));
+
+/** Redutor de serra/carga pesada sobre a média: consumo 18% pior. */
+export const HEAVY_TERRAIN_FACTOR = 0.82;
 
 export function estimateTankLevel(
   fuelings: TankFueling[],
@@ -136,6 +148,13 @@ export function estimateTankLevel(
     remainingLiters: Math.round(remaining),
     remainingRangeLiters: [Math.round(remainingLow), Math.round(remainingHigh)],
     autonomyKm: Math.round(remaining * average.kmPerLiter),
+    autonomyRangeKm: [
+      Math.round(remainingLow * average.rangeKmPerLiter[0]),
+      Math.round(remainingHigh * average.rangeKmPerLiter[1]),
+    ],
+    heavyAutonomyKm: Math.round(
+      remaining * average.kmPerLiter * HEAVY_TERRAIN_FACTOR,
+    ),
     litersToFillNow: Math.round(capacityLiters - remaining),
     litersToFillRange: [
       Math.round(capacityLiters - remainingHigh),
