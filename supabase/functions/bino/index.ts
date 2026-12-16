@@ -1386,13 +1386,19 @@ function mergeLaunchText(
     next.date = undefined;
     next.dateKnown = true;
   }
-  // Data explícita dita pelo usuário ("em 14/12/2025", legenda da
-  // foto inclusa) manda mais que a data lida na notinha.
-  const explicitDate = text.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/);
+  // Data explícita dita pelo usuário ("em 14/12/2025" ou só
+  // "10/12" na legenda da foto) manda mais que a data da notinha.
+  const explicitDate = text.match(
+    /\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/,
+  );
   if (explicitDate) {
-    const year = Number(
-      explicitDate[3].length === 2 ? `20${explicitDate[3]}` : explicitDate[3],
-    );
+    const year = explicitDate[3]
+      ? Number(
+        explicitDate[3].length === 2
+          ? `20${explicitDate[3]}`
+          : explicitDate[3],
+      )
+      : Number(todaySaoPaulo().slice(0, 4));
     const iso = `${year}-${explicitDate[2].padStart(2, "0")}-${
       explicitDate[1].padStart(2, "0")
     }`;
@@ -1474,11 +1480,27 @@ function mergeLaunchText(
       /\b(nao|nunca)\s+(esta|ta|foi|e|eh)\s+(errado|incorreto)\b/
         .test(normalized) ||
       /\bnao tem erro\b/.test(normalized);
-    if (value !== null) {
+    // "não foi R$ 700, mas R$ 650": vale o valor afirmado, não o
+    // primeiro da frase (que é justamente o negado).
+    const affirmedAmounts = [...text.matchAll(/r\$\s*([\d.,]+)/gi)]
+      .filter((match) => {
+        const before = normalizeForRules(
+          text.slice(Math.max(0, match.index - 16), match.index),
+        );
+        return !/\b(nao|nunca)(?:\s+(?:e|eh|foi|era))?\s*$/.test(before);
+      })
+      .map((match) => parseMoneyValue(match[0]))
+      .filter((amount): amount is number => amount !== null);
+    const corrected = affirmedAmounts.length > 0
+      ? affirmedAmounts[affirmedAmounts.length - 1]
+      : value;
+    if (corrected !== null) {
       // Repetir o candidato negando ("não foi R$ 700") não aceita
       // o valor rejeitado; valor diferente é correção ("foi 650").
-      if (!(negated && !doubleNegation && value === draft.uncertainValue)) {
-        next.value = value;
+      if (
+        !(negated && !doubleNegation && corrected === draft.uncertainValue)
+      ) {
+        next.value = corrected;
         next.uncertainValue = undefined;
       }
     } else if (doubleNegation) {
@@ -4241,14 +4263,26 @@ export async function analyzeImage(
   let reply = text;
   let receipt: BinoReceipt | null = null;
   try {
-    const parsed = JSON.parse(text) as {
-      reply?: unknown;
-      receipt?: unknown;
-    };
-    if (typeof parsed.reply === "string" && parsed.reply.trim()) {
+    const parsed = JSON.parse(text) as
+      | { reply?: unknown; receipt?: unknown }
+      | string
+      | number
+      | boolean
+      | null;
+    if (
+      parsed && typeof parsed === "object" &&
+      typeof parsed.reply === "string" && parsed.reply.trim()
+    ) {
       reply = parsed.reply.trim();
       receipt = validateReceipt(parsed.receipt);
-    } else if (/^[[{]/.test(text.trim())) {
+    } else if (typeof parsed === "string" && parsed.trim()) {
+      // JSON escalar string: o conteúdo é a análise, sem as aspas.
+      reply = parsed.trim();
+    } else if (
+      /^[[{]/.test(text.trim()) || parsed === null ||
+      typeof parsed !== "object"
+    ) {
+      // JSON escalar (null, número, booleano) também nunca vaza cru.
       reply = "Não consegui ler a foto direito. Me manda de novo ou conta o que tem nela.";
     }
   } catch {

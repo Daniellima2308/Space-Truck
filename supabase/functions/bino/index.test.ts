@@ -4531,3 +4531,85 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
   }
 });
 
+
+Deno.test("notinha: negar o candidato e afirmar outro valor corrige o borrado", () => {
+  const history = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+    },
+  ];
+  for (
+    const resposta of [
+      "não foi R$ 700, mas R$ 650",
+      "foi R$ 650, não R$ 700",
+    ]
+  ) {
+    const flow = launchFlow(resposta, history);
+    assertEquals(flow.kind, "complete");
+    if (flow.kind === "complete") assertEquals(flow.draft.value, 650);
+  }
+});
+
+Deno.test("notinha handler: data dia/mês na legenda manda mais que a da foto", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "abastecimento",
+        value: 700,
+        liters: 150,
+        station: "Graal",
+        date: "2026-12-14",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-18", {
+      role: "chat",
+      message: "foi dia 10/12",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const body = await response.json() as {
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(
+      body.proposal?.date,
+      `${todaySaoPaulo().slice(0, 4)}-12-10`,
+    );
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("foto: JSON escalar nunca vaza cru pro motorista", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  let texto = "null";
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => geminiOk(texto),
+  });
+  try {
+    let result = await analyzeImage({
+      data: JPEG_SAMPLE,
+      mimeType: "image/jpeg",
+    });
+    assertEquals(result.ok, true);
+    assert(!result.text?.includes("null"));
+    assertEquals(result.receipt, null);
+
+    texto = '"É a luz do óleo."';
+    result = await analyzeImage({ data: JPEG_SAMPLE, mimeType: "image/jpeg" });
+    assertEquals(result.ok, true);
+    assertEquals(result.text, "É a luz do óleo.");
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
