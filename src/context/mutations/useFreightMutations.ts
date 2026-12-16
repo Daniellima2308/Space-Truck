@@ -486,6 +486,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             userId: user.id,
             vehicleId,
             tripId,
+            reprocessFuelings: true,
             allowKmDecrease:
               freightToDelete?.status === "in_progress" ||
               freightToDelete?.status === "completed",
@@ -833,6 +834,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
               userId: user.id,
               vehicleId,
               tripId,
+              reprocessFuelings: true,
               allowKmDecrease,
             });
           } else {
@@ -871,6 +873,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             userId: user.id,
             vehicleId,
             tripId,
+            reprocessFuelings: true,
             allowKmDecrease,
           })
         : (await recalculateTripEstimatedDistance(tripId), true);

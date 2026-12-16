@@ -40,13 +40,16 @@ function Demo({ initial }: { initial: BinoChatMessage }) {
         <BinoProposalCard
           message={message}
           undoing={undoing}
-          onConfirm={(fullTank) => {
+          onConfirm={(fullTank, kmCurrent) => {
             setMessage((m) => ({
               ...m,
-              proposal:
-                m.proposal && fullTank !== undefined
-                  ? { ...m.proposal, fullTank }
-                  : m.proposal,
+              proposal: m.proposal
+                ? {
+                    ...m.proposal,
+                    ...(fullTank !== undefined ? { fullTank } : {}),
+                    ...(kmCurrent !== undefined ? { kmCurrent } : {}),
+                  }
+                : m.proposal,
               proposalStatus: "salvando",
             }));
             window.setTimeout(
@@ -180,7 +183,7 @@ export const NotinhaAbastecimento: Story = {
       ...baseMessage,
       id: "story-cartao-8",
       text:
-        "Li na notinha: abastecimento · R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nMontei o cartão com o que li na notinha. Confere aí embaixo e confirma se tiver certo — nada entra antes do teu toque. Se algo tiver errado, cancela e me fala o certo.",
+        "Li na notinha: abastecimento · R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nMontei o cartão com o que li na notinha. Confere aí embaixo e confirma se tiver certo — nada entra antes do teu toque. Se algo tiver errado, cancela e me fala o certo.",
       proposal: {
         kind: "abastecimento",
         idempotencyKey: "55555555-5555-4555-8555-555555555555",
@@ -190,6 +193,7 @@ export const NotinhaAbastecimento: Story = {
         station: "Graal",
         liters: 150,
         fullTank: true,
+        kmCurrent: 100900,
         date: "2026-12-14",
       },
     },
