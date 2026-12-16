@@ -893,7 +893,7 @@ const TripDetailPage = () => {
               }
               helperText={
                 avgConsumption > 0
-                  ? "Média consolidada com tanques cheios válidos e peso maior para quem consumiu mais litros."
+                  ? "Média dos trechos fechados nesta viagem, ponderada pelos litros de cada trecho."
                   : "A média aparece quando já existe base segura entre tanques cheios."
               }
               onClick={() =>
@@ -905,7 +905,7 @@ const TripDetailPage = () => {
                       : "Aguardando",
                   description:
                     avgConsumption > 0
-                      ? "Essa média consolidada usa apenas abastecimentos completos com base válida e pondera os litros consumidos para evitar distorção."
+                      ? "Essa média usa os trechos fechados nesta viagem (do tanque cheio anterior até o fechamento, somando os parciais) e pondera pelos litros de cada trecho."
                       : "Média ainda não disponível. Ela aparece quando já existe um tanque cheio anterior válido para comparação.",
                 })
               }

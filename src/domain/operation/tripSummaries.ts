@@ -80,8 +80,9 @@ export function getTripAverageConsumption(trip: Trip): number {
   return getWeightedTripAverageConsumption(
     trip.fuelings.map((fueling) => ({
       liters: fueling.liters,
-      fullTank: fueling.fullTank ?? true,
+      fullTank: fueling.fullTank ?? false,
       average: fueling.average,
+      segmentLiters: fueling.segmentLiters,
     })),
   );
 }

@@ -21,7 +21,7 @@ import {
 } from "@/types";
 import { isDriverBond, isVehicleOperationProfile } from "@/lib/vehicleOperation";
 import { normalizeTripFreights } from "@/lib/freightStatus";
-import { sortFuelingsByTimeline } from "@/lib/fueling";
+import { computeSegmentLitersById, sortFuelingsByTimeline } from "@/lib/fueling";
 
 // ---------------------------------------------------------------------------
 // Row types (snake_case fields as returned by Supabase)
@@ -207,7 +207,7 @@ export function mapFuelingRow(f: FuelingRow): Fueling {
     liters: f.liters,
     pricePerLiter: f.price_per_liter,
     kmCurrent: f.km_current,
-    fullTank: f.full_tank ?? true,
+    fullTank: f.full_tank ?? false,
     average: f.average,
     date: f.date,
     receiptUrl: f.receipt_url || undefined,
@@ -317,6 +317,23 @@ export function buildTripsFromRows(params: {
   const normalizedFreightsMap = new Map<string, Freight[]>();
   for (const [tripId, freights] of params.freightsMap.entries()) {
     normalizedFreightsMap.set(tripId, normalizeTripFreights(freights));
+  }
+
+  // Litros do trecho por veículo: a média ponderada da viagem pesa
+  // pelo trecho inteiro (parciais + fechamento), não só pelo
+  // fechamento. Sem isto, recarregar o app mudava a média.
+  const fuelingsByVehicle = new Map<string, Fueling[]>();
+  for (const trip of params.tripRows) {
+    const list = fuelingsByVehicle.get(trip.vehicle_id) || [];
+    list.push(...(params.fuelingsMap.get(trip.id) || []));
+    fuelingsByVehicle.set(trip.vehicle_id, list);
+  }
+  for (const fuelings of fuelingsByVehicle.values()) {
+    const segmentLiters = computeSegmentLitersById(fuelings);
+    for (const fueling of fuelings) {
+      const liters = segmentLiters.get(fueling.id);
+      if (liters !== undefined && liters > 0) fueling.segmentLiters = liters;
+    }
   }
 
   return params.tripRows.map((t) => ({

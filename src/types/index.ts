@@ -113,6 +113,8 @@ export interface Fueling {
   allocatedValue?: number;
   /** Original full invoice value when prorated */
   originalTotalValue?: number;
+  /** Litros do trecho fechado neste tanque cheio (parciais + fechamento). */
+  segmentLiters?: number;
 }
 
 export type ExpenseCategory =

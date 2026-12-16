@@ -112,3 +112,77 @@ describe("fueling domain helpers", () => {
     ).toBe(5.33);
   });
 });
+
+describe("trecho com parcial no meio (auditoria 2026-12-16)", () => {
+  const base = {
+    stationName: "Posto",
+    date: "2026-03-20",
+  };
+
+  it("média soma litros do parcial: 900 km ÷ 300 L = 3,0", () => {
+    const plan = buildFuelingFinancialPlan({
+      fuelings: [
+        { ...base, id: "f1", tripId: "t1", totalValue: 600, liters: 150, kmCurrent: 100000, fullTank: true },
+        { ...base, id: "f2", tripId: "t1", totalValue: 600, liters: 150, kmCurrent: 100450, fullTank: false },
+        { ...base, id: "f3", tripId: "t1", totalValue: 600, liters: 150, kmCurrent: 100900, fullTank: true },
+      ],
+      tripStartKmMap: new Map([["t1", 99900]]),
+    });
+    expect(plan[2].average).toBe(3);
+    expect(plan[2].segmentLiters).toBe(300);
+    // Sem cruzamento de viagem, custo fica onde foi lançado.
+    expect(plan[1].effectiveTripValue).toBe(600);
+    expect(plan[2].effectiveTripValue).toBe(600);
+    expect(plan[2].rateioExpenses).toEqual([]);
+  });
+
+  it("viagem nova sem frete não duplica: fechamento fica 0 e rateio leva o trecho", () => {
+    const plan = buildFuelingFinancialPlan({
+      fuelings: [
+        { ...base, id: "f1", tripId: "t1", totalValue: 600, liters: 150, kmCurrent: 100000, fullTank: true },
+        { ...base, id: "f2", tripId: "t2", totalValue: 600, liters: 150, kmCurrent: 100900, fullTank: true },
+      ],
+      // t2 sem frete: início cai no km do fechamento.
+      tripStartKmMap: new Map([["t1", 99900], ["t2", 100900]]),
+    });
+    expect(plan[1].effectiveTripValue).toBe(0);
+    expect(plan[1].allocatedValue).toBe(0);
+    const rateio = plan[1].rateioExpenses.reduce((sum, e) => sum + e.value, 0);
+    expect(rateio).toBe(600);
+    expect(plan[1].effectiveTripValue + rateio).toBe(600);
+  });
+
+  it("custo do parcial entra no rateio do trecho entre viagens", () => {
+    const plan = buildFuelingFinancialPlan({
+      fuelings: [
+        { ...base, id: "f1", tripId: "t1", totalValue: 600, liters: 150, kmCurrent: 100000, fullTank: true },
+        { ...base, id: "f2", tripId: "t1", totalValue: 300, liters: 75, kmCurrent: 100450, fullTank: false },
+        { ...base, id: "f3", tripId: "t2", totalValue: 300, liters: 75, kmCurrent: 100900, fullTank: true },
+      ],
+      tripStartKmMap: new Map([["t1", 99900], ["t2", 100450]]),
+    });
+    // Trecho: 900 km, R$ 600; metade do km em cada viagem.
+    expect(plan[2].average).toBe(6);
+    expect(plan[2].effectiveTripValue).toBe(300);
+    expect(plan[2].rateioExpenses).toEqual([
+      expect.objectContaining({ tripId: "t1", value: 300 }),
+    ]);
+    // Parcial zerado aqui pra não duplicar com o rateio.
+    expect(plan[1].effectiveTripValue).toBe(0);
+    expect(plan[1].originalTotalValue).toBe(300);
+    const total =
+      plan[1].effectiveTripValue +
+      plan[2].effectiveTripValue +
+      plan[2].rateioExpenses.reduce((sum, e) => sum + e.value, 0);
+    expect(total).toBe(600);
+  });
+
+  it("média ponderada usa litros do trecho", () => {
+    expect(
+      getWeightedTripAverageConsumption([
+        { fullTank: true, average: 3, liters: 150, segmentLiters: 300 },
+        { fullTank: true, average: 6, liters: 100, segmentLiters: 100 },
+      ]),
+    ).toBe(3.75);
+  });
+});

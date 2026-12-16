@@ -2,8 +2,6 @@ import { useRef, useState } from "react";
 import { projectFuelingCreations, type PendingFuelingCreation } from "@/lib/pendingExpenseChanges";
 import { Trip, Fueling } from "@/types";
 import { formatCurrency, formatNumber } from "@/lib/calculations";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
 import { ReceiptUpload } from "@/components/ReceiptUpload";
 import { DeleteConfirmDialog } from "@/components/trip/DeleteConfirmDialog";
 import { FontAwesomeIcon, iconFuel, iconDroplets, iconLoader2, iconPencil, iconTrash2, iconPlus } from "@/lib/icons";
@@ -44,7 +42,13 @@ function FuelForm({
       : "",
   );
   const [date, setDate] = useState(initial?.date || new Date().toISOString().slice(0, 10));
-  const [fullTank, setFullTank] = useState(initial?.fullTank ?? true);
+  // Pergunta sempre, sem chavinha esquecida (Daniel, 2026-12-16):
+  // lançamento novo nasce sem escolha e só salva depois de tocar
+  // num dos dois botões. Na edição, o valor já gravado vem marcado
+  // (é o registro dele, não um chute) e dá pra trocar.
+  const [fullTank, setFullTank] = useState<boolean | undefined>(
+    initial?.fullTank,
+  );
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(initial?.receiptUrl);
   const [receiptBusy, setReceiptBusy] = useState(false);
 
@@ -113,7 +117,7 @@ function FuelForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!station || !value || !liters || !kmCur || isSubmitting || receiptBusy) return;
+    if (!station || !value || !liters || !kmCur || fullTank === undefined || isSubmitting || receiptBusy) return;
 
     const totalValue = parseCurrencyInputValue(value);
     const litersValue = parseDecimalPtBrValue(liters);
@@ -183,13 +187,50 @@ function FuelForm({
           <span className="text-xs font-semibold text-profit">Preço/L: R$ {calcPricePerLiter()}</span>
         </div>
       )}
-      <div className="flex items-center gap-3 py-1">
-        <Switch id={`fullTank-${isEdit ? 'edit' : 'new'}`} checked={fullTank} onCheckedChange={setFullTank} disabled={isSubmitting} />
-        <Label htmlFor={`fullTank-${isEdit ? 'edit' : 'new'}`} className="text-sm font-medium cursor-pointer">Foi tanque cheio?</Label>
+      <div className="py-1">
+        <p className="text-sm font-bold text-foreground">
+          Foi tanque cheio?
+        </p>
+        <p className="text-xs font-semibold text-muted-foreground">
+          Isso decide se a média fecha. Escolhe um pra salvar.
+        </p>
+        <div
+          className="mt-2 grid grid-cols-2 gap-2"
+          role="group"
+          aria-label="Foi tanque cheio ou parcial?"
+        >
+          {(
+            [
+              { value: true, label: "Enchi o tanque" },
+              { value: false, label: "Foi parcial" },
+            ] as const
+          ).map((option) => {
+            const selected = fullTank === option.value;
+            return (
+              <button
+                key={option.label}
+                type="button"
+                data-testid={
+                  option.value ? "fuel-tank-full" : "fuel-tank-partial"
+                }
+                aria-pressed={selected}
+                disabled={isSubmitting}
+                onClick={() => setFullTank(option.value)}
+                className={`flex min-h-[52px] items-center justify-center rounded-xl border px-3 text-base font-bold transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50 ${
+                  selected
+                    ? "border-primary bg-primary/15 text-foreground"
+                    : "border-border text-muted-foreground hover:bg-foreground/[0.06]"
+                }`}
+              >
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
       <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} onBusyChange={setReceiptBusy} disabled={isSubmitting} />
       <div className="flex gap-2">
-        <button type="submit" disabled={isSubmitting || receiptBusy} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
+        <button type="submit" disabled={isSubmitting || receiptBusy || fullTank === undefined} className="flex-1 gradient-profit text-primary-foreground rounded-lg py-2.5 text-sm font-bold min-h-[44px] disabled:opacity-40 disabled:saturate-50 disabled:cursor-not-allowed inline-flex items-center justify-center gap-2">{isSubmitting && <FontAwesomeIcon icon={iconLoader2} className="w-4 h-4 animate-spin" />}{isSubmitting ? pendingLabel : submitLabel}</button>
         <button type="button" onClick={onCancel} disabled={isSubmitting} className="px-4 py-2.5 bg-secondary rounded-lg text-sm font-medium min-h-[44px] disabled:opacity-60 disabled:cursor-not-allowed">Cancelar</button>
       </div>
     </form>
@@ -203,7 +244,13 @@ export function FuelTab({ trip, isOpen, addFueling, updateFueling, deleteFueling
   const [fuelingToDelete, setFuelingToDelete] = useState<Fueling | null>(null);
   const [isDeletingFueling, setIsDeletingFueling] = useState(false);
   const addingFueling = useRef(false);
-  const { visible, pendingIds } = projectFuelingCreations(trip.fuelings, pendingCreations, trip.id);
+  const { visible: projected, pendingIds } = projectFuelingCreations(trip.fuelings, pendingCreations, trip.id);
+  const visible = [...projected].sort(
+    (a, b) =>
+      a.kmCurrent - b.kmCurrent ||
+      (a.date || "").localeCompare(b.date || "") ||
+      a.id.localeCompare(b.id),
+  );
 
   const handleAdd = async (data: Omit<Fueling, "id" | "tripId" | "pricePerLiter" | "average">) => {
     if (addingFueling.current) return;
@@ -259,7 +306,7 @@ export function FuelTab({ trip, isOpen, addFueling, updateFueling, deleteFueling
       )}
 
       {visible.map((f: Fueling) => {
-        const isFullTank = f.fullTank ?? true;
+        const isFullTank = f.fullTank ?? false;
         const isProrated = f.allocatedValue != null && f.originalTotalValue != null;
         const displayValue = isProrated ? f.allocatedValue! : f.totalValue;
         const isPending = pendingIds.has(f.id);
@@ -297,7 +344,7 @@ export function FuelTab({ trip, isOpen, addFueling, updateFueling, deleteFueling
                           </p>
                         );
                       }
-                      if (isInitialFueling && f.average === 0) {
+                      if (isInitialFueling && isFullTank && f.average === 0) {
                         return (
                           <div>
                             <p className="text-xs font-semibold text-info">Marco Zero</p>
