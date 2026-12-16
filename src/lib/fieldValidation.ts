@@ -52,8 +52,8 @@ export function validateKmByContext(
 ): ValidationWithWarnings {
   const base: ValidationWithWarnings = { isValid: true, warnings: [] };
 
-  if (!Number.isFinite(kmValue) || kmValue < 0) {
-    return { isValid: false, message: `${contextLabel} precisa ser um KM válido (zero ou maior).`, warnings: [] };
+  if (!Number.isFinite(kmValue) || kmValue <= 0) {
+    return { isValid: false, message: `${contextLabel} precisa ser o KM do painel, maior que zero.`, warnings: [] };
   }
 
   if (kmValue > MAX_REASONABLE_KM) {
@@ -114,4 +114,17 @@ export function getNumericWarnings({
   }
 
   return warnings;
+}
+
+/** Média acima disso em caminhão é quase sempre dígito a mais no km. */
+export const MAX_PLAUSIBLE_AVERAGE_KM_PER_LITER = 8;
+
+export function getAverageSanityWarning(
+  distanceKm: number,
+  segmentLiters: number,
+): string | null {
+  if (!(distanceKm > 0) || !(segmentLiters > 0)) return null;
+  const average = distanceKm / segmentLiters;
+  if (average <= MAX_PLAUSIBLE_AVERAGE_KM_PER_LITER) return null;
+  return `Essa conta dá ${average.toFixed(1).replace(".", ",")} km/l, alto demais pra caminhão. Confere o km do painel: pode ter um dígito a mais.`;
 }

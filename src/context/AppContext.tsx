@@ -14,6 +14,7 @@ import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } fro
 import { isExpenseChange, mergePendingExpenseChanges, pendingTripChanges } from "@/lib/pendingExpenseChanges";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
 import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
+import { fetchAllRows } from "@/lib/pagination";
 
 import { AppContext } from "@/context/app-context";
 import {
@@ -82,51 +83,35 @@ const AccountAppProvider: React.FC<{
 
       const queuedAtStart = pendingTripChanges(getOfflineQueue(userId));
       try {
+        // Paginado: o PostgREST corta em 1.000 linhas em silêncio e o
+        // histórico inteiro do motorista precisa carregar.
+        const loadTable = (table: string, ascending: boolean) =>
+          fetchAllRows<Record<string, unknown>>((from, to) =>
+            supabase
+              .from(table as never)
+              .select("*")
+              .eq("user_id", userId)
+              .order("created_at", { ascending })
+              .order("id", { ascending: true })
+              .range(from, to) as never,
+          );
         const [
-          vehiclesRes,
-          tripsRes,
-          freightsRes,
-          fuelingsRes,
-          expensesRes,
-          maintRes,
-          personalExpRes,
+          vehiclesRows,
+          tripsRows,
+          freightsRows,
+          fuelingsRows,
+          expensesRows,
+          maintRows,
+          personalExpRows,
           profileRes,
         ] = await Promise.all([
-          supabase
-            .from("vehicles")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false }),
-          supabase
-            .from("trips")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: false }),
-          supabase
-            .from("freights")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: true }),
-          supabase
-            .from("fuelings")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: true }),
-          supabase
-            .from("expenses")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: true }),
-          supabase
-            .from("maintenance_services")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: true }),
-          supabase
-            .from("personal_expenses")
-            .select("*")
-            .eq("user_id", userId)
-            .order("created_at", { ascending: true }),
+          loadTable("vehicles", false),
+          loadTable("trips", false),
+          loadTable("freights", true),
+          loadTable("fuelings", true),
+          loadTable("expenses", true),
+          loadTable("maintenance_services", true),
+          loadTable("personal_expenses", true),
           supabase
             .from("profiles")
             .select("personal_expenses_enabled")
@@ -134,13 +119,6 @@ const AccountAppProvider: React.FC<{
             .single(),
         ]);
 
-        if (vehiclesRes.error) throw vehiclesRes.error;
-        if (tripsRes.error) throw tripsRes.error;
-        if (freightsRes.error) throw freightsRes.error;
-        if (fuelingsRes.error) throw fuelingsRes.error;
-        if (expensesRes.error) throw expensesRes.error;
-        if (maintRes.error) throw maintRes.error;
-        if (personalExpRes.error) throw personalExpRes.error;
         if (profileRes.error && profileRes.error.code !== "PGRST116")
           throw profileRes.error;
 
@@ -154,22 +132,22 @@ const AccountAppProvider: React.FC<{
           );
         }
 
-        const vehicles = (vehiclesRes.data || []).map(mapVehicleRow);
+        const vehicles = vehiclesRows.map(mapVehicleRow);
 
-        const freightsMap = buildFreightsMap((freightsRes.data || []) as unknown as import("@/lib/mappers").FreightRow[]);
-        const fuelingsMap = buildFuelingsMap(fuelingsRes.data || []);
-        const expensesMap = buildExpensesMap(expensesRes.data || []);
-        const personalExpMap = buildPersonalExpensesMap(personalExpRes.data || []);
+        const freightsMap = buildFreightsMap(freightsRows as unknown as import("@/lib/mappers").FreightRow[]);
+        const fuelingsMap = buildFuelingsMap(fuelingsRows);
+        const expensesMap = buildExpensesMap(expensesRows);
+        const personalExpMap = buildPersonalExpensesMap(personalExpRows);
 
         const trips = buildTripsFromRows({
-          tripRows: tripsRes.data || [],
+          tripRows: tripsRows,
           freightsMap,
           fuelingsMap,
           expensesMap,
           personalExpMap,
         });
 
-        const maintenanceServices: MaintenanceService[] = (maintRes.data || []).map(
+        const maintenanceServices: MaintenanceService[] = maintRows.map(
           mapMaintenanceServiceRow,
         );
 

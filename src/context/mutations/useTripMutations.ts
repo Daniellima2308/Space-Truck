@@ -360,6 +360,7 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
         await recalculateAfterConfirmedWrite({
           userId: user.id,
           vehicleId,
+          reprocessFuelings: true,
           allowKmDecrease: true,
         });
       }

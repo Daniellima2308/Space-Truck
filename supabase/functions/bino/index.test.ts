@@ -12,6 +12,7 @@ import {
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
   buildImagePrompt,
+  buildTankLevelReply,
   buildTripLabel,
   buildUserDataSummary,
   chatCommandReply,
@@ -40,6 +41,7 @@ import {
   MAX_HISTORY_MESSAGES,
   MAX_IMAGE_BYTES,
   parseMoneyValue,
+  parseTankLevelQuestion,
   parseProposal,
   proposalFromDraft,
   refundRateLimit,
@@ -1932,7 +1934,7 @@ Deno.test("proposta: despesa de pedágio com verbo e valor", () => {
 
 Deno.test("proposta: abastecimento com posto e litros", () => {
   const proposal = parseProposal(
-    "registra abastecimento de R$ 1.240 no posto Graal, 200 litros de diesel, tanque cheio",
+    "registra abastecimento de R$ 1.240 no posto Graal, 200 litros de diesel, tanque cheio, km 100900",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
@@ -1943,7 +1945,7 @@ Deno.test("proposta: abastecimento com posto e litros", () => {
 });
 
 Deno.test("proposta: abastecimento sem posto nem litros ainda propõe", () => {
-  const proposal = parseProposal("anota 300 reais de diesel, foi parcial", PROPOSAL_CTX);
+  const proposal = parseProposal("anota 300 reais de diesel, foi parcial, km 100900", PROPOSAL_CTX);
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 300);
@@ -1974,14 +1976,14 @@ Deno.test("proposta: sem verbo de lançamento não propõe", () => {
 
 Deno.test("proposta: abasteci/abastecer também é verbo de lançamento", () => {
   const proposal = parseProposal(
-    "abasteci 300 de diesel no posto Graal, enchi o tanque",
+    "abasteci 300 de diesel no posto Graal, enchi o tanque, km 100900",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 300);
   assertEquals(proposal.station, "Graal");
-  const infinitive = parseProposal("abastecer 250 reais de diesel, tanque cheio", PROPOSAL_CTX);
+  const infinitive = parseProposal("abastecer 250 reais de diesel, tanque cheio, km 100900", PROPOSAL_CTX);
   assert(infinitive !== null);
   assertEquals(infinitive.kind, "abastecimento");
   assertEquals(infinitive.value, 250);
@@ -2408,7 +2410,7 @@ Deno.test("sem viagem e com 2 caminhões, nenhum é escolhido no chute", async (
 
 Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inventa", () => {
   const proposal = parseProposal(
-    "registra abastecimento de 120 L de diesel por 600 reais, tanque cheio",
+    "registra abastecimento de 120 L de diesel por 600 reais, tanque cheio, km 100900",
     PROPOSAL_CTX,
   );
   assert(proposal !== null);
@@ -2417,7 +2419,7 @@ Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inv
   assertEquals(proposal.liters, 120);
 
   const colado = parseProposal(
-    "abasteci 120L de diesel, paguei 600 reais, tanque cheio",
+    "abasteci 120L de diesel, paguei 600 reais, tanque cheio, km 100900",
     PROPOSAL_CTX,
   );
   assert(colado !== null);
@@ -2432,7 +2434,7 @@ Deno.test("proposta: \"120 L\" é volume; valor é o preço, sem preço não inv
 
   // Ponto decimal não é milhar: "1.5 L" é 1,5 litro, nunca 15.
   const decimal = parseProposal(
-    "abasteci 1.5 litros de diesel, paguei 10 reais, foi parcial",
+    "abasteci 1.5 litros de diesel, paguei 10 reais, foi parcial, km 100900",
     PROPOSAL_CTX,
   );
   assert(decimal !== null);
@@ -2478,7 +2480,7 @@ Deno.test("proposta: ontem na frase vira a data de ontem; sem data, hoje", () =>
   assertEquals(virada.date, "2026-02-28");
 
   const anteontem = parseProposal(
-    "registra abastecimento de 300 reais de diesel anteontem, tanque cheio",
+    "registra abastecimento de 300 reais de diesel anteontem, tanque cheio, km 100900",
     PROPOSAL_CTX,
   );
   assert(anteontem !== null);
@@ -2585,6 +2587,7 @@ Deno.test("confirmação: data inexistente e valor que arredonda pra zero são r
   const fuelBase = {
     kind: "abastecimento",
     fullTank: true,
+    kmCurrent: 100900,
     idempotencyKey: PROPOSAL_CTX.idempotencyKey,
     tripId: PROPOSAL_CTX.tripId,
     value: 600,
@@ -2689,12 +2692,32 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", 
       "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
     );
   }
-  const flow = launchFlow("tanque cheio", [
+  const kmQuestion = launchFlow("tanque cheio", [
     ...history,
     { role: "user" as const, text: "posto Graal" },
     {
       role: "bino" as const,
       text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+    },
+  ]);
+  assertEquals(kmQuestion.kind, "question");
+  if (kmQuestion.kind === "question") {
+    assertEquals(
+      kmQuestion.reply,
+      "Qual o km do painel agora? É ele que fecha a média certinha.",
+    );
+  }
+  const flow = launchFlow("100900", [
+    ...history,
+    { role: "user" as const, text: "posto Graal" },
+    {
+      role: "bino" as const,
+      text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+    },
+    { role: "user" as const, text: "tanque cheio" },
+    {
+      role: "bino" as const,
+      text: "Qual o km do painel agora? É ele que fecha a média certinha.",
     },
   ]);
   assertEquals(flow.kind, "complete");
@@ -2706,6 +2729,7 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", 
     assertEquals(proposal.liters, 50);
     assertEquals(proposal.station, "Graal");
     assertEquals(proposal.fullTank, true);
+    assertEquals(proposal.kmCurrent, 100900);
     // "amanhã" respeitado: hoje do contexto é 2026-12-15.
     assertEquals(proposal.date, "2026-12-16");
   }
@@ -3699,6 +3723,7 @@ Deno.test("notinha handler: abastecimento completo monta cartão pré-preenchido
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -3797,6 +3822,7 @@ Deno.test("notinha handler: valor borrado pede confirmação, nunca chuta", asyn
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -3875,6 +3901,7 @@ Deno.test("notinha: leitura inválida ou com dado pessoal não vira lançamento"
   const comPlaca = validateReceipt({
     kind: "abastecimento",
     fullTank: true,
+    kmCurrent: 100900,
     value: 700,
     liters: 150,
     station: "Posto ABC1D23",
@@ -3924,6 +3951,7 @@ Deno.test("notinha handler: data da legenda manda mais que a da foto", async () 
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4020,7 +4048,7 @@ Deno.test("notinha: negar o valor borrado não confirma o candidato", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (const negacao of ["não é esse", "não, esse valor não está certo"]) {
@@ -4044,7 +4072,7 @@ Deno.test("notinha: confirmação com 'não' depois ainda confirma", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4069,6 +4097,7 @@ Deno.test("notinha handler: correção na legenda sem verbo de lançamento vale"
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4101,7 +4130,7 @@ Deno.test("notinha: negação iniciada por 'isso' e repetir negando não confirm
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4137,6 +4166,7 @@ Deno.test("notinha handler: posto com número e data explícita na legenda", asy
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4219,6 +4249,7 @@ Deno.test("notinha handler: 'cancela' na legenda e foto nova sem legenda não he
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4291,6 +4322,7 @@ Deno.test("notinha handler: foto nova com legenda 'hoje' não completa coleta an
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4335,6 +4367,7 @@ Deno.test("notinha handler: valor depois do posto na legenda é correção", asy
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Outro",
@@ -4447,6 +4480,7 @@ Deno.test("notinha handler: valor em reais depois do posto na legenda é correç
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Outro",
@@ -4506,6 +4540,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
   let receipt: unknown = {
     kind: "abastecimento",
     fullTank: true,
+    kmCurrent: 100900,
     value: 700,
     liters: 150,
     station: "Graal",
@@ -4542,7 +4577,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
     const abastecimento = await handleRequest(
       binoChatRequest("usuario-notinha-16", {
         role: "chat",
-        message: "foi abastecimento, 150 litros no posto Graal, tanque cheio",
+        message: "foi abastecimento, 150 litros no posto Graal, tanque cheio, km 100900",
         image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
       }),
     );
@@ -4567,7 +4602,7 @@ Deno.test("notinha: negar o candidato e afirmar outro valor corrige o borrado", 
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4592,6 +4627,7 @@ Deno.test("notinha handler: data dia/mês na legenda manda mais que a da foto", 
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4654,6 +4690,7 @@ Deno.test("notinha handler: nome do posto com palavra de categoria não troca o 
       geminiReceipt({
         kind: "abastecimento",
         fullTank: true,
+        kmCurrent: 100900,
         value: 700,
         liters: 150,
         station: "Graal",
@@ -4703,7 +4740,7 @@ Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
       text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
     },
   ];
-  const parcial = launchFlow("foi parcial", history);
+  const parcial = launchFlow("foi parcial, km 100900", history);
   assertEquals(parcial.kind, "complete");
   if (parcial.kind === "complete") {
     assertEquals(
@@ -4711,7 +4748,7 @@ Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
       false,
     );
   }
-  const cheio = launchFlow("tanque cheio", history);
+  const cheio = launchFlow("tanque cheio, km 100900", history);
   assertEquals(cheio.kind, "complete");
   if (cheio.kind === "complete") {
     assertEquals(proposalFromDraft(cheio.draft, PROPOSAL_CTX)?.fullTank, true);
@@ -4770,7 +4807,7 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
       ),
     );
     // Resposta na coleta fecha com parcial gravado como parcial.
-    const flow = launchFlow("foi parcial", [
+    const flow = launchFlow("foi parcial, km 100900", [
       { role: "user" as const, text: "[Foto]" },
       { role: "bino" as const, text: bodySem.reply },
     ]);
@@ -4784,6 +4821,7 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     receipt = {
       kind: "abastecimento",
       fullTank: true,
+      kmCurrent: 100900,
       value: 700,
       liters: 150,
       station: "Graal",
@@ -4807,6 +4845,7 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     receipt = {
       kind: "abastecimento",
       fullTank: true,
+      kmCurrent: 100900,
       value: 700,
       liters: 150,
       station: "Graal",
@@ -4826,4 +4865,45 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     restoreSupabase();
     restoreEnv();
   }
+});
+
+Deno.test("nível do tanque: entende km atual e daqui a X km na fala dele", () => {
+  assertEquals(
+    parseTankLevelQuestion("tô com 101.450 km, quantos litros vão pra encher?"),
+    { currentKm: 101450, extraKm: undefined },
+  );
+  assertEquals(
+    parseTankLevelQuestion("vou abastecer daqui a 150 km"),
+    { currentKm: undefined, extraKm: 150 },
+  );
+  assertEquals(parseTankLevelQuestion("lança 85 de alimentação"), null);
+});
+
+Deno.test("nível do tanque: litros pra encher agora e daqui a 150 km", () => {
+  const fuelings = [
+    { liters: 260, km_current: 97000, full_tank: true, date: "2026-11-20" },
+    { liters: 262, km_current: 97800, full_tank: true, date: "2026-11-27" },
+    { liters: 268, km_current: 98600, full_tank: true, date: "2026-12-04" },
+    { liters: 260, km_current: 99400, full_tank: true, date: "2026-12-08" },
+    { liters: 266, km_current: 100200, full_tank: true, date: "2026-12-12" },
+    { liters: 258, km_current: 101000, full_tank: true, date: "2026-12-15" },
+  ];
+  const agora = buildTankLevelReply(fuelings, { currentKm: 101450 });
+  // 450 km a ~3,0 km/l: vão uns 148 litros pra encher os 275.
+  assertEquals(agora.includes("tanque é de uns 275 litros"), true);
+  assertEquals(/vão uns 14\d litros/.test(agora), true);
+  assertEquals(agora.includes("autonomia de uns"), true);
+
+  const depois = buildTankLevelReply(fuelings, {
+    currentKm: 101450,
+    extraKm: 150,
+  });
+  assertEquals(depois.includes("Daqui a 150 km"), true);
+  assertEquals(/vão uns 19\d litros/.test(depois), true);
+
+  const semKm = buildTankLevelReply(fuelings, {});
+  assertEquals(semKm.includes("último km lançado (101.000, em 15/12/2026)"), true);
+
+  const semBase = buildTankLevelReply([], { currentKm: 101450 });
+  assertEquals(semBase.includes("Ainda não tenho base"), true);
 });

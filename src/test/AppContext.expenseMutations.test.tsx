@@ -185,6 +185,7 @@ function makeBuilder(table: TableName) {
     filters: [] as Array<{ column: string; value: unknown; type: "eq" | "in" }>,
     order: null as null | { column: string; ascending: boolean },
     limit: null as number | null,
+    range: null as null | [number, number],
     mode: "select" as "select" | "update" | "delete",
     updateValues: null as Row | null,
   };
@@ -268,6 +269,10 @@ function makeBuilder(table: TableName) {
     }),
     limit: vi.fn((value: number) => {
       state.limit = value;
+      return builder;
+    }),
+    range: vi.fn((from: number, to: number) => {
+      state.range = [from, to];
       return builder;
     }),
     maybeSingle: vi.fn(async () => {

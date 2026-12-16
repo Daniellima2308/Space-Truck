@@ -183,3 +183,34 @@ export function getTripOperationalSummary(trip: Trip): TripOperationalSummary {
     profitPerKmToDate: kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip) : 0,
   };
 }
+
+export interface EmptyKmStatus {
+  /** Km rodado sem frete, só quando a conta fecha. Null quando falta dado. */
+  emptyKm: number | null;
+  /** Fretes operacionais sem km inicial ou sem distância: travam a conta. */
+  freightsMissingKm: number;
+  actualKm: number;
+  freightKm: number;
+}
+
+/**
+ * Km vazio = km real rodado menos km dos fretes. Se algum frete operacional
+ * está sem km, a conta não fecha: melhor avisar do que mostrar número pela
+ * metade em silêncio.
+ */
+export function getEmptyKmStatus(trip: Trip): EmptyKmStatus {
+  const operational = getOperationalFreights(trip);
+  const freightsMissingKm = operational.filter(
+    (freight) => !(freight.kmInitial > 0) || !(freight.estimatedDistance > 0),
+  ).length;
+  const actualKm = getTripActualKmTotal(trip);
+  const freightKm = operational.reduce(
+    (sum, freight) => sum + Math.max(freight.estimatedDistance, 0),
+    0,
+  );
+  const emptyKm =
+    freightsMissingKm === 0 && actualKm > 0 && operational.length > 0
+      ? Math.max(Math.round(actualKm - freightKm), 0)
+      : null;
+  return { emptyKm, freightsMissingKm, actualKm, freightKm };
+}
