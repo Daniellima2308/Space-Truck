@@ -4378,3 +4378,68 @@ Deno.test("notinha: foto nova em coleta não herda litros nem posto da anterior"
     assertEquals(flow.draft.date, "2026-12-14");
   }
 });
+
+Deno.test("notinha: correção de categoria junto da data ou da confirmação vale", () => {
+  const semData = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+    },
+  ];
+  const pelaData = launchFlow("ontem, mas foi pedágio", semData);
+  assertEquals(pelaData.kind, "complete");
+  if (pelaData.kind === "complete") {
+    assertEquals(pelaData.draft.category, "pedagio");
+    assertEquals(pelaData.draft.value, 700);
+  }
+  const borrado = [
+    { role: "user" as const, text: "[Foto]" },
+    {
+      role: "bino" as const,
+      text:
+        "Li na notinha: despesa · valor borrado, parece R$ 700,00 · alimentação · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+    },
+  ];
+  const pelaConfirmacao = launchFlow("sim, mas foi pedágio", borrado);
+  assertEquals(pelaConfirmacao.kind, "complete");
+  if (pelaConfirmacao.kind === "complete") {
+    assertEquals(pelaConfirmacao.draft.category, "pedagio");
+    assertEquals(pelaConfirmacao.draft.value, 700);
+  }
+});
+
+Deno.test("notinha handler: valor em reais depois do posto na legenda é correção", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const restoreSupabase = setSupabaseEnv();
+  const { restore } = stubFetch({
+    ...comViagemHandlers(),
+    "generativelanguage.googleapis.com": () =>
+      geminiReceipt({
+        kind: "abastecimento",
+        value: 700,
+        liters: 150,
+        station: "Outro",
+        date: "2026-12-14",
+        uncertainFields: [],
+      }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-notinha-14", {
+      role: "chat",
+      message: "lança abastecimento no posto Graal 650 reais",
+      image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
+    }));
+    const body = await response.json() as {
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(body.proposal?.value, 650);
+    assertEquals(body.proposal?.station, "Graal");
+  } finally {
+    restore();
+    restoreSupabase();
+    restoreEnv();
+  }
+});

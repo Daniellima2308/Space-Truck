@@ -1134,7 +1134,7 @@ const EXPENSE_KEYWORDS: Array<{ category: ExpenseCategory; pattern: RegExp }> = 
 
 function extractStation(text: string): string | undefined {
   const match = text.match(
-    /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+r\$\s*\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s*$|[,.;])/i,
+    /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+r\$\s*\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s+\d+(?:[.,]\d+)?\s*reais?\b|\s*$|[,.;])/i,
   );
   if (!match) return undefined;
   const station = sanitizeText(match[1])
@@ -1404,6 +1404,18 @@ function mergeLaunchText(
     ) {
       next.value = value;
       next.uncertainValue = undefined;
+    }
+    // Correção de categoria dita junto da resposta ("ontem, mas
+    // foi pedágio", "sim, mas foi pedágio") também vale: sem isto
+    // o retorno antecipado registrava na categoria rejeitada.
+    if (next.kind === "despesa") {
+      for (const { category, pattern } of EXPENSE_KEYWORDS) {
+        if (pattern.test(normalized)) {
+          if (next.category !== category) next.description = undefined;
+          next.category = category;
+          break;
+        }
+      }
     }
   };
   if (answering && pending === "confirmar_valor") {
@@ -4666,7 +4678,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       const question = collectionQuestion(draft);
       if (tripReadFailed) {
         deterministicSuffix =
-          "Não consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço contigo.";
+          "Não consegui ver tua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos e me manda a foto de novo que eu monto o cartão.";
         brain.text = summary;
       } else if (!tripContext) {
         deterministicSuffix =
