@@ -19,6 +19,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import { AppContext } from "@/context/app-context";
+import { reprocessFuelingsForTrip } from "@/context/mutations/helpers";
 import { useInRouterContext, useLocation } from "react-router-dom";
 import {
   FontAwesomeIcon,
@@ -838,7 +839,7 @@ export function BinoProposalCard({
   message: BinoChatMessage;
   /** Desfazer em andamento (o estado "salvo" continua na tela). */
   undoing?: boolean;
-  onConfirm: (fullTank?: boolean) => void;
+  onConfirm: (fullTank?: boolean, kmCurrent?: number) => void;
   onCancel: () => void;
   onUndo: () => void;
 }) {
@@ -855,6 +856,13 @@ export function BinoProposalCard({
     // Só troca de cartão reseta a escolha; trocar no cartão não.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposal?.idempotencyKey]);
+  const [kmText, setKmText] = useState(
+    proposal?.kmCurrent ? String(proposal.kmCurrent) : "",
+  );
+  useEffect(() => {
+    setKmText(proposal?.kmCurrent ? String(proposal.kmCurrent) : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal?.idempotencyKey]);
   if (!proposal) return null;
   const status = message.proposalStatus ?? "pendente";
   const copy = BINO_PROPOSAL_COPY[proposal.kind];
@@ -867,6 +875,10 @@ export function BinoProposalCard({
   const uncertain = status === "erro" && message.proposalUncertain === true;
   const needsTankChoice =
     proposal?.kind === "abastecimento" && fullTankChoice === undefined;
+  const kmValue = Number(kmText.replace(/\D/g, ""));
+  const needsKm =
+    proposal?.kind === "abastecimento" &&
+    !(kmValue > 0 && kmValue <= 9_999_999);
 
   const details: Array<{ label: string; value: string }> = [];
   if (proposal.kind === "frete") {
@@ -887,6 +899,12 @@ export function BinoProposalCard({
       details.push({
         label: "Litros",
         value: `${formatNumber(proposal.liters)} L · ${formatCurrency(proposal.value / proposal.liters)}/L`,
+      });
+    }
+    if (proposal.kmCurrent !== undefined && status !== "pendente" && status !== "erro") {
+      details.push({
+        label: "Km do painel",
+        value: proposal.kmCurrent.toLocaleString("pt-BR"),
       });
     }
     if (
@@ -1015,6 +1033,20 @@ export function BinoProposalCard({
                 );
               })}
             </div>
+            <label className="mt-3 block text-sm font-bold text-foreground">
+              Km do painel
+              <input
+                data-testid="bino-proposal-km"
+                inputMode="numeric"
+                value={kmText}
+                disabled={status === "salvando"}
+                onChange={(event) =>
+                  setKmText(event.target.value.replace(/\D/g, "").slice(0, 7))
+                }
+                placeholder="Ex.: 123456"
+                className="mt-1.5 min-h-11 w-full rounded-xl border border-border bg-background px-3 text-base font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+              />
+            </label>
           </div>
         )}
 
@@ -1042,8 +1074,8 @@ export function BinoProposalCard({
                 ? `Tentar de novo lançar ${formatCurrency(proposal.value)}`
                 : `Confirmar lançamento de ${formatCurrency(proposal.value)}`
             }
-            disabled={status === "salvando" || needsTankChoice}
-            onClick={() => onConfirm(fullTankChoice)}
+            disabled={status === "salvando" || needsTankChoice || needsKm}
+            onClick={() => onConfirm(fullTankChoice, kmValue)}
             className={primaryButton}
           >
             {status === "salvando" ? (
@@ -2829,18 +2861,26 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     conversationId: string,
     message: BinoChatMessage,
     fullTankChoice?: boolean,
+    kmCurrentChoice?: number,
   ) => {
     if (!message.proposal) return;
     // Escolha do cartão (tanque cheio/parcial) entra na proposta
     // que vai pro servidor e fica guardada no cartão.
     const proposal: BinoProposal =
-      message.proposal.kind === "abastecimento" &&
-      fullTankChoice !== undefined
-        ? { ...message.proposal, fullTank: fullTankChoice }
+      message.proposal.kind === "abastecimento"
+        ? {
+            ...message.proposal,
+            ...(fullTankChoice !== undefined
+              ? { fullTank: fullTankChoice }
+              : {}),
+            ...(kmCurrentChoice !== undefined && kmCurrentChoice > 0
+              ? { kmCurrent: kmCurrentChoice }
+              : {}),
+          }
         : message.proposal;
     if (
       proposal.kind === "abastecimento" &&
-      proposal.fullTank === undefined
+      (proposal.fullTank === undefined || !proposal.kmCurrent)
     ) {
       return;
     }
@@ -2902,6 +2942,13 @@ function BinoChatInner({ pathname }: { pathname: string }) {
         },
         proposal.idempotencyKey,
       );
+      if (proposal.kind === "abastecimento" && ownerId) {
+        // Média/rateio recalculam já, sem esperar outra tela.
+        await reprocessFuelingsForTrip({
+          userId: ownerId,
+          tripId: proposal.tripId,
+        }).catch(() => undefined);
+      }
       refreshAppData();
       // Lançamento confirmado: o Bino único do cabeçalho comemora.
       react("comemorando");
@@ -2998,6 +3045,12 @@ function BinoChatInner({ pathname }: { pathname: string }) {
     try {
       await undoBinoRecord(message.savedRecord);
       if (userIdRef.current !== ownerId) return;
+      if (message.proposal?.kind === "abastecimento" && ownerId) {
+        await reprocessFuelingsForTrip({
+          userId: ownerId,
+          tripId: message.proposal.tripId,
+        }).catch(() => undefined);
+      }
       patchProposalMessage(
         conversationId,
         message.id,
@@ -4493,7 +4546,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                           <BinoProposalCard
                             message={message}
                             undoing={undoingProposalIds.has(message.id)}
-                            onConfirm={(fullTank) => void confirmProposal(miniId, message, fullTank)}
+                            onConfirm={(fullTank, km) => void confirmProposal(miniId, message, fullTank, km)}
                             onCancel={() => cancelProposal(miniId, message)}
                             onUndo={() => void undoProposal(miniId, message)}
                           />
@@ -5621,7 +5674,7 @@ function BinoChatInner({ pathname }: { pathname: string }) {
                         <BinoProposalCard
                           message={message}
                           undoing={undoingProposalIds.has(message.id)}
-                          onConfirm={(fullTank) => void confirmProposal(active.id, message, fullTank)}
+                          onConfirm={(fullTank, km) => void confirmProposal(active.id, message, fullTank, km)}
                           onCancel={() => cancelProposal(active.id, message)}
                           onUndo={() => void undoProposal(active.id, message)}
                         />

@@ -1033,6 +1033,8 @@ export interface BinoProposal {
   liters?: number;
   /** Abastecimento: true = tanque cheio, false = parcial. Nunca assumido. */
   fullTank?: boolean;
+  /** Km do painel no abastecimento; fecha a média, nunca o salvo velho. */
+  kmCurrent?: number;
   origin?: string;
   destination?: string;
   /** YYYY-MM-DD (hoje em America/Sao_Paulo) — mesmo formato que o app grava. */
@@ -1194,6 +1196,28 @@ export function extractFullTank(
   return undefined;
 }
 
+/** Km do painel dito na fala: "km 123456", "123.456 km" ou número seco na resposta. */
+export function extractKmCurrent(
+  text: string,
+  answeringKm = false,
+): number | undefined {
+  const parse = (raw: string) => {
+    const value = Number(raw.replace(/\./g, "").replace(",", "."));
+    return Number.isFinite(value) && value > 0 && value <= 9_999_999
+      ? Math.round(value)
+      : undefined;
+  };
+  const explicit = text.match(
+    /\bkm\s*(?:atual\s*)?(?:de\s*)?(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i,
+  ) ?? text.match(/\b(\d{1,3}(?:\.\d{3})+|\d{3,7})\s*km\b/i);
+  if (explicit) return parse(explicit[1]);
+  if (answeringKm) {
+    const bare = text.trim().match(/^(?:foi|e|eh|ta|tava)?\s*(\d{1,3}(?:\.\d{3})+|\d{3,7})$/i);
+    if (bare) return parse(bare[1]);
+  }
+  return undefined;
+}
+
 function extractStation(text: string): string | undefined {
   const match = text.match(
     /\bposto\s+([A-Za-zÀ-ÿ0-9][^,.;]*?)(?=\s+(?:de|por|com|e)\s+(?:r\$\s*)?\d|\s+r\$\s*\d|\s+\d+(?:[.,]\d+)?\s*(?:litros?|l)\b|\s+\d+(?:[.,]\d+)?\s*reais?\b|\s*$|[,.;])/i,
@@ -1300,15 +1324,17 @@ export function parseProposal(
 
   if (/\b(diesel|abastec\w*|combustivel)\b/.test(normalized)) {
     const fullTank = extractFullTank(normalized);
-    // Sem saber se foi tanque cheio, não propõe: assumir qualquer
-    // lado quebra a média. A coleta guiada pergunta.
-    if (fullTank === undefined) return null;
+    const kmCurrent = extractKmCurrent(text);
+    // Sem tanque cheio/parcial e sem km do painel, não propõe:
+    // assumir qualquer um quebra a média. A coleta pergunta.
+    if (fullTank === undefined || kmCurrent === undefined) return null;
     return {
       ...base,
       kind: "abastecimento",
       station: extractStation(text),
       liters: extractLiters(text),
       fullTank,
+      kmCurrent,
     };
   }
 
@@ -1374,6 +1400,7 @@ export interface BinoLaunchDraft {
   litersSkipped?: boolean;
   /** true = tanque cheio, false = parcial; undefined = perguntar. */
   fullTank?: boolean;
+  kmCurrent?: number;
   origin?: string;
   destination?: string;
   dateOffsetDays: number;
@@ -1476,6 +1503,7 @@ function mergeLaunchText(
 
   const pending = answering ? missingLaunchSlot(draft) : null;
   const fullTank = extractFullTank(normalized, pending === "tanque");
+  const kmCurrent = extractKmCurrent(text, pending === "km");
   // Número dentro do nome do posto ("posto BR 101") não é valor.
   const stationEarly = extractStation(text);
   const value = parseMoneyValue(
@@ -1488,6 +1516,7 @@ function mergeLaunchText(
     const extraLiters = extractLiters(text);
     if (extraLiters !== undefined) next.liters = extraLiters;
     if (fullTank !== undefined) next.fullTank = fullTank;
+    if (kmCurrent !== undefined) next.kmCurrent = kmCurrent;
     if (
       applyExplicitValue && value !== null &&
       /r\$|\breais?\b/i.test(text)
@@ -1603,6 +1632,7 @@ function mergeLaunchText(
   }
   if (liters !== undefined) next.liters = liters;
   if (fullTank !== undefined) next.fullTank = fullTank;
+  if (kmCurrent !== undefined) next.kmCurrent = kmCurrent;
   const station = extractStation(text);
   if (station) next.station = station;
   const route = extractRoute(text);
@@ -1633,7 +1663,7 @@ function mergeLaunchText(
     if (
       next.kind === "abastecimento" && !next.station && !next.stationSkipped &&
       next.value !== undefined && next.liters !== undefined &&
-      plainValue === null && liters === undefined && fullTank === undefined && plain.length >= 2 &&
+      plainValue === null && liters === undefined && fullTank === undefined && kmCurrent === undefined && plain.length >= 2 &&
       !SKIP_PATTERN.test(normalized)
     ) {
       next.station = plain;
@@ -1664,7 +1694,7 @@ function mergeLaunchText(
 
 export function missingLaunchSlot(
   draft: BinoLaunchDraft,
-): "tipo" | "confirmar_valor" | "valor" | "motivo" | "litros" | "posto" | "tanque" | "origem" | "destino" | "data" | null {
+): "tipo" | "confirmar_valor" | "valor" | "motivo" | "litros" | "posto" | "tanque" | "km" | "origem" | "destino" | "data" | null {
   if (!draft.kind) return "tipo";
   if (draft.value === undefined && draft.uncertainValue !== undefined) {
     return "confirmar_valor";
@@ -1675,6 +1705,7 @@ export function missingLaunchSlot(
     if (draft.liters === undefined && !draft.litersSkipped) return "litros";
     if (!draft.station && !draft.stationSkipped) return "posto";
     if (draft.fullTank === undefined) return "tanque";
+    if (draft.kmCurrent === undefined) return "km";
   }
   if (draft.kind === "frete") {
     if (!draft.origin) return "origem";
@@ -1693,6 +1724,7 @@ const COLLECTION_QUESTIONS: Record<string, string> = {
   litros: "Quantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
   posto: "Em qual posto foi? Se não lembrar, fala \"não sei\" que eu sigo sem.",
   tanque: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
+  km: "Qual o km do painel agora? É ele que fecha a média certinha.",
   origem: "De onde sai esse frete?",
   destino: "E vai pra onde?",
   data: "Que dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
@@ -1829,6 +1861,7 @@ export function proposalFromDraft(
       station: draft.station,
       liters: draft.liters,
       fullTank: draft.fullTank,
+      kmCurrent: draft.kmCurrent,
     };
   }
   return {
@@ -1862,6 +1895,7 @@ export interface BinoReceipt {
   date?: string;
   /** Só quando a notinha indica de forma explícita; senão undefined. */
   fullTank?: boolean;
+  kmCurrent?: number;
   /** Campos lidos com incerteza ("value", "liters", "station"...). */
   uncertainFields: string[];
 }
@@ -1909,7 +1943,7 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
     ? record.uncertainFields.filter(
       (field): field is string =>
         typeof field === "string" &&
-        ["value", "liters", "station", "category", "date", "fullTank"].includes(field),
+        ["value", "liters", "station", "category", "date", "fullTank", "kmCurrent"].includes(field),
     )
     : [];
   const receipt: BinoReceipt = { kind: record.kind, uncertainFields };
@@ -1928,6 +1962,15 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
       !uncertainFields.includes("fullTank")
     ) {
       receipt.fullTank = record.fullTank;
+    }
+    if (
+      typeof record.kmCurrent === "number" &&
+      Number.isFinite(record.kmCurrent) &&
+      record.kmCurrent > 0 &&
+      record.kmCurrent <= 9_999_999 &&
+      !uncertainFields.includes("kmCurrent")
+    ) {
+      receipt.kmCurrent = Math.round(record.kmCurrent);
     }
   } else {
     const category = typeof record.category === "string" &&
@@ -1970,6 +2013,7 @@ export function draftFromReceipt(receipt: BinoReceipt): BinoLaunchDraft {
     liters: receipt.liters,
     station: receipt.station,
     fullTank: receipt.fullTank,
+    kmCurrent: receipt.kmCurrent,
     category: receipt.category,
     description: receipt.description,
     date: receipt.date,
@@ -2006,6 +2050,9 @@ export function receiptSummary(draft: BinoLaunchDraft): string {
     if (draft.station) parts.push(`posto ${draft.station}`);
     if (draft.fullTank !== undefined) {
       parts.push(draft.fullTank ? "tanque cheio" : "parcial");
+    }
+    if (draft.kmCurrent !== undefined) {
+      parts.push(`km ${draft.kmCurrent.toLocaleString("pt-BR")}`);
     }
   } else {
     if (draft.category) {
@@ -2065,6 +2112,11 @@ export function parseReceiptSummary(text: string): BinoLaunchDraft | null {
     }
     if (part === "tanque cheio" && kind === "abastecimento") {
       draft.fullTank = true;
+      continue;
+    }
+    const kmPart = part.match(/^km ([\d.]+)$/);
+    if (kmPart && kind === "abastecimento") {
+      draft.kmCurrent = extractKmCurrent(part);
       continue;
     }
     if (part === "parcial" && kind === "abastecimento") {
@@ -2601,6 +2653,18 @@ export function validateProposalInput(value: unknown): ValidateProposalResult {
       );
     }
     proposal.fullTank = record.fullTank;
+    if (
+      typeof record.kmCurrent !== "number" ||
+      !Number.isFinite(record.kmCurrent) ||
+      record.kmCurrent <= 0 ||
+      record.kmCurrent > 9_999_999
+    ) {
+      return invalid(
+        "Qual o km do painel? Marca no cartão pra média fechar certo.",
+        "proposta_invalida",
+      );
+    }
+    proposal.kmCurrent = Math.round(record.kmCurrent);
   }
 
   if (kind === "frete") {
@@ -2752,7 +2816,7 @@ export async function handleConfirmLaunch(
         total_value: proposal.value,
         liters,
         price_per_liter: liters > 0 ? round2(proposal.value / liters) : 0,
-        km_current: currentKm,
+        km_current: proposal.kmCurrent,
         full_tank: proposal.fullTank,
         average: 0,
         date: proposal.date,
@@ -4060,8 +4124,8 @@ export function buildImagePrompt(options: AnalyzeImageOptions = {}): string {
     '"liters":litros em número ou null,"station":"nome do posto ou null",' +
     '"category":"manutencao"|"pedagio"|"estacionamento"|"alimentacao"|"hospedagem"|"multa"|"outros"|null,' +
     '"description":"descrição curta ou null","date":"YYYY-MM-DD ou null",' +
-    '"fullTank":true|false|null,' +
-    '"uncertainFields":["value"|"liters"|"station"|"category"|"date"|"fullTank"]}. ' +
+    '"fullTank":true|false|null,"kmCurrent":km do odômetro em número ou null,' +
+    '"uncertainFields":["value"|"liters"|"station"|"category"|"date"|"fullTank"|"kmCurrent"]}. ' +
     "fullTank: true só se a notinha indicar explicitamente tanque cheio/completo, " +
     "false só se indicar parcial, senão null — nunca inferir por litros ou valor. " +
     "Campo ausente ou ilegível é null, nunca chute. Valor borrado ou dois valores " +
@@ -4835,6 +4899,9 @@ export async function handleRequest(req: Request): Promise<Response> {
         ...(captionDraft?.fullTank !== undefined
           ? { fullTank: captionDraft.fullTank }
           : {}),
+        ...(captionDraft?.kmCurrent !== undefined
+          ? { kmCurrent: captionDraft.kmCurrent }
+          : {}),
         ...(captionDraft?.category
           ? { category: captionDraft.category }
           : {}),
@@ -4861,6 +4928,7 @@ export async function handleRequest(req: Request): Promise<Response> {
           draft.liters = undefined;
           draft.station = undefined;
           draft.fullTank = undefined;
+          draft.kmCurrent = undefined;
           draft.description = undefined;
           draft.category = captionDraft.category;
         } else {
@@ -4869,6 +4937,7 @@ export async function handleRequest(req: Request): Promise<Response> {
           draft.liters = captionDraft.liters;
           draft.station = captionDraft.station;
           draft.fullTank = captionDraft.fullTank;
+          draft.kmCurrent = captionDraft.kmCurrent;
         }
       } else if (
         captionDraft?.category &&

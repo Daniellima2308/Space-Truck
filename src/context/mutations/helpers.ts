@@ -571,6 +571,29 @@ export async function recalculateAfterConfirmedWrite(params: {
   }
 }
 
+/**
+ * Recalcula média/rateio do veículo da viagem (ex.: lançamento
+ * confirmado pelo Bino, que grava direto no servidor). Falha aqui
+ * entra na fila de recálculo, nunca desfaz o lançamento.
+ */
+export async function reprocessFuelingsForTrip(params: {
+  userId: string;
+  tripId: string;
+}): Promise<void> {
+  const { data: trip, error } = await supabase
+    .from("trips")
+    .select("vehicle_id")
+    .eq("id", params.tripId)
+    .maybeSingle();
+  if (error || !trip?.vehicle_id) return;
+  await recalculateAfterConfirmedWrite({
+    userId: params.userId,
+    vehicleId: trip.vehicle_id,
+    tripId: params.tripId,
+    reprocessFuelings: true,
+  });
+}
+
 export interface FuelingInputData {
   stationName: string;
   totalValue: number;
