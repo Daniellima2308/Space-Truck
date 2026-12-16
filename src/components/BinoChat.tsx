@@ -527,6 +527,9 @@ function BinoAvatar({
   // repetir o mesmo movimento 8-10 vezes seguidas enjoando.
   const [playing, setPlaying] = useState(true);
   const [cycle, setCycle] = useState(0);
+  // O relógio do gesto só começa quando o WebP carrega: na primeira
+  // visita, contar do render cortaria o gesto no meio do download.
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   // Situação mudou: ajusta durante o render, sem frame da anterior,
   // e o gesto novo começa do início.
   const [shownSituation, setShownSituation] = useState(situation);
@@ -540,8 +543,10 @@ function BinoAvatar({
   situationRef.current = situation;
   const stateRef = useRef(state);
   stateRef.current = state;
+  const gestureKey = `${state}-${cycle}`;
   useEffect(() => {
     if (reducedMotion || !animated) return;
+    if (playing && loadedKey !== gestureKey) return;
     let timer: number;
     if (playing) {
       timer = window.setTimeout(() => setPlaying(false), BINO_GESTURE_MS);
@@ -553,12 +558,18 @@ function BinoAvatar({
       }, binoPauseMs(situationRef.current));
     }
     return () => window.clearTimeout(timer);
-  }, [playing, cycle, reducedMotion, animated]);
+  }, [playing, cycle, gestureKey, loadedKey, reducedMotion, animated]);
   const showPoster = reducedMotion || !animated || !playing;
   return (
     <img
-      key={`${state}-${cycle}`}
+      key={gestureKey}
       src={binoAnimationSrc(state, showPoster)}
+      onLoad={() => {
+        if (!showPoster) setLoadedKey(gestureKey);
+      }}
+      onError={() => {
+        if (!showPoster) setPlaying(false);
+      }}
       alt=""
       aria-hidden="true"
       data-bino-situation={situation}

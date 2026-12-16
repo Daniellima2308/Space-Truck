@@ -46,12 +46,20 @@ describe("binoAnimations", () => {
   });
 
   it("ritmo: gesto devagar, pausa entre gestos, repouso pausa mais", async () => {
-    const { BINO_GESTURE_MS, binoPauseMs } = await import(
-      "@/lib/binoAnimations"
-    );
-    expect(BINO_GESTURE_MS).toBeGreaterThanOrEqual(4500);
-    expect(binoPauseMs("repouso")).toBeGreaterThan(binoPauseMs("pensando"));
-    expect(binoPauseMs("pensando")).toBeGreaterThan(0);
+    const {
+      BINO_FRAME_MS,
+      BINO_GESTURE_FRAMES,
+      BINO_GESTURE_MS,
+      binoPauseMs,
+    } = await import("@/lib/binoAnimations");
+    // 29 quadros a 170ms, conferido nos 22 WebP reencodados: se um
+    // asset mudar de quadros/duração, esta conta tem que mudar junto.
+    expect(BINO_GESTURE_FRAMES).toBe(29);
+    expect(BINO_FRAME_MS).toBe(170);
+    expect(BINO_GESTURE_MS).toBe(4930);
+    expect(binoPauseMs("repouso")).toBe(4200);
+    expect(binoPauseMs("sem-sinal")).toBe(4200);
+    expect(binoPauseMs("pensando")).toBe(1600);
   });
 
   it("rotação de variantes nunca repete a mesma em sequência", () => {

@@ -77,7 +77,9 @@ export const BINO_SITUATIONS = {
   // Os closes 01/02 (só a cabeça cortada) NÃO entram em situação
   // nenhuma: Daniel apontou que cabeça solta no círculo não faz
   // sentido com o lugar. Repouso é sempre o personagem inteiro
-  // normalizado, em qualquer tamanho de avatar.
+  // normalizado, em qualquer tamanho de avatar. Os arquivos seguem
+  // no pacote offline (~186 KB) de propósito: são poses geradas do
+  // Bino e podem voltar se um lugar fizer sentido pra elas.
   /** Recepção: conversa vazia, primeira vez. */
   recepcao: ["acenando"],
   /** Busca sem resultado: olhando pro lado, procurando. */
@@ -137,7 +139,9 @@ export const BINO_ANIMATION_FILES: string[] = Object.values(
  * seguidas, que enjoa. Os WebP foram reencodados a 170ms/quadro
  * (29 quadros ≈ 4,9s por gesto; antes 80ms ≈ 2,3s, rápido demais).
  */
-export const BINO_GESTURE_MS = 4930;
+export const BINO_GESTURE_FRAMES = 29;
+export const BINO_FRAME_MS = 170;
+export const BINO_GESTURE_MS = BINO_GESTURE_FRAMES * BINO_FRAME_MS;
 
 /** Pausa parado entre um gesto e outro, por tipo de situação. */
 export function binoPauseMs(situation: BinoSituation): number {
