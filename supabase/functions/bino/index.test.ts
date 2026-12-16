@@ -5060,6 +5060,23 @@ Deno.test("resumo: totais, saldo com rateio e média ponderada das médias grava
   assertEquals(summary.averageKmPerLiter, 5);
 });
 
+Deno.test("resumo: média pondera litros do trecho inteiro, com parcial", () => {
+  const summary = buildTripSummary({
+    trip: { id: PROPOSAL_CTX.tripId, status: "open", estimated_distance: null, created_at: "2026-12-14T10:00:00Z" },
+    freights: [],
+    expenses: [],
+    fuelings: [
+      { total_value: 500, liters: 100, full_tank: false, average: 0 },
+      { total_value: 500, liters: 100, full_tank: true, average: 4 },
+      { total_value: 500, liters: 100, full_tank: true, average: 6 },
+    ],
+    vehicle: null,
+    maintenance: [],
+  });
+  // (4 x 200 + 6 x 100) / 300 = 4,67 — igual ao app.
+  assertEquals(summary?.averageKmPerLiter, 4.67);
+});
+
 Deno.test("resumo: sem média gravada válida a média é null, nunca inventada", () => {
   const base = {
     trip: {

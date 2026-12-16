@@ -3229,24 +3229,26 @@ export function buildTripSummary(data: BinoUserData): BinoTripSummary | null {
     ? freightKm
     : num(data.trip.estimated_distance);
   const distanceKm = rawDistance > 0 ? round2(rawDistance) : null;
-  // Média ponderada das médias gravadas (average) dos abastecimentos
-  // de tanque cheio com litros — igual ao app. distanceKm é só
-  // informativo e não entra na conta.
-  const validAverages = data.fuelings.filter((fueling) =>
-    fueling.full_tank === true && num(fueling.average) > 0 &&
-    num(fueling.liters) > 0
-  );
-  const averageLiters = validAverages.reduce(
-    (sum, fueling) => sum + num(fueling.liters),
-    0,
-  );
+  // Média ponderada das médias gravadas (average) dos fechamentos
+  // de tanque cheio, com peso nos litros do trecho inteiro (parciais
+  // entre um fechamento e outro somam no peso do fechamento) —
+  // igual ao app (getWeightedTripAverageConsumption). distanceKm é
+  // só informativo e não entra na conta.
+  let segmentLiters = 0;
+  let weightedAverage = 0;
+  let averageLiters = 0;
+  for (const fueling of data.fuelings) {
+    segmentLiters += num(fueling.liters);
+    if (fueling.full_tank === true) {
+      if (num(fueling.average) > 0 && segmentLiters > 0) {
+        weightedAverage += num(fueling.average) * segmentLiters;
+        averageLiters += segmentLiters;
+      }
+      segmentLiters = 0;
+    }
+  }
   const averageKmPerLiter = averageLiters > 0
-    ? round2(
-      validAverages.reduce(
-        (sum, fueling) => sum + num(fueling.average) * num(fueling.liters),
-        0,
-      ) / averageLiters,
-    )
+    ? round2(weightedAverage / averageLiters)
     : null;
   return {
     tripLabel: sanitizeText(buildTripLabel(data.trip, data.freights)).text,

@@ -16,6 +16,27 @@
 -- as tabelas. Nada de service role, nada de dado de outro usuário:
 -- tudo é filtrado pelo próprio auth.uid().
 
+-- Chaves de abertura já desfeitas: sem isto, um cartão obsoleto ainda
+-- pendente em outra aba reabriria a viagem que o motorista desfez,
+-- porque o DELETE apaga a linha que guardava a idempotencyKey.
+CREATE TABLE IF NOT EXISTS public.bino_undone_skill_keys (
+  user_id uuid NOT NULL REFERENCES auth.users (id) ON DELETE CASCADE,
+  skill_key uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, skill_key)
+);
+ALTER TABLE public.bino_undone_skill_keys ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.bino_undone_skill_keys FROM PUBLIC, anon;
+GRANT SELECT, INSERT ON TABLE public.bino_undone_skill_keys TO authenticated;
+DROP POLICY IF EXISTS "bino_undone_skill_keys_select_own" ON public.bino_undone_skill_keys;
+CREATE POLICY "bino_undone_skill_keys_select_own"
+  ON public.bino_undone_skill_keys FOR SELECT TO authenticated
+  USING (auth.uid() = user_id);
+DROP POLICY IF EXISTS "bino_undone_skill_keys_insert_own" ON public.bino_undone_skill_keys;
+CREATE POLICY "bino_undone_skill_keys_insert_own"
+  ON public.bino_undone_skill_keys FOR INSERT TO authenticated
+  WITH CHECK (auth.uid() = user_id);
+
 CREATE OR REPLACE FUNCTION public.bino_open_trip(
   p_id uuid,
   p_vehicle_id uuid
@@ -50,6 +71,13 @@ BEGIN
   -- se perdeu, mesmo o veículo estando "ocupado" pela própria
   -- viagem que este cartão abriu. Mesma chave em outro veículo é
   -- conflito, não sucesso silencioso apontando pra outra viagem.
+  IF EXISTS (
+    SELECT 1 FROM public.bino_undone_skill_keys
+    WHERE user_id = v_uid AND skill_key = p_id
+  ) THEN
+    RETURN jsonb_build_object('outcome', 'conflict');
+  END IF;
+
   SELECT t.vehicle_id INTO v_existing_vehicle_id
   FROM public.trips AS t
   WHERE t.id = p_id AND t.user_id = v_uid
@@ -151,9 +179,16 @@ BEGIN
   ) OR EXISTS (
     SELECT 1 FROM public.fuelings
     WHERE trip_id = p_id AND user_id = v_uid
+  ) OR EXISTS (
+    SELECT 1 FROM public.personal_expenses
+    WHERE trip_id = p_id AND user_id = v_uid
   ) THEN
     RETURN jsonb_build_object('outcome', 'has_launches');
   END IF;
+
+  INSERT INTO public.bino_undone_skill_keys (user_id, skill_key)
+  VALUES (v_uid, p_id)
+  ON CONFLICT (user_id, skill_key) DO NOTHING;
 
   DELETE FROM public.trips
   WHERE id = p_id AND user_id = v_uid AND status = 'open';
