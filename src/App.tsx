@@ -15,7 +15,7 @@ const TollDiagnosticFloatingPanel = lazy(() => import("@/components/TollDiagnost
 import { SUPPORT_REQUEST_ROUTE } from "@/features/help/supportRequestOptions";
 import { appPath, legacyToAppPath, nestedRoutePath } from "@/lib/routes";
 import { useAuth } from "@/context/auth-context";
-const LandingPage = lazy(() => import("./pages/LandingPage"));
+import { SimulacaoPonteCard } from "@/components/SimulacaoPonteCard";
 const WaitingAccessPage = lazy(() => import("./pages/WaitingAccessPage"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const VehiclesPage = lazy(() => import("./pages/VehiclesPage"));
@@ -88,7 +88,10 @@ function RootRoute() {
 
   if (loading) return <RouteFallback />;
 
-  return user ? <Navigate to={appPath()} replace /> : <LandingPage />;
+  // A raiz "/" é a home pública estática (index.html), fora da SPA.
+  // Se a SPA for aberta na raiz (dev, link antigo), logado vai pro app
+  // e deslogado vai pro login, sem piscar landing de teste.
+  return <Navigate to={user ? appPath() : "/login"} replace />;
 }
 
 function LegacyAppRedirect() {
@@ -106,6 +109,7 @@ function ProtectedApp() {
   return (
     <AccessGuard>
       <AppProvider>
+        <SimulacaoPonteCard />
         <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route index element={<Dashboard />} />
@@ -160,6 +164,7 @@ const App = () => (
             {/* Public routes */}
             <Route path="/" element={<RootRoute />} />
             <Route path="/inicio" element={<Navigate to="/" replace />} />
+            <Route path="/app.html" element={<Navigate to={appPath()} replace />} />
             <Route path="/login" element={<LoginPage />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />

@@ -51,9 +51,9 @@ export function getWaitingAccessCopy(status: AccessStatus | undefined): WaitingA
       };
     case "waitlisted":
       return {
-        badge: "Pré-registro confirmado",
-        heading: "Você está na fila de acesso do Space Truck.",
-        message: "Seu pré-registro está confirmado. O Space Truck ainda está em acesso controlado e você será avisado quando sua liberação chegar.",
+        badge: "Lugar guardado na fila",
+        heading: "Tu tá na fila do acesso antecipado.",
+        message: "Teu lugar tá guardado. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro. Quando tua vez chegar, a gente te avisa. Sem pagar nada pra esperar.",
         badgeTone: "border-profit/25 bg-profit/10 text-profit",
         iconTone: "text-profit",
         icon: iconCheckCircle,

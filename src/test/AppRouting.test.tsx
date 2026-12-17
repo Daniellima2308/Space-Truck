@@ -52,7 +52,6 @@ vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 
-vi.mock("@/pages/LandingPage", () => ({ default: () => <div>Landing page</div> }));
 vi.mock("@/pages/WaitingAccessPage", () => ({ default: () => <div>Waiting access page</div> }));
 vi.mock("@/pages/Dashboard", () => ({ default: () => <div>Dashboard page</div> }));
 vi.mock("@/pages/VehiclesPage", () => ({ default: () => <div>Vehicles page</div> }));
@@ -94,10 +93,11 @@ describe("App route namespace wiring", () => {
     setRoute("/");
   });
 
-  it("renders the public landing at root for anonymous users", async () => {
+  it("redirects anonymous root access to login (home publica e estatica)", async () => {
     render(<App />);
 
-    await expect(screen.findByText("Landing page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
+    await expect(screen.findByText("Login page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
+    expect(window.location.pathname).toBe("/login");
   });
 
   it("shows root auth loading state before deciding between landing and app", () => {
@@ -106,7 +106,7 @@ describe("App route namespace wiring", () => {
     const { container } = render(<App />);
 
     expect(container.querySelector(".animate-spin")).toBeInTheDocument();
-    expect(screen.queryByText("Landing page")).not.toBeInTheDocument();
+    expect(screen.queryByText("Login page")).not.toBeInTheDocument();
   });
 
   it("redirects authenticated root access to the app dashboard", async () => {
@@ -122,7 +122,7 @@ describe("App route namespace wiring", () => {
   // página de destino e caminho final): um único teste parametrizado
   // (Sonar S5976) em vez de 4 testes quase idênticos.
   it.each([
-    ["/inicio", "Landing page", "/"],
+    ["/inicio", "Login page", "/login"],
     ["/trip/abc123", "Trip detail page", "/app/trip/abc123"],
     ["/px", "Space PX home page", "/app/px"],
     // O convite e links antigos usam o caminho legado /px/comunidades;

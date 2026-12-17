@@ -1,8 +1,114 @@
 {
+  "redirects": [
+    {
+      "source": "/inicio",
+      "destination": "/",
+      "permanent": true
+    },
+    {
+      "source": "/app.html",
+      "destination": "/app",
+      "permanent": true
+    },
+    {
+      "source": "/vehicles",
+      "destination": "/app/vehicles",
+      "permanent": true
+    },
+    {
+      "source": "/new-trip",
+      "destination": "/app/new-trip",
+      "permanent": true
+    },
+    {
+      "source": "/freight-analysis",
+      "destination": "/app/freight-analysis",
+      "permanent": true
+    },
+    {
+      "source": "/history",
+      "destination": "/app/history",
+      "permanent": true
+    },
+    {
+      "source": "/perfil",
+      "destination": "/app/perfil",
+      "permanent": true
+    },
+    {
+      "source": "/operation",
+      "destination": "/app/operation",
+      "permanent": true
+    },
+    {
+      "source": "/tools",
+      "destination": "/app/tools",
+      "permanent": true
+    },
+    {
+      "source": "/more",
+      "destination": "/app/more",
+      "permanent": true
+    },
+    {
+      "source": "/menu",
+      "destination": "/app/menu",
+      "permanent": true
+    },
+    {
+      "source": "/maintenance",
+      "destination": "/app/maintenance",
+      "permanent": true
+    },
+    {
+      "source": "/personal-expenses",
+      "destination": "/app/personal-expenses",
+      "permanent": true
+    },
+    {
+      "source": "/trip/:path*",
+      "destination": "/app/trip/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/help/:path*",
+      "destination": "/app/help/:path*",
+      "permanent": true
+    },
+    {
+      "source": "/px/:path*",
+      "destination": "/app/px/:path*",
+      "permanent": true
+    }
+  ],
   "rewrites": [
     {
-      "source": "/(.*)",
-      "destination": "/index.html"
+      "source": "/app",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/app/:path*",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/login",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/register",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/forgot-password",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/reset-password",
+      "destination": "/app.html"
+    },
+    {
+      "source": "/aguardando",
+      "destination": "/app.html"
     }
   ]
 }

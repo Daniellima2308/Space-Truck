@@ -31,7 +31,7 @@ const LoginPage = () => {
     setSubmitting(true);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
-      options: { redirectTo: window.location.origin },
+      options: { redirectTo: `${window.location.origin}/aguardando` },
     });
     if (error) {
       toast({ title: "Erro ao entrar com Google", description: authErrorMessage(error), variant: "destructive" });
@@ -56,9 +56,9 @@ const LoginPage = () => {
     <main className="min-h-screen bg-background flex flex-col items-center justify-center px-6 py-10">
       <div className="w-full max-w-sm space-y-8">
         <div className="flex flex-col items-center pt-2">
-          <Link to="/" aria-label="Voltar pra página inicial do Space Truck">
+          <a href="/" aria-label="Voltar pra página inicial do Space Truck">
             <img src={logoSrc} alt="Space Truck" className="h-28 w-auto drop-shadow-[0_4px_32px_rgba(0,0,0,0.4)]" />
-          </Link>
+          </a>
           <h1 className="mt-6 text-xl font-bold text-foreground">Bem-vindo de volta</h1>
         </div>
 
@@ -106,7 +106,7 @@ const LoginPage = () => {
 
         <div className="flex flex-col items-center gap-3 text-sm pb-4">
           <Link to="/register" className="text-primary-text hover:underline font-semibold">
-            Ainda não tem conta? Entra na fila grátis
+            Ainda não tem conta? Entra na fila do acesso antecipado
           </Link>
           <Link to="/forgot-password" className="text-muted-foreground hover:text-foreground text-xs">
             Esqueci minha senha

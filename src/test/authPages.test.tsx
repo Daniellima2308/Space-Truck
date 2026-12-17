@@ -96,12 +96,12 @@ describe("RegisterPage", () => {
   it("avisa da fila, tem labels e bloqueia sem aceite legal", () => {
     renderRegister();
     expect(screen.getByRole("heading", { name: /Entra na fila/ })).toBeInTheDocument();
-    expect(screen.getByText(/liberado aos poucos/)).toBeInTheDocument();
+    expect(screen.getByText(/Sem pagar nada pra esperar/)).toBeInTheDocument();
     expect(screen.getByLabelText("Teu nome")).toBeInTheDocument();
     expect(screen.getByLabelText("E-mail")).toBeInTheDocument();
     expect(screen.getByLabelText("Senha")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Entrar na fila grátis" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Entrar na fila com Google/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Entrar na fila do acesso antecipado" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Entrar na fila do acesso antecipado com Google/ })).toBeDisabled();
   });
 
   it("cadastra com aceite versionado no metadata", async () => {
@@ -110,7 +110,7 @@ describe("RegisterPage", () => {
     fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "daniel@exemplo.com" } });
     fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo1" } });
     fireEvent.click(screen.getByLabelText(/Li e aceito/));
-    fireEvent.click(screen.getByRole("button", { name: "Entrar na fila grátis" }));
+    fireEvent.click(screen.getByRole("button", { name: "Entrar na fila do acesso antecipado" }));
 
     await waitFor(() => expect(supabaseMock.signUp).toHaveBeenCalledTimes(1));
     const arg = supabaseMock.signUp.mock.calls[0][0];
@@ -123,7 +123,7 @@ describe("RegisterPage", () => {
   it("Google no cadastro guarda aceite pendente e volta pra /aguardando", async () => {
     renderRegister();
     fireEvent.click(screen.getByLabelText(/Li e aceito/));
-    fireEvent.click(screen.getByRole("button", { name: /Entrar na fila com Google/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Entrar na fila do acesso antecipado com Google/ }));
 
     await waitFor(() => expect(supabaseMock.signInWithOAuth).toHaveBeenCalledTimes(1));
     expect(supabaseMock.signInWithOAuth.mock.calls[0][0].options.redirectTo).toMatch(/\/aguardando$/);
@@ -137,7 +137,7 @@ describe("RegisterPage", () => {
     fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "daniel@exemplo.com" } });
     fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo1" } });
     fireEvent.click(screen.getByLabelText(/Li e aceito/));
-    fireEvent.click(screen.getByRole("button", { name: "Entrar na fila grátis" }));
+    fireEvent.click(screen.getByRole("button", { name: "Entrar na fila do acesso antecipado" }));
 
     await waitFor(() => expect(toastMock).toHaveBeenCalled());
     expect(toastMock.mock.calls[0][0].description).toMatch(/já tem conta/);
