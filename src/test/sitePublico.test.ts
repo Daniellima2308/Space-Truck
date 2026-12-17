@@ -65,7 +65,11 @@ describe("404 real e rotas da Vercel", () => {
         "/aguardando",
       ]),
     );
-    for (const rewrite of vercel.rewrites) {
+    const spa = vercel.rewrites.filter((r: { source: string }) =>
+      ["/app", "/app/:path*", "/login", "/register", "/forgot-password", "/reset-password", "/aguardando"].includes(r.source),
+    );
+    expect(spa).toHaveLength(7);
+    for (const rewrite of spa) {
       expect(rewrite.destination).toBe("/app.html");
     }
   });
