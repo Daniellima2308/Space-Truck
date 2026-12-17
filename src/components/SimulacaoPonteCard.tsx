@@ -48,7 +48,7 @@ export function SimulacaoPonteCard() {
           type="button"
           onClick={() => {
             fechar();
-            navigate(appPath("/new-trip"));
+            void navigate(appPath("/new-trip"));
           }}
           className="min-h-11 rounded-xl bg-primary px-4 text-sm font-bold text-primary-foreground"
         >
