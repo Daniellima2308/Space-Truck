@@ -14,6 +14,8 @@ import {
   iconTruck,
 } from "@/lib/icons";
 import { Link, useNavigate } from "react-router-dom";
+import { supabase } from "@/integrations/supabase/client";
+import { flushPendingLegalAcceptance } from "@/features/auth/legalAcceptance";
 
 const WaitingAccessPage = () => {
   const { user, signOut } = useAuth();
@@ -21,6 +23,12 @@ const WaitingAccessPage = () => {
   const accessProfileQuery = useAccessProfile(user?.id);
   const accessStatus = accessProfileQuery.data?.accessStatus;
   const copy = getWaitingAccessCopy(accessStatus);
+
+  // Cadastro pelo Google: grava na conta o aceite legal dado na tela
+  // de cadastro (OAuth não carrega metadata no redirect).
+  useEffect(() => {
+    if (user) void flushPendingLegalAcceptance((attrs) => supabase.auth.updateUser(attrs));
+  }, [user]);
 
   useEffect(() => {
     if (isApprovedAccessProfile(accessProfileQuery.data)) {
