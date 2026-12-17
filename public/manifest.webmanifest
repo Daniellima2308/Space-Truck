@@ -1,0 +1,19 @@
+{
+  "name": "Space Truck",
+  "short_name": "Space Truck",
+  "lang": "pt-BR",
+  "description": "Saiba se a viagem deu lucro de verdade.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#121417",
+  "theme_color": "#121417",
+  "icons": [
+    {
+      "src": "/site/simbolo.webp",
+      "type": "image/webp",
+      "sizes": "any",
+      "purpose": "any"
+    }
+  ]
+}

@@ -38,6 +38,7 @@ function readSiteAssets(): Map<string, Buffer> {
 
 function siteAssetContentType(name: string): string {
   if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".jpg")) return "image/jpeg";
   if (name.endsWith(".woff2")) return "font/woff2";
   return "application/octet-stream";
 }
@@ -68,6 +69,15 @@ const LEGACY_ROUTES = new Set([
   "/px",
 ]);
 const LEGACY_PREFIXES = ["/trip/", "/help/", "/px/"];
+// Páginas públicas estáticas (Bloco B PR-A4): URL limpa no dev/preview
+// igual ao cleanUrls da Vercel.
+const PUBLIC_PAGES = new Map([
+  ["/historia", "/historia.html"],
+  ["/termos", "/termos.html"],
+  ["/privacidade", "/privacidade.html"],
+  ["/cookies", "/cookies.html"],
+  ["/ferramentas/custo-km", "/ferramentas/custo-km.html"],
+]);
 
 type RouteRequest = { url?: string };
 type RouteResponse = {
@@ -90,6 +100,11 @@ function routeSiteRequest(
     res.end();
   };
   if (pathname === "/inicio") return redirect("/");
+  const publicPage = PUBLIC_PAGES.get(pathname);
+  if (publicPage) {
+    req.url = publicPage + suffix;
+    return next();
+  }
   if (pathname === "/app.html") return redirect("/app");
   if (LEGACY_ROUTES.has(pathname)) return redirect(`/app${pathname}`);
   if (LEGACY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
@@ -270,6 +285,11 @@ const htmlInputs = Object.fromEntries(
       ["main", "index.html"],
       ["app", "app.html"],
       ["404", "404.html"],
+      ["historia", "historia.html"],
+      ["termos", "termos.html"],
+      ["privacidade", "privacidade.html"],
+      ["cookies", "cookies.html"],
+      ["ferramentas/custo-km", "ferramentas/custo-km.html"],
     ] as const
   ).filter(([, file]) => fs.existsSync(path.resolve(process.cwd(), file))),
 );

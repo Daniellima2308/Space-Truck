@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="pt-BR" data-tema="grafite" style="background:#121417">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>if(new URLSearchParams(location.search).get("tema")==="claro"){document.documentElement.dataset.tema="claro";document.documentElement.style.background="#f4f5f1"}</script>
+<title>Política de Privacidade | Space Truck</title>
+<meta name="description" content="Como o Space Truck trata teus dados na LGPD: o que coleta, pra que usa, com quem compartilha e como exercer teus direitos.">
+<meta name="theme-color" content="#121417">
+<link rel="canonical" href="https://spacetruckapp.com/privacidade">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://spacetruckapp.com/privacidade">
+<meta property="og:title" content="Política de Privacidade | Space Truck">
+<meta property="og:description" content="Como o Space Truck trata teus dados na LGPD: o que coleta, pra que usa, com quem compartilha e como exercer teus direitos.">
+<meta property="og:image" content="https://spacetruckapp.com/site/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/site/simbolo.webp" type="image/webp">
+<link rel="apple-touch-icon" href="/site/simbolo.webp">
+<link rel="manifest" href="/manifest.webmanifest">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Início","item":"https://spacetruckapp.com/"},{"@type":"ListItem","position":2,"name":"Privacidade","item":"https://spacetruckapp.com/privacidade"}]}</script>
+<style>
+:root{--bg:#121417;--bg2:#171a1f;--card:#1b1e23;--fg:#f2f4f1;--muted:#aeb5bd;--border:#343b45;--hair:#2a3038;--lime:#8ee86f;--lime-fg:#141a10;--profit:#2fd08c;--expense:#ff7a72;--amber:#ffb454;--input:#13161a}
+html[data-tema=claro]{--bg:#f4f5f1;--bg2:#e9ebe4;--card:#fff;--fg:#15181c;--muted:#3d454e;--border:#a7b198;--hair:#c2c9b6;--lime:#7ede5c;--profit:#0a6e42;--expense:#b92e26;--amber:#8a5600;--input:#fff}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-400.woff2)format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-600.woff2)format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-800.woff2)format("woff2");font-weight:800;font-display:swap}
+@font-face{font-family:"Chakra Petch";src:url(/site/fonts-chakra-700.woff2)format("woff2");font-weight:700;font-display:swap}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip;font-variant-numeric:tabular-nums;line-height:1.65}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:8px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.topo{display:flex;align-items:center;gap:18px;padding:16px 0;border-bottom:1px solid var(--hair)}
+.marca{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.06em}
+.marca b{font-size:15px;white-space:nowrap}
+@media(max-width:640px){.topo{flex-wrap:wrap;gap:6px 10px}.topo nav{order:3;width:100%;justify-content:flex-start;overflow-x:auto}.topo nav a{padding:10px 8px;font-size:14px;white-space:nowrap}.topo nav a.cta{margin-left:auto}}
+html[data-tema=claro] :focus-visible{outline-color:#356b16}
+.topo nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.topo nav a{text-decoration:none;color:var(--muted);font-weight:600;font-size:14.5px;padding:12px 10px;min-height:44px;display:inline-flex;align-items:center}
+.topo nav a:hover{color:var(--fg)}
+.topo nav a.cta{background:var(--lime);color:var(--lime-fg);border-radius:12px;padding:12px 16px}
+main{padding:44px 0 72px}
+.eyebrow{font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase;font-size:12.5px;color:var(--lime);font-weight:700}
+html[data-tema=claro] .eyebrow{color:#356b16}
+h1{font-size:clamp(2rem,6vw,3.4rem);line-height:1.08;font-weight:800;letter-spacing:-.02em;margin:14px 0 16px;max-width:18ch}
+.lead{font-size:1.13rem;color:var(--muted);max-width:62ch}
+h2{font-size:1.45rem;font-weight:800;margin:40px 0 10px;letter-spacing:-.01em}
+h3{font-size:1.08rem;font-weight:700;margin:26px 0 6px}
+p,li{color:var(--muted);max-width:68ch}
+p+p{margin-top:12px}
+ul{margin:10px 0 0 20px}
+li+li{margin-top:6px}
+strong{color:var(--fg)}
+a.inline{color:var(--fg);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.btn{display:inline-flex;align-items:center;min-height:52px;padding:14px 22px;background:var(--lime);color:var(--lime-fg);font-weight:800;border-radius:12px;text-decoration:none;margin-top:26px}
+.btn-linha{display:inline-flex;align-items:center;min-height:52px;padding:14px 22px;border:1px solid var(--border);border-radius:12px;text-decoration:none;font-weight:700;margin-top:26px;margin-left:10px}
+.rodape{border-top:1px solid var(--hair);padding:36px 0 44px;display:grid;gap:26px}
+.rodape .colunas{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:26px}
+.rodape h3{margin:0 0 10px;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--fg)}
+.rodape nav{display:grid;gap:2px}
+.rodape nav a{color:var(--muted);text-decoration:none;padding:8px 0;min-height:40px;display:flex;align-items:center}
+.rodape nav a:hover{color:var(--fg)}
+.dir{color:var(--muted);font-size:13.5px}
+.versao{display:inline-block;margin-top:18px;border:1px solid var(--border);border-radius:99px;padding:6px 14px;font-size:13px;color:var(--muted)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header class="wrap topo">
+ <a class="marca" href="/" aria-label="Space Truck"><img src="/site/simbolo.webp" alt="" width="36" height="29"><b>SPACE TRUCK</b></a>
+ <nav aria-label="Principal">
+  <a href="/ferramentas/custo-km">Custo por km</a>
+  <a href="/historia">História</a>
+  <a href="/login">Entrar</a>
+  <a class="cta" href="/register">Entrar na fila grátis</a>
+ </nav>
+</header>
+<main class="wrap">
+ <p class="eyebrow">Legal</p>
+ <h1>Política de Privacidade</h1>
+ <p class="lead">Teus registros contam a história do teu trabalho e são teus. Aqui tá, em português claro, o que a gente faz com eles.</p>
+
+ <h2>Quem trata teus dados</h2>
+ <p>O Space Truck é o responsável pelo tratamento dos dados pessoais coletados no site e no app. Canal direto pra qualquer assunto de privacidade: <a class="inline" href="mailto:privacidade@spacetruckapp.com">privacidade@spacetruckapp.com</a>.</p>
+ <h2>Quais dados a gente coleta</h2>
+ <ul>
+  <li><strong>Cadastro:</strong> nome, e-mail e senha (guardada de forma protegida pelo provedor de autenticação) ou os dados básicos da conta Google, se tu entrar com ela.</li>
+  <li><strong>Fila do acesso antecipado:</strong> teu lugar na fila, data do cadastro, aceite dos termos com data e versão, e o contato pra aviso de liberação.</li>
+  <li><strong>Uso do app:</strong> viagens, fretes, despesas, abastecimentos, pedágios, manutenção e demais registros que tu lançar, incluindo fotos de notinhas e áudios que tu enviar pro Bino.</li>
+  <li><strong>Dados técnicos mínimos:</strong> registros de acesso e de erro necessários pra segurança e funcionamento, conforme o Marco Civil da Internet.</li>
+ </ul>
+ <p>A calculadora pública de <a class="inline" href="/ferramentas/custo-km">custo por km</a> roda no teu aparelho: os números que tu digita nela não são enviados nem guardados.</p>
+ <h2>Pra que a gente usa</h2>
+ <ul>
+  <li>Criar e proteger tua conta e tua posição na fila (execução do contrato e procedimentos preliminares).</li>
+  <li>Avisar quando teu lote for liberado e enviar comunicações essenciais do serviço.</li>
+  <li>Fazer o app funcionar: mostrar tuas contas, lançar registros com tua confirmação e responder pelo Bino.</li>
+  <li>Cumprir obrigações legais e proteger o serviço contra abuso e fraude.</li>
+ </ul>
+ <p>A gente <strong>não vende teus dados</strong> e não usa teus registros financeiros pra publicidade.</p>
+ <h2>Com quem compartilha</h2>
+ <p>Só com fornecedores necessários pra operar o serviço, como hospedagem, banco de dados, autenticação e provedores de inteligência artificial que processam o que tu envia pro Bino. Cada fornecedor recebe só o necessário pra sua função. No texto digitado, identificadores como CPF, placa, telefone e e-mail são mascarados antes de ir pra IA. Na foto e no áudio que tu enviar, o arquivo vai como tu mandou pra ser lido: se aparecer placa, documento ou dado pessoal na imagem ou na gravação, ele chega ao provedor de IA junto. Evita mandar foto de documento e confere a notinha antes de enviar.</p>
+ <h2>Por quanto tempo guarda</h2>
+ <p>Enquanto tua conta existir e pelo prazo que a lei exigir depois do encerramento. Registro que tu apaga sai das telas do app e é removido dos sistemas ativos; cópias de segurança são descartadas no ciclo normal de retenção.</p>
+ <h2>Teus direitos (LGPD)</h2>
+ <p>Tu pode pedir, a qualquer momento: confirmação e acesso aos teus dados, correção, anonimização ou exclusão, portabilidade, informação sobre compartilhamentos e revogação de consentimento quando ele for a base do tratamento. É só escrever pra <a class="inline" href="mailto:privacidade@spacetruckapp.com">privacidade@spacetruckapp.com</a> que a gente responde no prazo da lei.</p>
+ <h2>Segurança</h2>
+ <p>Acesso por conta individual, regras de acesso por usuário no banco de dados, conexão criptografada e princípio do menor acesso pros fornecedores. Nenhum sistema é perfeito: se acontecer um incidente relevante com teus dados, a gente avisa tu e a autoridade competente conforme a LGPD.</p>
+ <h2>Cookies</h2>
+ <p>Hoje o site público usa só o necessário pra funcionar. O detalhe tá na <a class="inline" href="/cookies">Política de Cookies</a>.</p>
+ <h2>Mudanças nesta política</h2>
+ <p>Mudança relevante é avisada no app ou no contato do cadastro, com nova versão e data nesta página.</p>
+<span class="versao">Versão 1.0 · 17 de dezembro de 2026</span>
+ <h2>Guarda teu lugar na fila do acesso antecipado</h2>
+ <p>Tu entra na fila. Quando liberar, a gente te avisa e tu entra antes de todo mundo. Sem pagar nada pra esperar. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro.</p>
+ <a class="btn" href="/register">Entrar na fila grátis</a><a class="btn-linha" href="/">Conhecer o Space Truck</a>
+
+</main>
+
+<footer class="wrap rodape">
+ <a class="marca" href="/" aria-label="Space Truck"><img src="/site/simbolo.webp" alt="" width="36" height="29"><b>SPACE TRUCK</b></a>
+ <div class="colunas">
+  <div><h3>Site</h3><nav aria-label="Seções">
+   <a href="/">Início</a><a href="/ferramentas/custo-km">Calculadora de custo por km</a><a href="/historia">História</a><a href="/#faq">FAQ</a><a href="/login">Entrar</a>
+  </nav></div>
+  <div><h3>Legal</h3><nav aria-label="Legal">
+   <a href="/termos">Termos</a><a href="/privacidade">Privacidade</a><a href="/cookies">Cookies</a>
+  </nav></div>
+  <div><h3>Contato</h3><nav aria-label="Contato">
+   <a href="mailto:contato@spacetruckapp.com">contato@spacetruckapp.com</a>
+   <a href="https://instagram.com/spacetruck.app" target="_blank" rel="noopener">@spacetruck.app</a>
+  </nav></div>
+ </div>
+ <span class="dir">© 2026 Space Truck</span>
+</footer>
+
+</body>
+</html>

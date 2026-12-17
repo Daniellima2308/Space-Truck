@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="pt-BR" data-tema="grafite" style="background:#121417">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>if(new URLSearchParams(location.search).get("tema")==="claro"){document.documentElement.dataset.tema="claro";document.documentElement.style.background="#f4f5f1"}</script>
+<title>Calculadora de custo por km do caminhão | Space Truck</title>
+<meta name="description" content="Descobre teu custo por km, quanto sobrou da viagem e o frete mínimo pra empatar. Grátis, sem cadastro, conta feita no teu aparelho.">
+<meta name="theme-color" content="#121417">
+<link rel="canonical" href="https://spacetruckapp.com/ferramentas/custo-km">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://spacetruckapp.com/ferramentas/custo-km">
+<meta property="og:title" content="Calculadora de custo por km do caminhão | Space Truck">
+<meta property="og:description" content="Descobre teu custo por km, quanto sobrou da viagem e o frete mínimo pra empatar. Grátis, sem cadastro, conta feita no teu aparelho.">
+<meta property="og:image" content="https://spacetruckapp.com/site/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/site/simbolo.webp" type="image/webp">
+<link rel="apple-touch-icon" href="/site/simbolo.webp">
+<link rel="manifest" href="/manifest.webmanifest">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Início","item":"https://spacetruckapp.com/"},{"@type":"ListItem","position":2,"name":"Custo por km","item":"https://spacetruckapp.com/ferramentas/custo-km"}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Qual custo por km é bom?","acceptedAnswer":{"@type":"Answer","text":"Depende do caminhão, da rota e do diesel. Compare o teu custo por km com o que o frete paga por km: abaixo do custo, a viagem sai no prejuízo."}},{"@type":"Question","name":"Entra o desgaste do caminhão nessa conta?","acceptedAnswer":{"@type":"Answer","text":"Não. A calculadora mostra o que sobrou sem contar o desgaste; no app a manutenção entra no custo completo."}},{"@type":"Question","name":"Preciso pagar pra usar a calculadora de custo por km?","acceptedAnswer":{"@type":"Answer","text":"Não. É grátis e sem cadastro."}}]}</script>
+<style>
+:root{--bg:#121417;--bg2:#171a1f;--card:#1b1e23;--fg:#f2f4f1;--muted:#aeb5bd;--border:#343b45;--hair:#2a3038;--lime:#8ee86f;--lime-fg:#141a10;--profit:#2fd08c;--expense:#ff7a72;--amber:#ffb454;--input:#13161a}
+html[data-tema=claro]{--bg:#f4f5f1;--bg2:#e9ebe4;--card:#fff;--fg:#15181c;--muted:#3d454e;--border:#a7b198;--hair:#c2c9b6;--lime:#7ede5c;--profit:#0a6e42;--expense:#b92e26;--amber:#8a5600;--input:#fff}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-400.woff2)format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-600.woff2)format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-800.woff2)format("woff2");font-weight:800;font-display:swap}
+@font-face{font-family:"Chakra Petch";src:url(/site/fonts-chakra-700.woff2)format("woff2");font-weight:700;font-display:swap}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip;font-variant-numeric:tabular-nums;line-height:1.65}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:8px}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.topo{display:flex;align-items:center;gap:18px;padding:16px 0;border-bottom:1px solid var(--hair)}
+.marca{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.06em}
+.marca b{font-size:15px;white-space:nowrap}
+@media(max-width:640px){.topo{flex-wrap:wrap;gap:6px 10px}.topo nav{order:3;width:100%;justify-content:flex-start;overflow-x:auto}.topo nav a{padding:10px 8px;font-size:14px;white-space:nowrap}.topo nav a.cta{margin-left:auto}}
+html[data-tema=claro] :focus-visible{outline-color:#356b16}
+.topo nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.topo nav a{text-decoration:none;color:var(--muted);font-weight:600;font-size:14.5px;padding:12px 10px;min-height:44px;display:inline-flex;align-items:center}
+.topo nav a:hover{color:var(--fg)}
+.topo nav a.cta{background:var(--lime);color:var(--lime-fg);border-radius:12px;padding:12px 16px}
+main{padding:44px 0 72px}
+.eyebrow{font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.14em;text-transform:uppercase;font-size:12.5px;color:var(--lime);font-weight:700}
+html[data-tema=claro] .eyebrow{color:#356b16}
+h1{font-size:clamp(2rem,6vw,3.4rem);line-height:1.08;font-weight:800;letter-spacing:-.02em;margin:14px 0 16px;max-width:18ch}
+.lead{font-size:1.13rem;color:var(--muted);max-width:62ch}
+h2{font-size:1.45rem;font-weight:800;margin:40px 0 10px;letter-spacing:-.01em}
+h3{font-size:1.08rem;font-weight:700;margin:26px 0 6px}
+p,li{color:var(--muted);max-width:68ch}
+p+p{margin-top:12px}
+ul{margin:10px 0 0 20px}
+li+li{margin-top:6px}
+strong{color:var(--fg)}
+a.inline{color:var(--fg);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.btn{display:inline-flex;align-items:center;min-height:52px;padding:14px 22px;background:var(--lime);color:var(--lime-fg);font-weight:800;border-radius:12px;text-decoration:none;margin-top:26px}
+.btn-linha{display:inline-flex;align-items:center;min-height:52px;padding:14px 22px;border:1px solid var(--border);border-radius:12px;text-decoration:none;font-weight:700;margin-top:26px;margin-left:10px}
+.rodape{border-top:1px solid var(--hair);padding:36px 0 44px;display:grid;gap:26px}
+.rodape .colunas{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:26px}
+.rodape h3{margin:0 0 10px;font-size:13px;letter-spacing:.1em;text-transform:uppercase;color:var(--fg)}
+.rodape nav{display:grid;gap:2px}
+.rodape nav a{color:var(--muted);text-decoration:none;padding:8px 0;min-height:40px;display:flex;align-items:center}
+.rodape nav a:hover{color:var(--fg)}
+.dir{color:var(--muted);font-size:13.5px}
+.versao{display:inline-block;margin-top:18px;border:1px solid var(--border);border-radius:99px;padding:6px 14px;font-size:13px;color:var(--muted)}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+.calc{display:grid;gap:22px;margin-top:34px}
+@media(min-width:900px){.calc{grid-template-columns:1fr 1fr;align-items:start}}
+.painel{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:22px}
+.campo{margin-bottom:16px}
+.campo label{display:block;font-weight:700;font-size:14.5px;margin-bottom:6px}
+.campo input{width:100%;min-height:52px;font-size:16px;padding:12px 14px;border-radius:12px;border:1px solid var(--border);background:var(--input);color:var(--fg);font-variant-numeric:tabular-nums}
+.resultado .rotulo{font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.12em;text-transform:uppercase;font-size:12px;color:var(--muted)}
+.grande{font-size:clamp(2.6rem,9vw,4rem);font-weight:800;letter-spacing:-.02em;line-height:1.05}
+.grande small{font-size:1.1rem;color:var(--muted);font-weight:600}
+.linhas{margin-top:18px;border-top:1px solid var(--hair)}
+.linha{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--hair)}
+.linha span{color:var(--muted)} .linha b{white-space:nowrap}
+.pos{color:var(--profit)} .neg{color:var(--expense)}
+.selo-ex{display:inline-block;border:1px solid var(--border);border-radius:99px;padding:4px 12px;font-size:12px;letter-spacing:.08em;color:var(--muted);margin-bottom:14px}
+</style>
+</head>
+<body>
+<header class="wrap topo">
+ <a class="marca" href="/" aria-label="Space Truck"><img src="/site/simbolo.webp" alt="" width="36" height="29"><b>SPACE TRUCK</b></a>
+ <nav aria-label="Principal">
+  <a href="/ferramentas/custo-km">Custo por km</a>
+  <a href="/historia">História</a>
+  <a href="/login">Entrar</a>
+  <a class="cta" href="/register">Entrar na fila grátis</a>
+ </nav>
+</header>
+<main class="wrap">
+ <p class="eyebrow">Ferramenta grátis</p>
+ <h1>Quanto custa teu km, de verdade?</h1>
+ <p class="lead">Frete, diesel, pedágio, despesas e comissão numa conta só. Mexe nos números e vê na hora se a viagem fecha.</p>
+
+ <section class="calc" aria-label="Calculadora de custo por km">
+  <form class="painel" id="calcForm">
+   <span class="selo-ex">EXEMPLO · mexe nos números</span>
+   <div class="campo"><label for="frete">Valor do frete (R$)</label><input id="frete" name="frete" type="number" inputmode="decimal" min="0" step="any" value="5400"></div>
+   <div class="campo"><label for="km">Distância da viagem (km)</label><input id="km" name="km" type="number" inputmode="decimal" min="0" step="any" value="1245"></div>
+   <div class="campo"><label for="diesel">Diesel da viagem (R$)</label><input id="diesel" name="diesel" type="number" inputmode="decimal" min="0" step="any" value="1940"></div>
+   <div class="campo"><label for="pedagio">Pedágio (R$)</label><input id="pedagio" name="pedagio" type="number" inputmode="decimal" min="0" step="any" value="340"></div>
+   <div class="campo"><label for="despesas">Outras despesas (R$)</label><input id="despesas" name="despesas" type="number" inputmode="decimal" min="0" step="any" value="805"></div>
+   <div class="campo"><label for="comissaoPct">Comissão (%)</label><input id="comissaoPct" name="comissaoPct" type="number" inputmode="decimal" min="0" max="99" step="any" value="17"></div>
+  </form>
+  <div class="painel resultado">
+   <p class="rotulo">Teu custo por km</p>
+   <p class="grande"><span id="custoKm">R$ 3,22</span> <small>/ km</small></p>
+   <p id="leitura" aria-live="polite">Sobra sem contar o desgaste do caminhão.</p>
+   <div class="linhas">
+    <div class="linha"><span>Sobrou da viagem</span><b id="saldo">R$ 1.397</b></div>
+    <div class="linha"><span>Margem sobre o frete</span><b id="margem">25,9%</b></div>
+    <div class="linha"><span>Comissão</span><b id="comissao">R$ 918</b></div>
+    <div class="linha"><span>Frete pra empatar</span><b id="empate">R$ 3.717</b></div>
+   </div>
+  </div>
+ </section>
+ <h2>Como a conta fecha</h2>
+ <p>O custo por km é tudo que a viagem consumiu dividido pela distância: <strong>diesel + pedágio + outras despesas + comissão, dividido pelos km</strong>. É o número que diz se o próximo frete paga a estrada ou se tu tá rodando pra empatar.</p>
+ <p>O frete pra empatar leva a comissão em conta do jeito certo: como a comissão é uma fatia do frete, o empate é <strong>(diesel + pedágio + despesas) ÷ (1 − comissão)</strong>. Abaixo disso, a viagem não se paga.</p>
+ <p>Os números que tu digita aqui ficam no teu aparelho. Nada é enviado nem guardado nesta página.</p>
+ <h2>Perguntas diretas</h2>
+ <h3>Qual custo por km é bom?</h3>
+ <p>Depende do teu caminhão, da rota e do diesel da semana. O que importa é comparar o teu custo por km com o que o frete paga por km: se o frete por km fica abaixo do teu custo, a viagem sai no prejuízo mesmo com o caminhão cheio.</p>
+ <h3>Entra o desgaste do caminhão nessa conta?</h3>
+ <p>Não. Esta conta mostra o que sobrou da viagem sem contar o desgaste. No app, a manutenção entra no teu custo pra tu enxergar o número completo.</p>
+ <h3>Preciso pagar pra usar?</h3>
+ <p>Não. A calculadora é grátis e sem cadastro. O app abre primeiro pra quem tá na fila do acesso antecipado, também sem pagar nada pra esperar.</p>
+
+ <h2>Guarda teu lugar na fila do acesso antecipado</h2>
+ <p>Tu entra na fila. Quando liberar, a gente te avisa e tu entra antes de todo mundo. Sem pagar nada pra esperar. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro.</p>
+ <a class="btn" href="/register">Entrar na fila grátis</a><a class="btn-linha" href="/">Conhecer o Space Truck</a>
+
+<script type="module">
+import { ContaViagem } from "../site/conta.js";
+const $ = id => document.getElementById(id);
+const brl = (v, cent=false) => v.toLocaleString("pt-BR",{style:"currency",currency:"BRL",minimumFractionDigits:cent?2:0,maximumFractionDigits:cent?2:0});
+function atualizar(){
+  const s = { frete:+$("frete").value||0, km:+$("km").value||0, diesel:+$("diesel").value||0,
+    pedagio:+$("pedagio").value||0, despesas:+$("despesas").value||0, comissaoPct:+$("comissaoPct").value||0 };
+  const c = ContaViagem.calcular(s);
+  $("custoKm").textContent = brl(c.custoKm, true);
+  $("saldo").textContent = (c.saldo<0?"− ":"") + brl(Math.abs(c.saldo));
+  $("saldo").className = c.saldo<0 ? "neg" : "pos";
+  $("margem").textContent = c.margem.toFixed(1).replace(".",",").replace("-","−") + "%";
+  $("comissao").textContent = brl(c.comissao);
+  $("empate").textContent = brl(c.empate);
+  $("leitura").textContent = c.saldo<0 ? "Assim não fecha. Melhor saber agora, antes de aceitar a próxima."
+    : c.margem<=5 ? "Quase empatou: qualquer imprevisto come essa sobra."
+    : c.margem<18 ? "Sobrou pouco, e ainda sem contar o desgaste do caminhão."
+    : "Sobra sem contar o desgaste do caminhão.";
+}
+$("calcForm").addEventListener("input", atualizar);
+$("calcForm").addEventListener("submit", e => e.preventDefault());
+atualizar();
+</script>
+
+</main>
+
+<footer class="wrap rodape">
+ <a class="marca" href="/" aria-label="Space Truck"><img src="/site/simbolo.webp" alt="" width="36" height="29"><b>SPACE TRUCK</b></a>
+ <div class="colunas">
+  <div><h3>Site</h3><nav aria-label="Seções">
+   <a href="/">Início</a><a href="/ferramentas/custo-km">Calculadora de custo por km</a><a href="/historia">História</a><a href="/#faq">FAQ</a><a href="/login">Entrar</a>
+  </nav></div>
+  <div><h3>Legal</h3><nav aria-label="Legal">
+   <a href="/termos">Termos</a><a href="/privacidade">Privacidade</a><a href="/cookies">Cookies</a>
+  </nav></div>
+  <div><h3>Contato</h3><nav aria-label="Contato">
+   <a href="mailto:contato@spacetruckapp.com">contato@spacetruckapp.com</a>
+   <a href="https://instagram.com/spacetruck.app" target="_blank" rel="noopener">@spacetruck.app</a>
+  </nav></div>
+ </div>
+ <span class="dir">© 2026 Space Truck</span>
+</footer>
+
+</body>
+</html>
