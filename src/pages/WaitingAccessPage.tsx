@@ -48,7 +48,7 @@ const WaitingAccessPage = () => {
             </div>
             <div>
               <p className="text-sm font-black uppercase tracking-[0.18em]">Space Truck</p>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">Acesso antecipado</p>
+              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-muted-foreground">Fila do acesso antecipado</p>
             </div>
           </Link>
 
@@ -84,8 +84,8 @@ const WaitingAccessPage = () => {
               </div>
               <div className="rounded-2xl border border-border/70 bg-background/70 p-4">
                 <FontAwesomeIcon icon={iconClock3} aria-hidden="true" className="mb-3 h-5 w-5 text-warning" />
-                <p className="text-sm font-bold">Liberação gradual</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">O acesso será aberto aos poucos para testar com segurança.</p>
+                <p className="text-sm font-bold">Quando liberar</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">A gente abre aos poucos, por ordem de entrada na fila, pra testar com segurança.</p>
               </div>
               <div className="rounded-2xl border border-border/70 bg-background/70 p-4">
                 <FontAwesomeIcon icon={iconShield} aria-hidden="true" className="mb-3 h-5 w-5 text-primary-text" />
@@ -110,7 +110,7 @@ const WaitingAccessPage = () => {
           <div className="mx-auto w-full max-w-md overflow-hidden rounded-[2rem] border border-border/70 bg-black/75 p-5 shadow-2xl shadow-primary/10">
             <img
               src={BINO_LANDING_ASSETS.welcome}
-              alt="Bino dando boas-vindas ao acesso antecipado do Space Truck"
+              alt="Bino dando boas-vindas à fila do acesso antecipado do Space Truck"
               className="mx-auto max-h-[560px] w-full object-contain object-bottom drop-shadow-2xl"
             />
           </div>

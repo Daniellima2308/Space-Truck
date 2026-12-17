@@ -58,7 +58,7 @@ function renderWaitingAccessPage() {
 describe("getWaitingAccessCopy", () => {
   it.each([
     ["approved", "Acesso liberado", "Seu acesso já está aprovado."],
-    ["waitlisted", "Pré-registro confirmado", "Você está na fila de acesso do Space Truck."],
+    ["waitlisted", "Lugar guardado na fila", "Tu tá na fila do acesso antecipado."],
     ["suspended", "Acesso pausado", "Seu acesso está pausado no momento."],
     ["blocked", "Acesso não liberado", "Seu acesso não está liberado."],
     ["deactivated", "Conta inativa", "Essa conta não está ativa para uso do Space Truck."],
@@ -88,9 +88,9 @@ describe("WaitingAccessPage", () => {
   it("renders the waitlisted access state", () => {
     renderWaitingAccessPage();
 
-    expect(screen.getByText("Pré-registro confirmado")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Você está na fila de acesso do Space Truck." })).toBeInTheDocument();
-    expect(screen.getByText(/Seu pré-registro está confirmado/i)).toBeInTheDocument();
+    expect(screen.getByText("Lugar guardado na fila")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tu tá na fila do acesso antecipado." })).toBeInTheDocument();
+    expect(screen.getByText(/Teu lugar tá guardado/i)).toBeInTheDocument();
     expect(screen.getByAltText(/Bino dando boas-vindas/i)).toBeInTheDocument();
   });
 
@@ -101,7 +101,7 @@ describe("WaitingAccessPage", () => {
 
     expect(screen.getByText("Acesso não liberado")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Seu acesso não está liberado." })).toBeInTheDocument();
-    expect(screen.queryByText("Pré-registro confirmado")).not.toBeInTheDocument();
+    expect(screen.queryByText("Lugar guardado na fila")).not.toBeInTheDocument();
   });
 
   it("renders the suspended access state", () => {

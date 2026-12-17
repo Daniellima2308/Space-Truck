@@ -61,7 +61,7 @@ const RegisterPage = () => {
       toast({ title: "Erro ao criar conta", description: authErrorMessage(error), variant: "destructive" });
     } else {
       toast({
-        title: "Conta criada, lugar guardado na fila!",
+        title: "Conta criada, lugar guardado na fila do acesso antecipado!",
         description: "Confirma teu e-mail pelo link que a gente mandou. Quando tua vez chegar, avisamos nesse mesmo e-mail.",
       });
       navigate("/login");
@@ -76,13 +76,13 @@ const RegisterPage = () => {
           <Link to="/" aria-label="Voltar pra página inicial do Space Truck">
             <img src={logoSrc} alt="Space Truck" className="h-24 w-auto drop-shadow-[0_4px_32px_rgba(0,0,0,0.4)]" />
           </Link>
-          <h1 className="mt-6 text-xl font-bold text-foreground">Entra na fila do Space Truck</h1>
+          <h1 className="mt-6 text-xl font-bold text-foreground">Entra na fila do acesso antecipado</h1>
           <p className="mt-2 text-center text-sm leading-relaxed text-muted-foreground">
-            O acesso é liberado aos poucos. Tu entra na fila grátis e a gente avisa no e-mail do cadastro quando tua vez chegar. Sem pedir cartão.
+            Tu entra na fila. Quando liberar, a gente te avisa no e-mail do cadastro e tu entra antes de todo mundo. Sem pagar nada pra esperar, sem pedir cartão.
           </p>
         </div>
 
-        <GoogleButton onClick={handleGoogle} disabled={submitting || !accepted} label="Entrar na fila com Google" />
+        <GoogleButton onClick={handleGoogle} disabled={submitting || !accepted} label="Entrar na fila do acesso antecipado com Google" />
 
         <div className="flex items-center gap-4" aria-hidden="true">
           <div className="flex-1 h-px bg-border/60" />
@@ -159,7 +159,7 @@ const RegisterPage = () => {
             disabled={submitting || !accepted}
             className="w-full gradient-profit text-primary-foreground rounded-xl py-3.5 text-base font-bold hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
           >
-            {submitting ? "Criando tua conta…" : "Entrar na fila grátis"}
+            {submitting ? "Criando tua conta…" : "Entrar na fila do acesso antecipado"}
           </button>
           {!accepted && (
             <p className="text-center text-xs text-muted-foreground">

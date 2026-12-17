@@ -1,27 +1,1493 @@
 <!doctype html>
-<html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Space Truck - Gestão de Frota e Viagens</title>
-    <meta name="description" content="Space Truck - Gestão inteligente de frota, fretes e viagens para caminhoneiros">
-    <meta name="author" content="Space Truck" />
-    <link rel="icon" href="/branding/space-truck/icone/space-truck-icone-principal-fundo-preto.png" type="image/png">
+<html lang="pt-BR" data-tema="grafite" style="background:#121417">
+<head>
+<meta charset="utf-8">
+<script>try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(/^sb-.*-auth-token$/.test(k)&&localStorage.getItem(k)){location.replace('/app');break}}}catch(e){}</script>
+<style>html,body{background:#121417;color-scheme:dark}html[data-tema=claro],html[data-tema=claro] body{background:#f4f5f1;color-scheme:light}
+/* v7.5 micro-ciclo final */
+.rs,.det-linha{white-space:nowrap}
+.det-linha{display:block}
+.lancamento dd{overflow-wrap:normal}
+.publicos{counter-reset:publico}
+.publico{counter-increment:publico;position:relative}
+.publico .quem::before{content:"0" counter(publico) " · ";color:var(--lime)}
+html[data-tema=claro] .publico .quem::before{color:#356b16}
+@media(max-width:899px){
+ .publicos{margin-top:8px}
+ .publico{padding:30px 0 28px;gap:12px}
+ .publico .quem{font-size:12.5px}
+ .publico h3{font-size:1.55rem}
+ .publico-tag{justify-self:start;background:var(--card);border:1px solid var(--border);border-radius:99px;padding:7px 14px 7px 16px;box-shadow:inset 3px 0 0 var(--lime)}
+ html[data-tema=claro] .publico-tag{background:#fff}
+ .publico .resolve{font-size:15.5px;line-height:1.7}
+}
+@media(min-width:900px){
+ .publico h3{min-height:2.3em}
+ .publico .resolve{max-width:36ch}
+}
+</style>
+<meta name="color-scheme" content="dark light">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>document.documentElement.classList.add("js");if(new URLSearchParams(location.search).get("tema")==="claro"){document.documentElement.dataset.tema="claro";document.documentElement.style.background="#f4f5f1";document.documentElement.style.colorScheme="light"}</script>
+<title>Space Truck: saiba se a viagem deu lucro de verdade</title>
+<meta name="description" content="App pra quem vive da estrada: autônomo, dono de frota e comissionado. Quanto sobrou da viagem, custo por km, pedágio, tanque e o Bino lançando por foto, áudio e texto.">
+<meta name="theme-color" content="#121417">
+<link rel="canonical" href="https://spacetruckapp.com/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://spacetruckapp.com/">
+<meta property="og:title" content="Space Truck: saiba se a viagem deu lucro de verdade">
+<meta property="og:description" content="Frete, diesel, pedágio e comissão num lugar só, sem chute. Entra na fila do acesso antecipado.">
+<meta property="og:image" content="https://spacetruckapp.com/branding/space-truck/icone/space-truck-icone-principal-fundo-preto.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/site/simbolo.webp" type="image/webp">
+<link rel="apple-touch-icon" href="/site/simbolo.webp">
+<link rel="preload" as="font" type="font/woff2" href="/site/fonts-inter-800.woff2" crossorigin>
+<link rel="preload" as="image" imagesrcset="/site/bino-360.webp 360w, /site/bino.webp 520w" imagesizes="(min-width:900px) 200px, 132px">
+<style>
+html{background:#121417}html[data-tema=claro]{background:#f4f5f1}body{background:#121417}html[data-tema=claro] body{background:#f4f5f1}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-400.woff2)format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-600.woff2)format("woff2");font-weight:600;font-display:swap}
+@font-face{font-family:Inter;src:url(/site/fonts-inter-800.woff2)format("woff2");font-weight:800;font-display:swap}
+@font-face{font-family:"Chakra Petch";src:url(/site/fonts-chakra-700.woff2)format("woff2");font-weight:700;font-display:swap}
+:root{
+ --bg:#121417;--bg2:#171a1f;--card:#1b1e23;--card2:#21252d;--fg:#f2f4f1;--muted:#aeb5bd;
+ --border:#343b45;--hair:#2a3038;--lime:#8ee86f;--lime-fg:#141a10;--profit:#2fd08c;
+ --expense:#ff7a72;--amber:#ffb454;--glow:rgba(142,232,111,.12);
+ --shadow:0 34px 64px -30px rgba(0,0,0,.8);--input:#13161a;--track:#39414c;
+}
+html[data-tema=claro]{
+ --bg:#f4f5f1;--bg2:#e9ebe4;--card:#fff;--card2:#fbfcfa;--fg:#15181c;--muted:#3d454e;
+ --border:#a7b198;--hair:#c2c9b6;--lime:#7ede5c;--profit:#0a6e42;--expense:#b92e26;--amber:#8a5600;
+ --glow:rgba(126,222,92,.22);--shadow:0 34px 54px -30px rgba(35,50,28,.42);--input:#fff;--track:#c3c9bb;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--fg);font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip;font-variant-numeric:tabular-nums}
+a{color:inherit;text-decoration:none}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px;border-radius:8px}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+.wrap{max-width:1240px;margin:0 auto;padding:0 20px}
+.ceu{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.ceu::before{content:"";position:absolute;inset:-34% -18% auto;height:74%;background:radial-gradient(closest-side,var(--glow),transparent 72%)}
+.ceu::after{content:"";position:absolute;inset:0;background:radial-gradient(125% 72% at 50% 0,transparent 52%,rgba(0,0,0,.3));opacity:.65}
+html[data-tema=claro] .ceu::after{opacity:.18}
 
-    <meta property="og:type" content="website" />
-    <meta property="og:image" content="/branding/space-truck/icone/space-truck-icone-principal-fundo-preto.png">
+/* topo */
+.topo{position:relative;z-index:8;display:flex;align-items:center;gap:8px;height:58px;border-bottom:1px solid var(--hair)}
+.marca{display:flex;align-items:center;gap:10px;min-height:44px}
+.marca img{width:40px;height:auto;display:block;filter:brightness(1.45) saturate(1.35) drop-shadow(0 0 6px rgba(142,232,111,.45))}
+html[data-tema=claro] .marca img{filter:brightness(.68) saturate(1.35)}
+.marca b{font-family:"Chakra Petch",sans-serif;font-size:13.5px;letter-spacing:.14em;white-space:nowrap}
+.topo nav{margin-left:auto;display:flex;align-items:center;gap:2px}
+.ancora{display:none;align-items:center;min-height:44px;padding:0 12px;font-size:14.5px;font-weight:600;color:var(--muted)}
+.ancora:hover{color:var(--fg)}
+.entrar{display:inline-flex;align-items:center;min-height:44px;padding:0 10px;font-weight:600;font-size:15px}
+.tema{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;color:var(--muted)}
+.tema:hover{color:var(--fg);background:var(--card2)}
+.tema svg{width:20px;height:20px}
+html[data-tema=grafite] .ico-lua{display:none}
+html[data-tema=claro] .ico-sol{display:none}
 
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:site" content="@SpaceTruck" />
-    <meta name="twitter:image" content="/branding/space-truck/icone/space-truck-icone-principal-fundo-preto.png">
-    <meta property="og:title" content="Space Truck - Gestão de Frota e Viagens">
-    <meta name="twitter:title" content="Space Truck - Gestão de Frota e Viagens">
-    <meta property="og:description" content="Space Truck - Gestão inteligente de frota, fretes e viagens para caminhoneiros">
-    <meta name="twitter:description" content="Space Truck - Gestão inteligente de frota, fretes e viagens para caminhoneiros">
-  </head>
+/* hero */
+.hero{position:relative;padding:12px 0 calc(30px + env(safe-area-inset-bottom));min-height:calc(100dvh - 58px)}
+.hero-grid{position:relative;z-index:2;display:flex;flex-direction:column}
+.selo{display:flex;align-items:center;gap:9px;font-family:"Chakra Petch",sans-serif;font-size:12px;font-weight:700;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+.selo i{width:8px;height:8px;border-radius:50%;background:var(--lime);box-shadow:0 0 0 5px var(--glow);animation:pulso 2.6s ease-in-out infinite;transition:background .3s}
+body[data-estado=apertado] .selo i{background:var(--amber);box-shadow:0 0 0 5px rgba(255,180,84,.18)}
+body[data-estado=prejuizo] .selo i{background:var(--expense);box-shadow:0 0 0 5px rgba(255,122,114,.18)}
+html[data-tema=claro] .selo i{background:#2e6b12;box-shadow:0 0 0 5px rgba(46,107,18,.16)}
+@keyframes pulso{50%{box-shadow:0 0 0 8px transparent}}
+h1{font-size:clamp(2rem,8.2vw,4.25rem);font-weight:800;line-height:1.02;letter-spacing:-.028em;margin-top:12px;max-width:12ch}
+.apoio{margin-top:10px;font-size:16px;line-height:1.5;color:var(--muted);max-width:26ch}
+.apoio strong{color:var(--fg);font-weight:600}
+h1,.apoio,.fecho h2,.fecho p{text-wrap:balance}
+.bino-legenda{margin-top:10px;font-size:13.5px;color:var(--muted);max-width:27ch;line-height:1.45}
+.bino-legenda b{color:var(--fg);font-weight:700}
 
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+
+.palco{position:relative;margin-top:44px}
+.palco::before{content:"";position:absolute;right:-30px;top:-150px;width:300px;height:300px;border-radius:50%;background:radial-gradient(closest-side,var(--halo,var(--glow)),transparent 72%);pointer-events:none;transition:background .45s}
+body[data-estado=apertado]{--halo:rgba(255,180,84,.16)}
+body[data-estado=prejuizo]{--halo:rgba(255,122,114,.17)}
+.bino{position:absolute;right:-14px;top:-124px;width:132px;aspect-ratio:520/706;z-index:3;pointer-events:none;transition:transform .45s cubic-bezier(.2,.9,.25,1.35),filter .45s}
+.bino::after{content:"";position:absolute;left:12%;right:4%;bottom:2px;height:20px;border-radius:50%;background:radial-gradient(closest-side,rgba(0,0,0,.5),transparent 72%);filter:blur(3px)}
+html[data-tema=claro] .bino::after{background:radial-gradient(closest-side,rgba(40,55,30,.34),transparent 72%)}
+.bino img{position:absolute;inset:0;z-index:1;display:block;width:100%;height:100%;opacity:0;transition:opacity .35s ease;filter:drop-shadow(0 16px 20px rgba(0,0,0,.42));-webkit-mask-image:linear-gradient(180deg,#000 91%,transparent 99.5%);mask-image:linear-gradient(180deg,#000 91%,transparent 99.5%)}
+html[data-tema=claro] .bino img{filter:drop-shadow(0 10px 12px rgba(45,60,35,.26));-webkit-mask-image:linear-gradient(180deg,#000 80%,transparent 93%);mask-image:linear-gradient(180deg,#000 80%,transparent 93%)}
+html[data-tema=claro] .bino::after{opacity:.45}
+body[data-estado=apertado] .bino{transform:rotate(-1.5deg);filter:saturate(.94)}
+.bino .e-bom{opacity:1}
+body[data-estado=apertado] .bino .e-apertado.loaded{opacity:1}
+body[data-estado=prejuizo] .bino .e-prejuizo.loaded{opacity:1}
+body[data-estado=prejuizo] .bino{transform:translateY(3px);filter:saturate(.85) brightness(.97)}
+.instrumento{position:relative;z-index:2;background:linear-gradient(165deg,var(--card2),var(--card) 56%);border:1px solid var(--border);border-radius:24px;box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.07)}
+body[data-estado=prejuizo] .instrumento{border-color:color-mix(in srgb,var(--expense) 46%,var(--border))}
+body[data-estado=apertado] .instrumento{border-color:color-mix(in srgb,var(--amber) 42%,var(--border))}
+.resultado{position:relative;padding:10px 18px 8px;border-radius:24px 24px 0 0;background:linear-gradient(165deg,var(--card2),var(--card) 70%)}
+html[data-tema=claro] .instrumento,html[data-tema=claro] .resultado{background:#fff}
+html[data-tema=claro] .resultado::before{display:none}
+.resultado::before{content:"";position:absolute;inset:0;border-radius:inherit;background:radial-gradient(58% 70% at 90% 0,var(--glow),transparent 72%);pointer-events:none}
+.disp-cab{display:flex;align-items:center;gap:10px;position:relative;padding-right:118px;min-height:28px}
+.disp-cab .exemplo{margin-left:0}
+.disp-cab .rot{font-family:"Chakra Petch",sans-serif;font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--muted);white-space:nowrap}
+.exemplo{font-size:9.5px;font-weight:600;letter-spacing:.08em;color:var(--muted);border:1px solid var(--border);border-radius:99px;padding:3px 6px;white-space:nowrap}
+.saldo{position:relative;font-size:clamp(1.95rem,8.7vw,3.35rem);white-space:nowrap;font-weight:800;letter-spacing:-.035em;line-height:1.04;margin-top:6px;color:var(--profit);transition:color .3s}
+body[data-estado=apertado] .saldo{color:var(--amber)}
+body[data-estado=prejuizo] .saldo{color:var(--expense)}
+.metricas{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}
+.metrica{border-top:1px solid var(--hair);padding-top:8px;min-width:0}
+.metrica span{display:block;font-size:10.5px;white-space:nowrap;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.metrica b{display:block;font-size:16.5px;font-weight:700;margin-top:2px;white-space:nowrap}
+.metrica small{display:block;font-size:11.5px;color:var(--muted);margin-top:1px;white-space:nowrap}
+.barra{position:relative;display:flex;height:11px;border-radius:99px;overflow:hidden;background:var(--track);margin-top:11px}
+.barra .custo{background:#d95f57;transition:width .45s cubic-bezier(.2,.8,.2,1)}
+.barra .sobra{background:var(--profit);transition:width .45s cubic-bezier(.2,.8,.2,1)}
+body[data-estado=apertado] .barra .sobra{background:var(--amber)}
+html[data-tema=claro] .barra .custo{background:#b92e26}
+.barra-rot{display:flex;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;letter-spacing:-.01em;color:var(--muted);white-space:nowrap}
+.barra-rot b{font-weight:600;color:var(--fg)}
+.leitura{position:relative;display:flex;gap:10px;align-items:flex-start;margin-top:8px;font-size:14.5px;line-height:1.5;color:var(--muted)}
+.leitura i{flex:none;width:8px;height:8px;border-radius:50%;background:var(--profit);margin-top:7px;transition:background .3s}
+body[data-estado=apertado] .leitura i{background:var(--amber)}
+body[data-estado=prejuizo] .leitura i{background:var(--expense)}
+.leitura b{color:var(--fg);font-weight:600}
+.presets{display:flex;align-items:center;gap:7px;flex-wrap:nowrap;padding:6px 18px 0;border-top:1px solid var(--hair)}
+.presets .rot{font-size:12.5px;font-weight:600;color:var(--muted);margin-right:2px}
+.chip{min-height:44px;padding:0 13px;border:1px solid var(--border);border-radius:99px;font-weight:600;font-size:14px;color:var(--muted);transition:all .15s}
+.chip:hover{color:var(--fg);border-color:var(--muted)}
+.chip[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.ajustar{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:46px;padding:0 18px;font-weight:700;font-size:15.5px;text-align:left}
+.ajustar svg{transition:transform .25s;color:var(--muted)}
+.ajustar[aria-expanded=true] svg{transform:rotate(180deg)}
+.controles{display:grid;padding:0 18px}
+.controles[hidden]{display:none}
+.ctrl{padding:12px 0 6px;border-top:1px solid var(--hair)}
+.ctrl-cab{display:grid;grid-template-columns:1fr auto;align-items:center;column-gap:14px}
+.ctrl label{font-weight:600;font-size:15.5px}
+.ctrl label small{display:block;font-weight:400;font-size:12px;color:var(--muted);margin-top:2px;line-height:1.4;white-space:nowrap}
+.ctrl label .derivado{color:var(--fg);font-weight:600}
+.campo{display:flex;align-items:center;gap:2px;background:var(--input);border:1px solid var(--border);border-radius:12px;padding:0 10px;min-height:48px}
+.campo:focus-within{border-color:var(--lime)}
+.campo .pre,.campo .pos{font-size:13px;font-weight:600;color:var(--muted);white-space:nowrap}
+.campo input{width:78px;background:none;border:0;color:var(--fg);font:inherit;font-size:16px;font-weight:700;text-align:right;font-variant-numeric:tabular-nums;min-height:46px}
+.campo input:focus{outline:none}
+.ctrl input[type=range]{width:100%;height:46px;appearance:none;-webkit-appearance:none;background:transparent;cursor:pointer;margin-top:2px}
+.ctrl input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:99px;background:linear-gradient(90deg,var(--muted) var(--p,50%),var(--track) var(--p,50%))}
+.ctrl input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:32px;height:32px;border-radius:50%;background:var(--fg);border:3px solid var(--bg);box-shadow:0 3px 12px rgba(0,0,0,.45);margin-top:-12px}
+.ctrl input[type=range]::-moz-range-track{height:8px;border-radius:99px;background:var(--track)}
+.ctrl input[type=range]::-moz-range-progress{height:8px;border-radius:99px;background:var(--muted)}
+.ctrl input[type=range]::-moz-range-thumb{width:26px;height:26px;border-radius:50%;background:var(--fg);border:3px solid var(--bg)}
+.escala{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:-6px;padding-bottom:4px}
+.btn-linha{display:inline-flex;align-items:center;justify-content:center;gap:9px;min-height:54px;border:1px solid var(--border);border-radius:14px;font-weight:700;font-size:15.5px;transition:border-color .15s,background .15s}
+.btn-linha:hover{border-color:var(--muted);background:var(--card2)}
+.honesto{font-size:12.5px;color:var(--muted);line-height:1.55;margin-top:10px;text-align:center}
+.acoes-inst{margin-top:16px}
+.compartilhar{width:100%;min-height:50px;font-size:15px}
+.pista{display:none}
+html[data-tema=claro] .estrada{opacity:.85;background-image:linear-gradient(90deg,#356b16 52%,transparent 48%)}
+.estrada{height:3px;margin-top:11px;background-image:linear-gradient(90deg,var(--lime) 52%,transparent 48%);background-size:30px 3px;opacity:.72;
+ -webkit-mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent);mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+
+
+.faixa{position:fixed;top:calc(8px + env(safe-area-inset-top));left:12px;right:12px;z-index:30;max-width:720px;margin:0 auto;display:grid;grid-template-columns:auto minmax(0,1.3fr) minmax(0,.9fr) minmax(0,.9fr);align-items:center;gap:12px;padding:8px 16px 8px 8px;background:var(--card2);border:1px solid var(--border);border-radius:18px;box-shadow:0 18px 36px -14px rgba(0,0,0,.65);opacity:0;transform:translateY(-130%);pointer-events:none;transition:opacity .25s,transform .3s cubic-bezier(.2,.8,.2,1)}
+html[data-tema=claro] .faixa{background:#fff;box-shadow:0 18px 36px -16px rgba(35,50,28,.45)}
+.faixa.visivel{opacity:1;transform:none}
+body[data-estado=prejuizo] .faixa{border-color:color-mix(in srgb,var(--expense) 46%,var(--border))}
+body[data-estado=apertado] .faixa{border-color:color-mix(in srgb,var(--amber) 42%,var(--border))}
+.faixa-rosto{position:relative;width:44px;height:44px;border-radius:50%;overflow:hidden;background:var(--bg2);flex:none}
+.faixa-rosto img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 12%;opacity:0;transition:opacity .3s}
+.faixa-rosto .e-bom{opacity:1}
+body[data-estado=apertado] .faixa-rosto .e-apertado.loaded{opacity:1}
+body[data-estado=prejuizo] .faixa-rosto .e-prejuizo.loaded{opacity:1}
+.faixa b{display:block;font-size:clamp(12.5px,4.2vw,16.5px);font-weight:800;letter-spacing:-.02em;white-space:nowrap;line-height:1.15}
+.faixa small{display:block;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);white-space:nowrap;margin-top:1px}
+.faixa .f-saldo b{color:var(--profit)}
+body[data-estado=apertado] .faixa .f-saldo b{color:var(--amber)}
+body[data-estado=prejuizo] .faixa .f-saldo b{color:var(--expense)}
+@media(max-width:420px){.faixa{grid-template-columns:auto 1.2fr .78fr .78fr;gap:8px;padding:7px 10px 7px 7px}.faixa b{font-size:12.5px}.faixa small{font-size:8.5px;letter-spacing:.03em}}
+
+/* CTA */
+.cta{margin-top:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;background:var(--lime);color:var(--lime-fg);font-weight:800;border-radius:14px;transition:transform .15s,filter .15s}
+.btn:hover{filter:brightness(1.05)} .btn:active{transform:translateY(1px) scale(.995)}
+.btn-grande{width:100%;min-height:62px;font-size:17.5px;padding:0 24px}
+.btn-grande svg{flex:none;transition:transform .2s}
+.btn-grande:hover svg{transform:translateX(3px)}
+.confianca{margin-top:8px;text-align:center;font-size:13.5px;color:var(--muted)}
+.confianca b{color:var(--fg);font-weight:600}
+
+/* fecho: Bino chamando pra fila */
+.fecho{margin-top:56px;border:1px solid var(--border);border-radius:24px;background:linear-gradient(160deg,var(--card2),var(--card) 60%);box-shadow:var(--shadow);padding:24px 18px;display:flex;align-items:center;gap:14px;overflow:hidden;position:relative}
+.fecho::before{content:"";position:absolute;inset:0;background:radial-gradient(52% 90% at 8% 100%,var(--glow),transparent 72%);pointer-events:none}
+.fecho .bino-fila{position:relative;flex:none;width:104px;height:auto;filter:drop-shadow(0 14px 18px rgba(0,0,0,.4));-webkit-mask-image:linear-gradient(180deg,#000 78%,transparent 97%);mask-image:linear-gradient(180deg,#000 78%,transparent 97%)}
+html[data-tema=claro] .fecho .bino-fila{filter:drop-shadow(0 12px 14px rgba(45,60,35,.3))}
+.fecho h2{position:relative;font-size:clamp(1.35rem,5.4vw,1.9rem);font-weight:800;letter-spacing:-.02em;line-height:1.15}
+.fecho p{position:relative;margin-top:8px;color:var(--muted);font-size:15px;line-height:1.55}
+.fecho .btn{position:relative;margin-top:16px;min-height:56px;padding:0 14px;font-size:15px;width:100%;white-space:nowrap}
+@media(min-width:900px){.fecho{padding:36px 44px;gap:36px}.fecho .bino-fila{width:168px}.fecho .btn{width:auto;padding:0 24px;font-size:16.5px}}
+
+/* como funciona + rodapé */
+.como-funciona{padding-top:58px;padding-bottom:8px}
+.como-funciona h2{font-size:clamp(1.7rem,6vw,2.4rem);font-weight:800;letter-spacing:-.02em;max-width:22ch}
+.passos{margin-top:22px;display:grid}
+.passo{display:flex;gap:16px;padding:18px 0;border-top:1px solid var(--hair)}
+.passo .n{font-family:"Chakra Petch",sans-serif;font-weight:700;font-size:13px;border:1px solid var(--border);border-radius:50%;width:34px;height:34px;flex:none;display:grid;place-items:center}
+html[data-tema=claro] .passo .n{color:#356b16;border-color:#a9b79b}
+.passo h3{font-size:16.5px;font-weight:700}
+.passo p{margin-top:4px;color:var(--muted);font-size:15px;line-height:1.55;max-width:52ch}
+.rodape{margin-top:44px;border-top:1px solid var(--hair);padding-top:26px;padding-bottom:40px;display:flex;flex-wrap:wrap;gap:14px 26px;align-items:center;color:var(--muted);font-size:14px}
+.rodape nav{display:flex;gap:22px;flex-wrap:wrap}
+.rodape a{display:inline-flex;align-items:center;min-height:44px;font-weight:600}
+.rodape a:hover{color:var(--fg)}
+.rodape .dir{margin-left:auto}
+
+
+@keyframes sobe{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
+@keyframes surge{from{opacity:0;transform:translateY(24px) scale(.99)}to{opacity:1;transform:none}}
+.entra{animation:sobe .65s cubic-bezier(.2,.8,.2,1) both}
+.d1{animation-delay:.02s}.d2{animation-delay:.06s}.d3{animation-delay:.1s}
+.palco{animation:surge .7s cubic-bezier(.2,.8,.2,1) .14s both}
+.bino{animation:bino-entra .8s cubic-bezier(.2,.9,.3,1.2) .22s both}
+@keyframes bino-entra{from{opacity:0;translate:0 20px}to{opacity:1;translate:0 0}}
+.cta{animation:sobe .6s cubic-bezier(.2,.8,.2,1) .3s both}
+@media (prefers-reduced-motion:reduce){
+ html{scroll-behavior:auto}
+ *,*::before,*::after{animation:none!important;transition:none!important}
+}
+@media(min-width:900px){
+ .ancora{display:inline-flex}
+ .hero{padding:26px 0 44px;min-height:0}
+ .hero-grid{display:grid;grid-template-columns:.94fr 1.06fr;grid-template-rows:auto auto 1fr auto;column-gap:60px;align-items:start}
+ .copia{grid-column:1;grid-row:1;padding-top:14px}
+ .palco{grid-column:2;grid-row:1/4;margin-top:146px}
+ .cta{grid-column:1;grid-row:2;margin-top:24px;max-width:440px}
+ .confianca{text-align:left}
+ h1{font-size:clamp(3.3rem,4.6vw,4.25rem)}
+ .apoio{font-size:18px;max-width:33ch}
+ .bino-legenda{max-width:42ch}
+ .bino{width:200px;top:-162px;right:6px}
+ .palco::before{right:-10px;top:-160px;width:420px;height:420px}
+ .resultado{padding:22px 26px 18px}
+ .disp-cab{padding-right:190px}
+ .presets,.controles{padding-left:26px;padding-right:26px}
+ .acoes-inst{grid-column:2;grid-row:4;margin-top:18px;display:flex;align-items:center;gap:18px}
+ .compartilhar{width:auto;min-height:48px;padding:0 20px;flex:none}
+ .honesto{text-align:left;margin-top:0}
+ .pista{display:inline-flex;align-items:center;gap:8px;margin-top:14px;font-size:14px;font-weight:600;color:var(--muted);min-height:44px}
+ .pista:hover{color:var(--fg)}
+ .ajustar{padding:0 26px}
+ .controles{grid-template-columns:1fr 1fr;column-gap:34px}
+ .passos{grid-template-columns:repeat(3,1fr);gap:36px}
+ .passo{flex-direction:column;gap:14px}
+}
+
+
+.secao{padding:74px 0 10px;position:relative}
+.kicker{font-family:"Chakra Petch",sans-serif;font-size:12px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+.secao h2{font-size:clamp(1.85rem,6.4vw,2.9rem);font-weight:800;letter-spacing:-.025em;line-height:1.08;max-width:20ch;margin-top:12px;text-wrap:balance}
+.secao .lead{margin-top:14px;color:var(--muted);font-size:16.5px;line-height:1.6;max-width:56ch}
+.secao .lead b{color:var(--fg);font-weight:600}
+.js .revela{opacity:0;transform:translateY(22px);transition:opacity .7s cubic-bezier(.2,.8,.2,1),transform .7s cubic-bezier(.2,.8,.2,1)}
+.js .revela.dentro{opacity:1;transform:none}
+
+/* dor: papéis da boleia */
+.dor{background:linear-gradient(180deg,transparent,var(--bg2) 18%,var(--bg2) 82%,transparent)}
+.dor-grid{display:grid;gap:34px;margin-top:8px}
+.papeis{position:relative;min-height:372px;margin-top:10px}
+.papel{position:absolute;width:min(76%,300px);background:#f6f3ea;color:#22252a;border-radius:6px;padding:18px 18px 22px;box-shadow:0 24px 44px -18px rgba(0,0,0,.55);font-size:14px;line-height:1.55}
+.papel b{font-weight:800}
+.papel .linha{display:flex;justify-content:space-between;gap:14px;border-bottom:1px dashed #c9c2ae;padding:5px 0}
+.papel .total{display:flex;justify-content:space-between;margin-top:10px;font-weight:800;font-size:16px}
+.papel .total span:last-child{color:#b92e26}
+.p1{left:0;top:0;transform:rotate(-3.5deg)}
+.p2{right:0;top:146px;transform:rotate(2.6deg);background:#eef0e6}
+.p3{left:6%;top:272px;width:auto;padding:12px 16px;transform:rotate(-1.6deg);background:#fff8d9;font-weight:600}
+.js .papeis .papel{opacity:0;translate:0 26px;transition:opacity .65s ease,translate .65s cubic-bezier(.2,.9,.3,1.25)}
+.js .papeis.dentro .papel{opacity:1;translate:0 0}
+.js .papeis.dentro .p2{transition-delay:.14s}.js .papeis.dentro .p3{transition-delay:.28s}
+.dor .fecho-dor{margin-top:26px;font-size:17px;line-height:1.6;max-width:52ch}
+.dor .fecho-dor b{color:var(--expense)}
+
+
+.trabalha-grid{display:grid;gap:36px;margin-top:30px}
+.modos{display:flex;gap:8px;flex-wrap:wrap}
+.modo{min-height:48px;padding:0 18px;border:1px solid var(--border);border-radius:99px;font-weight:700;font-size:15px;color:var(--muted)}
+.modo[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.entrada{margin-top:18px;border:1px solid var(--border);border-radius:20px;background:var(--card);padding:20px;min-height:212px;position:relative;overflow:hidden}
+.entrada .rotulo{font-size:11px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.notinha{margin-top:14px;background:#f6f3ea;color:#22252a;border-radius:6px;padding:16px;font-size:14.5px;line-height:1.6;max-width:330px;transform:rotate(-1.2deg);position:relative;overflow:hidden}
+.notinha .linha{display:flex;justify-content:space-between;border-bottom:1px dashed #c9c2ae;padding:4px 0}
+.notinha::after{content:"";position:absolute;left:0;right:0;top:-12%;height:34%;background:linear-gradient(180deg,transparent,rgba(126,222,92,.45),transparent);opacity:0}
+.entrada.modo-foto .notinha::after{animation:varre 1.6s ease-in-out .15s 2}
+@keyframes varre{0%{top:-14%;opacity:0}18%{opacity:1}82%{opacity:1}100%{top:104%;opacity:0}}
+.onda{display:none;align-items:center;gap:4px;height:64px;margin-top:18px}
+.onda i{width:5px;border-radius:99px;background:var(--lime);height:18%}
+.entrada.modo-audio .onda{display:flex}
+.entrada.modo-audio .onda i{animation:onda 1s ease-in-out infinite}
+@keyframes onda{50%{height:88%}}
+.fala{margin-top:14px;font-size:18px;line-height:1.55;font-weight:600;max-width:34ch}
+.digitado{margin-top:14px;font-size:18px;font-weight:600;background:var(--input);border:1px solid var(--border);border-radius:14px;padding:16px;max-width:360px}
+.entrada .oculto{display:none}
+.seta-lanca{display:flex;align-items:center;gap:12px;margin:16px 2px;color:var(--muted);font-size:13.5px;font-weight:600}
+.seta-lanca::before,.seta-lanca::after{content:"";height:1px;background:var(--hair);flex:1}
+.lancamento{border:1px solid var(--border);border-radius:20px;background:linear-gradient(165deg,var(--card2),var(--card) 60%);padding:20px;box-shadow:var(--shadow)}
+html[data-tema=claro] .lancamento{background:#fff}
+.lancamento .cab{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.lancamento .cab b{font-size:15px}
+.exemplo-tag{font-size:10px;font-weight:700;letter-spacing:.08em;color:var(--muted);border:1px solid var(--border);border-radius:99px;padding:4px 8px;white-space:nowrap}
+.lancamento .valor{font-size:clamp(2rem,8vw,2.7rem);font-weight:800;letter-spacing:-.03em;margin-top:12px;color:var(--expense)}
+.lancamento dl{margin-top:14px;display:grid;gap:0}
+.lancamento .item{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--hair);font-size:15px}
+.lancamento dt{color:var(--muted)} .lancamento dd{font-weight:600;text-align:right}
+.lancamento .acoes{display:flex;gap:10px;margin-top:16px}
+.btn-confirma{flex:1;min-height:54px;border-radius:14px;background:var(--fg);color:var(--bg);font-weight:800;font-size:15.5px}
+.btn-corrige{min-height:54px;padding:0 20px;border-radius:14px;border:1px solid var(--border);font-weight:700}
+.lancado{display:none;margin-top:16px;align-items:center;gap:10px;font-weight:700;color:var(--profit);font-size:15.5px}
+.lancamento.feito .lancado{display:flex}
+.lancamento.feito .acoes{display:none}
+.nota-video{margin-top:14px;font-size:13px;color:var(--muted);line-height:1.55}
+.nota-video b{color:var(--fg)}
+
+/* como funciona */
+.passos-wrap{position:relative;margin-top:30px}
+.trilha{position:absolute;left:16px;top:8px;bottom:8px;width:3px;background:var(--hair);border-radius:99px;overflow:hidden}
+.trilha i{display:block;width:100%;height:100%;background:var(--lime);transform-origin:top;transform:scaleY(0);transition:transform 1.2s cubic-bezier(.2,.8,.2,1)}
+.passos-wrap.dentro .trilha i{transform:scaleY(1)}
+.como .passos{margin-top:0}
+.como .passo{padding-left:52px;position:relative}
+.como .passo .n{position:absolute;left:0;top:18px;background:var(--bg);z-index:1}
+
+/* transparência */
+.fila-passos{margin-top:30px;display:grid;gap:0}
+.fila-passo{display:grid;grid-template-columns:1fr;gap:7px;padding:22px 0;border-top:1px solid var(--hair)}
+.fila-passo .quando{font-family:"Chakra Petch",sans-serif;font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);padding-top:4px;white-space:nowrap}
+.fila-passo h3{font-size:17.5px;font-weight:700}
+.fila-passo p{margin-top:5px;color:var(--muted);font-size:15.5px;line-height:1.6;max-width:58ch}
+.fila-passo p b{color:var(--fg);font-weight:600}
+.privacidade{margin-top:26px;border:1px solid var(--border);border-radius:20px;padding:22px;background:var(--card)}
+html[data-tema=claro] .privacidade{background:#fff}
+.privacidade h3{font-size:17.5px;font-weight:700}
+.privacidade p{margin-top:8px;color:var(--muted);line-height:1.65;font-size:15.5px;max-width:62ch}
+.privacidade .links{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:12px}
+.privacidade .links a{display:inline-flex;align-items:center;min-height:44px;font-weight:700;text-decoration:underline;text-underline-offset:4px}
+.prova-tag{font-size:11px;font-weight:600;color:var(--muted)}
+
+/* faq */
+.faq-lista{margin-top:26px;border-top:1px solid var(--hair)}
+.faq-lista details{border-bottom:1px solid var(--hair)}
+.faq-lista summary{display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:60px;padding:14px 2px;font-size:17px;font-weight:700;cursor:pointer;list-style:none}
+.faq-lista summary::-webkit-details-marker{display:none}
+.faq-lista summary .mais{flex:none;width:34px;height:34px;border:1px solid var(--border);border-radius:50%;display:grid;place-items:center;font-weight:400;font-size:20px;transition:transform .25s}
+.faq-lista details[open] summary .mais{transform:rotate(45deg)}
+.faq-lista .resp{padding:0 44px 20px 2px;color:var(--muted);line-height:1.65;font-size:15.5px;max-width:64ch}
+.faq-lista .resp b{color:var(--fg);font-weight:600}
+
+.rodape .prova-nota{flex-basis:100%;font-size:12.5px}
+@media(min-width:900px){
+ .secao{padding:104px 0 16px}
+ .dor-grid{grid-template-columns:1.05fr .95fr;align-items:center;gap:70px}
+ .papeis{min-height:380px}
+ .trabalha-grid{grid-template-columns:1fr 1fr;gap:56px;align-items:start}
+ .como .passos{grid-template-columns:repeat(3,1fr);gap:40px}
+ .como .passo{padding-left:0;padding-top:52px}
+ .como .passo .n{top:0}
+ .trilha{left:0;right:0;top:16px;bottom:auto;width:auto;height:3px}
+ .trilha i{transform-origin:left;transform:scaleX(0)}
+ .passos-wrap.dentro .trilha i{transform:scaleX(1)}
+ .fila-passo{grid-template-columns:190px 1fr;gap:18px}
+}
+@media (prefers-reduced-motion:reduce){
+ .js .revela,.js .papeis .papel{opacity:1;transform:none;translate:none}
+ .trilha i{transform:none}
+ .entrada.modo-foto .notinha::after,.entrada.modo-audio .onda i{animation:none}
+}
+
+
+.estado-selo{position:relative;z-index:4;padding:5px 11px;white-space:nowrap;border-radius:99px;font-size:13px;font-weight:800;letter-spacing:.02em;color:#141a10;background:var(--profit);box-shadow:0 12px 26px -10px rgba(0,0,0,.6);opacity:0;transform:translateY(8px) scale(.92);pointer-events:none;transition:opacity .28s,transform .38s cubic-bezier(.2,.9,.3,1.35)}
+.estado-selo.mostra{opacity:1;transform:none}
+body[data-estado=apertado] .estado-selo{background:var(--amber)}
+body[data-estado=prejuizo] .estado-selo{background:var(--expense);color:#fff}
+@media(min-width:900px){.estado-selo{font-size:14px}}
+@keyframes gesto-bom{0%{rotate:0deg;translate:0 0}35%{rotate:1.6deg;translate:0 5px}70%{rotate:-.8deg;translate:0 1px}100%{rotate:0deg;translate:0 0}}
+@keyframes gesto-apertado{0%{rotate:0deg;translate:0 0}30%{rotate:-2.4deg;translate:-3px 2px}65%{rotate:-1.2deg;translate:0 3px}100%{rotate:0deg;translate:0 0}}
+@keyframes gesto-prejuizo{0%{rotate:0deg;translate:0 0}22%{rotate:-2.8deg;translate:-5px 0}48%{rotate:2.6deg;translate:5px 0}72%{rotate:-1.6deg;translate:-3px 2px}100%{rotate:0deg;translate:0 0}}
+.bino.gesto-bom{animation:gesto-bom .85s cubic-bezier(.2,.9,.3,1.2)}
+.bino.gesto-apertado{animation:gesto-apertado .8s cubic-bezier(.2,.9,.3,1.15)}
+.bino.gesto-prejuizo{animation:gesto-prejuizo .95s cubic-bezier(.2,.9,.3,1.1)}
+body[data-estado=apertado] .instrumento{box-shadow:var(--shadow),0 0 0 1px color-mix(in srgb,var(--amber) 35%,transparent),0 18px 44px -22px rgba(255,180,84,.45)}
+body[data-estado=prejuizo] .instrumento{box-shadow:var(--shadow),0 0 0 1px color-mix(in srgb,var(--expense) 38%,transparent),0 18px 44px -22px rgba(255,122,114,.5)}
+.faixa-rosto{width:52px;height:52px;box-shadow:0 0 0 3px var(--profit);transition:box-shadow .3s}
+body[data-estado=apertado] .faixa-rosto{box-shadow:0 0 0 3px var(--amber)}
+body[data-estado=prejuizo] .faixa-rosto{box-shadow:0 0 0 3px var(--expense)}
+@media(max-width:420px){.faixa-rosto{width:46px;height:46px}}
+/* micro-detalhes premium */
+:root{--ease:cubic-bezier(.2,.8,.2,1)}
+html{scrollbar-gutter:stable}
+body{text-rendering:optimizeLegibility;-webkit-tap-highlight-color:transparent}
+::selection{background:var(--lime);color:var(--lime-fg)}
+::-webkit-scrollbar{width:10px}::-webkit-scrollbar-track{background:var(--bg)}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:99px;border:2px solid var(--bg)}
+::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+img{user-select:none;-webkit-user-drag:none}
+input{caret-color:#5da83f}
+.marca b{padding-top:1px}
+.chip,.modo,.btn-corrige,.btn-confirma,.ajustar{transition:all .18s var(--ease)}
+.chip:active,.modo:active,.btn-corrige:active,.btn-confirma:active{transform:scale(.97)}
+.modo:hover{color:var(--fg);border-color:var(--muted)}
+.btn-confirma:hover{filter:brightness(1.08)}
+.btn-corrige:hover{border-color:var(--muted);background:var(--card2)}
+.faq-lista summary{transition:color .18s var(--ease)}
+.faq-lista summary:hover .mais{border-color:var(--muted)}
+.privacidade .links a:hover{color:var(--profit)}
+.rodape a{transition:color .18s var(--ease)}
+.ctrl input[type=range]:focus-visible{outline:2px solid var(--lime);outline-offset:2px;border-radius:99px}
+@media (prefers-reduced-motion:reduce){.estado-selo{transition:none}.bino[class*=gesto]{animation:none}}
+
+.menu-btn{width:44px;height:44px;display:grid;place-items:center;border-radius:50%;color:var(--muted)}
+.menu-btn:hover{color:var(--fg);background:var(--card2)}
+.menu-painel{position:absolute;z-index:40;top:66px;right:12px;min-width:220px;background:var(--card2);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow);padding:8px}
+html[data-tema=claro] .menu-painel{background:#fff}
+.menu-painel a{display:flex;align-items:center;min-height:48px;padding:0 14px;border-radius:12px;font-weight:600}
+.menu-painel a:hover{background:var(--card)}
+html[data-tema=claro] .menu-painel a:hover{background:var(--bg2)}
+@media(min-width:900px){.menu-btn,.menu-painel{display:none}}
+.ferramentas-grid{margin-top:30px;display:grid;gap:14px}
+.ferramenta{border:1px solid var(--border);border-radius:20px;padding:22px;background:var(--card);display:flex;flex-direction:column;gap:8px;transition:border-color .18s var(--ease),transform .18s var(--ease)}
+html[data-tema=claro] .ferramenta{background:#fff}
+a.ferramenta:hover{border-color:var(--muted);transform:translateY(-2px)}
+.ferramenta .tag{font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--profit)}
+.ferramenta .tag.breve{color:var(--muted)}
+.ferramenta h3{font-size:19px;font-weight:800;letter-spacing:-.01em}
+.ferramenta p{color:var(--muted);line-height:1.6;font-size:15px;flex:1}
+.ferramenta .usar{font-weight:800;font-size:15px;display:inline-flex;align-items:center;gap:8px;min-height:44px}
+.historia .lead{font-size:18px}
+.bastidores{margin-top:34px;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);padding:22px 0;display:grid;gap:14px}
+.bastidores h3{font-size:15px;font-weight:800;letter-spacing:.02em}
+.bastidores .passos-build{display:flex;flex-wrap:wrap;gap:8px;align-items:center;color:var(--muted);font-size:14.5px}
+.bastidores .chip-build{border:1px solid var(--border);border-radius:99px;padding:9px 14px;font-weight:600;color:var(--fg)}
+.rodape .colunas{display:flex;flex-wrap:wrap;gap:26px 54px;flex-basis:100%}
+.rodape .coluna h3{font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+.rodape .coluna nav{flex-direction:column;gap:0}
+@media(min-width:900px){.ferramentas-grid{grid-template-columns:repeat(3,1fr)}.bastidores{grid-template-columns:auto 1fr;align-items:center;gap:34px}}
+
+
+.ferr-faixa{margin-top:28px;border-top:1px solid var(--hair);border-bottom:1px solid var(--hair);padding:22px 0;display:grid;gap:14px}
+.ferr-faixa p{color:var(--muted);line-height:1.65;font-size:15.5px;max-width:62ch}
+.ferr-faixa p b{color:var(--fg)}
+.ferr-faixa .acoes{display:flex;flex-wrap:wrap;gap:10px 26px;align-items:center}
+.ferr-faixa a{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-weight:800}
+.ferr-faixa a:hover{color:var(--lime)}
+.ferr-faixa .breve{color:var(--muted);font-size:14px}
+.historia .assinatura{margin-top:18px;font-weight:700;font-size:15.5px}
+.historia .assinatura span{display:block;color:var(--muted);font-weight:500;font-size:14px;margin-top:2px}
+.bastidores .build-txt{color:var(--muted);line-height:1.7;font-size:15.5px;max-width:66ch}
+.bastidores .build-txt b{color:var(--fg)}
+.bino-meio{float:right;width:104px;height:auto;margin:-6px 0 8px 16px;filter:drop-shadow(0 14px 18px rgba(0,0,0,.4));-webkit-mask-image:linear-gradient(180deg,#000 82%,transparent 97%);mask-image:linear-gradient(180deg,#000 82%,transparent 97%)}
+html[data-tema=claro] .bino-meio{filter:drop-shadow(0 12px 14px rgba(45,60,35,.3))}
+.notinha .cab-nota{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.notinha .selo-ex{font-size:9.5px;font-weight:800;letter-spacing:.08em;border:1.5px solid #b92e26;color:#b92e26;border-radius:4px;padding:2px 6px;transform:rotate(2deg)}
+.notinha .meta{font-size:12px;color:#5b5f57;margin-top:2px}
+.notinha .linha small{color:#5b5f57}
+.papel .selo-ex{position:absolute;top:10px;right:12px;font-size:9px;font-weight:800;letter-spacing:.08em;border:1.5px solid #b92e26;color:#b92e26;border-radius:4px;padding:2px 5px;transform:rotate(3deg)}
+.card-perto{margin:4px 18px 14px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.card-perto .compartilhar{width:auto;min-height:44px;padding:0 16px;font-size:14px}
+.card-perto .honesto{display:none}
+@media(min-width:900px){.card-perto{margin:4px 26px 18px}.card-perto .honesto{display:block;margin-top:0;text-align:left;flex:1;min-width:180px}}
+@media(min-width:900px){.bino-meio{width:132px}.ferr-faixa{grid-template-columns:1fr auto;align-items:center;gap:40px}}
+
+/* v7: ultima passada da pagina */
+.disp-cab{gap:8px}
+.disp-cab:has(.estado-selo.mostra) .exemplo{opacity:0}
+.exemplo{transition:opacity .25s}
+.barra-rot{justify-content:flex-start}
+html[data-tema=claro] .bino{z-index:3}
+html[data-tema=claro] .bino img{-webkit-mask-image:linear-gradient(180deg,#000 88%,transparent 97%);mask-image:linear-gradient(180deg,#000 88%,transparent 97%)}
+html[data-tema=claro] .metrica small,html[data-tema=claro] .barra-rot,html[data-tema=claro] .ctrl label small{color:#2f383f;font-weight:600}
+html[data-tema=claro] body[data-estado=prejuizo] .selo i{background:#b92e26;box-shadow:0 0 0 5px rgba(185,46,38,.18)}
+html[data-tema=claro] body[data-estado=apertado] .selo i{background:#8a5600;box-shadow:0 0 0 5px rgba(138,86,0,.18)}
+.faixa{gap:14px}
+.faixa .f-empate{border-left:1px solid var(--hair);padding-left:14px}
+@media(max-width:899px){
+ .hero{padding-top:8px}
+ h1{margin-top:8px}
+ .apoio{margin-top:8px}
+ .bino-legenda{margin-top:7px}
+ .palco{margin-top:32px}
+ .bino{width:124px;top:-112px}
+ .resultado{padding:8px 16px 6px}
+ .saldo{margin-top:4px}
+ .metricas{margin-top:8px}
+ .metrica{padding-top:6px}
+ .barra{margin-top:9px}
+ .barra-rot{margin-top:6px;font-size:11.5px}
+ .leitura{margin-top:6px;font-size:14px}
+ .presets{padding:4px 16px 0}
+ .chip{padding:0 12px}
+ .ajustar{min-height:44px;padding:0 16px}
+ .card-perto{margin:2px 16px 10px}
+ .card-perto .compartilhar{width:100%;min-height:44px}
+ .estrada{margin-top:8px}
+ .cta{margin-top:6px}
+ .btn-grande{min-height:58px}
+ .confianca{margin-top:6px}
+ .disp-cab{padding-right:104px}
+}
+@media(max-width:380px){
+ .presets{gap:6px}
+ .chip{padding:0 10px;font-size:13.5px}
+ .presets .rot{font-size:12px}
+ .barra-rot{font-size:11px}
+ .metrica b{font-size:15.5px}
+ .metrica small{font-size:11px}
+}
+@media(min-width:900px){
+ .hero{padding-top:34px;padding-bottom:56px}
+ .palco{margin-top:158px}
+ .bino{top:-150px}
+}
+
+
+.disp-cab:has(.estado-selo.mostra) .exemplo{display:none}
+.estado-selo{font-size:12px;padding:4px 9px}
+@media(max-width:899px){.bino-legenda{max-width:24ch}}
+@media(max-width:380px){
+ .metrica span{font-size:9.5px;letter-spacing:.04em}
+ .metricas{gap:8px}
+ .disp-cab .rot{font-size:9.5px;letter-spacing:.05em}
+}
+@media(max-width:899px) and (max-height:780px){
+ .hero{padding-top:4px}
+ h1{margin-top:6px;font-size:29px;line-height:1}
+ .apoio{margin-top:6px;font-size:15px;line-height:1.4}
+ .bino-legenda{margin-top:5px;font-size:13px;line-height:1.35}
+ .palco{margin-top:24px}
+ .bino{width:108px;top:-98px}
+ .resultado{padding:6px 14px 4px}
+ .saldo{font-size:28px;margin-top:2px}
+ .metricas{margin-top:6px}
+ .metrica{padding-top:5px}
+ .metrica b{font-size:15px}
+ .barra{margin-top:7px;height:9px}
+ .barra-rot{margin-top:5px}
+ .leitura{margin-top:5px;font-size:13.5px;line-height:1.4}
+ .presets{padding-top:2px}
+ .card-perto{margin:0 14px 8px}
+ .estrada{margin-top:5px}
+ .cta{margin-top:4px}
+ .btn-grande{min-height:54px}
+ .confianca{margin-top:5px}
+ .disp-cab{padding-right:92px}
+}
+html[data-tema=claro] .bino{width:134px;top:-122px}
+@media(min-width:900px){html[data-tema=claro] .bino{width:200px;top:-150px}}
+
+/* v7 r3: dobra 360x740 com folga */
+@media(max-width:899px){.bino-legenda{max-width:26ch}}
+@media(max-width:899px) and (max-height:780px){
+ h1{font-size:27px}
+ .apoio{font-size:14.5px;line-height:1.35}
+ .bino-legenda{font-size:12.5px;line-height:1.3;max-width:30ch}
+ .palco{margin-top:18px}
+ .bino{top:-92px}
+ .resultado{padding-top:4px}
+ .saldo{font-size:26px}
+ .metrica b{font-size:14.5px}
+ .barra-rot{font-size:11px}
+ .leitura{font-size:13px;line-height:1.35}
+ .presets{padding-top:0}
+ .estrada{display:block;margin-top:5px}
+ .btn-grande{min-height:52px}
+ .confianca{font-size:13px}
+}
+
+
+
+.modo,.chip,.btn-confirma{transition:transform .18s var(--ease),border-color .18s var(--ease)}
+.modo[aria-pressed=true],.chip[aria-pressed=true],.btn-confirma{background:#f2f4f1;color:#121417;border-color:#f2f4f1}
+html[data-tema=claro] .modo[aria-pressed=true],html[data-tema=claro] .chip[aria-pressed=true],html[data-tema=claro] .btn-confirma{background:#15181c;color:#ffffff;border-color:#15181c}
+.modo[aria-pressed=false]{background:transparent}
+html[data-tema=claro] .modo[aria-pressed=false]{color:#2f383f}
+
+.estado-selo{opacity:1;transform:none;background:#0a6e42;color:#ffffff}
+body[data-estado=apertado] .estado-selo{background:#8a5600;color:#ffffff}
+body[data-estado=prejuizo] .estado-selo{background:#b92e26;color:#ffffff}
+
+.disp-cab:has(.estado-selo.mostra) .exemplo{display:inline-block;opacity:1}
+.disp-cab{gap:6px}
+.disp-cab .rot{letter-spacing:.04em}
+.exemplo{padding:3px 5px}
+.estado-selo{padding:4px 8px}
+
+html[data-tema=claro] .bino{width:126px;top:-116px;right:-6px}
+html[data-tema=claro] .bino img{-webkit-mask-image:linear-gradient(180deg,#000 76%,transparent 92%);mask-image:linear-gradient(180deg,#000 76%,transparent 92%);filter:drop-shadow(0 8px 10px rgba(45,60,35,.22))}
+.metricas{border-top:1px solid var(--hair);padding-top:2px}
+.metrica{border-top:0}
+.metrica small{margin-top:3px;line-height:1.35}
+
+.selo i{transition:none}
+body[data-estado=bom] .selo i{background:#2fd08c;box-shadow:0 0 0 5px rgba(47,208,140,.18)}
+body[data-estado=apertado] .selo i{background:#ffb454;box-shadow:0 0 0 5px rgba(255,180,84,.18)}
+body[data-estado=prejuizo] .selo i{background:#ff7a72;box-shadow:0 0 0 5px rgba(255,122,114,.18)}
+html[data-tema=claro] body[data-estado=bom] .selo i{background:#0a6e42;box-shadow:0 0 0 5px rgba(10,110,66,.16)}
+html[data-tema=claro] body[data-estado=apertado] .selo i{background:#8a5600;box-shadow:0 0 0 5px rgba(138,86,0,.16)}
+html[data-tema=claro] body[data-estado=prejuizo] .selo i{background:#b92e26;box-shadow:0 0 0 5px rgba(185,46,38,.16)}
+
+.entrada .rotulo{display:flex;align-items:center;gap:10px}
+@media(min-width:900px){
+ .hero{padding-top:40px;padding-bottom:40px}
+ .palco{margin-top:176px}
+ .bino{top:-158px}
+ html[data-tema=claro] .bino{width:200px;top:-158px}
+ .bino-legenda{max-width:48ch}
+ .cta{margin-top:34px}
+ .pista{margin-top:22px}
+ .disp-cab{padding-right:190px}
+}
+@media(max-width:899px){.disp-cab{padding-right:96px}}
+@media(max-width:380px){.disp-cab{padding-right:84px}.estado-selo{font-size:11px;padding:4px 7px}.exemplo{font-size:8.5px}}
+
+@media(max-width:899px){.disp-cab .rot{font-size:9px;letter-spacing:.02em}.exemplo{font-size:8.5px}.estado-selo{font-size:11px;padding:4px 7px}}
+.disp-cab{z-index:5}
+html[data-tema=claro] .bino{top:-128px}
+@media(min-width:900px){html[data-tema=claro] .bino{top:-158px}}
+
+
+.card-modal{position:fixed;inset:0;z-index:80;background:#0a0c0e;display:grid;place-items:center;padding:14px}
+.card-modal[hidden]{display:none}
+.card-caixa{width:min(100%,420px,calc((100dvh - 118px)*.8))}
+.card-caixa img{display:block;width:100%;max-width:100%;max-height:calc(100dvh - 118px);object-fit:contain;border-radius:18px;box-shadow:0 30px 70px -20px rgba(0,0,0,.85)}
+.card-acoes{display:grid;grid-template-columns:1fr 1.25fr 1fr;gap:8px;margin-top:12px}
+.card-acoes button{min-height:50px;border-radius:14px;font-weight:800;font-size:15px}
+.card-acoes .btn-linha{background:var(--card2);color:var(--fg)}
+body.card-aberto{overflow:hidden}
+@media (prefers-reduced-motion:reduce){.card-modal,.card-caixa{animation:none;transition:none}}
+
+.bino{z-index:3;width:120px;top:-128px;right:-24px}
+html[data-tema=claro] .bino{width:120px;top:-128px;right:-24px}
+html[data-tema=claro] .bino img{-webkit-mask-image:linear-gradient(180deg,#000 91%,transparent 99.5%);mask-image:linear-gradient(180deg,#000 91%,transparent 99.5%)}
+.disp-cab{z-index:5;gap:5px;padding-right:104px}
+.disp-cab .rot{font-size:9px;letter-spacing:.02em}
+.exemplo{font-size:8.5px;padding:3px 5px}
+.estado-selo{font-size:11px;padding:4px 7px}
+@media(min-width:900px){.bino{width:190px;top:-172px;right:-8px}html[data-tema=claro] .bino{width:190px;top:-172px;right:-8px}.disp-cab{padding-right:170px;gap:8px}.disp-cab .rot{font-size:10px}.exemplo{font-size:9.5px}.estado-selo{font-size:13px;padding:5px 11px}}
+
+.leitura i{display:none}
+.leitura{gap:0}
+
+.metricas{border-top:1px solid var(--hair);margin-top:12px;padding-top:10px}
+.metrica{border-top:0;padding-top:0}
+.metrica small{margin-top:4px;line-height:1.4}
+
+@media(max-width:380px){.bino,html[data-tema=claro] .bino{width:108px;top:-118px;right:-20px}.disp-cab{gap:4px;padding-right:92px}.disp-cab .rot{font-size:8.5px}.exemplo{font-size:8px}.estado-selo{font-size:10.5px;padding:4px 6px}.metricas{gap:6px}.metrica span{font-size:9px}.metrica small{font-size:10.5px}}
+
+/* v7.3: conteudo amplo (pra quem e, whatsapp, caixa de ferramentas) */
+.publicos{margin-top:34px;display:grid}
+.publico{padding:26px 0;border-top:1px solid var(--hair);display:grid;gap:10px}
+.publico .quem{font-family:"Chakra Petch",sans-serif;font-size:12px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.publico h3{font-size:clamp(1.35rem,5vw,1.8rem);font-weight:800;letter-spacing:-.02em;line-height:1.15;max-width:24ch;text-wrap:balance}
+.publico .dor-frase{font-size:16.5px;line-height:1.55;color:var(--muted);max-width:52ch}
+.publico .dor-frase b{color:var(--expense);font-weight:700}
+.publico .resolve{font-size:15.5px;line-height:1.65;color:var(--muted);max-width:56ch}
+.publico .resolve b{color:var(--fg);font-weight:600}
+@media(min-width:900px){
+ .publicos{grid-template-columns:repeat(3,1fr);gap:44px}
+ .publico{padding:30px 0 6px}
+}
+.zap-grid{display:grid;gap:34px;margin-top:30px}
+.zap-fone{border:1px solid var(--border);border-radius:26px;background:var(--card);box-shadow:var(--shadow);padding:18px 16px 20px;max-width:420px;width:100%;justify-self:center}
+html[data-tema=claro] .zap-fone{background:#fff}
+.zap-cab{display:flex;align-items:center;gap:11px;padding-bottom:14px;border-bottom:1px solid var(--hair)}
+.zap-cab img{width:40px;height:40px;border-radius:50%;object-fit:cover;object-position:50% 12%;background:var(--bg2)}
+.zap-cab b{display:block;font-size:15.5px}
+.zap-cab small{display:block;color:var(--muted);font-size:12.5px;margin-top:1px}
+.zap-cab .exemplo-tag{margin-left:auto}
+.zap-conversa{display:grid;gap:10px;padding-top:16px}
+.bolha{max-width:86%;padding:11px 14px;border-radius:16px;font-size:14.5px;line-height:1.5}
+.bolha.eu{justify-self:end;background:#14532d;color:#eafff1;border-bottom-right-radius:5px}
+html[data-tema=claro] .bolha.eu{background:#c9f2d4;color:#12351f}
+.bolha.bino-zap{justify-self:start;background:var(--card2);color:var(--fg);border:1px solid var(--hair);border-bottom-left-radius:5px}
+html[data-tema=claro] .bolha.bino-zap{background:var(--bg2)}
+.bolha .audio-linha{display:flex;align-items:center;gap:9px;font-weight:600}
+.bolha .audio-linha svg{flex:none}
+.bolha .transcricao{display:block;margin-top:7px;font-size:13.5px;line-height:1.5;opacity:.88}
+.bolha .confirma-linha{display:flex;gap:8px;margin-top:10px}
+.bolha .confirma-linha span{flex:1;text-align:center;font-weight:800;font-size:13.5px;padding:9px 0;border-radius:10px;border:1px solid var(--border)}
+.bolha .confirma-linha .sim{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.zap-passos{display:grid;align-content:start}
+.zap-passo{display:flex;gap:16px;padding:18px 0;border-top:1px solid var(--hair)}
+.zap-passo:first-child{border-top:0;padding-top:2px}
+.zap-passo .n{font-family:"Chakra Petch",sans-serif;font-weight:700;font-size:13px;border:1px solid var(--border);border-radius:50%;width:34px;height:34px;flex:none;display:grid;place-items:center}
+html[data-tema=claro] .zap-passo .n{color:#356b16;border-color:#a9b79b}
+.zap-passo h3{font-size:16.5px;font-weight:700}
+.zap-passo p{margin-top:4px;color:var(--muted);font-size:15px;line-height:1.6;max-width:50ch}
+.zap-nota b{color:var(--fg)}
+.zap-nota{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;color:var(--muted);font-size:14px;line-height:1.6}
+@media(min-width:900px){.zap-grid{grid-template-columns:.92fr 1.08fr;gap:64px;align-items:center}.zap-fone{justify-self:end}}
+.caixa{margin-top:36px;display:grid;gap:40px}
+.grupo-ferr h3{font-family:"Chakra Petch",sans-serif;font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;gap:14px}
+.grupo-ferr h3::after{content:"";height:1px;background:var(--hair);flex:1}
+.ferr-lista{margin-top:8px;display:grid}
+.ferr{display:grid;gap:5px;padding:17px 0;border-bottom:1px solid var(--hair)}
+.ferr .linha-nome{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.ferr h4{font-size:17px;font-weight:800;letter-spacing:-.01em}
+.ferr h4 a{display:inline-flex;align-items:center;gap:7px;min-height:44px;margin:-11px 0}
+.ferr h4 a:hover{color:var(--lime)}
+.ferr p{color:var(--muted);font-size:15px;line-height:1.6;max-width:58ch}
+.ferr p b{color:var(--fg);font-weight:600}
+@media(min-width:900px){
+ .caixa{grid-template-columns:1fr 1fr;gap:52px 64px}
+ .ferr p{max-width:46ch}
+}
+@media (prefers-reduced-motion:reduce){.publico,.ferr,.zap-fone{transition:none}}
+/* v7.4 correcoes cirurgicas */
+.bolha.eu{margin-left:auto;max-width:78%}
+.bolha.bino-zap{margin-right:auto}
+.publico-tag{font-family:"Chakra Petch",sans-serif;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--lime);border-left:3px solid var(--lime);padding-left:10px}
+html[data-tema=claro] .publico-tag{color:#356b16}
+.publico .dor-frase b,.publico .resolve b{color:var(--fg);font-weight:700}
+.publico .dor-frase,.publico .resolve,.ferr p{text-wrap:pretty}
+@media(max-width:899px){.publico{padding:20px 0;gap:8px}.publico .dor-frase{font-size:15.5px}.publico .resolve{font-size:15px}}
+@media(min-width:900px){
+ .publicos{grid-template-rows:auto auto auto auto 1fr}
+ .publico{grid-row:span 5;grid-template-rows:subgrid}
+}
+.caixa-nota{margin-top:14px;color:var(--muted);font-size:14.5px;line-height:1.6}
+.caixa{gap:0}
+.grupo-ferr{border-top:1px solid var(--hair)}
+.grupo-ferr:last-child{border-bottom:1px solid var(--hair)}
+.grupo-ferr summary{font-family:"Chakra Petch",sans-serif;font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:52px;cursor:pointer;list-style:none}
+.grupo-ferr summary::-webkit-details-marker{display:none}
+.grupo-ferr summary .mais{flex:none;width:32px;height:32px;border:1px solid var(--border);border-radius:50%;display:grid;place-items:center;font-size:18px;font-weight:400;transition:transform .25s}
+.grupo-ferr[open] summary .mais{transform:rotate(45deg)}
+.grupo-ferr .ferr-lista{margin-top:0}
+.grupo-ferr .ferr:last-child{border-bottom:0}
+@media(min-width:900px){.caixa{gap:0 64px}.grupo-ferr:nth-child(3),.grupo-ferr:nth-child(4){border-bottom:1px solid var(--hair)}}
+.saldo,.metrica b,.faixa b,.valor,.linha span:last-child,.total span:last-child{white-space:nowrap}
+@media (prefers-reduced-motion:reduce){.grupo-ferr summary .mais{transition:none}}
+
+
+/* v7.6 micro-pacote final: claro inteiro legivel */
+.trinca{white-space:nowrap}
+html[data-tema=claro] body{background:#f4f5f1;color:#15181c}
+html[data-tema=claro] .ferr h4 a:hover,html[data-tema=claro] .ferr-faixa a:hover{color:#356b16}
+html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[data-tema=claro] .publico .quem{color:#3d454e}
+@media(min-width:900px){
+ .publico .quem{white-space:nowrap;font-size:11px;letter-spacing:.11em}
+ .publico .resolve,.publico .dor-frase{max-width:none}
+}
+
+/* PR-A3: polimento final + ponte da simulação */
+.grupo-ferr summary .mais,.faq-lista summary .mais{font-size:0;transition:border-color .18s}
+.grupo-ferr summary .mais::before,.faq-lista summary .mais::before{content:"+";font-size:19px;line-height:1}
+.grupo-ferr[open] summary .mais,.faq-lista details[open] summary .mais{transform:none}
+.grupo-ferr[open] summary .mais::before,.faq-lista details[open] summary .mais::before{content:"\2212"}
+.trilha{top:35px;bottom:35px}
+@media(min-width:900px){.trilha{left:17px;right:calc((100% - 131px)/3);top:16px;bottom:auto}}
+.bolha .confirma-linha span{opacity:.45}
+@media(max-width:899px){.publico .quem{text-wrap:balance;max-width:34ch}}
+.ponte-consent{display:flex;gap:11px;align-items:flex-start;min-height:44px;margin-top:14px;padding:12px 14px;border:1px solid var(--border);border-radius:14px;background:var(--card);cursor:pointer;text-align:left;font-size:14.5px;font-weight:600;line-height:1.4}
+.ponte-consent input{width:22px;height:22px;flex:none;margin-top:1px;accent-color:#5da83f}
+.ponte-consent small{display:block;margin-top:3px;color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.5}
+.ponte-consent-fecho{position:relative;max-width:520px}
+@media(min-width:900px){.ponte-consent{max-width:440px}}
+@media(max-width:899px){.cta .btn{font-size:15px;white-space:nowrap}}
+@media (prefers-reduced-motion:reduce){.selo i{animation:none}}
+</style>
+
+</head>
+<body data-estado="bom">
+<header class="wrap topo">
+ <a class="marca" href="/" aria-label="Space Truck, início"><img src="/site/simbolo.webp" alt="" width="40" height="32"><b>SPACE TRUCK</b></a>
+ <nav aria-label="Principal">
+  <a class="ancora" href="#pra-quem">Pra quem é</a><a class="ancora" href="#ferramentas">Ferramentas</a><a class="ancora" href="#whatsapp">WhatsApp</a><a class="ancora" href="#como">Como funciona</a><a class="ancora" href="#historia">História</a><a class="ancora" href="#faq">FAQ</a>
+  <button class="tema" id="tema" type="button" aria-label="Alternar entre noite e sol">
+   <svg class="ico-sol" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+   <svg class="ico-lua" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+  </button>
+  <a class="entrar" href="/login">Entrar</a>
+  <button class="menu-btn" id="menuBtn" type="button" aria-label="Abrir menu" aria-expanded="false" aria-controls="menuPainel"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ </nav>
+</header>
+<nav class="menu-painel" id="menuPainel" aria-label="Seções do site" hidden>
+ <a href="#inicio">Início</a><a href="#pra-quem">Pra quem é</a><a href="#ferramentas">Ferramentas</a><a href="#whatsapp">Bino no WhatsApp</a><a href="#como">Como funciona</a><a href="#historia">História</a><a href="#faq">FAQ</a><a href="/login">Entrar</a>
+</nav>
+
+<div class="faixa" id="faixa" aria-hidden="true">
+ <span class="faixa-rosto">
+  <img class="e-bom" src="/site/bino-360.webp" alt="" width="360" height="489">
+  <img class="e-apertado" data-src="/site/bino-apertado-360.webp" alt="" width="360" height="489">
+  <img class="e-prejuizo" data-src="/site/bino-prejuizo-360.webp" alt="" width="360" height="489">
+ </span>
+ <span class="f-saldo"><b id="faixaSaldo">+ R$ 1.397</b><small id="faixaMargem">25,9% · sobrou bem</small></span>
+ <span><b id="faixaKm">R$ 3,22/km</b><small>custo por km</small></span>
+ <span class="f-empate"><b id="faixaEmpate">R$ 3.717</b><small>empata com</small></span>
+</div>
+
+<main>
+<section class="hero" id="inicio">
+ <div class="ceu" aria-hidden="true"></div>
+ <div class="wrap hero-grid">
+  <div class="copia">
+   <p class="selo entra d1"><i></i>Fila do acesso antecipado</p>
+   <h1 class="entra d2">Saiba se a viagem deu lucro de verdade.</h1>
+   <p class="apoio entra d3">Frete, diesel, pedágio e comissão num lugar só, <strong>sem chute.</strong></p>
+   <p class="bino-legenda entra d3">Esse é o <b>Bino</b>, teu copiloto. Lança por áudio e foto da notinha.</p>
+  </div>
+
+  <div class="palco" id="instrumento">
+   <div class="bino" aria-hidden="true">
+   <img class="e-bom" src="/site/bino-360.webp" srcset="/site/bino-360.webp 360w, /site/bino.webp 520w" sizes="(min-width:900px) 200px, 132px" alt="" width="520" height="706">
+   <img class="e-apertado" data-src="/site/bino-apertado-360.webp" data-srcset="/site/bino-apertado-360.webp 360w, /site/bino-apertado.webp 520w" sizes="(min-width:900px) 200px, 132px" alt="" width="520" height="706">
+   <img class="e-prejuizo" data-src="/site/bino-prejuizo-360.webp" data-srcset="/site/bino-prejuizo-360.webp 360w, /site/bino-prejuizo.webp 520w" sizes="(min-width:900px) 200px, 132px" alt="" width="520" height="706">
+  </div>
+   <div class="instrumento" role="group" aria-label="Calculadora: quanto sobra da tua viagem">
+    <div class="resultado">
+     <div class="disp-cab"><span class="rot" id="dispRot">QUANTO SOBROU</span><span class="exemplo" id="exemplo">EXEMPLO</span><span class="estado-selo" id="estadoSelo" aria-hidden="true">Sobrou bem</span></div>
+     <div class="saldo" id="saldo">+ R$ 1.397</div>
+     <div class="metricas">
+      <div class="metrica"><span>Margem</span><b id="margem">25,9%</b><small>do valor da carga</small></div>
+      <div class="metrica"><span>Custo por km</span><b id="custoKm">R$ 3,22</b><small id="custoKmNota">em 1.245 km</small></div>
+      <div class="metrica"><span>Empata com</span><b id="empate">R$ 3.717</b><small>de frete mínimo</small></div>
+     </div>
+     <div class="barra" aria-hidden="true"><div class="custo" id="barraCusto" style="width:74.1%"></div><div class="sobra" id="barraSobra" style="width:25.9%"></div></div>
+     <div class="barra-rot"><span>Carga <b id="rotCarga">R$ 5.400</b> · Custo <b id="rotCusto">R$ 4.003</b> <span id="rotComissao">(17% de comissão)</span></span></div>
+     <p class="leitura"><i></i><span id="leitura">Sobra sem contar o desgaste do caminhão.</span></p>
+    </div>
+
+    <div class="presets" role="group" aria-label="Trechos de exemplo">
+     <span class="rot">Trecho:</span>
+     <button class="chip" type="button" data-preset="curta" aria-pressed="false">Curta</button>
+     <button class="chip" type="button" data-preset="media" aria-pressed="true">Média</button>
+     <button class="chip" type="button" data-preset="longa" aria-pressed="false">Longa</button>
+    </div>
+    <button class="ajustar" id="ajustar" type="button" aria-expanded="false" aria-controls="controles">
+     Ajustar os teus números
+     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <div class="controles" id="controles" hidden></div>
+  <div class="card-perto">
+   <button class="btn-linha compartilhar" id="compartilhar" type="button">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13M7 8l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
+    Gerar card pro WhatsApp</button>
+   <p class="honesto">Estimativa no teu aparelho, sem enviar números.</p>
+  </div>
+   </div>
+   <div class="estrada" aria-hidden="true"></div>
+  </div>
+
+  <div class="cta">
+   <a class="btn btn-grande cta-fila" href="/register">Entrar na fila do acesso antecipado
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></a>
+   <p class="confianca">Sem pagar nada pra esperar, sem pedir cartão</p>
+   <label class="ponte-consent"><input type="checkbox" class="ponte-check"><span>Levar esses números pra tua conta<small>Só vale se tu ajustar os números. Fica guardado neste aparelho por até 7 dias e some depois que tu usar. Se trocar de aparelho, não vai junto.</small></span></label>
+   <a class="pista" href="#bino-trabalhando">Rola pra ver o Bino trabalhando <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15M6 13l6 6 6-6"/></svg></a>
+  </div>
+
+ </div>
+<noscript><p class="honesto wrap" style="padding-bottom:26px">Ativa o JavaScript pra mexer nos números e ver o Bino reagir. O resto da página funciona sem ele.</p></noscript>
+</section>
+
+<section class="secao dor" id="dor">
+ <div class="wrap dor-grid">
+  <div class="revela">
+   <p class="kicker">A boleia real</p>
+   <h2>O problema não é rodar. É descobrir tarde demais.</h2>
+   <p class="lead">Tu aceita a carga pelo valor cheio. No caminho paga diesel, pedágio em cada praça, uma borracharia no acostamento. Quando para pra somar no caderno, <b>a viagem já acabou</b> e a próxima já foi aceita no mesmo escuro.</p>
+   <p class="fecho-dor">No fim do mês ninguém sabe dizer <b>qual viagem comeu o lucro</b>.</p>
+  </div>
+  <div class="papeis" aria-hidden="true">
+   <div class="papel p1"><span class="selo-ex">EXEMPLO</span><b>Notinha do posto</b>
+    <div class="linha"><span>Diesel S10 · 96,2 L</span><span>R$ 551,23</span></div>
+    <div class="linha"><span>Arla 32 · 10 L</span><span>R$ 39,90</span></div>
+    <div class="total"><span>Total</span><span>?</span></div></div>
+   <div class="papel p2"><b>Caderno da viagem</b>
+    <div class="linha"><span>Pedágio</span><span>anotei?</span></div>
+    <div class="linha"><span>Borracharia</span><span>R$ 85</span></div>
+    <div class="linha"><span>Comissão</span><span>17% de quanto?</span></div></div>
+   <div class="papel p3">“Depois eu somo tudo.”</div>
+  </div>
+ </div>
+</section>
+
+<section class="secao" id="pra-quem">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Pra quem é</p>
+   <h2>Quem vive da estrada se enxerga aqui.</h2>
+   <p class="lead">O caminhão muda de dono, a conta continua a mesma: <b><span class="trinca">entrou quanto,</span> <span class="trinca">saiu quanto,</span> <span class="trinca">sobrou quanto</span></b>. O que muda é o que tu precisa enxergar.</p>
+  </div>
+  <div class="publicos">
+   <article class="publico revela">
+    <p class="quem">Autônomo, agregado e dono do caminhão</p>
+    <h3>Tu aceita a carga sabendo quanto sobra.</h3>
+    <p class="dor-frase">A dor: fechar o mês no escuro e descobrir tarde que <b>rodou pra empatar</b>.</p>
+    <p class="publico-tag">Sobra · margem · frete mínimo</p>
+    <p class="resolve">Antes de aceitar, tu testa o frete na calculadora e vê <b>a sobra e a margem</b> daquele trecho. Na viagem, cada gasto entra na hora, e o fechamento diz se <b>valeu repetir</b>. Pro agregado, separa o teu do da empresa.</p>
+   </article>
+   <article class="publico revela">
+    <p class="quem">Dono de frota pequena ou média</p>
+    <h3>Cada caminhão<br>com a conta dele.</h3>
+    <p class="dor-frase">A dor: o lucro some no meio de vários caminhões e <b>ninguém sabe qual deles vazou</b>.</p>
+    <p class="publico-tag">Custo por caminhão · por motorista</p>
+    <p class="resolve">Sem planilha bagunçada: custo por km, diesel, pedágio e comissão de cada <b>caminhão</b> e de cada <b>motorista</b>, separados pra tu comparar trecho, cliente e carga e enxergar onde o <b>lucro vaza</b>.</p>
+   </article>
+   <article class="publico revela">
+    <p class="quem">Funcionário CLT e comissionado</p>
+    <h3>Teu acerto fechado, sem discussão.</h3>
+    <p class="dor-frase">A dor: gastar do bolso na estrada e <b>depender da memória</b> na hora de acertar.</p>
+    <p class="publico-tag">Fixo · diária · comissão · vale · reembolso</p>
+    <p class="resolve">Teu <b>fixo e tuas diárias</b> entram na mesma conta da <b>comissão e do reembolso</b>, menos o vale já pego. Número limpo, gasto por gasto.</p>
+   </article>
+  </div>
+ </div>
+</section>
+
+<section class="secao" id="bino-trabalhando">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Bino trabalhando</p>
+   <h2>Tu mostra. Ele lança. Tu confirma.</h2>
+   <img class="bino-meio" src="/site/bino-360.webp" alt="" width="360" height="489" loading="lazy">
+   <p class="lead">Nada entra na tua viagem sem o teu ok. O Bino lê, monta o lançamento e espera tu confirmar, ou corrigir o valor ali mesmo.</p>
+  </div>
+  <div class="trabalha-grid">
+   <div class="revela">
+    <div class="modos" role="group" aria-label="Jeitos de registrar (exemplo)">
+     <button class="modo" type="button" data-modo="foto" aria-pressed="true">Foto da notinha</button>
+     <button class="modo" type="button" data-modo="audio" aria-pressed="false">Áudio</button>
+     <button class="modo" type="button" data-modo="texto" aria-pressed="false">Texto</button>
+    </div>
+    <div class="entrada modo-foto" id="entrada">
+     <p class="rotulo"><span id="entradaRotulo">O que tu manda: foto</span><span class="exemplo-tag">EXEMPLO</span></p>
+     <div id="entradaFoto">
+      <div class="notinha"><div class="cab-nota"><b>Posto da estrada</b><span class="selo-ex">EXEMPLO</span></div>
+       <p class="meta">17/12/2026 · 06:42 · bomba 04</p>
+       <div class="linha"><span>Diesel S10<br><small>118,450 L × R$ 5,89/L</small></span><span>R$ 697,67</span></div>
+       <div class="linha"><span>Arla 32<br><small>10 L × R$ 4,29/L</small></span><span>R$ 42,90</span></div>
+       <div class="linha"><span>Total</span><b>R$ 740,57</b></div></div>
+     </div>
+     <div id="entradaAudio" class="oculto">
+      <div class="onda" aria-hidden="true"><i></i><i style="animation-delay:.1s"></i><i style="animation-delay:.22s"></i><i style="animation-delay:.05s"></i><i style="animation-delay:.3s"></i><i style="animation-delay:.16s"></i><i style="animation-delay:.38s"></i><i style="animation-delay:.08s"></i><i style="animation-delay:.26s"></i><i style="animation-delay:.44s"></i><i style="animation-delay:.18s"></i><i style="animation-delay:.34s"></i></div>
+      <p class="fala">“Bino, paguei oitenta e cinco de borracharia aqui no km 212.”</p>
+     </div>
+     <div id="entradaTexto" class="oculto">
+      <p class="digitado">pedágio de agora 47,60</p>
+     </div>
+    </div>
+   </div>
+   <div class="revela">
+    <div class="seta-lanca" aria-hidden="true">vira registro</div>
+    <div class="lancamento" id="lancamento">
+     <div class="cab"><b id="lancTitulo">Abastecimento</b><span class="exemplo-tag">EXEMPLO</span></div>
+     <div class="valor" id="lancValor">− R$ 740,57</div>
+     <dl>
+      <div class="item"><dt>Categoria</dt><dd id="lancCategoria">Abastecimento</dd></div>
+      <div class="item"><dt>Detalhe</dt><dd id="lancDetalhe"><span class="det-linha">Diesel S10 118,45 L · R$ 697,67</span><span class="det-linha">Arla 32 10 L · R$ 42,90</span></dd></div>
+      <div class="item"><dt>Entra em</dt><dd>Viagem aberta</dd></div>
+     </dl>
+     <div class="acoes">
+      <button class="btn-confirma" id="lancConfirma" type="button">Confirmar</button>
+      <button class="btn-corrige" id="lancCorrige" type="button">Corrigir</button>
+     </div>
+     <p class="lancado" id="lancFeito"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5 9.5 18 20 6.5"/></svg><span>Registrado na viagem. Dá pra desfazer quando quiser.</span></p>
+    </div>
+    <p class="nota-video">É assim que o lançamento aparece na tua viagem.</p>
+    <video id="videoApp" preload="none" playsinline hidden aria-label="Gravação do app"></video>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="secao" id="whatsapp">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Bino no WhatsApp</p>
+   <h2>Sem abrir o app. Tu manda, ele lança.</h2>
+   <p class="lead">Na parada, o celular já tá na mão e o WhatsApp já tá aberto. <b>Tu conversa com o Bino por lá</b> e o gasto entra na tua viagem do mesmo jeito.</p>
+  </div>
+  <div class="zap-grid">
+   <div class="zap-fone revela" aria-label="Exemplo de conversa com o Bino no WhatsApp">
+    <div class="zap-cab">
+     <img src="/site/bino-360.webp" alt="" width="360" height="489" loading="lazy">
+     <div><b>Bino · Space Truck</b><small>na tua viagem aberta</small></div>
+     <span class="exemplo-tag">EXEMPLO</span>
+    </div>
+    <div class="zap-conversa">
+     <p class="bolha eu"><span class="audio-linha"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Áudio · 0:07</span><span class="transcricao">“Bino, abasteci agora: 86 litros de diesel, deu 512 com 40.”</span></p>
+     <div class="bolha bino-zap">
+      <p>Montei o lançamento: <b>Abastecimento, 86 L de diesel, menos R$ 512,40</b>, na viagem aberta. Confirma?</p>
+      <p class="confirma-linha" aria-hidden="true"><span class="sim">Confirmar</span><span>Corrigir</span></p>
+     </div>
+     <p class="bolha eu">Confirmar</p>
+     <p class="bolha bino-zap">Registrado. Dá pra desfazer quando quiser.</p>
+    </div>
+   </div>
+   <div class="revela">
+    <div class="zap-passos">
+     <article class="zap-passo"><span class="n">1</span><div><h3>Tu manda do teu jeito</h3><p>Mensagem escrita, áudio falando o valor ou foto da notinha. Igual tu já manda pra qualquer pessoa.</p></div></article>
+     <article class="zap-passo"><span class="n">2</span><div><h3>O Bino monta e pergunta</h3><p>Ele entende o volume e o valor, escolhe a categoria e te mostra o lançamento pronto antes de gravar qualquer coisa.</p></div></article>
+     <article class="zap-passo"><span class="n">3</span><div><h3>Tu confirma na conversa</h3><p>Um toque e entra na viagem. Se o valor vier errado, tu corrige ali mesmo, sem abrir outra tela.</p></div></article>
+    </div>
+    <p class="zap-nota"><span>Tudo cai na <b>mesma viagem aberta</b> do app: o que tu lança pelo WhatsApp aparece lá, e o que tu lança lá aparece aqui.</span></p>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="secao" id="ferramentas">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Caixa de ferramentas</p>
+   <h2>Tudo que tu usa na boleia, num app só.</h2>
+   <p class="lead">Do tanque ao pedágio, da viagem à conversa com o Bino: <b>tudo num lugar só</b>, sem trocar de aplicativo a cada parada.</p>
+   <p class="caixa-nota">Na fila do acesso antecipado, as ferramentas são liberadas aos poucos, pra quem tá nela usar primeiro.</p>
+  </div>
+  <div class="caixa">
+   <details class="grupo-ferr revela" open>
+    <summary><span>Dinheiro da viagem</span><span class="mais" aria-hidden="true">+</span></summary>
+    <div class="ferr-lista">
+     <article class="ferr"><div class="linha-nome"><h4><a href="#instrumento">Calculadora da sobra <span aria-hidden="true">↑</span></a></h4></div>
+      <p>Sobra, margem, custo por km e frete mínimo, <b>direto nesta página</b>.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Viagem aberta, gasto na hora</h4></div>
+      <p>Cada gasto entra na parada, por <b>foto, áudio ou texto</b>, com teu ok.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Histórico que compara</h4></div>
+      <p>Viagem fechada vira comparação: qual trecho, cliente ou tipo de carga <b>realmente compensa</b> repetir.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Acerto do mês</h4></div>
+      <p><b>Fixo, diárias e comissão a receber</b>, reembolso do que tu pagou e vale já pego, num resumo só, com <b>valor certo</b>.</p></article>
+    </div>
+   </details>
+   <details class="grupo-ferr revela">
+    <summary><span>Estrada</span><span class="mais" aria-hidden="true">+</span></summary>
+    <div class="ferr-lista">
+     <article class="ferr"><div class="linha-nome"><h4>Pedágio do trecho</h4></div>
+      <p>As tarifas de cada praça pelo teu <b>número de eixos</b>, pra conferir o custo do trecho antes de sair.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Sem sinal na BR</h4></div>
+      <p>Tu lança o gasto sem internet, ele fica guardado no celular e <b>sincroniza sozinho</b> quando o sinal volta, com pendência visível.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Bino no WhatsApp</h4></div>
+      <p>Lançar gasto por mensagem, áudio ou foto, <b>sem abrir o app</b>.</p></article>
+    </div>
+   </details>
+   <details class="grupo-ferr revela">
+    <summary><span>Caminhão</span><span class="mais" aria-hidden="true">+</span></summary>
+    <div class="ferr-lista">
+     <article class="ferr"><div class="linha-nome"><h4>Abastecimento e tanque</h4></div>
+      <p>Diesel e Arla separados, litro e preço guardados, e a <b>estimativa do tanque</b> a partir dos teus fechamentos. Estimativa rotulada, sem fingir sensor.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Manutenção e desgaste</h4></div>
+      <p>Pneu, óleo e revisão separados por km rodado, pra enxergar <b>o lucro inteiro</b> da viagem.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Custo completo do caminhão</h4></div>
+      <p>Parcela, seguro e custo fixo divididos por km rodado, pra saber quanto o caminhão custa <b>parado e andando</b>.</p></article>
+    </div>
+   </details>
+   <details class="grupo-ferr revela">
+    <summary><span>Bino e comunidade</span><span class="mais" aria-hidden="true">+</span></summary>
+    <div class="ferr-lista">
+     <article class="ferr"><div class="linha-nome"><h4>Bino que conhece tua conta</h4></div>
+      <p>Responde com <b>os teus dados de verdade</b> e lança só com confirmação.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Space PX</h4></div>
+      <p>A comunidade dentro do app: quem roda junto troca aviso de estrada, conversa <b>sem sair da ferramenta de trabalho</b>.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Glossário do PX</h4></div>
+      <p>Termo da estrada explicado na hora, dentro da conversa com o Bino, <b>sem precisar perguntar pra ninguém</b>.</p></article>
+     <article class="ferr"><div class="linha-nome"><h4>Visão de frota</h4></div>
+      <p>Vários caminhões e motoristas na mesma conta, cada um com custo, sobra e histórico separados, <b>da frota pequena à média</b>.</p></article>
+    </div>
+   </details>
+  </div>
+ </div>
+</section>
+
+<section class="secao como" id="como">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Como funciona</p>
+   <h2>Uma viagem de cada vez, do embarque ao acerto.</h2>
+  </div>
+  <div class="passos-wrap" id="passosWrap">
+   <div class="trilha" aria-hidden="true"><i></i></div>
+   <div class="passos">
+    <article class="passo revela"><span class="n">1</span><div><h3>Abre a viagem antes de sair</h3><p>Origem, destino e o valor combinado ficam guardados. É contra esse número que tudo vai ser medido.</p></div></article>
+    <article class="passo revela"><span class="n">2</span><div><h3>Registra a cada parada</h3><p>Cada gasto entra quando acontece, enquanto tu ainda lembra o porquê dele.</p></div></article>
+    <article class="passo revela"><span class="n">3</span><div><h3>Fecha e guarda o resultado</h3><p>O fechamento fica guardado com a sobra e a margem, pronto pra olhar antes de aceitar a próxima carga.</p></div></article>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="secao historia" id="historia">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">História</p>
+   <h2>Nasceu na boleia, não numa sala de reunião.</h2>
+   <p class="lead">Eu sou o Daniel, caminhoneiro de Osório, no Rio Grande do Sul. Construo o Space Truck entre uma viagem e outra porque cansei de aceitar carga sem saber quanto ia sobrar no fim. <b>Quem sente o diesel no bolso sou eu</b>, então cada conta do app precisa fechar na estrada antes de virar tela bonita.</p>
+   <p class="assinatura">Daniel<span>Caminhoneiro e construtor do Space Truck</span></p>
+  </div>
+  <div class="bastidores revela">
+   <h3>Construção aberta</h3>
+   <p class="build-txt">Esta página é um exemplo: foi julgada várias vezes antes de chegar pra ti. Numa rodada acharam um erro meu no frete mínimo. Corrigi, criei um teste automático e só segui depois. <b>É assim que o app tá sendo feito</b>: protótipo, julgamento duro, correção, de novo até passar.</p>
+  </div>
+ </div>
+</section>
+
+<section class="secao" id="transparencia">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Transparência</p>
+   <h2>Depois que tu entra na fila do acesso antecipado, é isso que acontece.</h2>
+  </div>
+  <div class="fila-passos">
+   <article class="fila-passo revela"><span class="quando">Ao entrar</span><div><h3>Teu lugar fica guardado</h3><p>Tu entra na fila. Quando liberar, a gente te avisa e tu entra antes de todo mundo. <b>Sem pagar nada pra esperar</b> e nenhum plano é cobrado antes de o app abrir pra ti.</p></div></article>
+   <article class="fila-passo revela"><span class="quando">Quando liberar</span><div><h3>Tu recebe o aviso</h3><p>Chamamos por ordem de entrada, no contato que tu deixar no cadastro. Quando tua vez chegar, tu decide então, sem compromisso de pagar nada.</p></div></article>
+   <article class="fila-passo revela"><span class="quando">Na abertura</span><div><h3>Preço na mesa, antes de pagar</h3><p>O plano de entrada é o <b>Space Base, grátis</b>. Os planos pagos começam pelo <b>Orbit, com preço previsto de R$ 9,90 por mês</b> no lançamento, e o valor final com as condições aparece <b>antes</b> de qualquer cobrança.</p></div></article>
+  </div>
+  <div class="privacidade revela">
+   <h3>Teus dados, em português claro</h3>
+   <p>Teus registros contam a história do teu trabalho e são teus. As regras completas de uso, privacidade e cookies vão estar nas páginas abaixo, escritas pra ler sem advogado do lado.</p>
+   <div class="links">
+    <a href="#privacidade">Privacidade</a><a href="#termos">Termos</a><a href="#cookies">Cookies</a>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="secao" id="faq">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Perguntas diretas</p>
+   <h2>Sem letra miúda.</h2>
+  </div>
+  <div class="faq-lista revela">
+   <details><summary>Isso serve pra quem roda por conta? E pra frota e CLT?<span class="mais" aria-hidden="true">+</span></summary>
+    <p class="resp">Serve pra todos. Quem roda por conta, <b>autônomo ou agregado</b>, vê a sobra e o frete mínimo antes de aceitar. Quem tem frota vê <b>cada caminhão e cada motorista com a conta separada</b>. Quem é CLT soma <b>fixo, diárias, comissão e reembolso</b> na mesma conta, sem depender da memória. Se tu não paga comissão pra ninguém, deixa esse campo em <b>0%</b> e a conta se ajusta.</p></details>
+   <details><summary>Dá pra lançar gasto pelo WhatsApp?<span class="mais" aria-hidden="true">+</span></summary>
+    <p class="resp">Dá, e cai na mesma viagem aberta. O limite é claro: <b>nada entra sozinho</b>. O Bino monta o lançamento e espera o teu Confirmar na conversa; se ele não entender o valor, pergunta em vez de chutar.</p></details>
+   <details><summary>Quanto vai custar?<span class="mais" aria-hidden="true">+</span></summary>
+    <p class="resp">Entrar na fila do acesso antecipado não custa nada. O plano de entrada é o <b>Space Base, grátis</b>. Os planos pagos começam pelo <b>Orbit, com preço previsto de R$ 9,90 por mês</b> no lançamento. O preço final e as condições vão aparecer antes de qualquer cobrança.</p></details>
+   <details><summary>Preciso de internet o tempo todo?<span class="mais" aria-hidden="true">+</span></summary>
+    <p class="resp">Não pra lançar. Sem sinal na BR, tu registra o gasto ou o abastecimento e ele fica <b>guardado no teu celular, aguardando sinal</b>: quando o sinal voltar, sincroniza sozinho e o app mostra o que ainda tá pendente. A conversa com o Bino por IA, essa sim, espera a internet voltar. E a calculadora desta página roda <b>no teu aparelho</b>, sem enviar os números que tu colocar nela.</p></details>
+   <details><summary>E se eu já anoto tudo no caderno?<span class="mais" aria-hidden="true">+</span></summary>
+    <p class="resp">Continua anotando, se isso funciona pra ti. A diferença está no momento da resposta: em vez de somar tudo depois, tu enxerga a sobra <b>enquanto ainda dá pra decidir</b> a próxima carga.</p></details>
+   <details><summary>Quando o app abre?<span class="mais" aria-hidden="true">+</span></summary>
+    <p class="resp">Ainda não temos uma data fechada e não vamos inventar uma. Quem estiver na fila do acesso antecipado entra primeiro, por ordem de chegada.</p></details>
+   <details><summary>O que acontece com meus dados?<span class="mais" aria-hidden="true">+</span></summary>
+    <p class="resp">Eles servem pra fechar as tuas contas, não pra virar mercadoria. As regras completas vão ficar na página de <b>Privacidade</b>, escritas em linguagem humana, antes do lançamento.</p></details>
+  </div>
+ </div>
+</section>
+
+<section class="wrap" aria-label="Entrar na fila do acesso antecipado">
+ <div class="fecho revela">
+  <img class="bino-fila" src="/site/bino-fila-360.webp" srcset="/site/bino-fila-360.webp 360w, /site/bino-fila.webp 520w" sizes="(min-width:900px) 168px, 118px" alt="" width="520" height="706" loading="lazy">
+  <div>
+   <h2>Bora saber quanto sobra da próxima viagem?</h2>
+   <p>Entra na fila do acesso antecipado pra rodar com o Bino do teu lado na boleia desde o começo.</p>
+   <a class="btn cta-fila" href="/register">Entrar na fila do acesso antecipado
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></a>
+   <p class="confianca" style="text-align:left">Teu lugar fica guardado. Sem pagar nada pra esperar.</p>
+   <label class="ponte-consent ponte-consent-fecho"><input type="checkbox" class="ponte-check"><span>Levar esses números pra tua conta<small>Só vale se tu ajustar os números na calculadora. Guardado neste aparelho por até 7 dias.</small></span></label>
+  </div>
+ </div>
+</section>
+</main>
+
+<footer class="wrap rodape">
+ <a class="marca" href="/" aria-label="Space Truck"><img src="/site/simbolo.webp" alt="" width="36" height="29"><b>SPACE TRUCK</b></a>
+ <div class="colunas">
+  <div class="coluna"><h3>Site</h3><nav aria-label="Seções">
+   <a href="#inicio">Início</a><a href="#pra-quem">Pra quem é</a><a href="#ferramentas">Ferramentas</a><a href="#whatsapp">Bino no WhatsApp</a><a href="#como">Como funciona</a><a href="#historia">História</a><a href="#faq">FAQ</a><a href="/login">Entrar</a>
+  </nav></div>
+  <div class="coluna"><h3>Legal</h3><nav aria-label="Legal">
+   <a href="#termos">Termos</a><a href="#privacidade">Privacidade</a><a href="#cookies">Cookies</a>
+  </nav></div>
+  <div class="coluna"><h3>Contato</h3><nav aria-label="Contato">
+   <a href="mailto:contato@spacetruckapp.com">contato@spacetruckapp.com</a>
+   <a href="https://instagram.com/spacetruck.app" target="_blank" rel="noopener">@spacetruck.app</a>
+  </nav></div>
+ </div>
+ <span class="dir">© 2026 Space Truck</span>
+</footer>
+
+<div class="card-modal" id="cardModal" hidden role="dialog" aria-modal="true" aria-label="Prévia do card da tua viagem">
+ <div class="card-caixa">
+  <img id="cardImg" alt="Card da tua viagem com quanto sobrou, margem, custo por km e os custos da conta" width="1080" height="1350">
+  <div class="card-acoes">
+   <button class="btn-linha" id="cardBaixar" type="button">Baixar</button>
+   <button class="btn" id="cardCompartilhar" type="button">Compartilhar</button>
+   <button class="btn-linha" id="cardFechar" type="button">Fechar</button>
+  </div>
+ </div>
+</div>
+<script type="module" src="/site/conta.js"></script>
+<script type="module">
+const { calcular, estadoDe } = ContaViagem;
+const $=s=>document.querySelector(s);
+const PRESETS={
+ curta:{frete:1900,diesel:620,pedagio:90,comissaoPct:17,despesas:260,km:420},
+ media:{frete:5400,diesel:1940,pedagio:340,comissaoPct:17,despesas:805,km:1245},
+ longa:{frete:9800,diesel:3850,pedagio:680,comissaoPct:17,despesas:1450,km:2480},
+};
+const estado={...PRESETS.media};
+let editado=false;
+const brl=(v,cent=false)=>v.toLocaleString('pt-BR',{style:'currency',currency:'BRL',minimumFractionDigits:cent?2:0,maximumFractionDigits:cent?2:0});
+const num=v=>Math.round(v).toLocaleString('pt-BR');
+const pct=v=>v.toFixed(1).replace('.',',').replace('-','−')+'%';
+function leituraHTML(c){
+ if(c.saldo<0)return`Assim não fecha. Melhor saber agora, antes de aceitar a próxima.`;
+ if(c.margem<=5)return`Quase empatou: qualquer imprevisto come essa sobra.`;
+ if(c.margem<18)return`Sobrou pouco, e ainda sem contar o desgaste do caminhão.`;
+ return`Sobra sem contar o desgaste do caminhão.`;
+}
+function seloTexto(c,estadoNome){
+ if(estadoNome==='apertado'&&c.margem<=5)return'Quase empatou';
+ return SELO[estadoNome];
+}
+
+const BINO_CARD={bom:'/site/bino.webp',apertado:'/site/bino-apertado.webp',prejuizo:'/site/bino-prejuizo.webp'};
+function carregarBustos(){
+ for(const img of document.querySelectorAll('.bino img[data-src],.faixa-rosto img[data-src]')){
+  img.onload=()=>img.classList.add('loaded');
+  if(img.dataset.srcset)img.srcset=img.dataset.srcset;img.src=img.dataset.src;
+ }
+}
+let bustosPedidos=false;
+function pedirBustos(){if(bustosPedidos)return;bustosPedidos=true;carregarBustos()}
+addEventListener('pointerdown',pedirBustos,{once:true});
+addEventListener('keydown',pedirBustos,{once:true});
+setTimeout(pedirBustos,6000);
+let estadoAtual='bom',primeiraRender=true,jaInteragiu=false;
+addEventListener('pointerdown',()=>jaInteragiu=true,{once:true});
+addEventListener('keydown',()=>jaInteragiu=true,{once:true});
+const SELO={bom:'Sobrou bem',apertado:'Apertou',prejuizo:'Prejuízo'};
+let seloTimer,seloPendente=false;
+function reagirEstado(novo,texto){
+ const bino=document.querySelector('.bino'),selo=document.getElementById('estadoSelo');
+ bino.classList.remove('gesto-bom','gesto-apertado','gesto-prejuizo');
+ void bino.offsetWidth;
+ bino.classList.add('gesto-'+novo);
+ selo.textContent=texto||SELO[novo];
+ selo.classList.add('mostra');clearTimeout(seloTimer);
+ if(jaInteragiu&&navigator.vibrate&&!matchMedia('(prefers-reduced-motion: reduce)').matches){
+  navigator.vibrate(novo==='prejuizo'?[28,45,28]:novo==='apertado'?18:10);
+ }
+}
+function render(){
+ const c=calcular(estado);
+ const novoEstado=estadoDe(c);
+ if(!primeiraRender&&novoEstado!==estadoAtual)reagirEstado(novoEstado,seloTexto(c,novoEstado));
+ document.getElementById('estadoSelo').textContent=seloTexto(c,novoEstado);
+ document.getElementById('estadoSelo').classList.add('mostra');
+ primeiraRender=false;
+ estadoAtual=novoEstado;
+ document.body.dataset.estado=estadoAtual;
+ $('#dispRot').textContent=c.saldo<0?'RESULTADO':'QUANTO SOBROU';
+ $('#saldo').textContent=c.saldo<0?'Faltou '+brl(Math.abs(c.saldo),Math.abs(c.saldo%1)>0.004):'+ '+brl(c.saldo,Math.abs(c.saldo%1)>0.004);
+ $('#margem').textContent=pct(c.margem);
+ $('#custoKm').textContent=brl(c.custoKm,true);
+ $('#custoKmNota').textContent=`em ${num(estado.km)} km`;
+ $('#empate').textContent=brl(c.empate);
+ const custoW=Math.max(0,Math.min(100,c.custoPct));
+ $('#barraCusto').style.width=custoW+'%';
+ $('#barraSobra').style.width=(c.saldo<0?0:100-custoW)+'%';
+ $('#rotCarga').textContent=brl(estado.frete);
+ $('#rotCusto').textContent=brl(c.custo);
+ $('#rotComissao').textContent=estado.comissaoPct>0?`(${String(estado.comissaoPct).replace('.',',')}% de comissão)`:'(sem comissão)';
+ $('#faixaSaldo').textContent=(c.saldo<0?'− ':'+ ')+brl(Math.abs(c.saldo));
+ $('#faixaMargem').textContent=pct(c.margem)+' · '+seloTexto(c,estadoAtual).toLowerCase();
+ $('#faixaKm').textContent=brl(c.custoKm,true)+'/km';
+ $('#faixaEmpate').textContent=brl(c.empate);
+ $('#leitura').innerHTML=leituraHTML(c);
+ const der=document.getElementById('comissaoDerivada');
+ if(der)der.textContent=`· = ${brl(c.comissao)}`;
+ if(editado)$('#exemplo').textContent='TEUS NÚMEROS';
+}
+
+const campos=[
+ {id:'frete',rot:'Valor da carga',ajuda:'Quanto ela paga',min:0,max:15000,passo:50,pre:'R$',fmt:v=>brl(v)},
+ {id:'diesel',rot:'Diesel',ajuda:'Abastecimento',min:0,max:8000,passo:10,pre:'R$',fmt:v=>brl(v)},
+ {id:'pedagio',rot:'Pedágio',ajuda:'Praças do trecho',min:0,max:2000,passo:5,pre:'R$',fmt:v=>brl(v)},
+ {id:'comissaoPct',rot:'Comissão',ajuda:'Sobre a carga',min:0,max:40,passo:.5,pos:'%',fmt:v=>String(v).replace('.',',')+'%'},
+ {id:'despesas',rot:'Despesas',ajuda:'Comida, borracharia, extras',min:0,max:4000,passo:5,pre:'R$',fmt:v=>brl(v)},
+ {id:'km',rot:'Distância',ajuda:'Km rodados',min:50,max:4000,passo:5,pos:'km',fmt:v=>num(v)+' km'},
+];
+const caixa=$('#controles');
+for(const c of campos){
+ const div=document.createElement('div');div.className='ctrl';
+ div.innerHTML=`<div class="ctrl-cab">
+   <label for="rg-${c.id}">${c.rot}<small>${c.ajuda}${c.id==='comissaoPct'?' <span class="derivado" id="comissaoDerivada"></span>':''}</small></label>
+   <span class="campo">${c.pre?`<span class="pre">${c.pre}</span>`:''}<input id="num-${c.id}" inputmode="decimal" autocomplete="off" aria-label="${c.rot}">${c.pos?`<span class="pos">${c.pos}</span>`:''}</span>
+  </div>
+  <input type="range" id="rg-${c.id}" min="${c.min}" max="${c.max}" step="${c.passo}" aria-label="${c.rot} (deslizar)">
+  <div class="escala" aria-hidden="true"><span>${c.fmt(c.min)}</span><span>${c.fmt(c.max)}</span></div>`;
+ caixa.appendChild(div);
+ const rg=div.querySelector('input[type=range]'),nm=div.querySelector('.campo input');
+ rg.addEventListener('input',()=>{estado[c.id]=+rg.value;marcarEditado();sincronizar();render()});
+ nm.addEventListener('input',()=>{const v=parseFloat(nm.value.replace(/\./g,'').replace(',','.'));if(!isNaN(v)){estado[c.id]=Math.max(0,v);marcarEditado();sincronizar(nm);render()}});
+ nm.addEventListener('blur',()=>sincronizar());
+}
+function marcarEditado(){
+ editado=true;
+ for(const chip of document.querySelectorAll('[data-preset]'))chip.setAttribute('aria-pressed','false');
+}
+function sincronizar(exceto){
+ for(const c of campos){
+  const rg=document.getElementById('rg-'+c.id),nm=document.getElementById('num-'+c.id);
+  rg.value=Math.max(c.min,Math.min(c.max,estado[c.id]));
+  rg.style.setProperty('--p',((rg.value-c.min)/(c.max-c.min)*100)+'%');
+  if(nm!==exceto)nm.value=c.id==='comissaoPct'?String(estado[c.id]).replace('.',','):num(estado[c.id]);
+ }
+}
+for(const chip of document.querySelectorAll('[data-preset]')){
+ chip.addEventListener('click',()=>{
+  Object.assign(estado,PRESETS[chip.dataset.preset]);
+  editado=false;$('#exemplo').textContent='EXEMPLO';
+  for(const ch of document.querySelectorAll('[data-preset]'))ch.setAttribute('aria-pressed',String(ch===chip));
+  
+  sincronizar();render();
+ });
+}
+const ajustar=$('#ajustar');
+function abrirControles(abrir){
+ caixa.hidden=!abrir;
+ ajustar.setAttribute('aria-expanded',String(abrir));
+ if(typeof atualizarFaixa==='function')atualizarFaixa();
+}
+ajustar.addEventListener('click',()=>abrirControles(caixa.hidden));
+
+const faixa=$('#faixa');
+function atualizarFaixa(){
+ const r=document.querySelector('.saldo').getBoundingClientRect();
+ const palco=document.getElementById('instrumento').getBoundingClientRect();
+ const dentroDoInstrumento=palco.bottom>90&&palco.top<innerHeight;
+ faixa.classList.toggle('visivel',!caixa.hidden&&r.bottom<70&&dentroDoInstrumento);
+}
+addEventListener('scroll',atualizarFaixa,{passive:true});
+addEventListener('resize',atualizarFaixa);
+if(matchMedia('(min-width:900px) and (min-height:900px)').matches)abrirControles(true);
+
+let cardBlob=null,cardUrl=null;
+async function gerarCard(){
+ const c=calcular(estado),cv=document.createElement('canvas');cv.width=1080;cv.height=1350;
+ const x=cv.getContext('2d');
+ x.fillStyle='#121417';x.fillRect(0,0,1080,1350);
+ const g=x.createRadialGradient(900,90,40,900,90,680);g.addColorStop(0,'rgba(142,232,111,.3)');g.addColorStop(1,'rgba(142,232,111,0)');
+ x.fillStyle=g;x.fillRect(0,0,1080,1350);
+ const carrega=src=>new Promise(res=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>res(null);im.src=src});
+ // em file:// imagem local contamina o canvas; no site (https) o card leva Bino+logo
+ const [bino,simbolo]=location.protocol==='file:'?[null,null]:await Promise.all([carrega(BINO_CARD[estadoAtual]),carrega('/site/simbolo.webp')]);
+ if(simbolo)x.drawImage(simbolo,72,64,92,74);
+ x.fillStyle='#aeb5bd';x.font='700 32px Inter,sans-serif';x.fillText('SPACE TRUCK · MINHA VIAGEM',184,112);
+ if(bino){const w=302,h=w*bino.height/bino.width;const bc=document.createElement('canvas');bc.width=w;bc.height=h;const bx=bc.getContext('2d');bx.drawImage(bino,0,0,w,h);bx.globalCompositeOperation='destination-in';const fg=bx.createLinearGradient(0,h*.8,0,h);fg.addColorStop(0,'rgba(0,0,0,1)');fg.addColorStop(1,'rgba(0,0,0,0)');bx.fillStyle=fg;bx.fillRect(0,0,w,h);x.drawImage(bc,1080-w-40,138)}
+ x.fillStyle='#f2f4f1';x.font='800 62px Inter,sans-serif';
+ x.fillText(c.saldo<0?'Faltou na':'Quanto sobrou na',72,250);x.fillText('viagem',72,324);
+ x.fillStyle=c.saldo<0?'#ff7a72':(estadoAtual==='apertado'?'#ffb454':'#2fd08c');x.font='800 112px Inter,sans-serif';
+ x.fillText((c.saldo<0?'':' + ').trim()+' '+brl(Math.abs(c.saldo),Math.abs(c.saldo%1)>0.004),72,500);
+ x.fillStyle='#39414c';x.beginPath();x.roundRect(72,556,936,26,13);x.fill();
+ const cw=Math.max(0,Math.min(936,936*c.custoPct/100));
+ x.fillStyle='#ff7a72';x.beginPath();x.roundRect(72,556,cw,26,13);x.fill();
+ if(c.saldo>0){x.fillStyle=estadoAtual==='apertado'?'#ffb454':'#2fd08c';x.beginPath();x.roundRect(72+cw,556,936-cw,26,13);x.fill()}
+ x.font='500 40px Inter,sans-serif';
+ const linhas=[['Carga',brl(estado.frete)],['Diesel','− '+brl(estado.diesel)],['Pedágio','− '+brl(estado.pedagio)],['Comissão','− '+brl(c.comissao)],['Despesas','− '+brl(estado.despesas)]];
+ linhas.forEach((l,i)=>{const y=700+i*84;x.fillStyle='#aeb5bd';x.fillText(l[0],72,y);x.fillStyle='#f2f4f1';x.textAlign='right';x.fillText(l[1],1008,y);x.textAlign='left'});
+ x.fillStyle='#aeb5bd';x.font='500 36px Inter,sans-serif';
+ x.fillText(`Margem ${pct(c.margem)} · custo ${brl(c.custoKm,true)}/km em ${num(estado.km)} km`,72,1168);
+ x.fillStyle='#8ee86f';x.font='800 40px Inter,sans-serif';
+ x.fillText('Saiba se a viagem deu lucro de verdade.',72,1240);x.fillStyle='#aeb5bd';x.font='600 32px Inter,sans-serif';x.fillText((editado?'':'EXEMPLO · ')+'@spacetruck.app · spacetruckapp.com',72,1296);
+ cardBlob=await new Promise(r=>cv.toBlob(r,'image/png'));
+ if(cardUrl)URL.revokeObjectURL(cardUrl);
+ cardUrl=URL.createObjectURL(cardBlob);
+ $('#cardImg').src=cardUrl;
+ $('#cardModal').hidden=false;document.body.classList.add('card-aberto');
+ $('#cardCompartilhar').focus();
+}
+function baixarCard(){if(!cardBlob)return;const a=document.createElement('a');a.href=cardUrl;a.download='minha-viagem-space-truck.png';a.click()}
+function fecharCard(){$('#cardModal').hidden=true;document.body.classList.remove('card-aberto');$('#compartilhar').focus()}
+$('#compartilhar').addEventListener('click',gerarCard);
+$('#cardBaixar').addEventListener('click',baixarCard);
+$('#cardFechar').addEventListener('click',fecharCard);
+$('#cardModal').addEventListener('click',e=>{if(e.target.id==='cardModal')fecharCard()});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#cardModal').hidden)fecharCard()});
+$('#cardCompartilhar').addEventListener('click',async()=>{
+ if(!cardBlob)return;
+ const arquivo=new File([cardBlob],'minha-viagem-space-truck.png',{type:'image/png'});
+ if(navigator.canShare&&navigator.canShare({files:[arquivo]})){
+  try{await navigator.share({files:[arquivo],title:'Minha viagem no Space Truck'});return}catch(e){if(e.name==='AbortError')return}
+ }
+ baixarCard();
+});
+/* tema noite/sol */
+$('#tema').addEventListener('click',()=>{
+ const el=document.documentElement;
+ el.dataset.tema=el.dataset.tema==='claro'?'grafite':'claro';
+ el.style.background=el.dataset.tema==='claro'?'#f4f5f1':'#121417';
+ el.style.colorScheme=el.dataset.tema==='claro'?'light':'dark';
+ document.querySelector('meta[name=theme-color]').content=el.dataset.tema==='claro'?'#f4f5f1':'#121417';
+});
+
+const observador=new IntersectionObserver(es=>{
+ for(const e of es)if(e.isIntersecting){e.target.classList.add('dentro');observador.unobserve(e.target)}
+},{threshold:.18});
+for(const el of document.querySelectorAll('.revela,.papeis,.passos-wrap'))observador.observe(el);
+
+const MODOS={
+ foto:{rotulo:'O que tu manda: foto',titulo:'Abastecimento',valor:'− R$ 740,57',categoria:'Abastecimento',detalhe:'<span class="det-linha">Diesel S10 118,45 L · R$ 697,67</span><span class="det-linha">Arla 32 10 L · R$ 42,90</span>'},
+ audio:{rotulo:'O que tu manda: áudio',titulo:'Borracharia',valor:'− R$ 85,00',categoria:'Manutenção na estrada',detalhe:'Km 212, como tu falou'},
+ texto:{rotulo:'O que tu manda: texto',titulo:'Pedágio',valor:'− R$ 47,60',categoria:'Pedágio',detalhe:'Praça de agora'},
+};
+const entrada=$('#entrada'),lancamento=$('#lancamento');
+for(const btn of document.querySelectorAll('[data-modo]')){
+ btn.addEventListener('click',()=>{
+  const m=MODOS[btn.dataset.modo];
+  for(const b of document.querySelectorAll('[data-modo]'))b.setAttribute('aria-pressed',String(b===btn));
+  entrada.className='entrada modo-'+btn.dataset.modo;
+  $('#entradaRotulo').textContent=m.rotulo;
+  $('#entradaFoto').classList.toggle('oculto',btn.dataset.modo!=='foto');
+  $('#entradaAudio').classList.toggle('oculto',btn.dataset.modo!=='audio');
+  $('#entradaTexto').classList.toggle('oculto',btn.dataset.modo!=='texto');
+  $('#lancTitulo').textContent=m.titulo;
+  $('#lancValor').textContent=m.valor;
+  $('#lancCategoria').textContent=m.categoria;
+  $('#lancDetalhe').innerHTML=m.detalhe;
+  lancamento.classList.remove('feito');
+ });
+}
+$('#lancConfirma').addEventListener('click',()=>lancamento.classList.add('feito'));
+$('#lancCorrige').addEventListener('click',()=>{
+ const el=$('#lancValor');
+ const atual=el.textContent.replace(/[^\d,]/g,'');
+ el.innerHTML=`− R$ <input id="lancValorInput" inputmode="decimal" value="${atual}" aria-label="Corrigir valor" style="font:inherit;color:inherit;background:var(--input);border:1px solid var(--border);border-radius:10px;padding:2px 10px;width:190px;min-height:48px">`;
+ const inp=$('#lancValorInput');inp.focus();inp.select();
+ const fechar=()=>{const v=parseFloat(inp.value.replace(/\./g,'').replace(',','.'));
+  el.textContent='− '+brl(isNaN(v)?0:v,true)};
+ inp.addEventListener('blur',fechar);
+ inp.addEventListener('keydown',e=>{if(e.key==='Enter')inp.blur()});
+});
+const menuBtn=$('#menuBtn'),menuPainel=$('#menuPainel');
+menuBtn.addEventListener('click',()=>{
+ const abrir=menuPainel.hidden;
+ menuPainel.hidden=!abrir;
+ menuBtn.setAttribute('aria-expanded',String(abrir));
+ menuBtn.setAttribute('aria-label',abrir?'Fechar menu':'Abrir menu');
+});
+menuPainel.addEventListener('click',e=>{if(e.target.closest('a')){menuPainel.hidden=true;menuBtn.setAttribute('aria-expanded','false')}});
+document.addEventListener('click',e=>{
+ if(!menuPainel.hidden&&!e.target.closest('#menuPainel,#menuBtn')){menuPainel.hidden=true;menuBtn.setAttribute('aria-expanded','false')}
+});
+sincronizar();render();atualizarFaixa();
+{const selo=document.getElementById('estadoSelo');selo.classList.add('mostra')}
+new IntersectionObserver(es=>{
+ if(es[0].isIntersecting&&seloPendente){seloPendente=false;
+  document.getElementById('estadoSelo').classList.add('mostra')}
+},{threshold:.35}).observe(document.querySelector('.palco'));
+sincronizar();render();atualizarFaixa();
+
+/* Ponte da simulação: só com números editados e consentimento marcado.
+   Nunca na URL; expira em 7 dias; o app lê, oferece e apaga. */
+const ponteChecks=[...document.querySelectorAll('.ponte-check')];
+for(const chk of ponteChecks)chk.addEventListener('change',()=>{for(const outro of ponteChecks)outro.checked=chk.checked});
+for(const cta of document.querySelectorAll('.cta-fila'))cta.addEventListener('click',()=>{
+ if(!editado||!ponteChecks.some(c=>c.checked))return;
+ try{sessionStorage.setItem('space-truck:simulacao-ponte:v1',JSON.stringify({
+  v:1,carga:estado.frete,diesel:estado.diesel,pedagio:estado.pedagio,
+  comissaoPct:estado.comissaoPct,despesas:estado.despesas,km:estado.km,ts:Date.now()}))}catch(e){}
+});
+</script>
+</body>
 </html>

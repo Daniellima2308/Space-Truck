@@ -15,6 +15,134 @@ const BINO_ANIMACOES_B64_DIR = path.resolve(
 );
 const BINO_ANIMACOES_URL_PREFIX = "/branding/bino/animacoes/";
 
+// Assets da home pública (Bino, símbolo, fontes) vivem em base64 pelo
+// mesmo motivo das animações: o conector do GitHub só grava texto.
+// O build decodifica pra dist/site/ e o dev serve decodificado.
+const SITE_ASSETS_B64_DIR = path.resolve(
+  import.meta.dirname,
+  ".github/site-assets-b64",
+);
+const SITE_ASSETS_URL_PREFIX = "/site/";
+
+function readSiteAssets(): Map<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  if (!fs.existsSync(SITE_ASSETS_B64_DIR)) return files;
+  for (const entry of fs.readdirSync(SITE_ASSETS_B64_DIR).sort()) {
+    if (!entry.endsWith(".b64")) continue;
+    const name = entry.slice(0, -".b64".length);
+    const encoded = fs.readFileSync(path.join(SITE_ASSETS_B64_DIR, entry), "utf8");
+    files.set(name, Buffer.from(encoded.trim(), "base64"));
+  }
+  return files;
+}
+
+function siteAssetContentType(name: string): string {
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".woff2")) return "font/woff2";
+  return "application/octet-stream";
+}
+
+// Rotas do domínio, espelhando o vercel.json pro dev e pro preview:
+// SPA só em /app/* e nas telas de auth; legadas redirecionam pra /app/*;
+// /inicio volta pra home pública; o resto sem arquivo é 404 de verdade.
+const SPA_ROUTES = new Set([
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/aguardando",
+]);
+const LEGACY_ROUTES = new Set([
+  "/vehicles",
+  "/new-trip",
+  "/freight-analysis",
+  "/history",
+  "/perfil",
+  "/operation",
+  "/tools",
+  "/more",
+  "/menu",
+  "/maintenance",
+  "/personal-expenses",
+]);
+const LEGACY_PREFIXES = ["/trip/", "/help/", "/px/"];
+
+type RouteRequest = { url?: string };
+type RouteResponse = {
+  statusCode: number;
+  setHeader: (name: string, value: string) => void;
+  end: (body?: string | Buffer) => void;
+};
+
+function routeSiteRequest(
+  req: RouteRequest,
+  res: RouteResponse,
+  next: () => void,
+  notFoundBody: () => string | undefined,
+) {
+  const [pathname, query] = (req.url ?? "/").split("?", 2);
+  const suffix = query ? `?${query}` : "";
+  const redirect = (to: string) => {
+    res.statusCode = 301;
+    res.setHeader("Location", `${to}${suffix}`);
+    res.end();
+  };
+  if (pathname === "/inicio") return redirect("/");
+  if (pathname === "/app.html") return redirect("/app");
+  if (LEGACY_ROUTES.has(pathname)) return redirect(`/app${pathname}`);
+  if (LEGACY_PREFIXES.some((prefix) => pathname.startsWith(prefix))) {
+    return redirect(`/app${pathname}`);
+  }
+  if (pathname === "/app" || pathname.startsWith("/app/") || SPA_ROUTES.has(pathname)) {
+    req.url = "/app.html";
+    return next();
+  }
+  // Arquivo (tem extensão), home e entradas conhecidas seguem o fluxo.
+  if (pathname === "/" || pathname.includes(".")) return next();
+  const body = notFoundBody();
+  if (!body) return next();
+  res.statusCode = 404;
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.end(body);
+}
+
+function siteAssetsPlugin(): Plugin {
+  return {
+    name: "site-publico-assets-e-rotas",
+    generateBundle() {
+      for (const [name, source] of readSiteAssets()) {
+        this.emitFile({ type: "asset", fileName: `site/${name}`, source });
+      }
+    },
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = req.url?.split("?")[0] ?? "";
+        if (url.startsWith(SITE_ASSETS_URL_PREFIX)) {
+          const name = decodeURIComponent(url.slice(SITE_ASSETS_URL_PREFIX.length));
+          const source = readSiteAssets().get(name);
+          if (source) {
+            res.setHeader("Content-Type", siteAssetContentType(name));
+            res.end(source);
+            return;
+          }
+        }
+        routeSiteRequest(req, res, next, () => {
+          const file = path.resolve(import.meta.dirname, "404.html");
+          return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+        });
+      });
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use((req, res, next) => {
+        routeSiteRequest(req, res, next, () => {
+          const file = path.resolve(process.cwd(), "dist/404.html");
+          return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined;
+        });
+      });
+    },
+  };
+}
+
 let binoAnimationsCache: Map<string, Buffer> | undefined;
 let binoAnimationsStamp = "";
 
@@ -139,6 +267,7 @@ const htmlInputs = Object.fromEntries(
     [
       ["main", "index.html"],
       ["app", "app.html"],
+      ["404", "404.html"],
     ] as const
   ).filter(([, file]) => fs.existsSync(path.resolve(process.cwd(), file))),
 );
@@ -153,14 +282,12 @@ export default defineConfig({
       overlay: false,
     },
   },
-  plugins: [validateReceiptReferenceFormat(), binoAnimationsPlugin(), react()],
+  plugins: [validateReceiptReferenceFormat(), binoAnimationsPlugin(), siteAssetsPlugin(), react()],
   build: {
     rollupOptions: {
-      // Entrada dupla (Bloco B, rodada 1): index.html segue servindo
-      // tudo como hoje e app.html nasce idêntico, pronto pra virar a
-      // entrada da SPA quando a home pública assumir a raiz. Nenhum
-      // comportamento muda nesta rodada. Só entram os HTML que
-      // existem na raiz atual (ver htmlInputs acima).
+      // Home pública estática em index.html (zero React/Supabase),
+      // SPA em app.html e 404.html real (Bloco B, rodada 3). Só
+      // entram os HTML que existem na raiz atual (ver htmlInputs).
       input: htmlInputs,
     },
   },

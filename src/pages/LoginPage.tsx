@@ -106,7 +106,7 @@ const LoginPage = () => {
 
         <div className="flex flex-col items-center gap-3 text-sm pb-4">
           <Link to="/register" className="text-primary-text hover:underline font-semibold">
-            Ainda não tem conta? Entra na fila grátis
+            Ainda não tem conta? Entra na fila do acesso antecipado
           </Link>
           <Link to="/forgot-password" className="text-muted-foreground hover:text-foreground text-xs">
             Esqueci minha senha
