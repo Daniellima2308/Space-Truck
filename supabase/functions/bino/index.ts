@@ -98,6 +98,8 @@
 //                              "@cf/". Sem ele o Cloudflare devolve 404.
 //   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,groq,openrouter,cloudflare")
 //   BINO_GEMINI_TTS_MODEL         (opcional, padrão "gemini-3.8-flash-lite-tts")
+//   BINO_GEMINI_TTS_FALLBACK_MODEL (opcional, padrão "gemini-3.8-flash-tts";
+//                              tentado uma vez quando o principal devolve 429)
 //   BINO_GEMINI_TTS_VOICE         (opcional, padrão "Fenrir")
 //   BINO_DAILY_LIMIT_CHAT         (opcional, padrão 30)
 //   BINO_DAILY_LIMIT_VOICE        (opcional, padrão 60 falas do botão Ouvir)
@@ -2623,7 +2625,18 @@ export function parseTankLevelQuestion(
     /encher o tanque/.test(speech) ||
     /nivel do tanque/.test(speech) ||
     /autonomia/.test(speech) ||
-    /quantos km (ainda )?(roda|aguenta|da pra rodar)/.test(speech);
+    /quantos km (ainda )?(roda|aguenta|da pra rodar)/.test(speech) ||
+    // Pergunta natural de estado do tanque ("como tá meu tanque?",
+    // "tanque tá como?", "quanto tem no tanque?"): sem isto o Bino
+    // respondia sem o dado do tanque que ele já tinha estimado.
+    // Lançamento não é roubado: o fluxo de lançamento roda antes e
+    // esta pergunta só é consultada quando ele não casou nada
+    // ("enchi o tanque" continua lançamento), e os padrões abaixo
+    // exigem forma de pergunta, nunca o verbo de encher no passado.
+    /como (ta|esta|anda) (o |meu |teu )?tanque/.test(speech) ||
+    /(o |meu |teu )?tanque (ta|esta) como/.test(speech) ||
+    /quanto (tem|de diesel|de combustivel)[^?]*\b(no|do) tanque/.test(speech) ||
+    /quanto (diesel|combustivel) (tem|ainda tem)/.test(speech);
   if (!asksLiters && !extraMatch) return null;
   // "vou abastecer daqui a 150 km" sozinho já é a pergunta.
   if (extraMatch && !asksLiters && !/abastec/.test(speech)) return null;
@@ -5763,6 +5776,11 @@ export async function analyzeImage(
 // (applyRadioPxVoice).
 
 export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
+// Reserva quando o modelo principal bate no limite (429, cota grátis
+// esgotada): mesma voz Fenrir, uma tentativa só. Se os dois derem
+// 429, o motivo vira "voz_limite" pro app avisar o limite de verdade
+// em vez de culpar o sinal e mandar tocar de novo à toa.
+export const FALLBACK_GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
 export const DEFAULT_GEMINI_TTS_VOICE = "Fenrir";
 export const MAX_VOICE_TEXT_LENGTH = 600;
 const TTS_TIMEOUT_MS = 10_000;
@@ -6176,13 +6194,44 @@ export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> 
   }
   const model = Deno.env.get("BINO_GEMINI_TTS_MODEL") ?? DEFAULT_GEMINI_TTS_MODEL;
   const voice = Deno.env.get("BINO_GEMINI_TTS_VOICE") ?? DEFAULT_GEMINI_TTS_VOICE;
+  const primary = await synthesizeWithModel(spoken, model, voice, gemini.apiKey);
+  if (primary.ok || primary.status !== 429) return primary;
+  // Limite do modelo principal (cota grátis esgotada, visto em
+  // produção em 17/12/2026): tenta UMA vez o modelo reserva, com a
+  // mesma voz. Tocar de novo no mesmo modelo só repetia o 429.
+  const fallbackModel = Deno.env.get("BINO_GEMINI_TTS_FALLBACK_MODEL") ??
+    FALLBACK_GEMINI_TTS_MODEL;
+  if (fallbackModel === model) {
+    return { ok: false, status: 429, reasonCode: "voz_limite" };
+  }
+  const fallback = await synthesizeWithModel(
+    spoken,
+    fallbackModel,
+    voice,
+    gemini.apiKey,
+  );
+  if (fallback.ok) return fallback;
+  if (fallback.status === 429) {
+    // Os dois no limite: motivo honesto pro app não culpar o sinal
+    // nem entrar em retry inútil.
+    return { ok: false, status: 429, reasonCode: "voz_limite" };
+  }
+  return fallback;
+}
+
+async function synthesizeWithModel(
+  spoken: string,
+  model: string,
+  voice: string,
+  apiKey: string,
+): Promise<SynthesizeResult> {
   let response: Response;
   try {
     response = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": gemini.apiKey },
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
         body: JSON.stringify({
           contents: [{
             role: "user",
@@ -6289,7 +6338,11 @@ export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> 
 /** Voz pra resposta a áudio: falha vira aviso, nunca quebra a conversa. */
 async function voiceForReply(
   reply: string,
-): Promise<{ voiceAudio?: BinoVoiceAudio; voiceFallback?: boolean }> {
+): Promise<{
+  voiceAudio?: BinoVoiceAudio;
+  voiceFallback?: boolean;
+  voiceFallbackReasonCode?: string;
+}> {
   const spoken = await synthesizeSpeech(reply);
   if (spoken.ok && spoken.audio) {
     logBino({
@@ -6302,7 +6355,14 @@ async function voiceForReply(
     return { voiceAudio: spoken.audio };
   }
   logBino({ decision: "error", reason: spoken.reasonCode, voice: true });
-  return { voiceFallback: true };
+  return {
+    voiceFallback: true,
+    // Limite da voz viaja junto pro app avisar o motivo real em vez
+    // do aviso genérico de sinal.
+    ...(spoken.reasonCode === "voz_limite"
+      ? { voiceFallbackReasonCode: "voz_limite" }
+      : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -6433,7 +6493,9 @@ export async function handleRequest(req: Request): Promise<Response> {
         return jsonResponse(
           {
             ok: false,
-            reason: "Minha voz falhou agora.",
+            reason: spoken.reasonCode === "voz_limite"
+              ? "Minha voz bateu no limite de uso agora."
+              : "Minha voz falhou agora.",
             reasonCode: spoken.reasonCode ?? "voz_indisponivel",
           },
           spoken.status ?? 503,

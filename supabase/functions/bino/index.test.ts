@@ -768,6 +768,9 @@ const FALLBACK_ENV_KEYS = [
   "BINO_OPENROUTER_MODEL",
   "BINO_OPENROUTER_MODEL_FALLBACK",
   "BINO_CLOUDFLARE_MODEL",
+  "BINO_GEMINI_TTS_MODEL",
+  "BINO_GEMINI_TTS_FALLBACK_MODEL",
+  "BINO_GEMINI_TTS_VOICE",
 ];
 
 function setFallbackEnv(values: Record<string, string>): () => void {
@@ -5971,6 +5974,78 @@ Deno.test("voz: falha do TTS não é definitiva em queda e cota de voz tem teto"
   assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
 });
 
+Deno.test("voz: 429 no modelo principal tenta o reserva com a mesma voz", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": (call) =>
+      call.url.includes("gemini-3.8-flash-lite-tts")
+        ? httpError(429)
+        : geminiTtsOk(),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
+    assertEquals(result.ok, true);
+    assertEquals(result.audio?.model, "gemini-3.8-flash-tts");
+    assertEquals(result.audio?.voice, "Fenrir");
+    assertEquals(calls.length, 2);
+    assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
+    assert(calls[1].url.includes("gemini-3.8-flash-tts"));
+    const config = calls[1].body.generationConfig as {
+      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } };
+    };
+    assertEquals(
+      config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
+      "Fenrir",
+    );
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: 429 nos dois modelos vira voz_limite, sem retry no mesmo", async () => {
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { calls, restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(429),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa!");
+    assertEquals(result.ok, false);
+    assertEquals(result.status, 429);
+    assertEquals(result.reasonCode, "voz_limite");
+    // Uma tentativa em cada modelo, nunca duas no mesmo.
+    assertEquals(calls.length, 2);
+    assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
+    assert(calls[1].url.includes("gemini-3.8-flash-tts"));
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz handler: Ouvir com os dois modelos no limite devolve voz_limite", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  const { restore } = stubFetch({
+    "generativelanguage.googleapis.com": () => httpError(429),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest("usuario-voz-limite", {
+      action: "falar_resposta",
+      text: "Tá tudo certo por aqui, parceiro.",
+    }));
+    assertEquals(response.status, 429);
+    const body = await response.json() as { reason?: string; reasonCode?: string };
+    assertEquals(body.reasonCode, "voz_limite");
+    assert(body.reason?.includes("limite de uso"));
+    // Não ouviu nada, não paga cota do Ouvir.
+    assert(checkVoiceRateLimit("usuario-voz-limite", { voiceLimit: 1 }).allowed);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
 Deno.test("voz handler: mandou áudio, resposta volta com voz e transcrição", async () => {
   resetRateLimits();
   const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
@@ -6239,6 +6314,31 @@ Deno.test("nível do tanque: entende km atual e daqui a X km na fala dele", () =
     { currentKm: undefined, extraKm: 150 },
   );
   assertEquals(parseTankLevelQuestion("lança 85 de alimentação"), null);
+  // Pergunta natural de estado (produção 17/12/2026: "Como tá meu
+  // tanque?" não casava e a resposta vinha sem o dado do tanque).
+  for (
+    const frase of [
+      "Como tá meu tanque?",
+      "Posi, Bino! Tá no QAP aí? Como tá meu tanque e minha última viagem, câmbio?",
+      "como está o tanque?",
+      "tanque tá como?",
+      "meu tanque tá como hoje?",
+      "quanto tem no tanque?",
+      "quanto de diesel tem no tanque?",
+    ]
+  ) {
+    assertEquals(
+      parseTankLevelQuestion(frase),
+      { currentKm: undefined, extraKm: undefined },
+      frase,
+    );
+  }
+  // Lançamento continua lançamento: encher no passado não é pergunta.
+  assertEquals(parseTankLevelQuestion("enchi o tanque"), null);
+  assertEquals(
+    parseTankLevelQuestion("abasteci 300 de diesel no Graal, enchi o tanque, km 100900"),
+    null,
+  );
 });
 
 Deno.test("nível do tanque: litros pra encher agora e daqui a 150 km", () => {

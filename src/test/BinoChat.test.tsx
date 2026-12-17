@@ -5612,6 +5612,24 @@ describe("voz do Bino: botão Ouvir", () => {
     expect(speak).not.toHaveBeenCalled();
   });
 
+  it("Ouvir no limite da voz avisa o limite, sem culpar o sinal", async () => {
+    callBinoVoiceMock.mockRejectedValue(
+      new BinoChatError(
+        "Minha voz bateu no limite de uso agora.",
+        "voz_limite",
+      ),
+    );
+    renderActions();
+    fireEvent.click(screen.getByTestId("bino-action-listen"));
+    expect(
+      await screen.findByText(/bateu no limite de uso/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/não carregou com esse sinal/i),
+    ).not.toBeInTheDocument();
+    expect(speak).not.toHaveBeenCalled();
+  });
+
   it("sem sinal, Ouvir avisa honesto sem pedir minha voz nem usar voz estranha", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     renderActions();
