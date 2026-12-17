@@ -5267,9 +5267,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                         </span>
                       )}
                       {message.voiceFallback && (
-                        <span role="status" className="mb-1 block px-1 text-[11px] text-muted-foreground">
+                        <output className="mb-1 block px-1 text-[11px] text-muted-foreground">
                           {voiceFallbackNotice(message)}
-                        </span>
+                        </output>
                       )}
                       <button type="button" onClick={expandMini}
                         aria-label="Abrir a conversa inteira com o Bino"
