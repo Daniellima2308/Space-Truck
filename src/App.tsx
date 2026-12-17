@@ -1,5 +1,5 @@
+import { lazy, Suspense } from "react";
 import { Toaster } from "@/components/ui/toaster";
-import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
@@ -8,46 +8,62 @@ import { AppProvider } from "@/context/AppContext";
 import { AccessGuard } from "@/components/AccessGuard";
 import { AuthGuard } from "@/components/AuthGuard";
 import { BottomNav } from "@/components/BottomNav";
-import { BinoChat } from "@/components/BinoChat";
-import { OnboardingTour } from "@/components/OnboardingTour";
-import { DevPreviewBadge } from "@/components/DevPreviewBadge";
-import { TollDiagnosticFloatingPanel } from "@/components/TollDiagnosticFloatingPanel";
+const BinoChat = lazy(() => import("@/components/BinoChat").then((m) => ({ default: m.BinoChat })));
+const OnboardingTour = lazy(() => import("@/components/OnboardingTour").then((m) => ({ default: m.OnboardingTour })));
+const DevPreviewBadge = lazy(() => import("@/components/DevPreviewBadge").then((m) => ({ default: m.DevPreviewBadge })));
+const TollDiagnosticFloatingPanel = lazy(() => import("@/components/TollDiagnosticFloatingPanel").then((m) => ({ default: m.TollDiagnosticFloatingPanel })));
 import { SUPPORT_REQUEST_ROUTE } from "@/features/help/supportRequestOptions";
 import { appPath, legacyToAppPath, nestedRoutePath } from "@/lib/routes";
 import { useAuth } from "@/context/auth-context";
-import LandingPage from "./pages/LandingPage";
-import WaitingAccessPage from "./pages/WaitingAccessPage";
-import Dashboard from "./pages/Dashboard";
-import VehiclesPage from "./pages/VehiclesPage";
-import NewTripPage from "./pages/NewTripPage";
-import TripDetailPage from "./pages/TripDetailPage";
-import ActiveTripRedirectPage from "./pages/ActiveTripRedirectPage";
-import FreightAnalysisPage from "./pages/FreightAnalysisPage";
-import HistoryPage from "./pages/HistoryPage";
-import ProfilePage from "./pages/ProfilePage";
-import MaintenancePage from "./pages/MaintenancePage";
-import PersonalExpensesPage from "./pages/PersonalExpensesPage";
-import PXInvitePage from "./pages/PXInvitePage";
-import SpacePXLayout from "./pages/space-px/SpacePXLayout";
-import SpacePXHomePage from "./pages/space-px/SpacePXHomePage";
-import SpacePXNoticesPage from "./pages/space-px/SpacePXNoticesPage";
-import SpacePXCommunitiesPage from "./pages/space-px/SpacePXCommunitiesPage";
-import SpacePXMarketPage from "./pages/space-px/SpacePXMarketPage";
-import SpacePXProfilePage from "./pages/space-px/SpacePXProfilePage";
-import LoginPage from "./pages/LoginPage";
-import RegisterPage from "./pages/RegisterPage";
-import ForgotPasswordPage from "./pages/ForgotPasswordPage";
-import ResetPasswordPage from "./pages/ResetPasswordPage";
-import OperationPage from "./pages/OperationPage";
-import ToolsPage from "./pages/ToolsPage";
-import MorePage from "./pages/MorePage";
-import HelpCenterPage from "./pages/HelpCenterPage";
-import HelpTopicDetailPage from "./pages/HelpTopicDetailPage";
-import SupportRequestPage from "./pages/SupportRequestPage";
-import SupportTicketsPage from "./pages/SupportTicketsPage";
-import NotFound from "./pages/NotFound";
+const LandingPage = lazy(() => import("./pages/LandingPage"));
+const WaitingAccessPage = lazy(() => import("./pages/WaitingAccessPage"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const VehiclesPage = lazy(() => import("./pages/VehiclesPage"));
+const NewTripPage = lazy(() => import("./pages/NewTripPage"));
+const TripDetailPage = lazy(() => import("./pages/TripDetailPage"));
+const ActiveTripRedirectPage = lazy(() => import("./pages/ActiveTripRedirectPage"));
+const FreightAnalysisPage = lazy(() => import("./pages/FreightAnalysisPage"));
+const HistoryPage = lazy(() => import("./pages/HistoryPage"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
+const MaintenancePage = lazy(() => import("./pages/MaintenancePage"));
+const PersonalExpensesPage = lazy(() => import("./pages/PersonalExpensesPage"));
+const PXInvitePage = lazy(() => import("./pages/PXInvitePage"));
+const SpacePXLayout = lazy(() => import("./pages/space-px/SpacePXLayout"));
+const SpacePXHomePage = lazy(() => import("./pages/space-px/SpacePXHomePage"));
+const SpacePXNoticesPage = lazy(() => import("./pages/space-px/SpacePXNoticesPage"));
+const SpacePXCommunitiesPage = lazy(() => import("./pages/space-px/SpacePXCommunitiesPage"));
+const SpacePXMarketPage = lazy(() => import("./pages/space-px/SpacePXMarketPage"));
+const SpacePXProfilePage = lazy(() => import("./pages/space-px/SpacePXProfilePage"));
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const RegisterPage = lazy(() => import("./pages/RegisterPage"));
+const ForgotPasswordPage = lazy(() => import("./pages/ForgotPasswordPage"));
+const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage"));
+const OperationPage = lazy(() => import("./pages/OperationPage"));
+const ToolsPage = lazy(() => import("./pages/ToolsPage"));
+const MorePage = lazy(() => import("./pages/MorePage"));
+const HelpCenterPage = lazy(() => import("./pages/HelpCenterPage"));
+const HelpTopicDetailPage = lazy(() => import("./pages/HelpTopicDetailPage"));
+const SupportRequestPage = lazy(() => import("./pages/SupportRequestPage"));
+const SupportTicketsPage = lazy(() => import("./pages/SupportTicketsPage"));
+const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
+
+function RouteFallback() {
+  return (
+    <div
+      role="status"
+      aria-label="Carregando"
+      className="min-h-screen bg-background flex items-center justify-center"
+    >
+      <div
+        aria-hidden="true"
+        className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin"
+      />
+      <span className="sr-only">Carregando</span>
+    </div>
+  );
+}
 
 const LEGACY_INTERNAL_ROUTES = [
   "/vehicles",
@@ -70,13 +86,7 @@ const LEGACY_INTERNAL_ROUTES = [
 function RootRoute() {
   const { user, loading } = useAuth();
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  if (loading) return <RouteFallback />;
 
   return user ? <Navigate to={appPath()} replace /> : <LandingPage />;
 }
@@ -96,6 +106,7 @@ function ProtectedApp() {
   return (
     <AccessGuard>
       <AppProvider>
+        <Suspense fallback={<RouteFallback />}>
         <Routes>
           <Route index element={<Dashboard />} />
           <Route path={nestedRoutePath("/vehicles")} element={<VehiclesPage />} />
@@ -125,11 +136,14 @@ function ProtectedApp() {
           <Route path={nestedRoutePath("/px/convite/:channelId")} element={<PXInvitePage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
-        <OnboardingTour />
+        </Suspense>
         <BottomNav />
-        <BinoChat />
-        <TollDiagnosticFloatingPanel />
-        <DevPreviewBadge />
+        <Suspense fallback={null}>
+          <OnboardingTour />
+          <BinoChat />
+          <TollDiagnosticFloatingPanel />
+          <DevPreviewBadge />
+        </Suspense>
       </AppProvider>
     </AccessGuard>
   );
@@ -140,8 +154,8 @@ const App = () => (
     <TooltipProvider>
       <AuthProvider>
         <Toaster />
-        <Sonner />
         <BrowserRouter>
+          <Suspense fallback={<RouteFallback />}>
           <Routes>
             {/* Public routes */}
             <Route path="/" element={<RootRoute />} />
@@ -171,6 +185,7 @@ const App = () => (
 
             <Route path="*" element={<NotFound />} />
           </Routes>
+          </Suspense>
         </BrowserRouter>
       </AuthProvider>
     </TooltipProvider>

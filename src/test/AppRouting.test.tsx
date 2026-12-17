@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "@/App";
 
@@ -48,10 +48,6 @@ vi.mock("@/components/ui/toaster", () => ({
   Toaster: () => null,
 }));
 
-vi.mock("@/components/ui/sonner", () => ({
-  Toaster: () => null,
-}));
-
 vi.mock("@/components/ui/tooltip", () => ({
   TooltipProvider: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
@@ -98,10 +94,10 @@ describe("App route namespace wiring", () => {
     setRoute("/");
   });
 
-  it("renders the public landing at root for anonymous users", () => {
+  it("renders the public landing at root for anonymous users", async () => {
     render(<App />);
 
-    expect(screen.getByText("Landing page")).toBeInTheDocument();
+    await expect(screen.findByText("Landing page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
   });
 
   it("shows root auth loading state before deciding between landing and app", () => {
@@ -118,9 +114,7 @@ describe("App route namespace wiring", () => {
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByText("Dashboard page")).toBeInTheDocument();
-    });
+    await expect(screen.findByText("Dashboard page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
     expect(window.location.pathname).toBe("/app");
   });
 
@@ -139,35 +133,33 @@ describe("App route namespace wiring", () => {
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByText(pageText)).toBeInTheDocument();
-    });
+    await expect(screen.findByText(pageText, {}, { timeout: 5000 })).resolves.toBeInTheDocument();
     expect(window.location.pathname).toBe(expectedPath);
   });
 
-  it("renders public auth routes outside the app namespace", () => {
+  it("renders public auth routes outside the app namespace", async () => {
     setRoute("/login");
 
     render(<App />);
 
-    expect(screen.getByText("Login page")).toBeInTheDocument();
+    await expect(screen.findByText("Login page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
     expect(screen.queryByText("Bottom navigation")).not.toBeInTheDocument();
   });
 
-  it("renders the waiting access route behind auth guard wiring", () => {
+  it("renders the waiting access route behind auth guard wiring", async () => {
     setRoute("/aguardando");
 
     render(<App />);
 
-    expect(screen.getByText("Waiting access page")).toBeInTheDocument();
+    await expect(screen.findByText("Waiting access page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
   });
 
-  it("renders internal app routes under /app", () => {
+  it("renders internal app routes under /app", async () => {
     setRoute("/app/tools");
 
     render(<App />);
 
-    expect(screen.getByText("Tools page")).toBeInTheDocument();
+    await expect(screen.findByText("Tools page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
     expect(screen.getByText("Bottom navigation")).toBeInTheDocument();
   });
 
@@ -176,20 +168,18 @@ describe("App route namespace wiring", () => {
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(screen.getByText("History page")).toBeInTheDocument();
-    });
+    await expect(screen.findByText("History page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
     expect(window.location.pathname).toBe("/app/history");
     expect(window.location.search).toBe("?period=month");
     expect(window.location.hash).toBe("#summary");
   });
 
-  it("renders the Space PX home tab under /app/px with the internal tab bar", () => {
+  it("renders the Space PX home tab under /app/px with the internal tab bar", async () => {
     setRoute("/app/px");
 
     render(<App />);
 
-    expect(screen.getByText("Space PX home page")).toBeInTheDocument();
+    await expect(screen.findByText("Space PX home page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Navegação do Space PX" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Comunidades/i })).toBeInTheDocument();
     expect(screen.getByText("Bottom navigation")).toBeInTheDocument();
@@ -206,17 +196,17 @@ describe("App route namespace wiring", () => {
     for (const [path, text] of cases) {
       setRoute(path);
       const { unmount } = render(<App />);
-      expect(screen.getByText(text)).toBeInTheDocument();
+      await expect(screen.findByText(text, {}, { timeout: 5000 })).resolves.toBeInTheDocument();
       expect(screen.getByRole("navigation", { name: "Navegação do Space PX" })).toBeInTheDocument();
       unmount();
     }
   });
 
-  it("renders the top-level not found page for unknown public routes", () => {
+  it("renders the top-level not found page for unknown public routes", async () => {
     setRoute("/unknown-public-route");
 
     render(<App />);
 
-    expect(screen.getByText("Not found page")).toBeInTheDocument();
+    await expect(screen.findByText("Not found page", {}, { timeout: 5000 })).resolves.toBeInTheDocument();
   });
 });
