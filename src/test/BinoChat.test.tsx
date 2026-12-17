@@ -3685,29 +3685,19 @@ describe("cobertura do chat do Bino", () => {
     const listens = screen.getAllByTestId("bino-action-listen");
     const listen = listens[listens.length - 1];
     fireEvent.click(listen);
-    // Minha voz (Gemini) falhou no mock: cai pra voz do celular avisando.
-    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
+    // Minha voz (Gemini) falhou no mock: aviso honesto e texto na
+    // tela — voz genérica do celular nunca fala no lugar do Bino.
+    expect(
+      await screen.findByText(/Minha voz não carregou com esse sinal/i),
+    ).toBeInTheDocument();
     expect(callBinoVoiceMock).toHaveBeenCalledWith(
       "Pode deixar, vou te ajudar com esse frete.",
       expect.any(AbortSignal),
     );
-    expect(screen.getByText(/voz do celular/i)).toBeInTheDocument();
-    expect(speak.mock.calls[0][0].text).toBe(
-      "Pode deixar, vou te ajudar com esse frete.",
-    );
-    expect(speak.mock.calls[0][0].lang).toBe("pt-BR");
-    expect(listen).toHaveAttribute("aria-label", "Parar de ouvir");
-    fireEvent.click(listen);
-    expect(cancelSpeech).toHaveBeenCalled();
-    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
-    // Parou no meio: o onend do cancelamento NÃO bipa.
-    speak.mock.calls[0][0].onend?.();
+    expect(speak).not.toHaveBeenCalled();
+    expect(cancelSpeech).not.toHaveBeenCalled();
     expect(beepStarts).toHaveLength(0);
-    // Ouvir de novo e deixar terminar: aí sim, bip de PX no fim.
-    fireEvent.click(listen);
-    await waitFor(() => expect(speak).toHaveBeenCalledTimes(2));
-    speak.mock.calls[1][0].onend?.();
-    expect(beepStarts).toHaveLength(1);
+    expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
     await waitFor(() =>
       expect(listen).toHaveAttribute("aria-label", "Ouvir resposta"),
     );
@@ -5428,7 +5418,7 @@ describe("voz do Bino: botão Ouvir", () => {
     vi.restoreAllMocks();
   });
 
-  it("parar durante o play() da voz gerada não dispara a voz do celular", async () => {
+  it("parar durante o play() da voz gerada não avisa erro nem usa voz estranha", async () => {
     let rejectPlay: (error: Error) => void = () => undefined;
     playImpl = () =>
       new Promise<void>((_resolve, reject) => {
@@ -5444,10 +5434,11 @@ describe("voz do Bino: botão Ouvir", () => {
     await waitFor(() =>
       expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
     );
+    // Voz chegou antes do limiar: a espera nem entrou, só o principal.
     expect(audioInstances).toHaveLength(1);
 
     // Ele mandou parar com o play() ainda pendente: a rejeição que
-    // vem depois é cancelamento, não falha — nada de voz do celular.
+    // vem depois é cancelamento, não falha — sem aviso de erro.
     fireEvent.click(listen);
     expect(audioInstances[0].pause).toHaveBeenCalled();
     await act(async () => {
@@ -5457,7 +5448,7 @@ describe("voz do Bino: botão Ouvir", () => {
     expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
   });
 
-  it("play() da voz gerada rejeitando sozinho cai pra voz do celular", async () => {
+  it("play() da voz gerada rejeitando sozinho avisa honesto, sem voz estranha", async () => {
     playImpl = () => Promise.reject(new Error("NotAllowedError"));
     callBinoVoiceMock.mockResolvedValue({
       dataUrl: "data:audio/wav;base64,AAAA",
@@ -5466,17 +5457,14 @@ describe("voz do Bino: botão Ouvir", () => {
     renderActions();
     const listen = screen.getByTestId("bino-action-listen");
     fireEvent.click(listen);
-    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
-    expect(screen.getByText(/voz do celular/i)).toBeInTheDocument();
-    expect(speak.mock.calls[0][0].text).toBe(
-      "Pode deixar, vou te ajudar com esse frete.",
-    );
-    // Erro na voz do celular encerra sem travar o botão em "parar".
-    act(() => speak.mock.calls[0][0].onerror?.());
+    expect(
+      await screen.findByText(/Minha voz não carregou com esse sinal/i),
+    ).toBeInTheDocument();
+    expect(speak).not.toHaveBeenCalled();
     expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
   });
 
-  it("erro no áudio gerado cai pra voz do celular", async () => {
+  it("erro no áudio gerado avisa honesto, sem voz estranha", async () => {
     callBinoVoiceMock.mockResolvedValue({
       dataUrl: "data:audio/wav;base64,AAAA",
       durationSeconds: 2,
@@ -5488,10 +5476,13 @@ describe("voz do Bino: botão Ouvir", () => {
       expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
     );
     act(() => audioInstances[0].onerror?.());
-    expect(speak).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(/Minha voz não carregou com esse sinal/i),
+    ).toBeInTheDocument();
+    expect(speak).not.toHaveBeenCalled();
   });
 
-  it("parar durante a geração não toca nem cai pra voz do celular", async () => {
+  it("parar durante a geração corta a espera e não toca a voz", async () => {
     let resolveVoice: (voice: { dataUrl: string; durationSeconds: number }) => void =
       () => undefined;
     callBinoVoiceMock.mockImplementation(
@@ -5510,9 +5501,54 @@ describe("voz do Bino: botão Ouvir", () => {
     await act(async () => {
       resolveVoice({ dataUrl: "data:audio/wav;base64,AAAA", durationSeconds: 2 });
     });
+    // Parou antes do limiar da espera: nenhum áudio tocou.
     expect(audioInstances).toHaveLength(0);
     expect(speak).not.toHaveBeenCalled();
     expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
+  });
+
+  it("fila da voz: espera só depois do limiar e sai antes do principal, sem sobrepor", async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveVoice: (voice: { dataUrl: string; durationSeconds: number }) => void =
+        () => undefined;
+      callBinoVoiceMock.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            resolveVoice = resolve;
+          }),
+      );
+      renderActions();
+      const listen = screen.getByTestId("bino-action-listen");
+      fireEvent.click(listen);
+      // Antes do limiar: nenhum áudio, espera ainda não entrou.
+      await act(async () => {
+        vi.advanceTimersByTime(600);
+      });
+      expect(audioInstances).toHaveLength(0);
+      // Passou do limiar com a voz ainda carregando: espera entra.
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(audioInstances).toHaveLength(1);
+      expect(audioInstances[0].play).toHaveBeenCalled();
+      // Voz chegou: espera sai com fade e só depois o principal toca.
+      await act(async () => {
+        resolveVoice({ dataUrl: "data:audio/wav;base64,AAAA", durationSeconds: 2 });
+      });
+      expect(audioInstances).toHaveLength(1);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500);
+      });
+      expect(audioInstances[0].pause).toHaveBeenCalled();
+      expect(audioInstances).toHaveLength(2);
+      expect(audioInstances[1].play).toHaveBeenCalled();
+      // Parar mata o principal também.
+      fireEvent.click(listen);
+      expect(audioInstances[1].pause).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("áudio já guardado toca direto e avisa falando/parou", async () => {
@@ -5532,7 +5568,7 @@ describe("voz do Bino: botão Ouvir", () => {
     expect(onSpeakingChange.mock.calls).toEqual([[true], [false]]);
   });
 
-  it("parar durante o play() do áudio guardado não dispara a voz do celular", async () => {
+  it("parar durante o play() do áudio guardado não avisa erro", async () => {
     let rejectPlay: (error: Error) => void = () => undefined;
     playImpl = () =>
       new Promise<void>((_resolve, reject) => {
@@ -5552,15 +5588,17 @@ describe("voz do Bino: botão Ouvir", () => {
     expect(listen).toHaveAttribute("aria-label", "Ouvir resposta");
   });
 
-  it("play() do áudio guardado rejeitando sozinho cai pra voz do celular", async () => {
+  it("play() do áudio guardado rejeitando sozinho avisa honesto", async () => {
     playImpl = () => Promise.reject(new Error("NotAllowedError"));
     renderActions({ voiceAudioUrl: "data:audio/wav;base64,AAAA" });
     fireEvent.click(screen.getByTestId("bino-action-listen"));
-    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
-    expect(screen.getByText(/voz do celular/i)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Minha voz não carregou com esse sinal/i),
+    ).toBeInTheDocument();
+    expect(speak).not.toHaveBeenCalled();
   });
 
-  it("erro no áudio guardado cai pra voz do celular", async () => {
+  it("erro no áudio guardado avisa honesto, sem voz estranha", async () => {
     renderActions({ voiceAudioUrl: "data:audio/wav;base64,AAAA" });
     const listen = screen.getByTestId("bino-action-listen");
     fireEvent.click(listen);
@@ -5568,28 +5606,20 @@ describe("voz do Bino: botão Ouvir", () => {
       expect(listen).toHaveAttribute("aria-label", "Parar de ouvir"),
     );
     act(() => audioInstances[0].onerror?.());
-    expect(speak).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByText(/Minha voz não carregou com esse sinal/i),
+    ).toBeInTheDocument();
+    expect(speak).not.toHaveBeenCalled();
   });
 
-  it("sem sinal, Ouvir usa a voz do celular sem pedir a minha", async () => {
+  it("sem sinal, Ouvir avisa honesto sem pedir minha voz nem usar voz estranha", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
     renderActions();
     fireEvent.click(screen.getByTestId("bino-action-listen"));
-    await waitFor(() => expect(speak).toHaveBeenCalledTimes(1));
-    expect(callBinoVoiceMock).not.toHaveBeenCalled();
-  });
-
-  it("sem voz do celular e minha voz fora, avisa em vez de silêncio", async () => {
-    Object.defineProperty(window, "speechSynthesis", {
-      configurable: true,
-      value: undefined,
-    });
-    callBinoVoiceMock.mockRejectedValue(new Error("voz fora"));
-    renderActions();
-    fireEvent.click(screen.getByTestId("bino-action-listen"));
     expect(
-      await screen.findByText(/não tem voz pra ler/i),
+      await screen.findByText(/Minha voz não carregou com esse sinal/i),
     ).toBeInTheDocument();
+    expect(callBinoVoiceMock).not.toHaveBeenCalled();
     expect(speak).not.toHaveBeenCalled();
   });
 

@@ -92,7 +92,6 @@ import {
   mapBinoChatError,
   markBinoAsUsed,
   markPendingBinoMessageManualOnly,
-  playBinoPxBeep,
   primeBinoPxBeep,
   queueBinoMessageForChat,
   removePendingBinoMessage,
@@ -129,6 +128,7 @@ import {
   HOLD_TO_DRAG_MS,
 } from "@/lib/binoGestures";
 import { BinoMessage } from "@/components/BinoMessage";
+import { nextBinoVozEspera } from "@/lib/binoVozEspera";
 import {
   reduceBinoSurface,
   swipeFollow,
@@ -247,7 +247,7 @@ function formatAudioTime(totalSeconds: number): string {
  * player (Baixar, Velocidade…) que não tem nada a ver com o app.
  */
 // Uma voz por vez: começar a ouvir outra resposta (ou o player)
-// interrompe a que tá tocando, igual a voz do celular fazia.
+// interrompe a que tá tocando, igual rádio: um de cada vez.
 let stopActiveBinoVoice: (() => void) | null = null;
 function claimBinoVoice(stop: () => void) {
   if (stopActiveBinoVoice && stopActiveBinoVoice !== stop) {
@@ -719,12 +719,10 @@ export function BinoReplyActions({
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
   const voiceAbortRef = useRef<AbortController | null>(null);
-  // Fala da voz do celular em andamento. Parar limpa isto ANTES de
-  // cancelar: o onend que o cancelamento dispara não pode bipar —
-  // bip de PX é só quando a fala termina de verdade.
-  const phoneVoiceRef = useRef<object | null>(null);
-  const canSpeakFallback =
-    typeof window !== "undefined" && Boolean(window.speechSynthesis);
+  // Áudio de espera ("peraí, tô na escuta") na minha voz, tocando
+  // enquanto a voz de verdade carrega no sinal fraco.
+  const waitingAudioRef = useRef<HTMLAudioElement | null>(null);
+  const waitingTimerRef = useRef<number | null>(null);
   const speakingRef = useRef(false);
   const setSpeaking = (value: boolean) => {
     if (speakingRef.current === value) return;
@@ -735,12 +733,18 @@ export function BinoReplyActions({
   const stopSpeaking = () => {
     voiceAbortRef.current?.abort();
     voiceAbortRef.current = null;
-    phoneVoiceRef.current = null;
+    if (waitingTimerRef.current !== null) {
+      window.clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+    }
+    if (waitingAudioRef.current) {
+      waitingAudioRef.current.pause();
+      waitingAudioRef.current = null;
+    }
     if (voiceAudioRef.current) {
       voiceAudioRef.current.pause();
       voiceAudioRef.current = null;
     }
-    if (canSpeakFallback) window.speechSynthesis.cancel();
     setVoiceLoading(false);
     setSpeaking(false);
   };
@@ -753,57 +757,92 @@ export function BinoReplyActions({
   useEffect(
     () => () => {
       voiceAbortRef.current?.abort();
-      phoneVoiceRef.current = null;
+      if (waitingTimerRef.current !== null) {
+        window.clearTimeout(waitingTimerRef.current);
+      }
+      waitingAudioRef.current?.pause();
+      waitingAudioRef.current = null;
       // Limpa a referência antes de pausar: a rejeição do play()
       // pendente vira cancelamento, não fallback depois de sair.
       const audio = voiceAudioRef.current;
       voiceAudioRef.current = null;
       audio?.pause();
       releaseBinoVoice(stopSelf);
-      if (canSpeakFallback) window.speechSynthesis.cancel();
       if (speakingRef.current) onSpeakingChange?.(false);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
-  const speakWithPhoneVoice = () => {
-    if (!canSpeakFallback) {
-      setVoiceNotice("Minha voz falhou e este celular não tem voz pra ler.");
+  // Minha voz não carregou: aviso honesto e o texto continua na
+  // tela. Voz genérica do celular NUNCA fala no meu lugar — com
+  // sinal fraco ela entrava e quebrava a experiência (Daniel,
+  // 2026-12-16). Tocar de novo tenta outra vez, com cache e retry.
+  const voiceFailed = () => {
+    setSpeaking(false);
+    setVoiceNotice(
+      "Minha voz não carregou com esse sinal, posi? Lê aqui no texto e toca de novo que eu tento outra vez.",
+    );
+  };
+  // Fila de reprodução com dono único: um áudio por vez, nunca
+  // sobreposição. A espera só entra se a voz demorar além de um
+  // limiar curto — voz rápida não precisa de "peraí". Quando a voz
+  // de verdade chega, a espera sai com fade rápido (cortar seco no
+  // meio da palavra soa quebrado; esperar a frase inteira atrasa a
+  // resposta), pausa curta de respiro e aí o principal, que já traz
+  // o beep de abertura emendado pelo servidor. Se faltar só um
+  // restinho da espera, ela termina a frase: fade em cima do beep
+  // de fechamento soaria pior que esperar 300ms.
+  const WAITING_VOICE_DELAY_MS = 700;
+  const playWaitingVoice = () => {
+    primeBinoPxBeep();
+    waitingTimerRef.current = window.setTimeout(() => {
+      waitingTimerRef.current = null;
+      try {
+        const waiting = new Audio(nextBinoVozEspera());
+        waitingAudioRef.current = waiting;
+        void waiting.play().catch(() => undefined);
+      } catch {
+        // Espera é enfeite: se não tocar, o carregamento segue igual.
+      }
+    }, WAITING_VOICE_DELAY_MS);
+  };
+  const stopWaitingVoice = async (): Promise<void> => {
+    if (waitingTimerRef.current !== null) {
+      window.clearTimeout(waitingTimerRef.current);
+      waitingTimerRef.current = null;
+    }
+    const waiting = waitingAudioRef.current;
+    waitingAudioRef.current = null;
+    if (!waiting) return;
+    const remaining =
+      typeof waiting.duration === "number" &&
+      Number.isFinite(waiting.duration) &&
+      typeof waiting.currentTime === "number"
+        ? waiting.duration - waiting.currentTime
+        : Number.POSITIVE_INFINITY;
+    if (remaining > 0 && remaining <= 0.4) {
+      await new Promise((resolve) =>
+        window.setTimeout(resolve, remaining * 1000),
+      );
+      waiting.pause();
       return;
     }
-    setVoiceNotice("Minha voz falhou agora — vou falar com a voz do celular.");
-    // Acorda o WebAudio já no começo: no fim da fala o bip de PX
-    // precisa tocar sem gesto novo. Na minha voz ele já vem no áudio.
-    primeBinoPxBeep();
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(
-      stripBinoMarkdown(message.text),
-    );
-    utterance.lang = "pt-BR";
-    const voice = window.speechSynthesis
-      .getVoices()
-      .find((candidate) => candidate.lang.toLowerCase().startsWith("pt"));
-    if (voice) utterance.voice = voice;
-    const phoneVoice = {};
-    phoneVoiceRef.current = phoneVoice;
-    utterance.onend = () => {
-      // Parou no meio (ou outra voz tomou o lugar): sem bip.
-      if (phoneVoiceRef.current !== phoneVoice) return;
-      phoneVoiceRef.current = null;
-      playBinoPxBeep();
-      setSpeaking(false);
-    };
-    utterance.onerror = () => {
-      if (phoneVoiceRef.current !== phoneVoice) return;
-      phoneVoiceRef.current = null;
-      setSpeaking(false);
-    };
-    setSpeaking(true);
-    window.speechSynthesis.speak(utterance);
+    // Fade de ~150ms em degraus, depois pausa curta de respiro.
+    const steps = 5;
+    for (let step = 1; step <= steps; step += 1) {
+      try {
+        waiting.volume = Math.max(0, 1 - step / steps);
+      } catch {
+        break;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 30));
+    }
+    waiting.pause();
+    await new Promise((resolve) => window.setTimeout(resolve, 120));
   };
   // Ouvir: minha voz de verdade (Gemini). Já tenho o áudio guardado
-  // nesta sessão? Toca ele. Sem sinal ou voz falhou: voz do celular,
-  // avisando — nunca silêncio fingindo que falou.
+  // nesta sessão? Toca ele. Carregando: espera na minha voz. Sem
+  // sinal ou voz falhou: aviso honesto, nunca voz estranha.
   const toggleSpeak = async () => {
     if (speaking || voiceLoading) {
       stopSpeaking();
@@ -818,27 +857,28 @@ export function BinoReplyActions({
       audio.onerror = () => {
         if (voiceAudioRef.current !== audio) return;
         setSpeaking(false);
-        speakWithPhoneVoice();
+        voiceFailed();
       };
       setSpeaking(true);
       try {
         await audio.play();
       } catch {
         // Parar/desmontar rejeita o play(): cancelamento não é falha,
-        // não religa a voz do celular depois que ele mandou parar.
+        // não avisa erro depois que ele mandou parar.
         if (voiceAudioRef.current !== audio) return;
         setSpeaking(false);
-        speakWithPhoneVoice();
+        voiceFailed();
       }
       return;
     }
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      speakWithPhoneVoice();
+      voiceFailed();
       return;
     }
     const controller = new AbortController();
     voiceAbortRef.current = controller;
     setVoiceLoading(true);
+    playWaitingVoice();
     let audio: HTMLAudioElement | null = null;
     try {
       const voice = await callBinoVoice(
@@ -846,26 +886,27 @@ export function BinoReplyActions({
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      await stopWaitingVoice();
+      if (controller.signal.aborted) return;
       audio = new Audio(voice.dataUrl);
       voiceAudioRef.current = audio;
       audio.onended = () => setSpeaking(false);
       audio.onerror = () => {
         if (voiceAudioRef.current !== audio) return;
         setSpeaking(false);
-        speakWithPhoneVoice();
+        voiceFailed();
       };
       setSpeaking(true);
       setVoiceLoading(false);
       await audio.play();
     } catch {
       // Parar/desmontar durante o play() rejeita a promessa e limpa a
-      // referência: cancelamento não é falha, não religa a voz do
-      // celular depois que ele mandou parar (mesma guarda do áudio
-      // já guardado, acima).
+      // referência: cancelamento não é falha, não avisa erro depois
+      // que ele mandou parar (mesma guarda do áudio já guardado).
       if (audio && voiceAudioRef.current !== audio) return;
       if (!controller.signal.aborted) {
-        setSpeaking(false);
-        speakWithPhoneVoice();
+        void stopWaitingVoice();
+        voiceFailed();
       }
     } finally {
       // Só limpa se ainda é esta geração: parar e ouvir de novo rápido
@@ -6239,7 +6280,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                             )}
                             {message.voiceFallback && (
                               <span role="status" className="mb-2 block text-[12px] text-muted-foreground">
-                                Minha voz falhou agora — toca em Ouvir que eu falo com a voz do celular.
+                                Minha voz não carregou com esse sinal — lê aqui no texto e toca em Ouvir que eu tento de novo.
                               </span>
                             )}
                           <BinoMessage

@@ -1608,11 +1608,10 @@ export function parseBinoVoiceAudio(raw: unknown): BinoVoiceAudio | undefined {
 }
 
 /**
- * Bip de rádio PX no fim da fala. Na minha voz de verdade ele já vem
- * emendado no áudio pelo servidor; aqui é só pro fallback da voz do
- * celular, que não tem arquivo pra emendar — mesmo tom, mesma
- * duração, gerado via WebAudio, sem arquivo. Falha em silêncio:
- * bip é enfeite, nunca pode quebrar a fala.
+ * Bip de rádio PX gerado via WebAudio, sem arquivo. Na minha voz de
+ * verdade os beeps já vêm emendados no áudio pelo servidor; aqui é
+ * só o sinal imediato de "tô na escuta" enquanto a voz carrega.
+ * Falha em silêncio: bip é enfeite, nunca pode quebrar a fala.
  */
 export const BINO_PX_BEEP_FREQUENCY_HZ = 1_200;
 export const BINO_PX_BEEP_DURATION_SECONDS = 0.15;
@@ -1896,18 +1895,53 @@ export async function callBinoAudio(
   };
 }
 
+// Cache da minha voz nesta sessão: frase repetida ("posi, lancei!")
+// toca na hora, sem gastar sinal nem cota de novo. Teto pequeno pra
+// não segurar memória do celular fraco.
+const BINO_VOICE_CACHE_MAX = 20;
+const binoVoiceCache = new Map<string, BinoVoiceAudio>();
+
 /**
  * Botão Ouvir: pede minha voz (Gemini) falando esta resposta.
- * Erro vira BinoChatError e quem chama cai pra voz do celular.
+ * Sinal fraco na estrada é o normal, então: cache de frase repetida
+ * e uma segunda tentativa automática antes de desistir. Se mesmo
+ * assim falhar, erro honesto — quem chama mostra o aviso e o texto
+ * continua na tela. Voz genérica do celular nunca entra no meu
+ * lugar: quebra a experiência e o Daniel proibiu (2026-12-16).
  */
 export async function callBinoVoice(
   text: string,
   signal?: AbortSignal,
 ): Promise<BinoVoiceAudio> {
-  const data = await invokeBino({ action: "falar_resposta", text }, signal);
-  const voiceAudio = parseBinoVoiceAudio(data.voiceAudio);
-  if (!voiceAudio) throw new BinoChatError("Minha voz falhou agora.", "voz_indisponivel");
-  return voiceAudio;
+  const cached = binoVoiceCache.get(text);
+  if (cached) return cached;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const data = await invokeBino({ action: "falar_resposta", text }, signal);
+      const voiceAudio = parseBinoVoiceAudio(data.voiceAudio);
+      if (!voiceAudio) {
+        throw new BinoChatError("Minha voz falhou agora.", "voz_indisponivel");
+      }
+      if (binoVoiceCache.size >= BINO_VOICE_CACHE_MAX) {
+        const oldest = binoVoiceCache.keys().next().value;
+        if (oldest !== undefined) binoVoiceCache.delete(oldest);
+      }
+      binoVoiceCache.set(text, voiceAudio);
+      return voiceAudio;
+    } catch (error) {
+      lastError = error;
+      if (signal?.aborted) throw error;
+      // Respiro curto entre tentativas: sinal fraco oscila.
+      if (attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        if (signal?.aborted) throw error;
+      }
+    }
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new BinoChatError("Minha voz falhou agora.", "voz_indisponivel");
 }
 
 /**
