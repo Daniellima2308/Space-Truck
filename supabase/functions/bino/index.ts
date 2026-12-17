@@ -5791,7 +5791,7 @@ export function voiceText(text: string): string {
   const clean = sanitizeText(text).text
     // "posi" escrito do jeito da estrada a voz lê errado; a grafia
     // fonética vai só pra fala, o texto na tela continua "posi".
-    .replace(/\bposi\b/gi, "pózi")
+    .replace(/(?<![\p{L}\p{N}])posi(?![\p{L}\p{N}])/giu, "pózi")
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[*_#>`~]/g, "")

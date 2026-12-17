@@ -406,12 +406,13 @@ Deno.test("persona: jeito PX da roça no chat e no feed, fora do moderador e do 
   for (const giria of ["posi", "na escuta", "câmbio", "QAP", "QTH", "QSL", "QRV", "tubarão", "perneta", "cristal"]) {
     assert(BINO_ESTILO_PX.includes(giria), `faltou ${giria} no repertório`);
   }
-  assert(BINO_ESTILO_PX.includes("no máximo uma ou duas por resposta"));
+  assert(BINO_ESTILO_PX.includes("no máximo um ou dois por resposta"));
   assert(BINO_ESTILO_PX.includes("Nunca use gíria em valor"));
 });
 
 Deno.test("voz: posi vira pózi só na fala, sem poluir o texto", () => {
   assertEquals(voiceText("Posi, posi! Tá no QAP?"), "pózi, pózi! Tá no QAP?");
+  assertEquals(voiceText("Tua posição no mapa tá certa."), "Tua posição no mapa tá certa.");
 });
 
 Deno.test("persona: chat continua com respostas curtas", () => {
