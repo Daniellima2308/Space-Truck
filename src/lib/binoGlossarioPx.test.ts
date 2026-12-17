@@ -33,7 +33,7 @@ describe("glossário PX do Bino", () => {
   });
 
   it("não marca valor, cidade nem palavra comum por engano", () => {
-    const texto = "Foram 73 litros e R$ 51,00 de pedágio até Santiago, saldo negativo.";
+    const texto = "Foram 73 litros e R$ 51,00 de pedágio até Santiago, saldo negativo. A taxa de câmbio do dólar subiu.";
     const partes = separarTermosPx(texto);
     expect(partes.filter((p) => p.glossario)).toEqual([]);
     expect(partes.map((p) => p.texto).join("")).toBe(texto);

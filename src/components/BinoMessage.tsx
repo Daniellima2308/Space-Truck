@@ -25,9 +25,11 @@ import {
 function TextoComGlossario({
   text,
   onTermo,
+  termoAberto,
 }: {
   text: string;
   onTermo: (termo: BinoGlossarioTermo) => void;
+  termoAberto: BinoGlossarioTermo | null;
 }) {
   return (
     <>
@@ -38,6 +40,7 @@ function TextoComGlossario({
             type="button"
             onClick={() => onTermo(parte.glossario as BinoGlossarioTermo)}
             aria-label={`${parte.texto}: ver significado`}
+            aria-expanded={termoAberto?.termo === parte.glossario.termo}
             className="-mx-0.5 rounded-md px-0.5 py-1 font-semibold text-sky-700 underline decoration-sky-400/70 decoration-dotted underline-offset-4 transition-colors hover:bg-sky-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 active:bg-sky-500/20 dark:text-sky-300 dark:decoration-sky-300/60"
           >
             {parte.texto}
@@ -53,9 +56,11 @@ function TextoComGlossario({
 function Inline({
   segments,
   onTermo,
+  termoAberto,
 }: {
   segments: BinoInlineSegment[];
   onTermo: (termo: BinoGlossarioTermo) => void;
+  termoAberto: BinoGlossarioTermo | null;
 }) {
   return (
     <>
@@ -73,20 +78,20 @@ function Inline({
         if (segment.bold) {
           return (
             <strong key={index} className="font-black">
-              <TextoComGlossario text={segment.text} onTermo={onTermo} />
+              <TextoComGlossario text={segment.text} onTermo={onTermo} termoAberto={termoAberto} />
             </strong>
           );
         }
         if (segment.italic) {
           return (
             <em key={index}>
-              <TextoComGlossario text={segment.text} onTermo={onTermo} />
+              <TextoComGlossario text={segment.text} onTermo={onTermo} termoAberto={termoAberto} />
             </em>
           );
         }
         return (
           <span key={index}>
-            <TextoComGlossario text={segment.text} onTermo={onTermo} />
+            <TextoComGlossario text={segment.text} onTermo={onTermo} termoAberto={termoAberto} />
           </span>
         );
       })}
@@ -160,7 +165,7 @@ export function BinoMessage({
             >
               {block.items.map((item, itemIndex) => (
                 <li key={itemIndex}>
-                  <Inline segments={item} onTermo={alternarTermo} />
+                  <Inline segments={item} onTermo={alternarTermo} termoAberto={termoAberto} />
                 </li>
               ))}
             </ListTag>
@@ -168,13 +173,14 @@ export function BinoMessage({
         }
         return (
           <p key={index}>
-            <Inline segments={block.segments} onTermo={alternarTermo} />
+            <Inline segments={block.segments} onTermo={alternarTermo} termoAberto={termoAberto} />
           </p>
         );
       })}
       {termoAberto && (
         <div
           role="note"
+          aria-live="polite"
           aria-label={`Significado de ${termoAberto.termo}`}
           className="flex items-start gap-2 rounded-2xl border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-[13px] leading-snug"
         >

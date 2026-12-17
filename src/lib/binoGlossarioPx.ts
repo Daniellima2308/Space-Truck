@@ -110,7 +110,14 @@ export function separarTermosPx(texto: string): BinoTextoParte[] {
       const sobrepoe = achados.some(
         (a) => inicio < a.fim && fim > a.inicio,
       );
-      if (!sobrepoe) achados.push({ inicio, fim, termo });
+      // "câmbio" de finanças (taxa de câmbio, câmbio do dólar) não é
+      // gíria de PX: em assunto de dinheiro o azul explicaria errado.
+      const financeiro =
+        termo.termo === "câmbio" &&
+        /(taxa de|dólar|dolar|euro|moeda)/i.test(
+          texto.slice(Math.max(0, inicio - 24), fim + 24),
+        );
+      if (!sobrepoe && !financeiro) achados.push({ inicio, fim, termo });
     }
   }
   if (achados.length === 0) return [{ texto }];
