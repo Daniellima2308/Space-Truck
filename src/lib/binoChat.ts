@@ -1898,8 +1898,12 @@ export async function callBinoAudio(
 // Cache da minha voz nesta sessão: frase repetida ("posi, lancei!")
 // toca na hora, sem gastar sinal nem cota de novo. Teto pequeno pra
 // não segurar memória do celular fraco.
-const BINO_VOICE_CACHE_MAX = 20;
+const BINO_VOICE_CACHE_MAX = 12;
+// Teto também em tamanho: WAV em base64 é pesado e o celular da
+// estrada pode ser fraco — cache não pode virar dezenas de MB.
+const BINO_VOICE_CACHE_MAX_CHARS = 8_000_000;
 const binoVoiceCache = new Map<string, BinoVoiceAudio>();
+let binoVoiceCacheChars = 0;
 
 /**
  * Botão Ouvir: pede minha voz (Gemini) falando esta resposta.
@@ -1923,15 +1927,37 @@ export async function callBinoVoice(
       if (!voiceAudio) {
         throw new BinoChatError("Minha voz falhou agora.", "voz_indisponivel");
       }
-      if (binoVoiceCache.size >= BINO_VOICE_CACHE_MAX) {
+      while (
+        binoVoiceCache.size > 0 &&
+        (binoVoiceCache.size >= BINO_VOICE_CACHE_MAX ||
+          binoVoiceCacheChars + voiceAudio.dataUrl.length >
+            BINO_VOICE_CACHE_MAX_CHARS)
+      ) {
         const oldest = binoVoiceCache.keys().next().value;
-        if (oldest !== undefined) binoVoiceCache.delete(oldest);
+        if (oldest === undefined) break;
+        binoVoiceCacheChars -=
+          binoVoiceCache.get(oldest)?.dataUrl.length ?? 0;
+        binoVoiceCache.delete(oldest);
       }
-      binoVoiceCache.set(text, voiceAudio);
+      if (voiceAudio.dataUrl.length <= BINO_VOICE_CACHE_MAX_CHARS) {
+        binoVoiceCache.set(text, voiceAudio);
+        binoVoiceCacheChars += voiceAudio.dataUrl.length;
+      }
       return voiceAudio;
     } catch (error) {
       lastError = error;
       if (signal?.aborted) throw error;
+      // Limite/configuração não melhora tentando de novo: aviso
+      // honesto na hora, sem requisição extra nem espera à toa.
+      if (
+        error instanceof BinoChatError &&
+        error.reasonCode !== undefined &&
+        ["limite_diario", "limite_voz", "voz_configuracao"].includes(
+          error.reasonCode,
+        )
+      ) {
+        throw error;
+      }
       // Respiro curto entre tentativas: sinal fraco oscila.
       if (attempt === 0) {
         await new Promise((resolve) => setTimeout(resolve, 800));

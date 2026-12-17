@@ -780,7 +780,7 @@ export function BinoReplyActions({
   const voiceFailed = () => {
     setSpeaking(false);
     setVoiceNotice(
-      "Minha voz não carregou com esse sinal, posi? Lê aqui no texto e toca de novo que eu tento outra vez.",
+      "Minha voz não carregou com esse sinal. Lê aqui no texto e toca de novo que eu tento outra vez.",
     );
   };
   // Fila de reprodução com dono único: um áudio por vez, nunca
