@@ -154,6 +154,15 @@ function newMessage(role: BinoChatMessage["role"], text: string, pending = false
 const QUEUE_FULL_NOTICE =
   "Sem espaço neste celular para guardar essa pergunta. Tenta de novo quando tiver sinal.";
 
+// Aviso quando minha voz não veio na resposta a áudio: limite de
+// uso tem texto próprio, sem culpar o sinal nem mandar tocar de
+// novo à toa. Vale na conversa cheia e na miniatura.
+function voiceFallbackNotice(message: BinoChatMessage): string {
+  return message.voiceFallbackReasonCode === "voz_limite"
+    ? "Minha voz bateu no limite de uso agora — lê aqui no texto. Quando liberar, eu volto a falar."
+    : "Minha voz não carregou com esse sinal — lê aqui no texto e toca em Ouvir que eu tento de novo.";
+}
+
 function friendlyBinoError(error_: unknown): string {
   if (error_ instanceof BinoChatError) return error_.message;
   return error_ instanceof Error
@@ -777,8 +786,26 @@ export function BinoReplyActions({
   // tela. Voz genérica do celular NUNCA fala no meu lugar — com
   // sinal fraco ela entrava e quebrava a experiência (Daniel,
   // 2026-12-16). Tocar de novo tenta outra vez, com cache e retry.
-  const voiceFailed = () => {
+  const voiceFailed = (error_?: unknown) => {
     setSpeaking(false);
+    // Limite da voz não é sinal: avisa o motivo real e não manda
+    // tocar de novo à toa (o servidor já tentou o modelo reserva).
+    if (
+      error_ instanceof BinoChatError &&
+      error_.reasonCode === "voz_limite"
+    ) {
+      setVoiceNotice(
+        "Minha voz bateu no limite de uso agora. Lê aqui no texto — quando liberar, eu volto a falar.",
+      );
+      return;
+    }
+    if (
+      error_ instanceof BinoChatError &&
+      error_.reasonCode === "limite_voz"
+    ) {
+      setVoiceNotice("Já falei bastante hoje. Amanhã eu volto a falar.");
+      return;
+    }
     setVoiceNotice(
       "Minha voz não carregou com esse sinal. Lê aqui no texto e toca de novo que eu tento outra vez.",
     );
@@ -899,14 +926,14 @@ export function BinoReplyActions({
       setSpeaking(true);
       setVoiceLoading(false);
       await audio.play();
-    } catch {
+    } catch (error_) {
       // Parar/desmontar durante o play() rejeita a promessa e limpa a
       // referência: cancelamento não é falha, não avisa erro depois
       // que ele mandou parar (mesma guarda do áudio já guardado).
       if (audio && voiceAudioRef.current !== audio) return;
       if (!controller.signal.aborted) {
         void stopWaitingVoice();
-        voiceFailed();
+        voiceFailed(error_);
       }
     } finally {
       // Só limpa se ainda é esta geração: parar e ouvir de novo rápido
@@ -2332,6 +2359,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         summary?: BinoTripSummary;
         voiceAudio?: { dataUrl: string; durationSeconds: number };
         voiceFallback?: boolean;
+        voiceFallbackReasonCode?: string;
       },
     ) => {
       const reply: BinoChatMessage = {
@@ -2352,6 +2380,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             }
           : {}),
         ...(cards?.voiceFallback ? { voiceFallback: true } : {}),
+        ...(cards?.voiceFallbackReasonCode
+          ? { voiceFallbackReasonCode: cards.voiceFallbackReasonCode }
+          : {}),
       };
       updateConversation(conversationId, (chat) => ({
         ...chat,
@@ -2803,6 +2834,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             summary: result.summary,
             voiceAudio: result.voiceAudio,
             voiceFallback: result.voiceFallback,
+            voiceFallbackReasonCode: result.voiceFallbackReasonCode,
           });
           rememberDelivery(
             item.conversationId,
@@ -4070,6 +4102,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           summary: result.summary,
           voiceAudio: result.voiceAudio,
           voiceFallback: result.voiceFallback,
+          voiceFallbackReasonCode: result.voiceFallbackReasonCode,
         });
         seed = {
           conversationId: failedSend.conversationId,
@@ -4337,6 +4370,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           summary: result.summary,
           voiceAudio: result.voiceAudio,
           voiceFallback: result.voiceFallback,
+          voiceFallbackReasonCode: result.voiceFallbackReasonCode,
         });
         // Áudio guardado atrás deste sai agora, em ordem e com o
         // contexto desta entrega, mesmo sem salvar ainda.
@@ -5231,6 +5265,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                             onPlayingChange={handleSpeakingChange}
                           />
                         </span>
+                      )}
+                      {message.voiceFallback && (
+                        <output className="mb-1 block px-1 text-[11px] text-muted-foreground">
+                          {voiceFallbackNotice(message)}
+                        </output>
                       )}
                       <button type="button" onClick={expandMini}
                         aria-label="Abrir a conversa inteira com o Bino"
@@ -6280,7 +6319,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                             )}
                             {message.voiceFallback && (
                               <span role="status" className="mb-2 block text-[12px] text-muted-foreground">
-                                Minha voz não carregou com esse sinal — lê aqui no texto e toca em Ouvir que eu tento de novo.
+                                {voiceFallbackNotice(message)}
                               </span>
                             )}
                           <BinoMessage

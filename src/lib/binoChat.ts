@@ -150,8 +150,10 @@ export interface BinoChatMessage {
    */
   voiceAudioUrl?: string;
   voiceDurationSeconds?: number;
-  /** Minha voz falhou: a resposta veio em texto e o Ouvir usa a do celular. */
+  /** Minha voz falhou: a resposta veio em texto, sem voz estranha no lugar. */
   voiceFallback?: boolean;
+  /** Motivo da falha da voz quando é limite de uso ("voz_limite"). */
+  voiceFallbackReasonCode?: string;
   /**
    * Foto que o usuário mandou, já comprimida neste celular
    * (data:image/jpeg;base64,…). Fica guardada junto da conversa
@@ -1506,6 +1508,12 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   if (/nao_autenticado|token_invalido|\b401\b/.test(haystack)) {
     return "Entra na tua conta pra falar comigo.";
   }
+  if (/voz_limite/.test(haystack)) {
+    return "Minha voz bateu no limite de uso agora. Lê aqui no texto — quando liberar, eu volto a falar.";
+  }
+  if (/limite_voz/.test(haystack)) {
+    return "Já falei bastante hoje. Amanhã eu volto a falar.";
+  }
   if (/limite_diario|\b429\b/.test(haystack)) {
     return "Tu já falou bastante comigo hoje. Amanhã a gente continua.";
   }
@@ -1520,9 +1528,6 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   }
   if (/audio_configuracao/.test(haystack)) {
     return "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.";
-  }
-  if (/limite_voz/.test(haystack)) {
-    return "Já falei bastante hoje. Amanhã eu volto a falar.";
   }
   if (/voz_/.test(haystack)) {
     return "Minha voz falhou agora.";
@@ -1578,6 +1583,7 @@ interface BinoChatResponse {
   alreadyUndone?: boolean;
   voiceAudio?: unknown;
   voiceFallback?: boolean;
+  voiceFallbackReasonCode?: unknown;
 }
 
 export interface BinoVoiceAudio {
@@ -1847,6 +1853,8 @@ export interface BinoAudioResult {
   /** Minha voz falando a resposta, quando gerou. */
   voiceAudio?: BinoVoiceAudio;
   voiceFallback?: boolean;
+  /** "voz_limite" quando a voz bateu no limite de uso do servidor. */
+  voiceFallbackReasonCode?: string;
   /** O que o Bino ouviu, para mostrar na conversa. */
   transcript: string;
   /** Lançamento para o motorista confirmar, quando eu montei um. */
@@ -1876,7 +1884,14 @@ export async function callBinoAudio(
   const voice = voiceAudio
     ? { voiceAudio }
     : data.voiceFallback || data.voiceAudio
-      ? { voiceFallback: true }
+      ? {
+          voiceFallback: true,
+          // Só o limite viaja: é o motivo que muda o aviso na tela
+          // (não culpar o sinal nem mandar tocar de novo à toa).
+          ...(data.voiceFallbackReasonCode === "voz_limite"
+            ? { voiceFallbackReasonCode: "voz_limite" }
+            : {}),
+        }
       : {};
   if (data.decision === "reject" || data.decision === "hold") {
     return {
@@ -1952,7 +1967,7 @@ export async function callBinoVoice(
       if (
         error instanceof BinoChatError &&
         error.reasonCode !== undefined &&
-        ["limite_diario", "limite_voz", "voz_configuracao"].includes(
+        ["limite_diario", "limite_voz", "voz_limite", "voz_configuracao"].includes(
           error.reasonCode,
         )
       ) {

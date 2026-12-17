@@ -2129,6 +2129,49 @@ describe("voz do Bino (Gemini TTS)", () => {
     expect(mapBinoChatError("voz_indisponivel")).toContain("Minha voz falhou");
   });
 
+  it("Ouvir no limite da voz avisa o limite e não tenta de novo à toa", async () => {
+    const limitError = Object.assign(
+      new Error("Edge Function returned a non-2xx status code"),
+      {
+        context: {
+          json: () =>
+            Promise.resolve({
+              reason: "Minha voz bateu no limite de uso agora.",
+              reasonCode: "voz_limite",
+            }),
+        },
+      },
+    );
+    invokeMock.mockResolvedValue({ data: null, error: limitError });
+    await expect(callBinoVoice("Frase no limite da voz")).rejects.toMatchObject({
+      reasonCode: "voz_limite",
+      message: expect.stringContaining("limite de uso"),
+    });
+    // Sem retry inútil: uma chamada só.
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(mapBinoChatError("voz_limite", "429")).toContain("limite de uso");
+    expect(mapBinoChatError("voz_limite")).not.toContain("sinal");
+  });
+
+  it("resposta a áudio no limite da voz traz o motivo pro aviso", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Tem sim, no km 120.",
+        transcript: "Tem blitz na BR-101?",
+        voiceFallback: true,
+        voiceFallbackReasonCode: "voz_limite",
+      },
+      error: null,
+    });
+    const result = await callBinoAudio(
+      { data: "AAAA", mimeType: "audio/webm" },
+      [],
+    );
+    expect(result.voiceFallback).toBe(true);
+    expect(result.voiceFallbackReasonCode).toBe("voz_limite");
+  });
+
   it("voz invalida na resposta a audio vira fallback, nunca silencio", async () => {
     invokeMock.mockResolvedValue({
       data: { ok: true, reply: "Resposta.", transcript: "oi", voiceAudio: { data: "!!!", mimeType: "audio/wav" } },
