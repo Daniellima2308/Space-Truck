@@ -6026,7 +6026,7 @@ function writeOpeningBeep(
   let noiseState = 0x2545f491;
   const clickSamples = ms(60);
   for (let i = 0; i < clickSamples; i += 1) {
-    noiseState = (noiseState * 1_103_515_245 + 12_345) & 0x7fffffff;
+    noiseState = (Math.imul(noiseState, 1_103_515_245) + 12_345) & 0x7fffffff;
     const noise = noiseState / 0x40000000 - 1;
     const decay = Math.exp(-i / (sampleRate * 0.018));
     const thump = Math.sin((2 * Math.PI * 70 * i) / sampleRate) * 0.16;
@@ -6119,7 +6119,7 @@ export function applyRadioPxVoice(
       gain *= Math.pow(10, -reductionDb / 20);
     }
     // Chiado determinístico de fundo, suavizado pra não chiar agudo.
-    hissState = (hissState * 1_103_515_245 + 12_345) & 0x7fffffff;
+    hissState = (Math.imul(hissState, 1_103_515_245) + 12_345) & 0x7fffffff;
     const hissRaw = hissState / 0x40000000 - 1;
     hissSmooth += 0.18 * (hissRaw - hissSmooth);
     const hiss = (hissSmooth * RADIO_HISS_AMPLITUDE) / 32_768;
