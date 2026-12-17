@@ -96,7 +96,7 @@ describe("RegisterPage", () => {
   it("avisa da fila, tem labels e bloqueia sem aceite legal", () => {
     renderRegister();
     expect(screen.getByRole("heading", { name: /Entra na fila/ })).toBeInTheDocument();
-    expect(screen.getByText(/liberado aos poucos/)).toBeInTheDocument();
+    expect(screen.getByText(/Sem pagar nada pra esperar/)).toBeInTheDocument();
     expect(screen.getByLabelText("Teu nome")).toBeInTheDocument();
     expect(screen.getByLabelText("E-mail")).toBeInTheDocument();
     expect(screen.getByLabelText("Senha")).toBeInTheDocument();
