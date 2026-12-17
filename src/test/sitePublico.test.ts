@@ -83,3 +83,78 @@ describe("404 real e rotas da Vercel", () => {
     expect(mapa["/px/:path*"]).toBe("/app/px/:path*");
   });
 });
+
+describe("paginas publicas restantes (PR-A4)", () => {
+  const ler = (p: string) => readFileSync(path.join(raiz, p), "utf8");
+  const paginas: Record<string, string> = {
+    custoKm: ler("ferramentas/custo-km.html"),
+    historia: ler("historia.html"),
+    termos: ler("termos.html"),
+    privacidade: ler("privacidade.html"),
+    cookies: ler("cookies.html"),
+  };
+
+  it("todas estaticas, sem React/Supabase, conceito unico e sem travessao", () => {
+    for (const html of Object.values(paginas)) {
+      expect(html).not.toContain("/src/main.tsx");
+      expect(html).not.toContain("@supabase");
+      expect(html.toLowerCase()).not.toContain("lista de espera");
+      expect(html).toContain("fila do acesso antecipado");
+      expect(html).not.toContain("\u2014");
+      expect(html).toContain('rel="canonical"');
+      expect(html).toContain("/site/og.jpg");
+    }
+  });
+
+  it("custo-km usa a mesma conta testada da home", () => {
+    expect(paginas.custoKm).toContain('from "../site/conta.js"');
+    expect(paginas.custoKm).toContain("ContaViagem.calcular");
+    expect(paginas.custoKm).toContain("EXEMPLO");
+  });
+
+  it("legais sem CNPJ inventado nem placeholder, com versao do aceite", () => {
+    for (const html of [paginas.termos, paginas.privacidade, paginas.cookies]) {
+      expect(html).not.toMatch(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
+      expect(html.toLowerCase()).not.toContain("placeholder");
+      expect(html).not.toContain("[");
+      expect(html).toContain("Versão 1.0");
+    }
+    expect(paginas.termos).toContain("em lotes, por ordem de chegada");
+    expect(paginas.termos).toContain("Esperar na fila é grátis");
+    expect(paginas.privacidade).toContain("privacidade@spacetruckapp.com");
+    expect(paginas.cookies).toContain("não usa cookie de publicidade");
+  });
+
+  it("home linka legais reais e tem schema sem avaliacao inventada", () => {
+    expect(home).toContain('href="/termos"');
+    expect(home).toContain('href="/privacidade"');
+    expect(home).toContain('href="/cookies"');
+    expect(home).toContain("SoftwareApplication");
+    expect(home).not.toContain("aggregateRating");
+  });
+
+  it("SEO: sitemap, robots, llms e manifest coerentes", () => {
+    const sitemap = ler("public/sitemap.xml");
+    for (const rota of ["/", "/ferramentas/custo-km", "/historia", "/termos", "/privacidade", "/cookies"]) {
+      expect(sitemap).toContain(`https://spacetruckapp.com${rota}<`);
+    }
+    expect(sitemap).not.toContain("/app");
+    const robots = ler("public/robots.txt");
+    expect(robots).toContain("Disallow: /app");
+    expect(robots).toContain("Sitemap: https://spacetruckapp.com/sitemap.xml");
+    expect(ler("public/llms.txt")).toContain("fila do acesso antecipado");
+    expect(JSON.parse(ler("public/manifest.webmanifest")).name).toBe("Space Truck");
+  });
+
+  it("headers de seguranca, CSP report-only e cache", () => {
+    expect(vercel.cleanUrls).toBe(true);
+    const todas = vercel.headers.flatMap((h: { headers: { key: string; value: string }[] }) => h.headers);
+    const mapa = Object.fromEntries(todas.map((h: { key: string; value: string }) => [h.key, h.value]));
+    expect(mapa["X-Content-Type-Options"]).toBe("nosniff");
+    expect(mapa["Content-Security-Policy-Report-Only"]).toContain("frame-ancestors 'none'");
+    expect(mapa["Content-Security-Policy"]).toBeUndefined();
+    const fontes = vercel.headers.map((h: { source: string }) => h.source);
+    expect(fontes).toContain("/assets/(.*)");
+    expect(fontes).toContain("/sw.js");
+  });
+});

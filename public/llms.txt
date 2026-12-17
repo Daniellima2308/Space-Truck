@@ -1,0 +1,18 @@
+# Space Truck
+
+> App pra quem vive da estrada saber se a viagem deu lucro de verdade: frete, diesel, pedágio, comissão e despesas num lugar só, com custo por km, frete mínimo pra empatar, tanque, manutenção e o Bino, copiloto que lança por foto, áudio e texto com confirmação do motorista.
+
+Público: caminhoneiro autônomo, dono de caminhão, frota pequena ou média e funcionário comissionado (fixo, diária e comissão).
+
+Acesso: fila do acesso antecipado, grátis pra esperar, liberação em lotes por ordem de chegada. Cadastro em https://spacetruckapp.com/register
+
+## Páginas
+
+- [Início](https://spacetruckapp.com/): promessa, instrumento de conta da viagem, pra quem é, Bino no WhatsApp, ferramentas e FAQ.
+- [Calculadora de custo por km](https://spacetruckapp.com/ferramentas/custo-km): ferramenta grátis, sem cadastro, conta feita no aparelho.
+- [História](https://spacetruckapp.com/historia): nasceu na boleia, construção aberta.
+- [Termos de Uso](https://spacetruckapp.com/termos)
+- [Política de Privacidade](https://spacetruckapp.com/privacidade)
+- [Política de Cookies](https://spacetruckapp.com/cookies)
+
+Contato: contato@spacetruckapp.com · Instagram: @spacetruck.app
