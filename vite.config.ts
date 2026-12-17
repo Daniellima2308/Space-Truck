@@ -142,6 +142,18 @@ export default defineConfig({
     },
   },
   plugins: [validateReceiptReferenceFormat(), binoAnimationsPlugin(), react()],
+  build: {
+    rollupOptions: {
+      // Entrada dupla (Bloco B, rodada 1): index.html segue servindo
+      // tudo como hoje e app.html nasce idêntico, pronto pra virar a
+      // entrada da SPA quando a home pública assumir a raiz. Nenhum
+      // comportamento muda nesta rodada.
+      input: {
+        main: path.resolve(import.meta.dirname, "index.html"),
+        app: path.resolve(import.meta.dirname, "app.html"),
+      },
+    },
+  },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),
