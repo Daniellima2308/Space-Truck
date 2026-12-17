@@ -46,6 +46,8 @@ import HelpTopicDetailPage from "./pages/HelpTopicDetailPage";
 import SupportRequestPage from "./pages/SupportRequestPage";
 import SupportTicketsPage from "./pages/SupportTicketsPage";
 import NotFound from "./pages/NotFound";
+import LegalPage from "./pages/LegalPage";
+import { CookieConsentBanner } from "@/components/CookieConsentBanner";
 
 const queryClient = new QueryClient();
 
@@ -150,6 +152,9 @@ const App = () => (
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/forgot-password" element={<ForgotPasswordPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/termos" element={<LegalPage slug="termos" />} />
+            <Route path="/privacidade" element={<LegalPage slug="privacidade" />} />
+            <Route path="/cookies" element={<LegalPage slug="cookies" />} />
 
             {/* Authenticated beta access route */}
             <Route
@@ -171,6 +176,7 @@ const App = () => (
 
             <Route path="*" element={<NotFound />} />
           </Routes>
+          <CookieConsentBanner />
         </BrowserRouter>
       </AuthProvider>
     </TooltipProvider>
