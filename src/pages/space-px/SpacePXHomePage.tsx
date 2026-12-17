@@ -273,7 +273,7 @@ const SpacePXHomePage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-center justify-between">
           <div>

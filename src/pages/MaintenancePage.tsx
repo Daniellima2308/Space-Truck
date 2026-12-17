@@ -60,7 +60,7 @@ const MaintenancePage = () => {
   // Empty state: no vehicles
   if (data.vehicles.length === 0) {
     return (
-      <div className="min-h-screen bg-background pb-40">
+      <div className="min-h-screen bg-background pb-44">
         <header className="px-4 pt-6 pb-4 flex items-center gap-3">
           <button onClick={() => navigate("/")} className="p-2 rounded-lg bg-secondary hover:bg-accent transition-colors">
             <FontAwesomeIcon icon={iconArrowLeft} className="w-5 h-5" />
@@ -88,7 +88,7 @@ const MaintenancePage = () => {
   const selectedVehicle = data.vehicles.find(v => v.id === vehicleId);
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4 flex items-center gap-3">
         <button onClick={() => navigate("/")} className="p-2 rounded-lg bg-secondary hover:bg-accent transition-colors">
           <FontAwesomeIcon icon={iconArrowLeft} className="w-5 h-5" />

@@ -124,7 +124,7 @@ const ProfilePage = () => {
   const mainVehicle = data.vehicles[0] || null;
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       {/* Header */}
       <header className="px-4 pt-6 pb-4 flex items-center gap-3">
         <button onClick={() => navigate(-1)} className="p-2 rounded-lg hover:bg-accent/50 transition-colors" style={{ minHeight: 52, minWidth: 52 }}>

@@ -8,7 +8,7 @@ const HistoryPage = () => {
   const finishedTrips = useMemo(() => data.trips.filter((t) => t.status === "finished"), [data.trips]);
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-center justify-between">
           <h1 className="text-xl font-bold">Histórico</h1>

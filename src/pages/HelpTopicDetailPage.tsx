@@ -18,7 +18,7 @@ export default function HelpTopicDetailPage() {
 
   if (!topic) {
     return (
-      <div className="min-h-screen bg-background pb-40 px-4 pt-6">
+      <div className="min-h-screen bg-background pb-44 px-4 pt-6">
         <BackToHelpButton onClick={navigateToHelp} />
 
         <section className="mt-6 rounded-3xl border border-border bg-card p-5 text-center">
@@ -42,7 +42,7 @@ export default function HelpTopicDetailPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-3 space-y-4">
         <BackToHelpButton onClick={navigateToHelp} />
 

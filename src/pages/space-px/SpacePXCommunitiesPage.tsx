@@ -431,7 +431,7 @@ const SpacePXCommunitiesPage = () => {
   if (selected) {
     const isFollowing = followedIds.has(selected.id);
     return (
-      <div className="min-h-screen bg-background pb-40">
+      <div className="min-h-screen bg-background pb-44">
         <header className="px-4 pt-6 pb-4">
           <div className="flex items-center gap-3">
             <button
@@ -497,7 +497,7 @@ const SpacePXCommunitiesPage = () => {
   const searching = search.trim().length > 0;
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-center justify-between">
           <div>

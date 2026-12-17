@@ -6,7 +6,7 @@ import SpacePXEmptyState from "./SpacePXEmptyState";
 // produtos e o mural de frete ainda não existem; estado vazio honesto.
 const SpacePXMarketPage = () => {
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-center justify-between">
           <div>

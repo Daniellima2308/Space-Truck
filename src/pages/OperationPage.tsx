@@ -67,7 +67,7 @@ const OperationPage = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       {/* ── Header ── */}
       <header className="px-4 pt-6 pb-3">
         <h1 className="text-2xl font-black tracking-tight">Operação</h1>

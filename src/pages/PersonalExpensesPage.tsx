@@ -19,7 +19,7 @@ const PersonalExpensesPage = () => {
 
   if (!activeTrip) {
     return (
-      <div className="min-h-screen bg-background pb-40 flex flex-col items-center justify-center px-6 text-center">
+      <div className="min-h-screen bg-background pb-44 flex flex-col items-center justify-center px-6 text-center">
         <FontAwesomeIcon icon={iconWallet} className="w-16 h-16 text-muted-foreground mb-4" />
         <h2 className="text-lg font-bold mb-2">Nenhuma viagem ativa</h2>
         <p className="text-sm text-muted-foreground mb-6">
@@ -52,7 +52,7 @@ const PersonalExpensesPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background pb-40">
+    <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-6 pb-4 flex items-center gap-3">
         <button onClick={() => navigate("/")} className="p-2 rounded-lg bg-secondary hover:bg-accent transition-colors">
           <FontAwesomeIcon icon={iconArrowLeft} className="w-5 h-5" />
