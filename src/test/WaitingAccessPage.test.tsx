@@ -38,6 +38,28 @@ vi.mock("@/features/access/useAccessProfile", () => ({
   useAccessProfile: () => accessProfileMock,
 }));
 
+const giftMock = vi.hoisted(() => ({
+  data: null as null | {
+    queuePosition: number;
+    referralCode: string;
+    confirmedReferrals: number;
+    founderBadge: boolean;
+    signupOrigin: string | null;
+    signupKeyword: string | null;
+  },
+}));
+
+vi.mock("@/features/access/waitlistGift", async () => {
+  const actual = await vi.importActual<typeof import("@/features/access/waitlistGift")>(
+    "@/features/access/waitlistGift",
+  );
+  return {
+    ...actual,
+    flushPendingSignupMarks: vi.fn().mockResolvedValue(false),
+    getMyWaitlistGift: vi.fn(async () => giftMock.data),
+  };
+});
+
 const profileWithStatus = (accessStatus: AccessStatus): AccessProfile => ({
   userId: "user-123",
   role: accessStatus === "approved" ? "admin" : "user",
@@ -83,6 +105,7 @@ describe("WaitingAccessPage", () => {
     mockedNavigate.mockClear();
     mockedSignOut.mockClear();
     accessProfileMock.data = profileWithStatus("waitlisted");
+    giftMock.data = null;
   });
 
   it("renders the waitlisted access state", () => {
@@ -92,6 +115,32 @@ describe("WaitingAccessPage", () => {
     expect(screen.getByRole("heading", { name: "Tu tá na fila do acesso antecipado." })).toBeInTheDocument();
     expect(screen.getByText(/Teu lugar tá guardado/i)).toBeInTheDocument();
     expect(screen.getByAltText(/Bino dando boas-vindas/i)).toBeInTheDocument();
+  });
+
+  it("mostra a tela do presente com número, selo e compartilhar", async () => {
+    giftMock.data = {
+      queuePosition: 42,
+      referralCode: "BINO-7K2QX9",
+      confirmedReferrals: 3,
+      founderBadge: true,
+      signupOrigin: "instagram",
+      signupKeyword: "bino",
+    };
+    renderWaitingAccessPage();
+
+    expect(await screen.findByText("Acesso antecipado garantido")).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
+    expect(screen.getByText(/benefício de acesso antecipado ficou registrado/i)).toBeInTheDocument();
+    expect(screen.getByText("Parceiro fundador")).toBeInTheDocument();
+    expect(screen.getByText("BINO-7K2QX9")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Compartilhar meu link/i })).toBeInTheDocument();
+    expect(screen.getByText(/sobe na fila/i)).toBeInTheDocument();
+  });
+
+  it("sem número do banco mostra lugar guardado, sem inventar posição", async () => {
+    renderWaitingAccessPage();
+    expect(await screen.findByText("Acesso antecipado garantido")).toBeInTheDocument();
+    expect(screen.queryByText(/Teu número na fila/i)).not.toBeInTheDocument();
   });
 
   it("renders a blocked access state without waitlist copy", () => {

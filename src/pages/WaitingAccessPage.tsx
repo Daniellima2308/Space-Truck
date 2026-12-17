@@ -1,21 +1,32 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import { isApprovedAccessProfile } from "@/features/access/accessTypes";
 import { BINO_LANDING_ASSETS } from "@/features/access/waitingAccessAssets";
 import { getWaitingAccessCopy } from "@/features/access/waitingAccessCopy";
 import { useAccessProfile } from "@/features/access/useAccessProfile";
 import {
+  flushPendingSignupMarks,
+  getMyWaitlistGift,
+  referralLink,
+  REFERRAL_SHARE_TEXT,
+  type WaitlistGift,
+} from "@/features/access/waitlistGift";
+import {
   FontAwesomeIcon,
   iconCheckCircle,
   iconClock3,
+  iconCopy,
   iconLogOut,
+  iconShare2,
   iconShield,
   iconSparkles,
   iconTruck,
+  iconUsers,
 } from "@/lib/icons";
 import { Link, useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { flushPendingLegalAcceptance } from "@/features/auth/legalAcceptance";
+import { toast } from "@/hooks/use-toast";
 
 const WaitingAccessPage = () => {
   const { user, signOut } = useAuth();
@@ -23,18 +34,56 @@ const WaitingAccessPage = () => {
   const accessProfileQuery = useAccessProfile(user?.id);
   const accessStatus = accessProfileQuery.data?.accessStatus;
   const copy = getWaitingAccessCopy(accessStatus);
+  const isWaitlisted = accessStatus === "waitlisted";
+  const [gift, setGift] = useState<WaitlistGift | null>(null);
 
-  // Cadastro pelo Google: grava na conta o aceite legal dado na tela
-  // de cadastro (OAuth não carrega metadata no redirect).
+  // Cadastro pelo Google: grava na conta o aceite legal e as marcas de
+  // origem/indicação dados na tela de cadastro (OAuth não carrega
+  // metadata no redirect).
   useEffect(() => {
-    if (user) void flushPendingLegalAcceptance((attrs) => supabase.auth.updateUser(attrs));
+    if (!user) return;
+    void flushPendingLegalAcceptance((attrs) => supabase.auth.updateUser(attrs));
+    void flushPendingSignupMarks();
   }, [user]);
+
+  // Tela do presente: número na fila, selo e link pessoal. Sem número
+  // inventado: se o banco ainda não responde, mostra só o lugar guardado.
+  useEffect(() => {
+    if (!user || !isWaitlisted) return;
+    let cancelled = false;
+    void getMyWaitlistGift().then((data) => {
+      if (!cancelled) setGift(data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user, isWaitlisted]);
 
   useEffect(() => {
     if (isApprovedAccessProfile(accessProfileQuery.data)) {
       navigate("/", { replace: true });
     }
   }, [accessProfileQuery.data, navigate]);
+
+  const shareReferral = async () => {
+    if (!gift) return;
+    const url = referralLink(gift.referralCode);
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: "Space-Truck", text: REFERRAL_SHARE_TEXT, url });
+        return;
+      } catch {
+        // Pessoa fechou a folha de compartilhar: nada a fazer.
+        return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${REFERRAL_SHARE_TEXT} ${url}`);
+      toast({ title: "Link copiado!", description: "Cola no WhatsApp e chama teu parceiro de estrada." });
+    } catch {
+      toast({ title: "Teu link pessoal", description: url });
+    }
+  };
 
   return (
     <main className="min-h-screen overflow-hidden bg-background text-foreground">
@@ -55,7 +104,7 @@ const WaitingAccessPage = () => {
           <button
             type="button"
             onClick={() => void signOut()}
-            className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-secondary/50 px-4 py-2 text-xs font-bold text-muted-foreground transition-colors hover:text-foreground"
+            className="inline-flex min-h-11 items-center gap-2 rounded-full border border-border/70 bg-secondary/50 px-4 py-2 text-xs font-bold text-muted-foreground transition-colors hover:text-foreground"
           >
             <FontAwesomeIcon icon={iconLogOut} aria-hidden="true" className="h-3.5 w-3.5" />
             Sair
@@ -75,6 +124,84 @@ const WaitingAccessPage = () => {
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
               {copy.message}
             </p>
+
+            {isWaitlisted && (
+              <div className="mt-8 rounded-3xl border border-profit/30 bg-profit/10 p-5" aria-live="polite">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-2 rounded-full bg-profit px-3 py-1.5 text-xs font-black uppercase tracking-[0.14em] text-black">
+                    <FontAwesomeIcon icon={iconSparkles} aria-hidden="true" className="h-3.5 w-3.5" />
+                    Acesso antecipado garantido
+                  </span>
+                  {gift?.founderBadge && (
+                    <span className="inline-flex items-center gap-2 rounded-full border border-profit/50 px-3 py-1.5 text-xs font-black uppercase tracking-[0.14em] text-profit">
+                      <FontAwesomeIcon icon={iconUsers} aria-hidden="true" className="h-3.5 w-3.5" />
+                      Parceiro fundador
+                    </span>
+                  )}
+                </div>
+
+                {gift ? (
+                  <p className="mt-4 text-base leading-relaxed text-foreground">
+                    Teu número na fila é{" "}
+                    <strong className="text-3xl font-black tabular-nums tracking-tight">
+                      {gift.queuePosition.toLocaleString("pt-BR")}
+                    </strong>
+                    .{" "}
+                    {gift.signupOrigin === "instagram" || gift.signupKeyword
+                      ? "Teu benefício de acesso antecipado ficou registrado na conta."
+                      : "Teu lugar tá guardado na ordem de chegada."}
+                  </p>
+                ) : (
+                  <p className="mt-4 text-base leading-relaxed text-foreground">
+                    Teu lugar tá guardado na ordem de chegada.
+                  </p>
+                )}
+
+                <ol className="mt-4 space-y-2 text-sm leading-relaxed text-muted-foreground">
+                  <li><strong className="text-foreground">1.</strong> Tu já tá na fila, sem pagar nada pra esperar.</li>
+                  <li><strong className="text-foreground">2.</strong> A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro.</li>
+                  <li><strong className="text-foreground">3.</strong> Quando for tua vez, a gente te avisa no e-mail do cadastro com teu link pessoal de entrada.</li>
+                </ol>
+
+                {gift && (
+                  <div className="mt-5 rounded-2xl border border-border/70 bg-background/70 p-4">
+                    <p className="text-sm font-bold text-foreground">Chama um parceiro de estrada e sobe na fila</p>
+                    <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                      Cada amigo que se cadastrar pelo teu link e confirmar o e-mail te adianta na fila.
+                      Com 3 amigos confirmados, tu ganha o selo de parceiro fundador.
+                      {gift.confirmedReferrals > 0 &&
+                        ` Tu já tem ${gift.confirmedReferrals} ${gift.confirmedReferrals === 1 ? "amigo confirmado" : "amigos confirmados"}.`}
+                    </p>
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
+                      <code className="rounded-lg bg-secondary px-3 py-2 text-sm font-bold tracking-wide">
+                        {gift.referralCode}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void shareReferral()}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-sm font-bold text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <FontAwesomeIcon icon={iconShare2} aria-hidden="true" className="h-4 w-4" />
+                        Compartilhar meu link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard
+                            ?.writeText(referralLink(gift.referralCode))
+                            .then(() => toast({ title: "Link copiado!" }))
+                            .catch(() => toast({ title: "Teu link pessoal", description: referralLink(gift.referralCode) }));
+                        }}
+                        className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/70 px-4 py-2.5 text-sm font-bold text-foreground transition-colors hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <FontAwesomeIcon icon={iconCopy} aria-hidden="true" className="h-4 w-4" />
+                        Copiar link
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="mt-8 grid gap-3 sm:grid-cols-3">
               <div className="rounded-2xl border border-border/70 bg-background/70 p-4">
