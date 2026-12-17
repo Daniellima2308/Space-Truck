@@ -85,7 +85,7 @@ const WaitingAccessPage = () => {
               <div className="rounded-2xl border border-border/70 bg-background/70 p-4">
                 <FontAwesomeIcon icon={iconClock3} aria-hidden="true" className="mb-3 h-5 w-5 text-warning" />
                 <p className="text-sm font-bold">Quando liberar</p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">A gente abre aos poucos, por ordem de entrada na fila, pra testar com segurança.</p>
+                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro, pra testar com segurança.</p>
               </div>
               <div className="rounded-2xl border border-border/70 bg-background/70 p-4">
                 <FontAwesomeIcon icon={iconShield} aria-hidden="true" className="mb-3 h-5 w-5 text-primary-text" />

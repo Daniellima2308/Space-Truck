@@ -78,7 +78,7 @@ const RegisterPage = () => {
           </a>
           <h1 className="mt-6 text-xl font-bold text-foreground">Entra na fila do acesso antecipado</h1>
           <p className="mt-2 text-center text-sm leading-relaxed text-muted-foreground">
-            Tu entra na fila. Quando liberar, a gente te avisa no e-mail do cadastro e tu entra antes de todo mundo. Sem pagar nada pra esperar, sem pedir cartão.
+            Tu entra na fila. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro. Quando tua vez chegar, a gente te avisa no e-mail do cadastro. Sem pagar nada pra esperar, sem pedir cartão.
           </p>
         </div>
 

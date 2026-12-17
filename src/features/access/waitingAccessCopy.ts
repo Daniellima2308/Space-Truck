@@ -53,7 +53,7 @@ export function getWaitingAccessCopy(status: AccessStatus | undefined): WaitingA
       return {
         badge: "Lugar guardado na fila",
         heading: "Tu tá na fila do acesso antecipado.",
-        message: "Teu lugar tá guardado. Quando liberar, a gente te avisa e tu entra antes de todo mundo. Sem pagar nada pra esperar.",
+        message: "Teu lugar tá guardado. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro. Quando tua vez chegar, a gente te avisa. Sem pagar nada pra esperar.",
         badgeTone: "border-profit/25 bg-profit/10 text-profit",
         iconTone: "text-profit",
         icon: iconCheckCircle,
