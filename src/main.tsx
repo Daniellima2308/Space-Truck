@@ -10,7 +10,8 @@ createRoot(document.getElementById("root")!).render(
 );
 
 // Pacote de animações do Bino: baixa uma vez, depois funciona offline.
-// Escopo contido em /app/ (Bloco B): o site público não pode ser
+// Escopo contido em /app (Bloco B; sem barra final pra controlar
+// também a home exata /app, não só /app/...): o site público não pode ser
 // interceptado nem servido de cache velho. O registro antigo de escopo
 // raiz é desregistrado pra não ficar preso no navegador de quem já usa;
 // as páginas do app seguem controladas pelo registro novo, que continua
@@ -25,7 +26,7 @@ if ("serviceWorker" in navigator && import.meta.env.PROD) {
             .filter((registration) => new URL(registration.scope).pathname === "/")
             .map((registration) => registration.unregister()),
         );
-        await navigator.serviceWorker.register("/sw.js", { scope: "/app/" });
+        await navigator.serviceWorker.register("/sw.js", { scope: "/app" });
       } catch {
         // Sem service worker o app funciona igual, só sem o pacote offline.
       }

@@ -128,13 +128,13 @@ function ProtectedApp() {
           <Route path={nestedRoutePath("/px/convite/:channelId")} element={<PXInvitePage />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
+        </Suspense>
         <BottomNav />
         <Suspense fallback={null}>
           <OnboardingTour />
           <BinoChat />
           <TollDiagnosticFloatingPanel />
           <DevPreviewBadge />
-        </Suspense>
         </Suspense>
       </AppProvider>
     </AccessGuard>
