@@ -147,10 +147,12 @@ export default defineConfig({
       // Entrada dupla (Bloco B, rodada 1): index.html segue servindo
       // tudo como hoje e app.html nasce idêntico, pronto pra virar a
       // entrada da SPA quando a home pública assumir a raiz. Nenhum
-      // comportamento muda nesta rodada.
+      // comportamento muda nesta rodada. Caminhos relativos de
+      // propósito: respeitam a raiz do Vite (fixture de teste usa
+      // raiz temporária).
       input: {
-        main: path.resolve(import.meta.dirname, "index.html"),
-        app: path.resolve(import.meta.dirname, "app.html"),
+        main: "index.html",
+        app: "app.html",
       },
     },
   },
