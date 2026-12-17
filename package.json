@@ -20,7 +20,7 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "test:e2e": "playwright test --config=playwright.config.ts",
-    "test:e2e:smoke": "playwright test tests/e2e/app-smoke.spec.ts --config=playwright.config.ts",
+    "test:e2e:smoke": "playwright test tests/e2e/app-smoke.spec.ts tests/e2e/visual.spec.ts --config=playwright.config.ts",
     "test:a11y": "playwright test tests/e2e/accessibility-smoke.spec.ts --config=playwright.config.ts"
   },
   "dependencies": {
