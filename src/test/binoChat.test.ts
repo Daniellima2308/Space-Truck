@@ -2096,7 +2096,31 @@ describe("voz do Bino (Gemini TTS)", () => {
     });
   });
 
-  it("Ouvir sem voz válida vira erro simples pro fallback", async () => {
+  it("Ouvir repete do cache e tenta de novo antes de desistir", async () => {
+    const ok = {
+      data: {
+        ok: true,
+        voiceAudio: { data: wavBase64, mimeType: "audio/wav", durationSeconds: 1 },
+      },
+      error: null,
+    };
+    // Sinal oscilou: primeira tentativa falha, segunda entrega.
+    invokeMock
+      .mockResolvedValueOnce({ data: { ok: true }, error: null })
+      .mockResolvedValue(ok);
+    await expect(callBinoVoice("Posi, lancei o diesel!")).resolves.toMatchObject({
+      durationSeconds: 1,
+    });
+    expect(invokeMock).toHaveBeenCalledTimes(2);
+    // Mesma frase de novo: cache, sem gastar sinal nem cota.
+    invokeMock.mockClear();
+    await expect(callBinoVoice("Posi, lancei o diesel!")).resolves.toMatchObject({
+      durationSeconds: 1,
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("Ouvir sem voz válida vira erro honesto, sem voz estranha", async () => {
     invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
     await expect(callBinoVoice("Opa!")).rejects.toMatchObject({
       reasonCode: "voz_indisponivel",
