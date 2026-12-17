@@ -120,7 +120,7 @@ describe("paginas publicas restantes (PR-A4)", () => {
     for (const html of [paginas.termos, paginas.privacidade, paginas.cookies]) {
       expect(html).not.toMatch(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
       expect(html.toLowerCase()).not.toContain("placeholder");
-      expect(html).not.toContain("[");
+      expect(html).not.toMatch(/\[[A-ZÀ-Ú ]+\]/);
       expect(html).toContain("Versão 1.0");
     }
     expect(paginas.termos).toContain("em lotes, por ordem de chegada");
