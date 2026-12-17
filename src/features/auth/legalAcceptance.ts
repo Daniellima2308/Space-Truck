@@ -19,6 +19,13 @@ export type LegalAcceptance = {
 
 const PENDING_KEY = "space-truck:legal-acceptance-pending";
 
+/**
+ * Validade curta do aceite pendente: o retorno do Google é imediato.
+ * Sem isso, um aceite abandonado num aparelho compartilhado poderia ser
+ * gravado depois na conta de outra pessoa (achado do CodeAnt na PR #345).
+ */
+export const PENDING_ACCEPTANCE_MAX_AGE_MS = 30 * 60 * 1000;
+
 export function buildLegalAcceptance(now = new Date()): LegalAcceptance {
   return { version: LEGAL_TERMS_VERSION, accepted_at: now.toISOString() };
 }
@@ -31,12 +38,17 @@ export function storePendingLegalAcceptance(acceptance: LegalAcceptance): void {
   }
 }
 
-export function readPendingLegalAcceptance(): LegalAcceptance | null {
+export function readPendingLegalAcceptance(now = Date.now()): LegalAcceptance | null {
   try {
     const raw = window.localStorage.getItem(PENDING_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LegalAcceptance>;
     if (typeof parsed.version !== "string" || typeof parsed.accepted_at !== "string") return null;
+    const age = now - Date.parse(parsed.accepted_at);
+    if (!Number.isFinite(age) || age < 0 || age > PENDING_ACCEPTANCE_MAX_AGE_MS) {
+      window.localStorage.removeItem(PENDING_KEY);
+      return null;
+    }
     return { version: parsed.version, accepted_at: parsed.accepted_at };
   } catch {
     return null;

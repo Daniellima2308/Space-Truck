@@ -60,8 +60,9 @@ describe("authErrorMessage", () => {
 
 describe("legalAcceptance", () => {
   it("versiona o aceite e grava o pendente do Google só após confirmar", async () => {
-    const acceptance = buildLegalAcceptance(new Date("2026-12-17T12:00:00Z"));
-    expect(acceptance).toEqual({ version: LEGAL_TERMS_VERSION, accepted_at: "2026-12-17T12:00:00.000Z" });
+    const when = new Date();
+    const acceptance = buildLegalAcceptance(when);
+    expect(acceptance).toEqual({ version: LEGAL_TERMS_VERSION, accepted_at: when.toISOString() });
 
     storePendingLegalAcceptance(acceptance);
     expect(readPendingLegalAcceptance()).toEqual(acceptance);
@@ -73,6 +74,12 @@ describe("legalAcceptance", () => {
     const working = vi.fn().mockResolvedValue(ok);
     await expect(flushPendingLegalAcceptance(working)).resolves.toBe(true);
     expect(working).toHaveBeenCalledWith({ data: { legal_acceptance: acceptance } });
+    expect(readPendingLegalAcceptance()).toBeNull();
+  });
+
+  it("descarta aceite pendente velho pra não gravar na conta errada", () => {
+    const old = buildLegalAcceptance(new Date(Date.now() - 31 * 60 * 1000));
+    storePendingLegalAcceptance(old);
     expect(readPendingLegalAcceptance()).toBeNull();
   });
 });
