@@ -29,6 +29,10 @@ try {
       await page.addStyleTag({
         content: "*,*::before,*::after{animation:none!important;transition:none!important}",
       });
+      await page.waitForFunction(
+        () => (document.querySelector("#root")?.textContent?.trim().length ?? 0) > 20,
+        { timeout: 15000 },
+      );
       await page.waitForTimeout(500);
       await page.screenshot({ path: `${outDir}/${name}-${vpName}.png` });
       console.log(`capturado ${name}-${vpName}`);

@@ -7,9 +7,9 @@ import { resetBrowserState } from "./helpers/browserState";
 // quebrada ou com rolagem horizontal. Comparacao pixel a pixel base x PR
 // fica em scripts/visual-capture.mjs + scripts/visual-compare.py.
 const routes = [
-  { name: "inicio", path: "/" },
-  { name: "login", path: "/login" },
-  { name: "cadastro", path: "/register" },
+  { name: "inicio", path: "/", content: /a rota do lucro real|acesso antecipado/i },
+  { name: "login", path: "/login", content: /esqueci minha senha/i },
+  { name: "cadastro", path: "/register", content: /criar conta|cadastro|e-mail/i },
 ];
 const viewports = [
   { name: "celular", width: 390, height: 844 },
@@ -26,7 +26,9 @@ test.describe("Space Truck visual (gratis, sem Chromatic)", () => {
         await page.addStyleTag({
           content: "*,*::before,*::after{animation:none!important;transition:none!important}",
         });
+        await expect(page).toHaveURL(new RegExp(`${route.path.replace("/", "\\/")}$`));
         await expect(page.locator("#root")).toBeVisible();
+        await expect(page.locator("#root")).toContainText(route.content);
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
         );

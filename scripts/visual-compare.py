@@ -73,7 +73,15 @@ def diferenca(a, b):
 def main():
     base, pr, _diff = sys.argv[1], sys.argv[2], sys.argv[3]
     falhas = []
-    for nome in sorted(os.listdir(pr)):
+    nomes_pr = {n for n in os.listdir(pr) if n.endswith(".png")}
+    nomes_base = {n for n in os.listdir(base) if n.endswith(".png")}
+    if not nomes_pr:
+        print("Nenhuma captura na pasta do PR: comparacao invalida.")
+        return 1
+    for nome in sorted(nomes_base - nomes_pr):
+        print(f"{nome}: captura ausente no PR")
+        falhas.append(nome)
+    for nome in sorted(nomes_pr):
         if not nome.endswith(".png"):
             continue
         caminho_base = os.path.join(base, nome)
