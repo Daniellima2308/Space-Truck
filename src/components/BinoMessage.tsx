@@ -120,9 +120,18 @@ export function BinoMessage({
   // e a fase só vai de digitando para pronta, então nada aqui precisa
   // ser zerado depois da montagem.
   const [typedLength, setTypedLength] = useState(0);
-  const [termoAberto, setTermoAberto] = useState<BinoGlossarioTermo | null>(
-    null,
-  );
+  // O termo aberto guarda o sinal de quando abriu: se o sinal muda
+  // (gravar/enviar), o cartãozinho some na renderização, sem efeito.
+  const [termoAbertoEstado, setTermoAbertoEstado] = useState<{
+    termo: BinoGlossarioTermo;
+    sinal: number;
+  } | null>(null);
+  const termoAberto =
+    termoAbertoEstado && termoAbertoEstado.sinal === fecharGlossarioSinal
+      ? termoAbertoEstado.termo
+      : null;
+  const setTermoAberto = (termo: BinoGlossarioTermo | null) =>
+    setTermoAbertoEstado(termo ? { termo, sinal: fecharGlossarioSinal } : null);
   const doneRef = useRef(false);
   const visibleLength = animate ? typedLength : text.length;
 
@@ -147,14 +156,8 @@ export function BinoMessage({
     return () => window.clearInterval(timer);
   }, [animate, text, onTypingDone]);
 
-  useEffect(() => {
-    if (fecharGlossarioSinal > 0) setTermoAberto(null);
-  }, [fecharGlossarioSinal]);
-
   const alternarTermo = (termo: BinoGlossarioTermo) =>
-    setTermoAberto((atual) =>
-      atual?.termo === termo.termo ? null : termo,
-    );
+    setTermoAberto(termoAberto?.termo === termo.termo ? null : termo);
 
   const blocks = parseBinoMarkdown(text.slice(0, visibleLength));
   return (
