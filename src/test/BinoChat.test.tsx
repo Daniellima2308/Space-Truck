@@ -1590,6 +1590,57 @@ describe("cobertura do chat do Bino", () => {
       );
     });
 
+    it("resposta a áudio no limite da voz avisa o limite na conversa e na miniatura", async () => {
+      callBinoAudioMock.mockResolvedValue({
+        reply: "Ouvi sim, parceiro. Pode deixar.",
+        transcript: "Pergunta em áudio",
+        voiceFallback: true,
+        voiceFallbackReasonCode: "voz_limite",
+      });
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByText("Parar e enviar"));
+      expect(
+        await screen.findByText(/bateu no limite de uso/i),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/não carregou com esse sinal/i),
+      ).not.toBeInTheDocument();
+    });
+
+    it("miniatura também avisa o limite da voz na resposta a áudio", async () => {
+      callBinoAudioMock.mockResolvedValue({
+        reply: "Ouvi sim, parceiro. Pode deixar.",
+        transcript: "Pergunta em áudio",
+        voiceFallback: true,
+        voiceFallbackReasonCode: "voz_limite",
+      });
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn() }],
+      });
+      setupAudio(getUserMedia);
+      render(<BinoChat />);
+      swipeSideToComposer();
+      fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
+      const bar = await screen.findByTestId("bino-chat-recording");
+      const recorder = FakeMediaRecorder.instances[0];
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(within(bar).getByRole("button", { name: /Parar e enviar/i }));
+      const mini = await screen.findByTestId("bino-mini");
+      expect(
+        await within(mini).findByText(/bateu no limite de uso/i),
+      ).toBeInTheDocument();
+    });
+
     it("cancelar a gravação da miniatura descarta e nada é enviado", async () => {
       const getUserMedia = vi.fn().mockResolvedValue({
         getTracks: () => [{ stop: vi.fn() }],
@@ -5627,6 +5678,18 @@ describe("voz do Bino: botão Ouvir", () => {
     expect(
       screen.queryByText(/não carregou com esse sinal/i),
     ).not.toBeInTheDocument();
+    expect(speak).not.toHaveBeenCalled();
+  });
+
+  it("Ouvir com a cota do dia esgotada avisa sem culpar o sinal", async () => {
+    callBinoVoiceMock.mockRejectedValue(
+      new BinoChatError("Já falei bastante hoje.", "limite_voz"),
+    );
+    renderActions();
+    fireEvent.click(screen.getByTestId("bino-action-listen"));
+    expect(
+      await screen.findByText(/Já falei bastante hoje/i),
+    ).toBeInTheDocument();
     expect(speak).not.toHaveBeenCalled();
   });
 

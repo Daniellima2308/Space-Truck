@@ -154,6 +154,15 @@ function newMessage(role: BinoChatMessage["role"], text: string, pending = false
 const QUEUE_FULL_NOTICE =
   "Sem espaço neste celular para guardar essa pergunta. Tenta de novo quando tiver sinal.";
 
+// Aviso quando minha voz não veio na resposta a áudio: limite de
+// uso tem texto próprio, sem culpar o sinal nem mandar tocar de
+// novo à toa. Vale na conversa cheia e na miniatura.
+function voiceFallbackNotice(message: BinoChatMessage): string {
+  return message.voiceFallbackReasonCode === "voz_limite"
+    ? "Minha voz bateu no limite de uso agora — lê aqui no texto. Quando liberar, eu volto a falar."
+    : "Minha voz não carregou com esse sinal — lê aqui no texto e toca em Ouvir que eu tento de novo.";
+}
+
 function friendlyBinoError(error_: unknown): string {
   if (error_ instanceof BinoChatError) return error_.message;
   return error_ instanceof Error
@@ -5257,6 +5266,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                           />
                         </span>
                       )}
+                      {message.voiceFallback && (
+                        <span role="status" className="mb-1 block px-1 text-[11px] text-muted-foreground">
+                          {voiceFallbackNotice(message)}
+                        </span>
+                      )}
                       <button type="button" onClick={expandMini}
                         aria-label="Abrir a conversa inteira com o Bino"
                         className="max-w-[95%] self-start px-1 py-1 text-left text-sm leading-relaxed text-foreground transition active:scale-[0.99]">
@@ -6305,9 +6319,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                             )}
                             {message.voiceFallback && (
                               <span role="status" className="mb-2 block text-[12px] text-muted-foreground">
-                                {message.voiceFallbackReasonCode === "voz_limite"
-                                  ? "Minha voz bateu no limite de uso agora — lê aqui no texto. Quando liberar, eu volto a falar."
-                                  : "Minha voz não carregou com esse sinal — lê aqui no texto e toca em Ouvir que eu tento de novo."}
+                                {voiceFallbackNotice(message)}
                               </span>
                             )}
                           <BinoMessage
