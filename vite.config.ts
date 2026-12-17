@@ -131,6 +131,18 @@ function validateReceiptReferenceFormat(): Plugin {
   };
 }
 
+// Entradas HTML que existem na raiz atual do Vite. No repositório são
+// index.html + app.html; na fixture de teste (raiz temporária com só
+// index.html) a entrada app não existe e não pode derrubar o build.
+const htmlInputs = Object.fromEntries(
+  (
+    [
+      ["main", "index.html"],
+      ["app", "app.html"],
+    ] as const
+  ).filter(([, file]) => fs.existsSync(path.resolve(process.cwd(), file))),
+);
+
 export default defineConfig({
   server: {
     host: "0.0.0.0",
@@ -147,13 +159,9 @@ export default defineConfig({
       // Entrada dupla (Bloco B, rodada 1): index.html segue servindo
       // tudo como hoje e app.html nasce idêntico, pronto pra virar a
       // entrada da SPA quando a home pública assumir a raiz. Nenhum
-      // comportamento muda nesta rodada. Caminhos relativos de
-      // propósito: respeitam a raiz do Vite (fixture de teste usa
-      // raiz temporária).
-      input: {
-        main: "index.html",
-        app: "app.html",
-      },
+      // comportamento muda nesta rodada. Só entram os HTML que
+      // existem na raiz atual (ver htmlInputs acima).
+      input: htmlInputs,
     },
   },
   resolve: {
