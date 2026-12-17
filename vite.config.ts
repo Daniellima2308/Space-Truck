@@ -64,6 +64,8 @@ const LEGACY_ROUTES = new Set([
   "/menu",
   "/maintenance",
   "/personal-expenses",
+  "/help",
+  "/px",
 ]);
 const LEGACY_PREFIXES = ["/trip/", "/help/", "/px/"];
 

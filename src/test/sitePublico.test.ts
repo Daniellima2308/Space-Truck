@@ -15,7 +15,7 @@ describe("home publica estatica", () => {
   });
 
   it("script de sessao tem menos de 300 bytes e manda pro app", () => {
-    const scripts = [...home.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[0]);
+    const scripts = [...home.matchAll(/<script>([\s\S]*?)<\/script>/gi)].map((m) => m[0]);
     const sessao = scripts.find((s) => s.includes("auth-token"));
     expect(sessao).toBeTruthy();
     expect(new Blob([sessao as string]).size).toBeLessThan(300);

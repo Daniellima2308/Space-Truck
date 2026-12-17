@@ -73,9 +73,9 @@ const RegisterPage = () => {
     <main className="min-h-screen bg-background flex flex-col items-center justify-center px-6 py-10">
       <div className="w-full max-w-sm space-y-8">
         <div className="flex flex-col items-center pt-2">
-          <Link to="/" aria-label="Voltar pra página inicial do Space Truck">
+          <a href="/" aria-label="Voltar pra página inicial do Space Truck">
             <img src={logoSrc} alt="Space Truck" className="h-24 w-auto drop-shadow-[0_4px_32px_rgba(0,0,0,0.4)]" />
-          </Link>
+          </a>
           <h1 className="mt-6 text-xl font-bold text-foreground">Entra na fila do acesso antecipado</h1>
           <p className="mt-2 text-center text-sm leading-relaxed text-muted-foreground">
             Tu entra na fila. Quando liberar, a gente te avisa no e-mail do cadastro e tu entra antes de todo mundo. Sem pagar nada pra esperar, sem pedir cartão.

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-// Mesma fonte que a home pública carrega em /site/conta.js.
+// Mesma fonte que a home pública importa de site/conta.js.
 // @ts-expect-error módulo JS público sem tipos
-import { ContaViagem } from "../../public/site/conta.js";
+import { ContaViagem } from "../../site/conta.js";
 
 const { calcular, estadoDe } = ContaViagem;
 

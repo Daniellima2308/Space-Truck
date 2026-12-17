@@ -1215,8 +1215,8 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
   </div>
  </div>
 </div>
-<script type="module" src="/site/conta.js"></script>
 <script type="module">
+import { ContaViagem } from "./site/conta.js";
 const { calcular, estadoDe } = ContaViagem;
 const $=s=>document.querySelector(s);
 const PRESETS={
