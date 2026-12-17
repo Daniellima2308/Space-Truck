@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { BinoMessage } from "@/components/BinoMessage";
 
@@ -32,5 +32,20 @@ describe("bolha de mensagem do Bino", () => {
     await waitFor(() => {
       expect(onTypingDone).toHaveBeenCalled();
     });
+  });
+
+  it("termo do PX aparece clicável e o toque mostra e fecha o significado", () => {
+    render(<BinoMessage text="Posi! Tá no QAP aí, câmbio?" />);
+
+    const qap = screen.getByRole("button", { name: "QAP: ver significado" });
+    expect(qap.className).toContain("text-sky-700");
+    expect(screen.queryByRole("note")).toBeNull();
+
+    fireEvent.click(qap);
+    const nota = screen.getByRole("note", { name: "Significado de QAP" });
+    expect(nota.textContent).toContain("na escuta");
+
+    fireEvent.click(screen.getByRole("button", { name: "Fechar significado" }));
+    expect(screen.queryByRole("note")).toBeNull();
   });
 });

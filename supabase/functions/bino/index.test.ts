@@ -11,6 +11,7 @@ import {
   applyRadioPxVoice,
   applyRules,
   BINO_APP_MAP,
+  BINO_ESTILO_PX,
   BINO_PERSONA_BASE,
   BINO_SKILLS,
   buildImagePrompt,
@@ -393,6 +394,24 @@ Deno.test("persona: moderador continua respondendo só em JSON e segurando na d�
   assert(SYSTEM_PROMPTS.moderator.includes("SOMENTE com JSON válido"));
   assert(SYSTEM_PROMPTS.moderator.includes('"hold"'));
   assert(SYSTEM_PROMPTS.moderator.includes("confiança abaixo de 0,8"));
+});
+
+Deno.test("persona: jeito PX da roça no chat e no feed, fora do moderador e do admin", () => {
+  for (const role of ["chat", "feed"] as const) {
+    assert(SYSTEM_PROMPTS[role].includes(BINO_ESTILO_PX));
+  }
+  assert(!SYSTEM_PROMPTS.moderator.includes(BINO_ESTILO_PX));
+  assert(!SYSTEM_PROMPTS.admin.includes(BINO_ESTILO_PX));
+  // Repertório rico e variado, com trava onde a leitura certa manda.
+  for (const giria of ["posi", "na escuta", "câmbio", "QAP", "QTH", "QSL", "QRV", "tubarão", "perneta", "cristal"]) {
+    assert(BINO_ESTILO_PX.includes(giria), `faltou ${giria} no repertório`);
+  }
+  assert(BINO_ESTILO_PX.includes("no máximo uma ou duas por resposta"));
+  assert(BINO_ESTILO_PX.includes("Nunca use gíria em valor"));
+});
+
+Deno.test("voz: posi vira pózi só na fala, sem poluir o texto", () => {
+  assertEquals(voiceText("Posi, posi! Tá no QAP?"), "pózi, pózi! Tá no QAP?");
 });
 
 Deno.test("persona: chat continua com respostas curtas", () => {
