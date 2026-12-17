@@ -1965,6 +1965,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // parar, o áudio vai para a função `bino`, que transcreve e responde
   // — a transcrição aparece na bolha, junto do player.
   const [recording, setRecording] = useState(false);
+  // Sinal pra fechar o cartãozinho do glossário PX ao gravar/enviar.
+  const [fecharGlossarioSinal, setFecharGlossarioSinal] = useState(0);
+  const fecharGlossario = () =>
+    setFecharGlossarioSinal((atual) => atual + 1);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [recordingLevels, setRecordingLevels] = useState<number[]>([]);
   const [recordingSilent, setRecordingSilent] = useState(false);
@@ -3227,6 +3231,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       return false;
     }
     const text = caption || "[Foto]";
+    fecharGlossario();
     const onlineNow = isOnlineNow();
 
     setError(null);
@@ -4696,6 +4701,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     // gravação agora apagaria a autorização e derrubaria o envio.
     if (recording || authorizedRecorderRef.current !== null || !userId) return;
     if (!targetConversationId && !active) return;
+    fecharGlossario();
     const MediaRecorderCtor =
       typeof window !== "undefined" ? window.MediaRecorder : undefined;
     if (!MediaRecorderCtor || !navigator.mediaDevices?.getUserMedia) {
@@ -6323,6 +6329,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                               </span>
                             )}
                           <BinoMessage
+                            fecharGlossarioSinal={fecharGlossarioSinal}
                             text={message.text}
                             animate={message.id === typingMessageId}
                             onTypingDone={() =>

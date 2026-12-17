@@ -6,7 +6,7 @@ import SpacePXEmptyState from "./SpacePXEmptyState";
 // tempo real da rota ainda não existem; estado vazio honesto.
 const SpacePXNoticesPage = () => {
   return (
-    <div className="min-h-screen bg-background pb-44">
+    <div className="min-h-screen bg-background pb-40">
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-center justify-between">
           <div>

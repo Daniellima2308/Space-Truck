@@ -372,7 +372,7 @@ const FreightAnalysisPage = () => {
   }, [selectedSummary]);
 
   return (
-    <div className="min-h-screen bg-background pb-44">
+    <div className="min-h-screen bg-background pb-40">
       {/* Header */}
       <header className="px-4 pt-6 pb-4">
         <div className="flex items-center gap-3 mb-1">

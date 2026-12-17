@@ -103,10 +103,14 @@ export function BinoMessage({
   text,
   animate = false,
   onTypingDone,
+  fecharGlossarioSinal = 0,
 }: {
   text: string;
   animate?: boolean;
   onTypingDone?: () => void;
+  // Quando muda (gravar/enviar), o cartãozinho do glossário fecha:
+  // significado aberto não fica pendurado sobre a conversa nova.
+  fecharGlossarioSinal?: number;
 }) {
   // Quanto da resposta já foi digitado. O tamanho mostrado é derivado
   // na renderização: enquanto anima, é o quanto já foi digitado; quando
@@ -142,6 +146,10 @@ export function BinoMessage({
     }, 10);
     return () => window.clearInterval(timer);
   }, [animate, text, onTypingDone]);
+
+  useEffect(() => {
+    if (fecharGlossarioSinal > 0) setTermoAberto(null);
+  }, [fecharGlossarioSinal]);
 
   const alternarTermo = (termo: BinoGlossarioTermo) =>
     setTermoAberto((atual) =>

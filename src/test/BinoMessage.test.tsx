@@ -48,4 +48,17 @@ describe("bolha de mensagem do Bino", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fechar significado" }));
     expect(screen.queryByRole("note")).toBeNull();
   });
+
+  it("sinal de fechar (gravar/enviar) fecha o significado aberto", () => {
+    const { rerender } = render(
+      <BinoMessage text="Posi! Tá no QAP aí, câmbio?" fecharGlossarioSinal={0} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "QAP: ver significado" }));
+    expect(screen.getByRole("note")).toBeInTheDocument();
+
+    rerender(
+      <BinoMessage text="Posi! Tá no QAP aí, câmbio?" fecharGlossarioSinal={1} />,
+    );
+    expect(screen.queryByRole("note")).toBeNull();
+  });
 });

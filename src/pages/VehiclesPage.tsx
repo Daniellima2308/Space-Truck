@@ -290,7 +290,7 @@ const VehiclesPage = () => {
   const inputClass = "bg-secondary text-foreground rounded-lg px-3 py-2.5 text-sm placeholder:text-muted-foreground outline-none focus:ring-1 focus:ring-primary";
 
   return (
-    <div className="min-h-screen bg-background pb-44 relative overflow-x-hidden">
+    <div className="min-h-screen bg-background pb-40 relative overflow-x-hidden">
       {showCelebration && (
         <div className="pointer-events-none fixed right-6 top-20 z-50 flex gap-2" aria-hidden>
           <span className="h-3 w-3 rounded-full bg-profit animate-ping" />

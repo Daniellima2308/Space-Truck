@@ -229,7 +229,7 @@ const TripDetailPage = () => {
   );
   const otherExpenses = trip.expenses.reduce((sum, e) => sum + e.value, 0);
 
-  const kmBasisToDate = getTripKmBasisToDate(trip, vehicle?.currentKm || 0);
+  const kmBasisToDate = getTripKmBasisToDate(trip);
   const kmBasisTotal = getTripKmBasisTotal(trip);
   const currentKmBasis = isOpen ? kmBasisToDate : kmBasisTotal;
   const freightEstimatedKmTotal = getTripFreightEstimatedKmTotal(trip);
@@ -245,10 +245,10 @@ const TripDetailPage = () => {
   const hasEstimatedKm =
     currentKmBasis.source === "estimated" && currentKmBasis.km > 0;
   const costKmTotal = kmBasisTotal.km > 0 ? getTripCostPerKm(trip) : 0;
-  const costKmToDate = kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip, vehicle?.currentKm || 0) : 0;
+  const costKmToDate = kmBasisToDate.km > 0 ? getTripCostPerKmToDate(trip) : 0;
   const profitKmTotal = kmBasisTotal.km > 0 ? getTripProfitPerKm(trip) : 0;
   const profitKmToDate =
-    kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip, vehicle?.currentKm || 0) : 0;
+    kmBasisToDate.km > 0 ? getTripProfitPerKmToDate(trip) : 0;
 
   const kmLabel = hasRealKm
     ? isOpen
@@ -290,8 +290,10 @@ const TripDetailPage = () => {
         : "Custo/KM";
 
   const revenueForBar = isOpen ? grossToDate : grossTotal;
-  const commissionsForBar = isOpen ? commissionsToDate : commissionsTotal;
-  const costForBar = totalOperationalCosts + commissionsForBar;
+  const costForBar =
+    totalOperationalCosts +
+    personalExpenses +
+    (isOpen ? commissionsToDate : commissionsTotal);
   const revenueShare = revenueForBar + costForBar > 0 ? Math.round((revenueForBar / (revenueForBar + costForBar)) * 100) : 50;
   const activeFreight = getCurrentFreight(trip);
   const smartBanner = computeSmartBanner(
@@ -443,7 +445,7 @@ const TripDetailPage = () => {
   };
 
   return (
-    <div className="min-h-screen bg-background pb-44">
+    <div className="min-h-screen bg-background pb-40">
       <header className="px-4 pt-5 pb-1">
         <div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -546,14 +548,6 @@ const TripDetailPage = () => {
             <div className="flex items-center justify-between text-xs text-muted-foreground">
               <span>Bruto de frete</span><span>Saiu de custo</span>
             </div>
-            <p className="tabular-nums text-xs text-muted-foreground">
-              Do custo: comissão {formatCurrency(commissionsForBar)} · diesel {formatCurrency(fuelingCost)} · despesas {formatCurrency(otherExpenses)}
-            </p>
-            {personalExpenses > 0 && (
-              <p className="tabular-nums text-xs text-muted-foreground">
-                Diário de Gastos (fora do saldo da viagem): − {formatCurrency(personalExpenses)}
-              </p>
-            )}
           </div>
           {isOpen && (
             <div className="mt-4 flex gap-2">
@@ -820,7 +814,7 @@ const TripDetailPage = () => {
                     ...(personalExpenses > 0
                       ? [
                           {
-                            label: "Gastos pessoais (fora do saldo)",
+                            label: "- Gastos pessoais",
                             value: formatCurrency(personalExpenses),
                           },
                         ]

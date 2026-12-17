@@ -9,7 +9,7 @@ import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { HomeHero, type HomeHeroScenario } from "@/components/dashboard/HomeHero";
 import { DashboardHistoryPreview } from "@/components/dashboard/DashboardHistoryPreview";
 import { resolveHeroScenario } from "@/lib/heroScenario";
-import { formatCurrency, getTripGrossRevenue, getTripTotalCommissions, getTripTotalExpenses, getTripTotalPersonalExpenses, getTripNetRevenue } from "@/lib/calculations";
+import { getTripGrossRevenue, getTripTotalCommissions, getTripTotalExpenses, getTripNetRevenue } from "@/lib/calculations";
 import { getMaintenanceAlerts } from "@/lib/maintenance";
 import { Trip } from "@/types";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -76,7 +76,6 @@ const Dashboard = () => {
   const totalCommissions = filteredTrips.reduce((s, t) => s + getTripTotalCommissions(t), 0);
   const totalExpenses = filteredTrips.reduce((s, t) => s + getTripTotalExpenses(t), 0);
   const netRevenue = filteredTrips.reduce((s, t) => s + getTripNetRevenue(t), 0);
-  const personalTotal = filteredTrips.reduce((s, t) => s + getTripTotalPersonalExpenses(t), 0);
 
   // Active trips are shown regardless of period filter
   const activeTrips = useMemo(
@@ -119,7 +118,7 @@ const Dashboard = () => {
   }
 
   return (
-    <div className="min-h-screen bg-background pb-44">
+    <div className="min-h-screen bg-background pb-40">
       {/* Institutional header */}
       <header className="px-4 pt-6 pb-2">
         <div className="flex items-center justify-between">
@@ -215,10 +214,6 @@ const Dashboard = () => {
               totalExpenses={totalExpenses}
               totalCommissions={totalCommissions}
             />
-            <p className="tabular-nums text-xs text-muted-foreground">
-              Soma de {filteredTrips.length} {filteredTrips.length === 1 ? "viagem" : "viagens"} · {PERIOD_LABELS[period] || "neste período"}
-              {personalTotal > 0 && <> · Diário de Gastos (fora do líquido): − {formatCurrency(personalTotal)}</>}
-            </p>
 
             {/* Period empty state: vehicles exist but no trips in selected period */}
             {!hasPeriodResults && (
