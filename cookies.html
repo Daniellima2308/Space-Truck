@@ -36,7 +36,8 @@ a{color:inherit}
 .topo{display:flex;align-items:center;gap:18px;padding:16px 0;border-bottom:1px solid var(--hair)}
 .marca{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.06em}
 .marca b{font-size:15px;white-space:nowrap}
-@media(max-width:640px){.topo nav a:not(.cta){display:none}.topo{gap:10px}}
+@media(max-width:640px){.topo{flex-wrap:wrap;gap:6px 10px}.topo nav{order:3;width:100%;justify-content:flex-start;overflow-x:auto}.topo nav a{padding:10px 8px;font-size:14px;white-space:nowrap}.topo nav a.cta{margin-left:auto}}
+html[data-tema=claro] :focus-visible{outline-color:#356b16}
 .topo nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .topo nav a{text-decoration:none;color:var(--muted);font-weight:600;font-size:14.5px;padding:12px 10px;min-height:44px;display:inline-flex;align-items:center}
 .topo nav a:hover{color:var(--fg)}

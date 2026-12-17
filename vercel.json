@@ -1,5 +1,4 @@
 {
-  "cleanUrls": true,
   "trailingSlash": false,
   "redirects": [
     {
@@ -111,6 +110,26 @@
     {
       "source": "/aguardando",
       "destination": "/app.html"
+    },
+    {
+      "source": "/historia",
+      "destination": "/historia.html"
+    },
+    {
+      "source": "/termos",
+      "destination": "/termos.html"
+    },
+    {
+      "source": "/privacidade",
+      "destination": "/privacidade.html"
+    },
+    {
+      "source": "/cookies",
+      "destination": "/cookies.html"
+    },
+    {
+      "source": "/ferramentas/custo-km",
+      "destination": "/ferramentas/custo-km.html"
     }
   ],
   "headers": [
@@ -177,6 +196,15 @@
     },
     {
       "source": "/",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=0, must-revalidate"
+        }
+      ]
+    },
+    {
+      "source": "/(historia|termos|privacidade|cookies|ferramentas/custo-km)",
       "headers": [
         {
           "key": "Cache-Control",

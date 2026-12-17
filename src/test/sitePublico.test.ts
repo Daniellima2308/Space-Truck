@@ -147,7 +147,11 @@ describe("paginas publicas restantes (PR-A4)", () => {
   });
 
   it("headers de seguranca, CSP report-only e cache", () => {
-    expect(vercel.cleanUrls).toBe(true);
+    expect(vercel.cleanUrls).toBeUndefined();
+    const destinos = Object.fromEntries(vercel.rewrites.map((r: { source: string; destination: string }) => [r.source, r.destination]));
+    expect(destinos["/termos"]).toBe("/termos.html");
+    expect(destinos["/ferramentas/custo-km"]).toBe("/ferramentas/custo-km.html");
+    expect(destinos["/login"]).toBe("/app.html");
     const todas = vercel.headers.flatMap((h: { headers: { key: string; value: string }[] }) => h.headers);
     const mapa = Object.fromEntries(todas.map((h: { key: string; value: string }) => [h.key, h.value]));
     expect(mapa["X-Content-Type-Options"]).toBe("nosniff");

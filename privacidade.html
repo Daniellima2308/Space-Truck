@@ -36,7 +36,8 @@ a{color:inherit}
 .topo{display:flex;align-items:center;gap:18px;padding:16px 0;border-bottom:1px solid var(--hair)}
 .marca{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.06em}
 .marca b{font-size:15px;white-space:nowrap}
-@media(max-width:640px){.topo nav a:not(.cta){display:none}.topo{gap:10px}}
+@media(max-width:640px){.topo{flex-wrap:wrap;gap:6px 10px}.topo nav{order:3;width:100%;justify-content:flex-start;overflow-x:auto}.topo nav a{padding:10px 8px;font-size:14px;white-space:nowrap}.topo nav a.cta{margin-left:auto}}
+html[data-tema=claro] :focus-visible{outline-color:#356b16}
 .topo nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .topo nav a{text-decoration:none;color:var(--muted);font-weight:600;font-size:14.5px;padding:12px 10px;min-height:44px;display:inline-flex;align-items:center}
 .topo nav a:hover{color:var(--fg)}
@@ -101,7 +102,7 @@ a.inline{color:var(--fg);font-weight:600;text-decoration:underline;text-underlin
  </ul>
  <p>A gente <strong>não vende teus dados</strong> e não usa teus registros financeiros pra publicidade.</p>
  <h2>Com quem compartilha</h2>
- <p>Só com fornecedores necessários pra operar o serviço, como hospedagem, banco de dados, autenticação e provedores de inteligência artificial que processam o que tu envia pro Bino. Cada fornecedor recebe só o necessário pra sua função. Dados sensíveis de identificação, como CPF, placa, telefone e e-mail, não são enviados pra modelos de IA.</p>
+ <p>Só com fornecedores necessários pra operar o serviço, como hospedagem, banco de dados, autenticação e provedores de inteligência artificial que processam o que tu envia pro Bino. Cada fornecedor recebe só o necessário pra sua função. No texto digitado, identificadores como CPF, placa, telefone e e-mail são mascarados antes de ir pra IA. Na foto e no áudio que tu enviar, o arquivo vai como tu mandou pra ser lido: se aparecer placa, documento ou dado pessoal na imagem ou na gravação, ele chega ao provedor de IA junto. Evita mandar foto de documento e confere a notinha antes de enviar.</p>
  <h2>Por quanto tempo guarda</h2>
  <p>Enquanto tua conta existir e pelo prazo que a lei exigir depois do encerramento. Registro que tu apaga sai das telas do app e é removido dos sistemas ativos; cópias de segurança são descartadas no ciclo normal de retenção.</p>
  <h2>Teus direitos (LGPD)</h2>

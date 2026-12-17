@@ -20,7 +20,7 @@
 <link rel="icon" href="/site/simbolo.webp" type="image/webp">
 <link rel="apple-touch-icon" href="/site/simbolo.webp">
 <link rel="manifest" href="/manifest.webmanifest">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Início","item":"https://spacetruckapp.com/"},{"@type":"ListItem","position":2,"name":"Ferramentas","item":"https://spacetruckapp.com/ferramentas/custo-km"},{"@type":"ListItem","position":3,"name":"Custo por km","item":"https://spacetruckapp.com/ferramentas/custo-km"}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Qual custo por km é bom?","acceptedAnswer":{"@type":"Answer","text":"Depende do caminhão, da rota e do diesel. Compare o teu custo por km com o que o frete paga por km: abaixo do custo, a viagem sai no prejuízo."}},{"@type":"Question","name":"Entra o desgaste do caminhão nessa conta?","acceptedAnswer":{"@type":"Answer","text":"Não. A calculadora mostra o que sobrou sem contar o desgaste; no app a manutenção entra no custo completo."}},{"@type":"Question","name":"Preciso pagar pra usar a calculadora de custo por km?","acceptedAnswer":{"@type":"Answer","text":"Não. É grátis e sem cadastro."}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Início","item":"https://spacetruckapp.com/"},{"@type":"ListItem","position":2,"name":"Custo por km","item":"https://spacetruckapp.com/ferramentas/custo-km"}]}</script><script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Qual custo por km é bom?","acceptedAnswer":{"@type":"Answer","text":"Depende do caminhão, da rota e do diesel. Compare o teu custo por km com o que o frete paga por km: abaixo do custo, a viagem sai no prejuízo."}},{"@type":"Question","name":"Entra o desgaste do caminhão nessa conta?","acceptedAnswer":{"@type":"Answer","text":"Não. A calculadora mostra o que sobrou sem contar o desgaste; no app a manutenção entra no custo completo."}},{"@type":"Question","name":"Preciso pagar pra usar a calculadora de custo por km?","acceptedAnswer":{"@type":"Answer","text":"Não. É grátis e sem cadastro."}}]}</script>
 <style>
 :root{--bg:#121417;--bg2:#171a1f;--card:#1b1e23;--fg:#f2f4f1;--muted:#aeb5bd;--border:#343b45;--hair:#2a3038;--lime:#8ee86f;--lime-fg:#141a10;--profit:#2fd08c;--expense:#ff7a72;--amber:#ffb454;--input:#13161a}
 html[data-tema=claro]{--bg:#f4f5f1;--bg2:#e9ebe4;--card:#fff;--fg:#15181c;--muted:#3d454e;--border:#a7b198;--hair:#c2c9b6;--lime:#7ede5c;--profit:#0a6e42;--expense:#b92e26;--amber:#8a5600;--input:#fff}
@@ -36,7 +36,8 @@ a{color:inherit}
 .topo{display:flex;align-items:center;gap:18px;padding:16px 0;border-bottom:1px solid var(--hair)}
 .marca{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:"Chakra Petch",Inter,sans-serif;letter-spacing:.06em}
 .marca b{font-size:15px;white-space:nowrap}
-@media(max-width:640px){.topo nav a:not(.cta){display:none}.topo{gap:10px}}
+@media(max-width:640px){.topo{flex-wrap:wrap;gap:6px 10px}.topo nav{order:3;width:100%;justify-content:flex-start;overflow-x:auto}.topo nav a{padding:10px 8px;font-size:14px;white-space:nowrap}.topo nav a.cta{margin-left:auto}}
+html[data-tema=claro] :focus-visible{outline-color:#356b16}
 .topo nav{margin-left:auto;display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .topo nav a{text-decoration:none;color:var(--muted);font-weight:600;font-size:14.5px;padding:12px 10px;min-height:44px;display:inline-flex;align-items:center}
 .topo nav a:hover{color:var(--fg)}
@@ -107,10 +108,10 @@ a.inline{color:var(--fg);font-weight:600;text-decoration:underline;text-underlin
    <div class="campo"><label for="despesas">Outras despesas (R$)</label><input id="despesas" name="despesas" type="number" inputmode="decimal" min="0" step="any" value="805"></div>
    <div class="campo"><label for="comissaoPct">Comissão (%)</label><input id="comissaoPct" name="comissaoPct" type="number" inputmode="decimal" min="0" max="99" step="any" value="17"></div>
   </form>
-  <div class="painel resultado" aria-live="polite">
+  <div class="painel resultado">
    <p class="rotulo">Teu custo por km</p>
    <p class="grande"><span id="custoKm">R$ 3,22</span> <small>/ km</small></p>
-   <p id="leitura">Sobra sem contar o desgaste do caminhão.</p>
+   <p id="leitura" aria-live="polite">Sobra sem contar o desgaste do caminhão.</p>
    <div class="linhas">
     <div class="linha"><span>Sobrou da viagem</span><b id="saldo">R$ 1.397</b></div>
     <div class="linha"><span>Margem sobre o frete</span><b id="margem">25,9%</b></div>
