@@ -8,7 +8,7 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   analyzeImage,
-  appendPxBeep,
+  applyRadioPxVoice,
   applyRules,
   BINO_APP_MAP,
   BINO_PERSONA_BASE,
@@ -57,9 +57,12 @@ import {
   parseTankLevelQuestion,
   parseProposal,
   proposalFromDraft,
-  PX_BEEP_DURATION_MS,
-  PX_BEEP_FREQUENCY_HZ,
-  PX_BEEP_PAUSE_MS,
+  PX_CLOSE_BEEP_DURATION_MS,
+  PX_CLOSE_BEEP_FREQUENCY_HZ,
+  PX_CLOSING_PAUSE_MS,
+  PX_OPEN_BEEP_FREQUENCY_HZ,
+  PX_OPENING_MS,
+  PX_OPENING_PAUSE_MS,
   refundRateLimit,
   refundVoiceRateLimit,
   removeTrailingClosingPhrase,
@@ -5776,11 +5779,14 @@ Deno.test("voz: WAV com C2PA sai só com a fala, sem ruído no final", async () 
     const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
     assertEquals(result.ok, true);
     assertEquals(result.audio?.voice, "Fenrir");
-    // 0,5s de fala + pausa + bip de PX no fim (0,74s → 0,7).
-    assertEquals(result.audio?.durationSeconds, 0.7);
+    // 0,5s de fala + beeps de abertura/fechamento e pausas (1,17s → 1,2).
+    assertEquals(result.audio?.durationSeconds, 1.2);
     const decoded = atob(result.audio!.data);
-    const beepBytes =
-      Math.round((24_000 * (PX_BEEP_PAUSE_MS + PX_BEEP_DURATION_MS)) / 1_000) * 2;
+    const beepBytes = Math.round(
+      (24_000 *
+        (PX_OPENING_MS + PX_OPENING_PAUSE_MS + PX_CLOSING_PAUSE_MS +
+          PX_CLOSE_BEEP_DURATION_MS)) / 1_000,
+    ) * 2;
     assertEquals(decoded.length, 44 + fala.length + beepBytes);
     assertEquals(decoded.includes("C2PA"), false);
   } finally {
@@ -5805,48 +5811,76 @@ Deno.test("voz: limpeza apara silêncio do final e faz fade sem cortar fala", ()
   assertEquals(ateOFim.length, 24_000 * 2);
 });
 
-Deno.test("voz: bip de PX emenda pausa e tom depois da fala, sem cortar nada", () => {
-  const fala = pcmDeTeste(0.5, 8_000);
-  const comBip = appendPxBeep(fala, 24_000);
-  const pauseSamples = Math.round((24_000 * PX_BEEP_PAUSE_MS) / 1_000);
-  const beepSamples = Math.round((24_000 * PX_BEEP_DURATION_MS) / 1_000);
-  // Duração exata: fala + pausa + bip, nada a mais.
-  assertEquals(
-    comBip.length,
-    fala.length + (pauseSamples + beepSamples) * 2,
-  );
-  // A fala sai byte a byte igual na frente: o bip não corta sílaba.
-  assertEquals(comBip.subarray(0, fala.length), fala);
-  const view = new DataView(comBip.buffer, comBip.byteOffset, comBip.length);
-  const sample = (index: number) => view.getInt16(index * 2, true);
+Deno.test("voz: rádio PX leve com beep de abertura e fechamento estilo Baofeng", () => {
+  // Fala de teste em 440 Hz (tom de voz), não o alternado de Nyquist
+  // do pcmDeTeste, que o passa-baixa do rádio cortaria inteiro.
+  const fala = new Uint8Array(24_000);
+  const falaView = new DataView(fala.buffer);
+  for (let i = 0; i < 12_000; i += 1) {
+    falaView.setInt16(
+      i * 2,
+      Math.round(8_000 * Math.sin((2 * Math.PI * 440 * i) / 24_000)),
+      true,
+    );
+  }
+  const comRadio = applyRadioPxVoice(fala, 24_000);
+  const ms = (value: number) => Math.round((24_000 * value) / 1_000);
+  const openingSamples = ms(PX_OPENING_MS);
+  const speechStart = openingSamples + ms(PX_OPENING_PAUSE_MS);
   const falaSamples = fala.length / 2;
-  // Pausa é silêncio de verdade entre a fala e o bip.
-  for (let i = 0; i < pauseSamples; i += 1) {
-    assertEquals(sample(falaSamples + i), 0);
-  }
-  const beepStart = falaSamples + pauseSamples;
-  // Envelope suave: nasce e morre em zero, sem clique.
-  assertEquals(sample(beepStart), 0);
-  assertEquals(sample(beepStart + beepSamples - 1), 0);
-  let peak = 0;
-  let cycles = 0;
-  for (let i = 0; i < beepSamples; i += 1) {
-    peak = Math.max(peak, Math.abs(sample(beepStart + i)));
-    if (i > 0 && sample(beepStart + i - 1) < 0 && sample(beepStart + i) >= 0) {
-      cycles += 1;
+  const closingStart = speechStart + falaSamples + ms(PX_CLOSING_PAUSE_MS);
+  const closingSamples = ms(PX_CLOSE_BEEP_DURATION_MS);
+  // Duração exata: abertura + pausa + fala + pausa + fechamento.
+  assertEquals(comRadio.length, (closingStart + closingSamples) * 2);
+  const view = new DataView(comRadio.buffer, comRadio.byteOffset, comRadio.length);
+  const sample = (index: number) => view.getInt16(index * 2, true);
+  const rms = (start: number, count: number) => {
+    let sum = 0;
+    for (let i = 0; i < count; i += 1) sum += sample(start + i) ** 2;
+    return Math.sqrt(sum / count);
+  };
+  const cycles = (start: number, count: number) => {
+    let total = 0;
+    for (let i = 1; i < count; i += 1) {
+      if (sample(start + i - 1) < 0 && sample(start + i) >= 0) total += 1;
     }
+    return total;
+  };
+  // Abertura: clique de PTT no começo e DOIS pips de ~2.300 Hz
+  // separados por silêncio — o beep do começo que faltava na leve.
+  assert(rms(0, ms(50)) > 200);
+  const pip1 = ms(100);
+  const pipSamples = ms(90);
+  assert(rms(pip1, pipSamples) > 5_000);
+  assert(rms(ms(190), ms(60)) < 100);
+  assert(rms(ms(250), pipSamples) > 5_000);
+  const expectedOpenCycles = (PX_OPEN_BEEP_FREQUENCY_HZ * 90) / 1_000;
+  assert(Math.abs(cycles(pip1, pipSamples) - expectedOpenCycles) <= 3);
+  // Pausa limpa entre a abertura e a fala.
+  assertEquals(rms(openingSamples, ms(PX_OPENING_PAUSE_MS)), 0);
+  // A fala mantém a duração e continua audível com o efeito leve.
+  assert(rms(speechStart, falaSamples) > 1_000);
+  // Pausa limpa antes do fechamento, que nasce e morre sem clique.
+  assertEquals(rms(closingStart - ms(PX_CLOSING_PAUSE_MS), ms(PX_CLOSING_PAUSE_MS)), 0);
+  assertEquals(sample(closingStart), 0);
+  assertEquals(sample(closingStart + closingSamples - 1), 0);
+  let peak = 0;
+  for (let i = 0; i < closingSamples; i += 1) {
+    peak = Math.max(peak, Math.abs(sample(closingStart + i)));
   }
-  // Audível, mas abaixo do pico da fala de teste (8.000).
-  assert(peak > 5_000 && peak < 8_000);
-  // Tom na frequência do PX: ciclos ≈ frequência × duração.
-  const expectedCycles = (PX_BEEP_FREQUENCY_HZ * PX_BEEP_DURATION_MS) / 1_000;
-  assert(Math.abs(cycles - expectedCycles) <= 2);
-  // Sem fala, sem bip solto; outra taxa escala pausa e bip juntos.
-  assertEquals(appendPxBeep(new Uint8Array(0), 24_000).length, 0);
+  // Audível na cabine, sem estourar o fundo de escala.
+  assert(peak > 10_000 && peak < 20_000);
+  // Tom de fechamento na frequência medida do Baofeng (~1.805 Hz).
+  const expectedCloseCycles =
+    (PX_CLOSE_BEEP_FREQUENCY_HZ * PX_CLOSE_BEEP_DURATION_MS) / 1_000;
+  assert(Math.abs(cycles(closingStart, closingSamples) - expectedCloseCycles) <= 3);
+  // Sem fala, sem beep solto; outra taxa escala tudo junto.
+  assertEquals(applyRadioPxVoice(new Uint8Array(0), 24_000).length, 0);
+  const totalMs = PX_OPENING_MS + PX_OPENING_PAUSE_MS + PX_CLOSING_PAUSE_MS +
+    PX_CLOSE_BEEP_DURATION_MS;
   assertEquals(
-    appendPxBeep(pcmDeTeste(0.5, 8_000), 16_000).length,
-    fala.length +
-      Math.round((16_000 * (PX_BEEP_PAUSE_MS + PX_BEEP_DURATION_MS)) / 1_000) * 2,
+    applyRadioPxVoice(fala, 16_000).length,
+    fala.length + Math.round((16_000 * totalMs) / 1_000) * 2,
   );
 });
 
@@ -5867,8 +5901,8 @@ Deno.test("voz: Gemini TTS com Fenrir devolve WAV tocável e uso", async () => {
     assertEquals(result.ok, true);
     assertEquals(result.audio?.mimeType, "audio/wav");
     assertEquals(result.audio?.voice, "Fenrir");
-    // 0,5s de fala + pausa + bip de PX (0,74s → 0,7).
-    assertEquals(result.audio?.durationSeconds, 0.7);
+    // 0,5s de fala + beeps de abertura/fechamento e pausas (1,17s → 1,2).
+    assertEquals(result.audio?.durationSeconds, 1.2);
     assertEquals(result.usage?.audioTokens, 13);
     assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
     const config = calls[0].body.generationConfig as {
@@ -5878,6 +5912,12 @@ Deno.test("voz: Gemini TTS com Fenrir devolve WAV tocável e uso", async () => {
       config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
       "Fenrir",
     );
+    // Só o texto falado vai pro TTS: nenhuma instrução de estilo
+    // junto, pra ela nunca ser lida em voz alta nem vazar pra tela.
+    const contents = calls[0].body.contents as Array<{
+      parts: Array<{ text: string }>;
+    }>;
+    assertEquals(contents[0].parts[0].text, "Opa, e aí? Bora pra estrada.");
     // WAV de verdade: cabeçalho RIFF.
     assert(atob(result.audio!.data).startsWith("RIFF"));
   } finally {
@@ -6232,10 +6272,10 @@ Deno.test("voz handler: Ouvir com TTS fora estorna a cota", async () => {
   }
 });
 
-Deno.test("voz: bip e limpeza nas bordas não inventam áudio", () => {
-  // Sem fala, sem bip: bip sozinho não existe.
-  assertEquals(appendPxBeep(new Uint8Array(0)), new Uint8Array(0));
-  assertEquals(appendPxBeep(pcmDeTeste(0.5, 8_000), 0), new Uint8Array(0));
+Deno.test("voz: rádio PX e limpeza nas bordas não inventam áudio", () => {
+  // Sem fala, sem beep: beep sozinho não existe.
+  assertEquals(applyRadioPxVoice(new Uint8Array(0)), new Uint8Array(0));
+  assertEquals(applyRadioPxVoice(pcmDeTeste(0.5, 8_000), 0), new Uint8Array(0));
   assertEquals(cleanVoicePcm(new Uint8Array(0)), new Uint8Array(0));
   // Tudo quieto: limpeza não mexe no tamanho (não é fala pra aparar).
   const silencio = new Uint8Array(24_000 * 2);

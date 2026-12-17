@@ -5737,8 +5737,9 @@ export async function analyzeImage(
 // ANTES de falar (CPF/placa/telefone nunca são falados), o áudio
 // gerado volta inline e não fica guardado no servidor. Falha de voz
 // nunca derruba a conversa: quem chama devolve o texto e o app cai
-// pra voz do celular avisando. Toda fala termina com bip de rádio
-// PX emendado no áudio (appendPxBeep).
+// pra voz do celular avisando. Toda fala sai com efeito leve de
+// rádio PX e beep de abertura/fechamento emendados no áudio
+// (applyRadioPxVoice).
 
 export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
 export const DEFAULT_GEMINI_TTS_VOICE = "Fenrir";
@@ -5914,66 +5915,229 @@ export function cleanVoicePcm(
   return out;
 }
 
-// Bip de rádio PX (roger beep) no fim de cada fala, pedido do
-// Daniel: terminou de falar, "bip" — igual soltar o PTT. Gerado em
+// Voz de rádio PX leve + beeps estilo Baofeng, escolha do Daniel
+// ouvindo amostras em 16/12/2026: efeito leve na voz (quase limpa,
+// toque de rádio) e beep de ABERTURA e de FECHAMENTO — na amostra
+// leve o beep do começo não saiu e ele reclamou. Tudo gerado em
 // código e emendado no PCM aqui no servidor, antes de embrulhar o
 // WAV: um lugar só cobre o Ouvir e a resposta a áudio, na bolha e
 // na miniatura, sem depender de WebAudio/autoplay no celular e sem
-// arquivo de áudio. Parar a voz no meio nunca chega no bip, porque
-// ele é literalmente o fim do arquivo. A voz do celular (fallback)
-// ganha o mesmo bip no cliente, via WebAudio.
-export const PX_BEEP_FREQUENCY_HZ = 1_200;
-export const PX_BEEP_DURATION_MS = 150;
-/** Pausa extra depois da fala, além da folga de 100 ms da limpeza. */
-export const PX_BEEP_PAUSE_MS = 90;
-// ~22% do fundo de escala: audível na cabine, abaixo do pico da voz.
-const PX_BEEP_AMPLITUDE = 7_200;
+// arquivo de áudio (nada extraído de vídeo alheio entra no repo: os
+// beeps são sintetizados casando o que foi medido na referência —
+// abertura com clique de PTT + dois pips curtos de ~2.300 Hz,
+// fechamento de ~1.805 Hz). Parar a voz no meio nunca chega no beep
+// de fechamento, porque ele é literalmente o fim do arquivo. A voz
+// do celular (fallback) continua só com bip no cliente, via WebAudio.
+export const PX_OPEN_BEEP_FREQUENCY_HZ = 2_300;
+export const PX_CLOSE_BEEP_FREQUENCY_HZ = 1_805;
+/** Abertura inteira: clique de PTT + pausa + pip + pausa + pip. */
+export const PX_OPENING_MS = 340;
+/** Pausa entre o beep de abertura e a fala. */
+export const PX_OPENING_PAUSE_MS = 70;
+/** Pausa entre a fala e o beep de fechamento. */
+export const PX_CLOSING_PAUSE_MS = 90;
+export const PX_CLOSE_BEEP_DURATION_MS = 170;
+// Beeps bem audíveis na cabine (o antigo de 1.200 Hz a 22% do fundo
+// de escala sumia); abaixo do pico típico da voz pra não assustar.
+const PX_BEEP_AMPLITUDE = 15_000;
+// Receita do efeito leve medida nas amostras: passa-alta 180 Hz,
+// passa-baixa 5 kHz, compressão 3:1 e chiado de fundo a ~-48 dBFS.
+const RADIO_HIGH_PASS_HZ = 180;
+const RADIO_LOW_PASS_HZ = 5_000;
+const RADIO_COMPRESSOR_THRESHOLD_DB = -18;
+const RADIO_COMPRESSOR_RATIO = 3;
+const RADIO_HISS_AMPLITUDE = 225;
+
+interface Biquad {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+  x1: number;
+  x2: number;
+  y1: number;
+  y2: number;
+}
+
+function biquad(
+  kind: "highpass" | "lowpass",
+  frequencyHz: number,
+  sampleRate: number,
+): Biquad {
+  const omega = (2 * Math.PI * frequencyHz) / sampleRate;
+  const alpha = Math.sin(omega) / (2 * Math.SQRT1_2);
+  const cos = Math.cos(omega);
+  const a0 = 1 + alpha;
+  const high = kind === "highpass";
+  return {
+    b0: ((high ? 1 + cos : 1 - cos) / 2) / a0,
+    b1: (high ? -(1 + cos) : 1 - cos) / a0,
+    b2: ((high ? 1 + cos : 1 - cos) / 2) / a0,
+    a1: (-2 * cos) / a0,
+    a2: (1 - alpha) / a0,
+    x1: 0,
+    x2: 0,
+    y1: 0,
+    y2: 0,
+  };
+}
+
+function biquadStep(filter: Biquad, input: number): number {
+  const output = filter.b0 * input + filter.b1 * filter.x1 +
+    filter.b2 * filter.x2 - filter.a1 * filter.y1 - filter.a2 * filter.y2;
+  filter.x2 = filter.x1;
+  filter.x1 = input;
+  filter.y2 = filter.y1;
+  filter.y1 = output;
+  return output;
+}
+
+/** Envelope suave (ataque e queda em cosseno) pra não estalar. */
+function pipEnvelope(index: number, total: number, sampleRate: number): number {
+  const attack = Math.min(total, Math.round(sampleRate * 0.004));
+  const release = Math.min(total, Math.round(sampleRate * 0.03));
+  let gain = 1;
+  if (index < attack) {
+    gain = Math.min(gain, 0.5 - 0.5 * Math.cos((Math.PI * index) / attack));
+  }
+  const fromEnd = total - 1 - index;
+  if (fromEnd < release) {
+    gain = Math.min(
+      gain,
+      0.5 - 0.5 * Math.cos((Math.PI * fromEnd) / release),
+    );
+  }
+  return gain;
+}
 
 /**
- * Emenda pausa + bip PX depois da fala, sem tocar num sample dela:
- * a fala sai byte a byte igual na frente, o bip vem atrás. Envelope
- * suave (ataque e queda em cosseno) pra não estalar nas pontas.
- * PCM vazio volta vazio — bip sozinho, sem fala, não existe.
+ * Beep de abertura estilo Baofeng sintetizado: clique grave de PTT
+ * (tom de ~70 Hz caindo + estalo curto) e dois pips de 2.300 Hz
+ * separados, como medido na referência do Daniel.
  */
-export function appendPxBeep(
+function writeOpeningBeep(
+  view: DataView,
+  startSample: number,
+  sampleRate: number,
+): void {
+  const ms = (value: number) => Math.round((sampleRate * value) / 1_000);
+  // Clique de PTT: 60 ms de tom grave com queda rápida + ruído curto.
+  let noiseState = 0x2545f491;
+  const clickSamples = ms(60);
+  for (let i = 0; i < clickSamples; i += 1) {
+    noiseState = (Math.imul(noiseState, 1_103_515_245) + 12_345) & 0x7fffffff;
+    const noise = noiseState / 0x40000000 - 1;
+    const decay = Math.exp(-i / (sampleRate * 0.018));
+    const thump = Math.sin((2 * Math.PI * 70 * i) / sampleRate) * 0.16;
+    const value = (thump + noise * 0.05) * decay * 32_767;
+    view.setInt16((startSample + i) * 2, Math.round(value), true);
+  }
+  // Dois pips de 90 ms, com 60 ms de silêncio entre eles.
+  const pipSamples = ms(90);
+  for (const pipStartMs of [100, 250]) {
+    const pipStart = startSample + ms(pipStartMs);
+    for (let i = 0; i < pipSamples; i += 1) {
+      const phase = (2 * Math.PI * PX_OPEN_BEEP_FREQUENCY_HZ * i) / sampleRate;
+      // Fundamental quase pura, como na referência, com um fio de
+      // harmônico pra não soar tom de laboratório.
+      const wave = Math.sin(phase) + 0.06 * Math.sin(2 * phase);
+      const value = PX_BEEP_AMPLITUDE * pipEnvelope(i, pipSamples, sampleRate) *
+        wave;
+      view.setInt16((pipStart + i) * 2, Math.round(value), true);
+    }
+  }
+}
+
+/** Beep de fechamento: um pip de 1.805 Hz, igual soltar o PTT. */
+function writeClosingBeep(
+  view: DataView,
+  startSample: number,
+  sampleRate: number,
+): void {
+  const beepSamples = Math.round(
+    (sampleRate * PX_CLOSE_BEEP_DURATION_MS) / 1_000,
+  );
+  for (let i = 0; i < beepSamples; i += 1) {
+    const phase = (2 * Math.PI * PX_CLOSE_BEEP_FREQUENCY_HZ * i) / sampleRate;
+    const wave = Math.sin(phase) + 0.06 * Math.sin(2 * phase);
+    const value = PX_BEEP_AMPLITUDE * pipEnvelope(i, beepSamples, sampleRate) *
+      wave;
+    view.setInt16((startSample + i) * 2, Math.round(value), true);
+  }
+}
+
+/**
+ * Fala com efeito leve de rádio PX e beeps de abertura/fechamento:
+ * [clique + pip pip] pausa [voz filtrada/comprimida + chiado]
+ * pausa [pip]. A fala mantém a duração exata; só o timbre muda.
+ * PCM vazio volta vazio — beep sozinho, sem fala, não existe.
+ */
+export function applyRadioPxVoice(
   pcm: Uint8Array,
   sampleRate: number = TTS_SAMPLE_RATE,
 ): Uint8Array {
   const speechSamples = Math.floor(pcm.length / 2);
   if (speechSamples === 0 || sampleRate <= 0) return pcm.slice(0, 0);
-  const pauseSamples = Math.round((sampleRate * PX_BEEP_PAUSE_MS) / 1_000);
-  const beepSamples = Math.round((sampleRate * PX_BEEP_DURATION_MS) / 1_000);
-  const attackSamples = Math.min(
-    beepSamples,
-    Math.round(sampleRate * 0.012),
-  );
-  const releaseSamples = Math.min(
-    beepSamples,
-    Math.round(sampleRate * 0.04),
-  );
-  const out = new Uint8Array((speechSamples + pauseSamples + beepSamples) * 2);
-  out.set(pcm.subarray(0, speechSamples * 2), 0);
+  const ms = (value: number) => Math.round((sampleRate * value) / 1_000);
+  const openingSamples = ms(PX_OPENING_MS);
+  const openingPauseSamples = ms(PX_OPENING_PAUSE_MS);
+  const closingPauseSamples = ms(PX_CLOSING_PAUSE_MS);
+  const closingSamples = ms(PX_CLOSE_BEEP_DURATION_MS);
+  const speechStart = openingSamples + openingPauseSamples;
+  const totalSamples = speechStart + speechSamples + closingPauseSamples +
+    closingSamples;
+  const out = new Uint8Array(totalSamples * 2);
   const view = new DataView(out.buffer);
-  const beepStart = speechSamples + pauseSamples;
-  for (let i = 0; i < beepSamples; i += 1) {
-    let gain = 1;
-    if (i < attackSamples) {
-      gain = Math.min(gain, 0.5 - 0.5 * Math.cos((Math.PI * i) / attackSamples));
+  writeOpeningBeep(view, 0, sampleRate);
+
+  const input = new DataView(pcm.buffer, pcm.byteOffset, speechSamples * 2);
+  const highPass = biquad("highpass", RADIO_HIGH_PASS_HZ, sampleRate);
+  const lowPass = biquad(
+    "lowpass",
+    Math.min(RADIO_LOW_PASS_HZ, sampleRate * 0.45),
+    sampleRate,
+  );
+  const threshold = Math.pow(10, RADIO_COMPRESSOR_THRESHOLD_DB / 20);
+  const attackCoef = Math.exp(-1 / (sampleRate * 0.005));
+  const releaseCoef = Math.exp(-1 / (sampleRate * 0.12));
+  let envelope = 0;
+  let hissState = 0x1f123bb5;
+  let hissSmooth = 0;
+  for (let i = 0; i < speechSamples; i += 1) {
+    const raw = input.getInt16(i * 2, true) / 32_768;
+    const filtered = biquadStep(lowPass, biquadStep(highPass, raw));
+    // Compressor simples 3:1 acima de -18 dBFS, com ganho de
+    // compensação leve; o teto macio evita estourar no pico.
+    const level = Math.abs(filtered);
+    const coef = level > envelope ? attackCoef : releaseCoef;
+    envelope = coef * envelope + (1 - coef) * level;
+    let gain = 1.18;
+    if (envelope > threshold) {
+      const excessDb = 20 * Math.log10(envelope / threshold);
+      const reductionDb = excessDb * (1 - 1 / RADIO_COMPRESSOR_RATIO);
+      gain *= Math.pow(10, -reductionDb / 20);
     }
-    const fromEnd = beepSamples - 1 - i;
-    if (fromEnd < releaseSamples) {
-      gain = Math.min(
-        gain,
-        0.5 - 0.5 * Math.cos((Math.PI * fromEnd) / releaseSamples),
-      );
-    }
-    const wave = Math.sin((2 * Math.PI * PX_BEEP_FREQUENCY_HZ * i) / sampleRate);
+    // Chiado determinístico de fundo, suavizado pra não chiar agudo.
+    hissState = (Math.imul(hissState, 1_103_515_245) + 12_345) & 0x7fffffff;
+    const hissRaw = hissState / 0x40000000 - 1;
+    hissSmooth += 0.18 * (hissRaw - hissSmooth);
+    const hiss = (hissSmooth * RADIO_HISS_AMPLITUDE) / 32_768;
+    const mixed = filtered * gain + hiss;
+    const limited = Math.tanh(mixed * 1.4) / Math.tanh(1.4);
+    const clamped = Math.max(-1, Math.min(1, limited));
     view.setInt16(
-      (beepStart + i) * 2,
-      Math.round(PX_BEEP_AMPLITUDE * gain * wave),
+      (speechStart + i) * 2,
+      Math.round(clamped * 32_767),
       true,
     );
   }
+
+  writeClosingBeep(
+    view,
+    speechStart + speechSamples + closingPauseSamples,
+    sampleRate,
+  );
   return out;
 }
 
@@ -5999,9 +6163,13 @@ export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> 
           contents: [{
             role: "user",
             parts: [{
-              text:
-                "Fale em português brasileiro, com voz jovem, animada e natural, " +
-                `ritmo de conversa, sem ler pontuação: ${spoken}`,
+              // Só o texto falado, sem instrução de estilo junto:
+              // a voz Fenrir já foi escolhida pelo Daniel e a
+              // instrução ("fale em português brasileiro, com voz
+              // jovem...") corria o risco de ser lida em voz alta
+              // pelo modelo ou vazar pra tela. Direção interna não
+              // entra no mesmo campo do texto que vai ser falado.
+              text: spoken,
             }],
           }],
           generationConfig: {
@@ -6068,9 +6236,13 @@ export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> 
     if (rawPcm.length < sampleRate * 2 * 0.1) {
       return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
     }
-    // Fala limpa + bip de PX no fim: a duração que o app mostra já
-    // conta pausa e bip, senão a barra de progresso mente no final.
-    const finalPcm = appendPxBeep(cleanVoicePcm(rawPcm, sampleRate), sampleRate);
+    // Fala limpa + efeito leve de rádio PX com beep de abertura e
+    // fechamento: a duração que o app mostra já conta beeps e
+    // pausas, senão a barra de progresso mente nas pontas.
+    const finalPcm = applyRadioPxVoice(
+      cleanVoicePcm(rawPcm, sampleRate),
+      sampleRate,
+    );
     return {
       ok: true,
       audio: {
