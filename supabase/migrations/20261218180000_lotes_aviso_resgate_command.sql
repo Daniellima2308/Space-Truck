@@ -51,10 +51,11 @@ CREATE TABLE IF NOT EXISTS public.waitlist_batch_members (
   notification_channel TEXT NOT NULL DEFAULT 'email'
     CHECK (notification_channel IN ('email')),
   notification_status TEXT NOT NULL DEFAULT 'pending'
-    CHECK (notification_status IN ('pending', 'sent', 'failed')),
+    CHECK (notification_status IN ('pending', 'sending', 'sent', 'failed')),
   notification_attempts INT NOT NULL DEFAULT 0 CHECK (notification_attempts >= 0),
   notified_at TIMESTAMPTZ,
   notification_error TEXT,
+  notification_claimed_at TIMESTAMPTZ,
   PRIMARY KEY (batch_id, user_id)
 );
 ALTER TABLE public.waitlist_batch_members ENABLE ROW LEVEL SECURITY;
@@ -285,6 +286,16 @@ BEGIN
     RAISE EXCEPTION 'Admin only';
   END IF;
   PERFORM pg_advisory_xact_lock(hashtext('waitlist_batches'));
+  -- Só rascunho cancela: conferir o estado sob o bloqueio ANTES de
+  -- excluir membros, senão um cancelamento tardio apagaria o
+  -- histórico e os avisos de um lote já liberado.
+  IF NOT EXISTS (
+    SELECT 1 FROM public.waitlist_batches
+    WHERE id = p_batch_id AND status = 'draft'
+    FOR UPDATE
+  ) THEN
+    RETURN FALSE;
+  END IF;
   -- Cancelar devolve as pessoas pra fila na mesma ordem (created_at
   -- nunca muda) e libera o vínculo pra um próximo rascunho.
   DELETE FROM public.waitlist_batch_members WHERE batch_id = p_batch_id;
@@ -296,6 +307,37 @@ $$;
 REVOKE ALL ON FUNCTION public.admin_cancel_waitlist_batch(UUID) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.admin_cancel_waitlist_batch(UUID) TO authenticated;
 
+
+-- Reconhece o benefício a partir das confirmações, onde quer que a
+-- pessoa esteja: o terceiro parceiro pode confirmar depois da última
+-- visita à fila e a aprovação pode vir antes de ela voltar. Sem isto,
+-- o mês grátis nunca apareceria pra quem já entrou.
+CREATE OR REPLACE FUNCTION public.register_referral_reward_if_earned(p_user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+VOLATILE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  confirmed_total BIGINT;
+BEGIN
+  SELECT count(*) INTO confirmed_total
+  FROM public.profiles p
+  JOIN auth.users u ON u.id = p.user_id
+  WHERE p.referred_by = p_user_id
+    AND u.email_confirmed_at IS NOT NULL;
+  IF confirmed_total >= 3 THEN
+    INSERT INTO public.waitlist_referral_rewards (user_id, confirmed_referrals_at_earn)
+    VALUES (p_user_id, confirmed_total)
+    ON CONFLICT (user_id) DO NOTHING;
+    RETURN TRUE;
+  END IF;
+  RETURN FALSE;
+END;
+$$;
+REVOKE ALL ON FUNCTION public.register_referral_reward_if_earned(UUID) FROM PUBLIC;
+
 -- Plano vigente + estado do benefício (leitura do próprio usuário) ---
 CREATE OR REPLACE FUNCTION public.get_my_plan()
 RETURNS TABLE (
@@ -306,7 +348,7 @@ RETURNS TABLE (
   can_redeem_free_month BOOLEAN
 )
 LANGUAGE plpgsql
-STABLE
+VOLATILE
 SECURITY DEFINER
 SET search_path = public
 AS $$
@@ -320,6 +362,8 @@ BEGIN
   IF auth.uid() IS NULL THEN
     RAISE EXCEPTION 'Authentication required';
   END IF;
+
+  PERFORM public.register_referral_reward_if_earned(auth.uid());
 
   SELECT g.plan, g.ends_at INTO active_plan, active_ends
   FROM public.user_plan_grants g
@@ -390,6 +434,9 @@ BEGIN
          )
   INTO approved, earned;
 
+  IF NOT earned THEN
+    earned := public.register_referral_reward_if_earned(auth.uid());
+  END IF;
   IF NOT earned THEN
     RAISE EXCEPTION 'Free month not earned yet';
   END IF;

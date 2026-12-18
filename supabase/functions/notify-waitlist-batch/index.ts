@@ -81,16 +81,41 @@ Deno.serve(async (req) => {
     return json({ error: "Admin only" }, 403);
   }
 
-  const { data: members, error: membersError } = await admin
+  const { data: candidates, error: membersError } = await admin
     .from("waitlist_batch_members")
     .select("user_id, notification_attempts, waitlist_batches!inner(batch_number, status)")
-    .in("notification_status", ["pending", "failed"])
+    .in("notification_status", ["pending", "failed", "sending"])
     .eq("waitlist_batches.status", "released")
     .limit(200);
   if (membersError) {
     return json({ error: membersError.message }, 500);
   }
-  if (!members || members.length === 0) {
+  if (!candidates || candidates.length === 0) {
+    return json({ sent: 0, failed: 0, pending: 0, configured: true });
+  }
+
+  // Reserva atômica por aviso: dois disparos simultâneos não enviam o
+  // mesmo e-mail. Quem não consegue reservar, pula. Reserva velha
+  // (execução morreu no meio) volta a ser disputável após 15 minutos.
+  const staleBefore = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  const members = [];
+  for (const candidate of candidates) {
+    const { data: claimed } = await admin
+      .from("waitlist_batch_members")
+      .update({
+        notification_status: "sending",
+        notification_claimed_at: new Date().toISOString(),
+      })
+      .eq("user_id", candidate.user_id)
+      .or(
+        `notification_status.in.(pending,failed),and(notification_status.eq.sending,notification_claimed_at.lt.${staleBefore})`,
+      )
+      .select("user_id");
+    if (claimed && claimed.length > 0) {
+      members.push(candidate);
+    }
+  }
+  if (members.length === 0) {
     return json({ sent: 0, failed: 0, pending: 0, configured: true });
   }
 

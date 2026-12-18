@@ -32,8 +32,12 @@ aviso é fingido. WhatsApp: não existe canal de envio real no repo
 hoje (RodoZap não está integrado); quando existir, entra como segundo
 canal na mesma função.
 
-Deploy da função: workflow `deploy-supabase-function.yml` com
-`function_name=notify-waitlist-batch` (manual, depois do merge).
+Deploy da função: o workflow `deploy-supabase-function.yml` ainda não
+lista `notify-waitlist-batch` nas opções (o app do Muse não tem
+permissão de workflows pra adicionar). Até lá, deploy manual com a
+Supabase CLI logada: `supabase functions deploy notify-waitlist-batch
+--project-ref mjkmgnyxiyyuibrmvuqt --yes`. Adicionar a opção no
+workflow é um clique do Daniel no GitHub.
 
 ## Resgate do mês Command
 
