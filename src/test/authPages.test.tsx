@@ -117,6 +117,8 @@ describe("RegisterPage", () => {
     expect(arg.options.data.full_name).toBe("Daniel");
     expect(arg.options.data.legal_acceptance.version).toBe(LEGAL_TERMS_VERSION);
     expect(arg.options.data.legal_acceptance.accepted_at).toBeTruthy();
+    expect(arg.options.data.legal_acceptance.version).toBe("1.2");
+    expect(arg.options.data.legal_acceptance.marketing_consent).toBe(false);
     expect(arg.options.emailRedirectTo).toMatch(/\/aguardando$/);
   });
 

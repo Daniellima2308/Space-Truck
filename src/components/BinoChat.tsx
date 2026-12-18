@@ -1933,7 +1933,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // foto ou áudio pro Bino, uma vez por aparelho.
   const [showMediaLegalNotice, setShowMediaLegalNotice] = useState(false);
   const pendingMediaActionRef = useRef<(() => void) | null>(null);
+  const mediaLegalSeenRef = useRef(false);
   const mediaLegalSeen = () => {
+    if (mediaLegalSeenRef.current) return true;
     try {
       return window.localStorage.getItem("space-truck:bino-media-legal-v12") === "1";
     } catch {
@@ -1949,6 +1951,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     setShowMediaLegalNotice(true);
   };
   const confirmMediaLegal = () => {
+    mediaLegalSeenRef.current = true;
     try {
       window.localStorage.setItem("space-truck:bino-media-legal-v12", "1");
     } catch {
