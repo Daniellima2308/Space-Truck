@@ -119,6 +119,25 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     );
   });
 
+  it("segundo toque durante a contagem remota não dispara outra exclusão (#266)", async () => {
+    renderPage([]);
+    let resolveCounts!: (v: { openCount: number; finishedCount: number }) => void;
+    getVehicleTripCountsMock.mockImplementation(
+      () => new Promise((resolve) => { resolveCounts = resolve; }),
+    );
+    const button = getDeleteButton();
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    expect(getVehicleTripCountsMock).toHaveBeenCalledTimes(1);
+    expect(button).toBeDisabled();
+
+    resolveCounts({ openCount: 0, finishedCount: 0 });
+    await waitFor(() => {
+      expect(deleteVehicleMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("não exclui se o motorista recusar a confirmação", async () => {
     confirmMock.mockReturnValue(false);
     renderPage([]);
