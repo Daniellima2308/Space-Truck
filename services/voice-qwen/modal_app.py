@@ -69,7 +69,7 @@ secret = modal.Secret.from_name(SECRET_NAME)
 # Utilidades puras (sem GPU): texto, WAV PCM16, cache, autenticação
 # --------------------------------------------------------------------------
 
-_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÀ-Ú0-9\"“'‘(])")
+_SENTENCE_END = re.compile(r"(?<=[.!?…]) (?=[A-ZÀ-Ú0-9\"“'‘(])")
 
 
 def chunk_text(text: str, max_chars: int = 240) -> list[tuple[str, int]]:
