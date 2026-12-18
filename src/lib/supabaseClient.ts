@@ -62,12 +62,9 @@ async function getFunctionsHttpBodyDetail(
         error?: unknown;
         message?: unknown;
       };
-      const detail =
-        typeof parsed.error === "string"
-          ? parsed.error
-          : typeof parsed.message === "string"
-            ? parsed.message
-            : null;
+      let detail: string | null = null;
+      if (typeof parsed.error === "string") detail = parsed.error;
+      else if (typeof parsed.message === "string") detail = parsed.message;
       return detail && detail.length > 0 ? detail : null;
     } catch {
       return raw;
