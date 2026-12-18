@@ -31,6 +31,14 @@ on:
         options:
           - 'NO'
           - 'APPLY'
+      include_all_migration:
+        description: 'Out-of-order migration authorized for --include-all (exact filename only)'
+        required: true
+        default: 'NO'
+        type: choice
+        options:
+          - 'NO'
+          - '20261217210000_waitlist_presente_indicacao.sql'
 
 permissions:
   contents: read
@@ -55,6 +63,7 @@ jobs:
       # Pushes to main are preview-only. A hosted write requires a manual dispatch.
       DRY_RUN: ${{ github.event_name != 'workflow_dispatch' || inputs.dry_run == 'true' }}
       CONFIRM_PRODUCTION: ${{ github.event_name == 'workflow_dispatch' && github.actor == 'Daniellima2308' && github.triggering_actor == 'Daniellima2308' && inputs.confirm_production == 'APPLY' }}
+      INCLUDE_ALL_MIGRATION: ${{ github.event_name == 'workflow_dispatch' && inputs.include_all_migration || 'NO' }}
 
     steps:
       - name: Setup Supabase CLI
@@ -141,7 +150,10 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-        run: supabase db push --dry-run --remote
+        run: |
+          # Preview is read-only, so include out-of-order files to name every
+          # pending migration. Applying them still requires the scoped input.
+          supabase db push --dry-run --include-all --remote | tee /tmp/pending-migrations.txt
 
       - name: Deploy Supabase migrations
         if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION == 'true'
@@ -150,7 +162,26 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-        run: supabase db push --yes --remote
+        run: |
+          if [ "$INCLUDE_ALL_MIGRATION" = "NO" ]; then
+            supabase db push --yes --remote
+            exit 0
+          fi
+
+          if [ "$INCLUDE_ALL_MIGRATION" != "20261217210000_waitlist_presente_indicacao.sql" ]; then
+            echo "::error::--include-all is authorized only for 20261217210000_waitlist_presente_indicacao.sql."
+            exit 1
+          fi
+
+          pending="$(grep -Eo '[0-9]{14}_[A-Za-z0-9_]+\.sql' /tmp/pending-migrations.txt | sort -u || true)"
+          echo "Pending migrations from preview:"
+          echo "$pending"
+          if [ "$pending" != "$INCLUDE_ALL_MIGRATION" ]; then
+            echo "::error::Refusing --include-all: pending migrations are not exactly $INCLUDE_ALL_MIGRATION."
+            exit 1
+          fi
+
+          supabase db push --yes --include-all --remote
 
       - name: Dry run completed
         if: env.DRY_RUN == 'true'
