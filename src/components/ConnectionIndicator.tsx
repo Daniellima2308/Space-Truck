@@ -2,11 +2,6 @@ import { useState, useEffect } from "react";
 import { usePendingOfflineCount } from "@/hooks/usePendingOfflineCount";
 import { useAuth } from "@/context/auth-context";
 import { FontAwesomeIcon, iconCloudOff, iconRefreshCw } from "@/lib/icons";
-import {
-  adoptVerifiedLegacyActions,
-  readLegacyRecoveryInventory,
-  verifyLegacyReferences,
-} from "@/lib/legacyOfflineRecovery";
 
 export function ConnectionIndicator() {
   const [online, setOnline] = useState(navigator.onLine);
@@ -36,6 +31,9 @@ export function ConnectionIndicator() {
    */
   async function handleLegacyRecovery() {
     if (!user?.id || recovering) return;
+    // Import dinâmico: o indicador não carrega o cliente Supabase à toa.
+    const { adoptVerifiedLegacyActions, readLegacyRecoveryInventory, verifyLegacyReferences } =
+      await import("@/lib/legacyOfflineRecovery");
     const inventory = readLegacyRecoveryInventory();
     if (inventory.unreadable || inventory.total === 0) {
       setRecoveryMessage("Os registros antigos estão ilegíveis e foram preservados. Procure o suporte sem limpar os dados.");

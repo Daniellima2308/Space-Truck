@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";
 
-vi.mock("@/integrations/supabase/client", () => ({
-  supabase: { from: vi.fn() },
-}));
+const supabaseMock = vi.hoisted(() => ({ from: vi.fn() }));
+vi.mock("@/integrations/supabase/client", () => ({ supabase: supabaseMock }));
 
 import {
   adoptVerifiedLegacyActions,
   readLegacyRecoveryInventory,
+  verifyLegacyReferences,
 } from "@/lib/legacyOfflineRecovery";
 import { getOfflineQueue } from "@/lib/offlineQueue";
 
@@ -113,6 +113,18 @@ describe("recuperação assistida da fila legada (#245 fatia 5)", () => {
     await adoptVerifiedLegacyActions("user-a", new Set([`trips:${TRIP}`]), true);
     window.removeEventListener("copiloto-offline-queue-enqueued", listener);
     expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it("confere referências no servidor filtrando pela conta da sessão", async () => {
+    const inMock = vi.fn().mockResolvedValue({ data: [{ id: TRIP }], error: null });
+    const eqMock = vi.fn(() => ({ in: inMock }));
+    supabaseMock.from.mockReturnValue({ select: vi.fn(() => ({ eq: eqMock })) });
+    const verified = await verifyLegacyReferences("user-a", [
+      { fingerprint: "x", type: "addExpense", references: [{ table: "trips", id: TRIP }], blockedReason: null },
+    ]);
+    expect(supabaseMock.from).toHaveBeenCalledWith("trips");
+    expect(eqMock).toHaveBeenCalledWith("user_id", "user-a");
+    expect(verified).toEqual(new Set([`trips:${TRIP}`]));
   });
 
   it("repetir a recuperação não duplica o que já foi adotado", async () => {
