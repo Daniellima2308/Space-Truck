@@ -10,7 +10,7 @@
  * e no script das páginas estáticas, e subir a versão legal.
  *
  * Responsável definido pelo Daniel em 2026-12-18. Não inventar CNPJ
- * nem endereço residencial. V1.2 ainda não validada pela advogada.
+ * nem endereço residencial. V1.2 aprovada por Desiree de Souza Borba, OAB/RS 97.724 (informado pelo Daniel em 2026-12-18).
  */
 export const BILLING_ENABLED = false;
 
