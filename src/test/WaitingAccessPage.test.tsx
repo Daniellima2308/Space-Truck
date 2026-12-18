@@ -130,7 +130,8 @@ describe("WaitingAccessPage", () => {
     expect((await screen.findAllByText(/Nº 042/)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/1 mês grátis no lançamento/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Mês grátis liberado/i)).toBeInTheDocument();
-    expect(screen.getByText(/\/i\/7K2QX9/)).toBeInTheDocument();
+    // v6: link curto aparece na prévia da mensagem do WhatsApp e no campo de copiar.
+    expect(screen.getAllByText(/\/i\/7K2QX9/)).toHaveLength(2);
     expect(screen.getByRole("heading", { name: /Você ganhou 1 mês grátis no plano command/i })).toBeInTheDocument();
     expect(screen.getByText(/Mensagem que vai no WhatsApp/i)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Enviar no WhatsApp/i })).toBeInTheDocument();
