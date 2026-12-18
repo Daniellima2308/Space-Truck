@@ -97,12 +97,18 @@
 //                              ATENÇÃO: o ID no Workers AI inclui o prefixo
 //                              "@cf/". Sem ele o Cloudflare devolve 404.
 //   BINO_PROVIDER_ORDER       (opcional, padrão "gemini,groq,openrouter,cloudflare")
-//   BINO_GEMINI_TTS_MODEL         (opcional, padrão "gemini-3.8-flash-lite-tts")
-//   BINO_GEMINI_TTS_FALLBACK_MODEL (opcional, padrão "gemini-3.8-flash-tts";
-//                              tentado uma vez quando o principal devolve 429)
-//   BINO_GEMINI_TTS_VOICE         (opcional, padrão "Fenrir")
+//   BINO_FABER_TTS_URL            (serviço faber/Piper, Cloud Run; POST /tts)
+//   BINO_FABER_TTS_TOKEN          (Bearer do serviço faber)
+//   BINO_QWEN_TTS_URL             (serviço Qwen premium, Modal; POST /tts)
+//   BINO_QWEN_TTS_TOKEN           (Bearer do serviço Qwen)
+//   BINO_VOICE_COMMAND_USER_IDS   (user_ids Command, separados por vírgula;
+//                              até existir tabela de planos, é a flag)
+//   BINO_VOICE_ORBIT_USER_IDS     (user_ids Orbit, separados por vírgula)
+//   BINO_VOICE_FORCE_PLAN         (gratis|orbit|command, só teste do Daniel)
+//   BINO_VOICE_FREE_DAILY_LIMIT   (opcional, padrão 10 falas Ouvir no grátis)
 //   BINO_DAILY_LIMIT_CHAT         (opcional, padrão 30)
-//   BINO_DAILY_LIMIT_VOICE        (opcional, padrão 60 falas do botão Ouvir)
+//   BINO_DAILY_LIMIT_VOICE        (opcional, padrão 60 falas Ouvir no Orbit)
+//   BINO_VOICE_COMMAND_DAILY_LIMIT (opcional, padrão 120 falas Ouvir Command)
 //   BINO_DAILY_LIMIT_MODERATION   (opcional, padrão 100)
 //   BINO_ADMIN_USER_IDS       (opcional, user_ids separados por vírgula)
 //
@@ -5769,37 +5775,36 @@ export async function analyzeImage(
 }
 
 // ---------------------------------------------------------------------------
-// Voz do Bino — Gemini TTS (Ouvir + resposta a áudio)
+// Voz do Bino por plano (decisão do Daniel em 18/12/2026)
 // ---------------------------------------------------------------------------
-// Mesma chave do Gemini, modelo de voz próprio. O padrão é o
-// Flash-Lite TTS atual (o preview 2.5 aposenta em 18/12/2026) com a
-// voz Fenrir, escolhida pelo Daniel ouvindo as provas das vozes:
-// consistente em todo lugar onde o Bino fala. O texto é sanitizado
-// ANTES de falar (CPF/placa/telefone nunca são falados), o áudio
-// gerado volta inline e não fica guardado no servidor. Falha de voz
-// nunca derruba a conversa: quem chama devolve o texto e o app cai
-// pra voz do celular avisando. Toda fala sai com efeito leve de
-// rádio PX e beep de abertura/fechamento emendados no áudio
-// (applyRadioPxVoice).
+// Fenrir/Gemini TTS fora: custo por fala comia o plano barato.
+// Grátis e Orbit: faber (Piper pt_BR-faber-medium, serviço próprio
+// Cloud Run, custo perto de zero). Command: Qwen3-TTS 1.7B-Base
+// clonando o timbre da faber (Modal GPU, custo perto de zero no
+// começo). Qualidade sobe conforme o plano; Command sem GPU cai
+// pra faber — nunca mudo, nunca voz genérica do celular como
+// principal. Texto sanitizado ANTES de falar; áudio volta inline
+// e não fica guardado (só cache curto em memória por hash do
+// texto já sanitizado, pra frase repetida não gerar de novo).
+// Toda fala sai com efeito leve de rádio PX e beeps Baofeng
+// (applyRadioPxVoice), igual nos dois timbres.
 
-export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
-// Reserva quando o modelo principal bate no limite (429, cota grátis
-// esgotada): mesma voz Fenrir, uma tentativa só. Se os dois derem
-// 429, o motivo vira "voz_limite" pro app avisar o limite de verdade
-// em vez de culpar o sinal e mandar tocar de novo à toa.
-export const FALLBACK_GEMINI_TTS_MODEL = "gemini-3.8-flash-tts";
-export const DEFAULT_GEMINI_TTS_VOICE = "Fenrir";
+export type VoicePlan = "gratis" | "orbit" | "command";
+export type VoiceProvider = "faber" | "qwen";
+
 export const MAX_VOICE_TEXT_LENGTH = 600;
-const TTS_TIMEOUT_MS = 10_000;
+const TTS_TIMEOUT_MS = 15_000;
+const QWEN_TTS_TIMEOUT_MS = 45_000;
 const TTS_SAMPLE_RATE = 24_000;
 
 export interface BinoVoiceAudio {
   data: string;
   mimeType: "audio/wav";
   durationSeconds: number;
-  provider: "gemini";
+  provider: VoiceProvider;
   model: string;
   voice: string;
+  plan: VoicePlan;
 }
 
 export interface SynthesizeResult {
@@ -5809,6 +5814,45 @@ export interface SynthesizeResult {
   reasonCode?: string;
   definitive?: boolean;
   usage?: { promptTokens: number; audioTokens: number };
+  cached?: boolean;
+}
+
+function csvIncludes(csv: string | undefined, value: string): boolean {
+  return (csv ?? "").split(",").map((v) => v.trim()).filter(Boolean)
+    .includes(value);
+}
+
+/**
+ * Plano de voz do usuário. Ainda não há tabela de planos no banco;
+ * até ela existir, a flag é lista de user_ids por env (Command >
+ * Orbit > grátis). BINO_VOICE_FORCE_PLAN força pra teste.
+ */
+export function resolveVoicePlan(userId: string): VoicePlan {
+  const forced = Deno.env.get("BINO_VOICE_FORCE_PLAN");
+  if (forced === "gratis" || forced === "orbit" || forced === "command") {
+    return forced;
+  }
+  if (csvIncludes(Deno.env.get("BINO_VOICE_COMMAND_USER_IDS"), userId)) {
+    return "command";
+  }
+  if (csvIncludes(Deno.env.get("BINO_VOICE_ORBIT_USER_IDS"), userId)) {
+    return "orbit";
+  }
+  return "gratis";
+}
+
+function envPositiveInt(name: string, fallback: number): number {
+  const value = Number.parseInt(Deno.env.get(name) ?? "", 10);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
+/** Teto diário do botão Ouvir por plano: grátis sente a voz, com limite. */
+export function voiceDailyLimit(plan: VoicePlan): number {
+  if (plan === "command") {
+    return envPositiveInt("BINO_VOICE_COMMAND_DAILY_LIMIT", 120);
+  }
+  if (plan === "orbit") return getDailyLimits().voz;
+  return envPositiveInt("BINO_VOICE_FREE_DAILY_LIMIT", 10);
 }
 
 /** Texto pronto pra falar: sem markdown, sem dado pessoal, curto. */
@@ -5830,13 +5874,6 @@ export function voiceText(text: string): string {
     cut.lastIndexOf("? "),
   );
   return (lastSentence > 200 ? cut.slice(0, lastSentence + 1) : cut).trim();
-}
-
-function base64ToBytes(base64: string): Uint8Array {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -6190,167 +6227,174 @@ export function applyRadioPxVoice(
   return out;
 }
 
-export async function synthesizeSpeech(text: string): Promise<SynthesizeResult> {
+// Cache curto em memória: frase repetida (saudação, confirmação,
+// espera) não gera de novo. Chave é plano + texto já sanitizado;
+// teto de entradas com descarte da mais antiga. Não é arquivo:
+// morre com o isolate e nunca guarda texto fora da memória.
+const VOICE_CACHE_MAX = 50;
+const voiceCache = new Map<string, BinoVoiceAudio>();
+
+export function clearVoiceCacheForTests(): void {
+  voiceCache.clear();
+}
+
+function voiceCacheKey(plan: VoicePlan, spoken: string): string {
+  let hash = 0x811c9dc5;
+  const input = `${plan}\n${spoken}`;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `${plan}:${hash.toString(16)}:${spoken.length}`;
+}
+
+interface VoiceServiceConfig {
+  provider: VoiceProvider;
+  url: string;
+  token: string;
+  model: string;
+  voice: string;
+  timeoutMs: number;
+}
+
+function voiceServiceConfig(provider: VoiceProvider): VoiceServiceConfig | null {
+  const url = Deno.env.get(
+    provider === "qwen" ? "BINO_QWEN_TTS_URL" : "BINO_FABER_TTS_URL",
+  )?.trim();
+  const token = Deno.env.get(
+    provider === "qwen" ? "BINO_QWEN_TTS_TOKEN" : "BINO_FABER_TTS_TOKEN",
+  )?.trim();
+  if (!url || !token) return null;
+  return {
+    provider,
+    url: url.replace(/\/+$/, ""),
+    token,
+    model: provider === "qwen"
+      ? "qwen3-tts-1.7b-base-clone-faber"
+      : "piper-pt_BR-faber-medium",
+    voice: provider === "qwen" ? "qwen-faber" : "faber",
+    timeoutMs: provider === "qwen" ? QWEN_TTS_TIMEOUT_MS : TTS_TIMEOUT_MS,
+  };
+}
+
+/** Ordem de tentativa por plano: Command premium com faber de reserva. */
+export function voiceProviderOrder(plan: VoicePlan): VoiceProvider[] {
+  return plan === "command" ? ["qwen", "faber"] : ["faber"];
+}
+
+export async function synthesizeSpeech(
+  text: string,
+  plan: VoicePlan = "gratis",
+): Promise<SynthesizeResult> {
   const spoken = voiceText(text);
   if (!spoken) {
     return { ok: false, status: 422, reasonCode: "voz_sem_texto", definitive: true };
   }
-  const gemini = getProviderConfigs().find((provider) => provider.name === "gemini");
-  if (!gemini?.apiKey) {
+  const cacheKey = voiceCacheKey(plan, spoken);
+  const cached = voiceCache.get(cacheKey);
+  if (cached) return { ok: true, audio: cached, cached: true };
+
+  let lastFailure: SynthesizeResult | null = null;
+  let anyConfigured = false;
+  for (const provider of voiceProviderOrder(plan)) {
+    const config = voiceServiceConfig(provider);
+    if (!config) continue;
+    anyConfigured = true;
+    const result = await synthesizeWithService(spoken, plan, config);
+    if (result.ok && result.audio) {
+      if (voiceCache.size >= VOICE_CACHE_MAX) {
+        const oldest = voiceCache.keys().next().value;
+        if (oldest !== undefined) voiceCache.delete(oldest);
+      }
+      voiceCache.set(cacheKey, result.audio);
+      return result;
+    }
+    lastFailure = result;
+  }
+  if (!anyConfigured) {
+    // Serviço de voz ainda não ligado (conta/deploy pendente):
+    // erro honesto de configuração, nunca voz paga escondida.
     return { ok: false, status: 502, reasonCode: "voz_configuracao", definitive: true };
   }
-  const model = Deno.env.get("BINO_GEMINI_TTS_MODEL") ?? DEFAULT_GEMINI_TTS_MODEL;
-  const voice = Deno.env.get("BINO_GEMINI_TTS_VOICE") ?? DEFAULT_GEMINI_TTS_VOICE;
-  const primary = await synthesizeWithModel(spoken, model, voice, gemini.apiKey);
-  if (primary.ok || primary.status !== 429) return primary;
-  // Limite do modelo principal (cota grátis esgotada, visto em
-  // produção em 17/12/2026): tenta UMA vez o modelo reserva, com a
-  // mesma voz. Tocar de novo no mesmo modelo só repetia o 429.
-  const fallbackModel = Deno.env.get("BINO_GEMINI_TTS_FALLBACK_MODEL") ??
-    FALLBACK_GEMINI_TTS_MODEL;
-  if (fallbackModel === model) {
-    return { ok: false, status: 429, reasonCode: "voz_limite" };
-  }
-  const fallback = await synthesizeWithModel(
-    spoken,
-    fallbackModel,
-    voice,
-    gemini.apiKey,
-  );
-  if (fallback.ok) return fallback;
-  if (fallback.status === 429) {
-    // Os dois no limite: motivo honesto pro app não culpar o sinal
-    // nem entrar em retry inútil.
-    return { ok: false, status: 429, reasonCode: "voz_limite" };
-  }
-  return fallback;
+  return lastFailure ?? { ok: false, status: 503, reasonCode: "voz_indisponivel" };
 }
 
-async function synthesizeWithModel(
+async function synthesizeWithService(
   spoken: string,
-  model: string,
-  voice: string,
-  apiKey: string,
+  plan: VoicePlan,
+  config: VoiceServiceConfig,
 ): Promise<SynthesizeResult> {
   let response: Response;
   try {
-    response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({
-          contents: [{
-            role: "user",
-            parts: [{
-              // Só o texto falado, sem instrução de estilo junto:
-              // a voz Fenrir já foi escolhida pelo Daniel e a
-              // instrução ("fale em português brasileiro, com voz
-              // jovem...") corria o risco de ser lida em voz alta
-              // pelo modelo ou vazar pra tela. Direção interna não
-              // entra no mesmo campo do texto que vai ser falado.
-              text: spoken,
-            }],
-          }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
-            },
-          },
-        }),
-        signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+    response = await fetch(`${config.url}/tts`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${config.token}`,
       },
-    );
+      // Só o texto falado, já sanitizado: nenhuma instrução junto.
+      body: JSON.stringify({ text: spoken }),
+      signal: AbortSignal.timeout(config.timeoutMs),
+    });
   } catch (error) {
     console.error("[bino] tts_error", {
-      model,
+      provider: config.provider,
       error: error instanceof Error ? error.name : "unknown",
     });
     return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
   }
   if (!response.ok) {
-    console.error("[bino] tts_failed", { model, status: response.status });
+    console.error("[bino] tts_failed", {
+      provider: config.provider,
+      status: response.status,
+    });
     return {
       ok: false,
-      status: response.status === 429 ? 429 : 503,
+      status: 503,
       reasonCode: "voz_indisponivel",
       definitive: [400, 401, 403, 404].includes(response.status),
     };
   }
-  let data: {
-    candidates?: Array<{
-      content?: { parts?: Array<Record<string, unknown>> };
-    }>;
-    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
-  };
+  let wav: Uint8Array;
   try {
-    data = await response.json() as typeof data;
+    wav = new Uint8Array(await response.arrayBuffer());
   } catch {
     return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
   }
-  const parts = data.candidates?.[0]?.content?.parts ?? [];
-  for (const part of parts) {
-    const inline = (part.inlineData ?? part.inline_data) as
-      | { data?: unknown; mimeType?: unknown; mime_type?: unknown }
-      | undefined;
-    if (!inline || typeof inline.data !== "string" || !inline.data) continue;
-    let pcm: Uint8Array;
-    try {
-      pcm = base64ToBytes(inline.data);
-    } catch {
-      return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
-    }
-    // O Gemini pode devolver WAV pronto (com chunk C2PA depois do
-    // áudio) ou PCM cru. Nos dois casos sai daqui um WAV limpo, só
-    // com a fala: metadado nunca vira ruído no final. Menos de 0,1s
-    // é lixo, não fala.
-    const isRiff = pcm.length > 44 &&
-      pcm[0] === 0x52 && pcm[1] === 0x49 && pcm[2] === 0x46 && pcm[3] === 0x46;
-    const extracted = isRiff ? extractWavPcm(pcm) : null;
-    if (isRiff && !extracted) {
-      return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
-    }
-    const sampleRate = extracted?.sampleRate ?? TTS_SAMPLE_RATE;
-    const rawPcm = extracted?.pcm ?? pcm;
-    if (rawPcm.length < sampleRate * 2 * 0.1) {
-      return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
-    }
-    // Fala limpa + efeito leve de rádio PX com beep de abertura e
-    // fechamento: a duração que o app mostra já conta beeps e
-    // pausas, senão a barra de progresso mente nas pontas.
-    const finalPcm = applyRadioPxVoice(
-      cleanVoicePcm(rawPcm, sampleRate),
-      sampleRate,
-    );
-    return {
-      ok: true,
-      audio: {
-        data: pcmToWavBase64(finalPcm, sampleRate),
-        mimeType: "audio/wav",
-        durationSeconds: Math.round((finalPcm.length / (sampleRate * 2)) * 10) / 10,
-        provider: "gemini",
-        model,
-        voice,
-      },
-      usage: {
-        promptTokens: data.usageMetadata?.promptTokenCount ?? 0,
-        audioTokens: data.usageMetadata?.candidatesTokenCount ?? 0,
-      },
-    };
+  const extracted = extractWavPcm(wav);
+  if (!extracted || extracted.pcm.length < extracted.sampleRate * 2 * 0.1) {
+    return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
   }
-  return { ok: false, status: 503, reasonCode: "voz_indisponivel" };
+  const finalPcm = applyRadioPxVoice(
+    cleanVoicePcm(extracted.pcm, extracted.sampleRate),
+    extracted.sampleRate,
+  );
+  return {
+    ok: true,
+    audio: {
+      data: pcmToWavBase64(finalPcm, extracted.sampleRate),
+      mimeType: "audio/wav",
+      durationSeconds: Math.round(
+        (finalPcm.length / (extracted.sampleRate * 2)) * 10,
+      ) / 10,
+      provider: config.provider,
+      model: config.model,
+      voice: config.voice,
+      plan,
+    },
+  };
 }
 
 /** Voz pra resposta a áudio: falha vira aviso, nunca quebra a conversa. */
 async function voiceForReply(
   reply: string,
+  plan: VoicePlan = "gratis",
 ): Promise<{
   voiceAudio?: BinoVoiceAudio;
   voiceFallback?: boolean;
   voiceFallbackReasonCode?: string;
 }> {
-  const spoken = await synthesizeSpeech(reply);
+  const spoken = await synthesizeSpeech(reply, plan);
   if (spoken.ok && spoken.audio) {
     logBino({
       decision: "allow",
@@ -6479,7 +6523,10 @@ export async function handleRequest(req: Request): Promise<Response> {
           400,
         );
       }
-      const voiceRate = checkVoiceRateLimit(userId);
+      const voicePlan = resolveVoicePlan(userId);
+      const voiceRate = checkVoiceRateLimit(userId, {
+        voiceLimit: voiceDailyLimit(voicePlan),
+      });
       if (!voiceRate.allowed) {
         return jsonResponse(
           {
@@ -6491,7 +6538,7 @@ export async function handleRequest(req: Request): Promise<Response> {
           429,
         );
       }
-      const spoken = await synthesizeSpeech(rawText);
+      const spoken = await synthesizeSpeech(rawText, voicePlan);
       if (!spoken.ok || !spoken.audio) {
         // Não ouviu nada, não paga cota: estorna em qualquer falha,
         // senão uma queda do Gemini esgota o Ouvir do dia inteiro.
@@ -6500,9 +6547,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         return jsonResponse(
           {
             ok: false,
-            reason: spoken.reasonCode === "voz_limite"
-              ? "Minha voz bateu no limite de uso agora."
-              : "Minha voz falhou agora.",
+            reason: "Minha voz falhou agora.",
             reasonCode: spoken.reasonCode ?? "voz_indisponivel",
           },
           spoken.status ?? 503,
@@ -6629,7 +6674,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({
       ok: true,
       decision: "reject",
-      ...(audio ? await voiceForReply(rules.reason ?? "") : {}),
+      ...(audio ? await voiceForReply(rules.reason ?? "", resolveVoicePlan(userId)) : {}),
       verdict: "reject",
       reason: rules.reason,
       category: rules.category,
@@ -6654,7 +6699,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       return jsonResponse({
         ok: true,
         decision: "hold",
-        ...(audio ? await voiceForReply(rules.reason ?? "") : {}),
+        ...(audio ? await voiceForReply(rules.reason ?? "", resolveVoicePlan(userId)) : {}),
         verdict: "hold",
         reason: rules.reason,
         category: rules.category,
@@ -6714,7 +6759,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       // Mandou áudio, recebe áudio — também na coleta guiada e no
       // cartão (a fala é o texto da resposta, o cartão ele confere
       // na tela). Falha de voz não quebra: volta voiceFallback.
-      const voice = audio ? await voiceForReply(reply) : {};
+      const voice = audio ? await voiceForReply(reply, resolveVoicePlan(userId)) : {};
       return jsonResponse({
         ok: true,
         decision: "allow",
@@ -7186,7 +7231,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     ok: true,
     decision: "allow",
     role,
-    ...(audio ? await voiceForReply(finalReply) : {}),
+    ...(audio ? await voiceForReply(finalReply, resolveVoicePlan(userId)) : {}),
     // Guarda final já aplicada acima: frase genérica de encerramento
     // cortada e dado pessoal mascarado. A foto nunca é ecoada aqui —
     // a resposta é só texto, no mesmo formato do chat de sempre.

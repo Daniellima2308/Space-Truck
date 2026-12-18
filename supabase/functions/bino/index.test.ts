@@ -74,6 +74,10 @@ import {
   SYSTEM_PROMPTS,
   todaySaoPaulo,
   synthesizeSpeech,
+  resolveVoicePlan,
+  voiceDailyLimit,
+  voiceProviderOrder,
+  clearVoiceCacheForTests,
   transcribeAudio,
   voiceText,
   validateBinoBody,
@@ -768,9 +772,15 @@ const FALLBACK_ENV_KEYS = [
   "BINO_OPENROUTER_MODEL",
   "BINO_OPENROUTER_MODEL_FALLBACK",
   "BINO_CLOUDFLARE_MODEL",
-  "BINO_GEMINI_TTS_MODEL",
-  "BINO_GEMINI_TTS_FALLBACK_MODEL",
-  "BINO_GEMINI_TTS_VOICE",
+  "BINO_FABER_TTS_URL",
+  "BINO_FABER_TTS_TOKEN",
+  "BINO_QWEN_TTS_URL",
+  "BINO_QWEN_TTS_TOKEN",
+  "BINO_VOICE_COMMAND_USER_IDS",
+  "BINO_VOICE_ORBIT_USER_IDS",
+  "BINO_VOICE_FORCE_PLAN",
+  "BINO_VOICE_FREE_DAILY_LIMIT",
+  "BINO_VOICE_COMMAND_DAILY_LIMIT",
 ];
 
 function setFallbackEnv(values: Record<string, string>): () => void {
@@ -3637,14 +3647,15 @@ Deno.test("foto handler: falha transitória cobra o limite uma vez por foto até
 
 Deno.test("regressão handler: texto e áudio continuam respondendo como antes", async () => {
   resetRateLimits();
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste", ...VOICE_ENV });
   const restoreSupabase = setSupabaseEnv();
   const { calls, restore } = stubFetch({
     ...semDadosHandlers(),
+    "faber.exemplo.run.app": () => voiceServiceOk(),
     "generativelanguage.googleapis.com": (call) => {
       const parts = JSON.stringify(call.body);
       // Chamada de transcrição tem o áudio inline; a da resposta, não.
-      if (call.url.includes("-tts")) return geminiTtsOk();
       return parts.includes("audio/webm")
         ? geminiOk("Tem blitz na BR-101?")
         : geminiOk("Não tenho aviso de blitz agora. Segue com cuidado.");
@@ -3674,7 +3685,7 @@ Deno.test("regressão handler: texto e áudio continuam respondendo como antes",
     const geminiCalls = calls.filter((call) =>
       call.url.includes("generativelanguage.googleapis.com")
     );
-    assertEquals(geminiCalls.length, 4);
+    assertEquals(geminiCalls.length, 3);
   } finally {
     restore();
     restoreSupabase();
@@ -5705,29 +5716,51 @@ Deno.test("habilidades handler: legenda de foto não dispara habilidade", async 
   }
 });
 
-// Voz do Bino (Gemini TTS)
+// Voz do Bino por plano (faber/Qwen)
 // ---------------------------------------------------------------------------
 
-function geminiTtsOk(): Response {
-  // 0,5s de PCM silêncio (24 kHz, 16-bit, mono) em base64.
+const VOICE_ENV = {
+  BINO_FABER_TTS_URL: "https://faber.exemplo.run.app",
+  BINO_FABER_TTS_TOKEN: "token-faber-teste",
+  BINO_QWEN_TTS_URL: "https://qwen.exemplo.modal.run",
+  BINO_QWEN_TTS_TOKEN: "token-qwen-teste",
+};
+
+function wavDeTeste(pcm: Uint8Array): Uint8Array {
+  const wav = new Uint8Array(44 + pcm.length);
+  const view = new DataView(wav.buffer);
+  const writeText = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i += 1) {
+      view.setUint8(offset + i, value.charCodeAt(i));
+    }
+  };
+  writeText(0, "RIFF");
+  view.setUint32(4, wav.length - 8, true);
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 24_000, true);
+  view.setUint32(28, 48_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeText(36, "data");
+  view.setUint32(40, pcm.length, true);
+  wav.set(pcm, 44);
+  return wav;
+}
+
+function voiceServiceOk(): Response {
   const pcm = new Uint8Array(24_000);
-  let binary = "";
-  for (let i = 0; i < pcm.length; i += 0x8000) {
-    binary += String.fromCharCode(...pcm.subarray(i, i + 0x8000));
+  const view = new DataView(pcm.buffer);
+  for (let i = 0; i < 12_000; i += 1) {
+    view.setInt16(i * 2, i % 2 === 0 ? 8_000 : -8_000, true);
   }
-  return new Response(
-    JSON.stringify({
-      candidates: [{
-        content: {
-          parts: [{
-            inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: btoa(binary) },
-          }],
-        },
-      }],
-      usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 13 },
-    }),
-    { status: 200, headers: { "Content-Type": "application/json" } },
-  );
+  return new Response(wavDeTeste(pcm).buffer as ArrayBuffer, {
+    status: 200,
+    headers: { "Content-Type": "audio/wav" },
+  });
 }
 
 // WAV do jeito que o Gemini devolve: fala no chunk data e um chunk
@@ -5772,38 +5805,26 @@ function pcmDeTeste(seconds: number, amplitude: number): Uint8Array {
   return pcm;
 }
 
-Deno.test("voz: WAV com C2PA sai só com a fala, sem ruído no final", async () => {
+Deno.test("voz: WAV com chunk extra sai só com a fala, sem ruído no final", async () => {
   const fala = pcmDeTeste(0.5, 8_000);
   const extracted = extractWavPcm(wavComC2pa(fala));
   assertEquals(extracted?.sampleRate, 24_000);
   assertEquals(extracted?.pcm, fala);
   assertEquals(extractWavPcm(new Uint8Array([1, 2, 3])), null);
 
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
-  const wavBase64 = btoa(
-    String.fromCharCode(...wavComC2pa(fala)),
-  );
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ ...VOICE_ENV });
   const { restore } = stubFetch({
-    "generativelanguage.googleapis.com": () =>
-      new Response(
-        JSON.stringify({
-          candidates: [{
-            content: {
-              parts: [{
-                inlineData: { mimeType: "audio/wav", data: wavBase64 },
-              }],
-            },
-          }],
-          usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 13 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
+    "faber.exemplo.run.app": () =>
+      new Response(wavComC2pa(fala).buffer as ArrayBuffer, {
+        status: 200,
+        headers: { "Content-Type": "audio/wav" },
+      }),
   });
   try {
     const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
     assertEquals(result.ok, true);
-    assertEquals(result.audio?.voice, "Fenrir");
-    // 0,5s de fala + beeps de abertura/fechamento e pausas (1,17s → 1,2).
+    assertEquals(result.audio?.voice, "faber");
     assertEquals(result.audio?.durationSeconds, 1.2);
     const decoded = atob(result.audio!.data);
     const beepBytes = Math.round(
@@ -5915,49 +5936,108 @@ Deno.test("voz: texto falado sai sanitizado e sem markdown", () => {
   assert(!spoken.includes("*"));
 });
 
-Deno.test("voz: Gemini TTS com Fenrir devolve WAV tocável e uso", async () => {
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+Deno.test("voz: grátis e Orbit usam faber, Command usa Qwen", async () => {
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ ...VOICE_ENV });
   const { calls, restore } = stubFetch({
-    "generativelanguage.googleapis.com": () => geminiTtsOk(),
+    "faber.exemplo.run.app": () => voiceServiceOk(),
+    "qwen.exemplo.modal.run": () => voiceServiceOk(),
   });
   try {
-    const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
-    assertEquals(result.ok, true);
-    assertEquals(result.audio?.mimeType, "audio/wav");
-    assertEquals(result.audio?.voice, "Fenrir");
-    // 0,5s de fala + beeps de abertura/fechamento e pausas (1,17s → 1,2).
-    assertEquals(result.audio?.durationSeconds, 1.2);
-    assertEquals(result.usage?.audioTokens, 13);
-    assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
-    const config = calls[0].body.generationConfig as {
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } };
-    };
-    assertEquals(
-      config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
-      "Fenrir",
-    );
-    // Só o texto falado vai pro TTS: nenhuma instrução de estilo
-    // junto, pra ela nunca ser lida em voz alta nem vazar pra tela.
-    const contents = calls[0].body.contents as Array<{
-      parts: Array<{ text: string }>;
-    }>;
-    assertEquals(contents[0].parts[0].text, "Opa, e aí? Bora pra estrada.");
-    // WAV de verdade: cabeçalho RIFF.
-    assert(atob(result.audio!.data).startsWith("RIFF"));
+    const gratis = await synthesizeSpeech("Opa, e aí? Bora pra estrada.", "gratis");
+    assertEquals(gratis.audio?.voice, "faber");
+    assertEquals(gratis.audio?.plan, "gratis");
+    const orbit = await synthesizeSpeech("Segue o trecho, parceiro.", "orbit");
+    assertEquals(orbit.audio?.voice, "faber");
+    const command = await synthesizeSpeech("Opa, e aí? Bora pra estrada.", "command");
+    assertEquals(command.audio?.voice, "qwen-faber");
+    assertEquals(command.audio?.provider, "qwen");
+    assertEquals(calls.length, 3);
+    assert(calls[0].url.includes("faber.exemplo"));
+    assert(calls[2].url.includes("qwen.exemplo"));
+    assertEquals(calls[0].body.text, "Opa, e aí? Bora pra estrada.");
+    assert(atob(gratis.audio!.data).startsWith("RIFF"));
   } finally {
     restore();
     restoreEnv();
   }
 });
 
-Deno.test("voz: falha do TTS não é definitiva em queda e cota de voz tem teto", async () => {
-  resetRateLimits();
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
-  const { restore } = stubFetch({
-    "generativelanguage.googleapis.com": () => httpError(503),
+Deno.test("voz: plano resolve por flag e limite grátis é menor", () => {
+  const restoreEnv = setFallbackEnv({
+    BINO_VOICE_COMMAND_USER_IDS: "user-command",
+    BINO_VOICE_ORBIT_USER_IDS: "user-orbit",
   });
   try {
-    const result = await synthesizeSpeech("Opa!");
+    assertEquals(resolveVoicePlan("user-command"), "command");
+    assertEquals(resolveVoicePlan("user-orbit"), "orbit");
+    assertEquals(resolveVoicePlan("qualquer"), "gratis");
+    assertEquals(voiceProviderOrder("command"), ["qwen", "faber"]);
+    assertEquals(voiceProviderOrder("orbit"), ["faber"]);
+    assert(voiceDailyLimit("gratis") < voiceDailyLimit("orbit"));
+    assert(voiceDailyLimit("command") > voiceDailyLimit("orbit"));
+  } finally {
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: Command sem GPU cai pra faber, nunca mudo", async () => {
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ ...VOICE_ENV });
+  const { calls, restore } = stubFetch({
+    "qwen.exemplo.modal.run": () => httpError(503),
+    "faber.exemplo.run.app": () => voiceServiceOk(),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa!", "command");
+    assertEquals(result.ok, true);
+    assertEquals(result.audio?.voice, "faber");
+    assertEquals(calls.length, 2);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: frase repetida vem do cache sem gerar de novo", async () => {
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ ...VOICE_ENV });
+  const { calls, restore } = stubFetch({
+    "faber.exemplo.run.app": () => voiceServiceOk(),
+  });
+  try {
+    const first = await synthesizeSpeech("Tá tudo certo por aqui.", "orbit");
+    const second = await synthesizeSpeech("Tá tudo certo por aqui.", "orbit");
+    assertEquals(first.ok, true);
+    assertEquals(second.cached, true);
+    assertEquals(calls.length, 1);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: serviço não ligado é erro honesto de configuração", async () => {
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({});
+  try {
+    const result = await synthesizeSpeech("Opa!", "gratis");
+    assertEquals(result.ok, false);
+    assertEquals(result.reasonCode, "voz_configuracao");
+  } finally {
+    restoreEnv();
+  }
+});
+
+Deno.test("voz: falha do serviço não é definitiva e cota tem teto", async () => {
+  resetRateLimits();
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ ...VOICE_ENV });
+  const { restore } = stubFetch({
+    "faber.exemplo.run.app": () => httpError(503),
+  });
+  try {
+    const result = await synthesizeSpeech("Opa!", "orbit");
     assertEquals(result.ok, false);
     assertEquals(result.reasonCode, "voz_indisponivel");
     assertEquals(result.definitive, false);
@@ -5975,88 +6055,35 @@ Deno.test("voz: falha do TTS não é definitiva em queda e cota de voz tem teto"
   assert(checkVoiceRateLimit("usuario-voz", { voiceLimit: 2 }).allowed);
 });
 
-Deno.test("voz: 429 no modelo principal tenta o reserva com a mesma voz", async () => {
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
-  const { calls, restore } = stubFetch({
-    "generativelanguage.googleapis.com": (call) =>
-      call.url.includes("gemini-3.8-flash-lite-tts")
-        ? httpError(429)
-        : geminiTtsOk(),
-  });
-  try {
-    const result = await synthesizeSpeech("Opa, e aí? Bora pra estrada.");
-    assertEquals(result.ok, true);
-    assertEquals(result.audio?.model, "gemini-3.8-flash-tts");
-    assertEquals(result.audio?.voice, "Fenrir");
-    assertEquals(calls.length, 2);
-    assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
-    assert(calls[1].url.includes("gemini-3.8-flash-tts"));
-    const config = calls[1].body.generationConfig as {
-      speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: string } } };
-    };
-    assertEquals(
-      config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,
-      "Fenrir",
-    );
-  } finally {
-    restore();
-    restoreEnv();
-  }
-});
-
-Deno.test("voz: 429 nos dois modelos vira voz_limite, sem retry no mesmo", async () => {
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
-  const { calls, restore } = stubFetch({
-    "generativelanguage.googleapis.com": () => httpError(429),
-  });
-  try {
-    const result = await synthesizeSpeech("Opa!");
-    assertEquals(result.ok, false);
-    assertEquals(result.status, 429);
-    assertEquals(result.reasonCode, "voz_limite");
-    // Uma tentativa em cada modelo, nunca duas no mesmo.
-    assertEquals(calls.length, 2);
-    assert(calls[0].url.includes("gemini-3.8-flash-lite-tts"));
-    assert(calls[1].url.includes("gemini-3.8-flash-tts"));
-  } finally {
-    restore();
-    restoreEnv();
-  }
-});
-
-Deno.test("voz handler: Ouvir com os dois modelos no limite devolve voz_limite", async () => {
+Deno.test("voz handler: Ouvir sem serviço devolve erro honesto e estorna cota", async () => {
   resetRateLimits();
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
-  const { restore } = stubFetch({
-    "generativelanguage.googleapis.com": () => httpError(429),
-  });
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({});
   try {
     const response = await handleRequest(binoChatRequest("usuario-voz-limite", {
       action: "falar_resposta",
       text: "Tá tudo certo por aqui, parceiro.",
     }));
-    assertEquals(response.status, 429);
-    const body = await response.json() as { reason?: string; reasonCode?: string };
-    assertEquals(body.reasonCode, "voz_limite");
-    assert(body.reason?.includes("limite de uso"));
-    // Não ouviu nada, não paga cota do Ouvir.
+    assertEquals(response.status, 502);
+    const body = await response.json() as { reasonCode?: string };
+    assertEquals(body.reasonCode, "voz_configuracao");
     assert(checkVoiceRateLimit("usuario-voz-limite", { voiceLimit: 1 }).allowed);
   } finally {
-    restore();
     restoreEnv();
   }
 });
 
 Deno.test("voz handler: mandou áudio, resposta volta com voz e transcrição", async () => {
   resetRateLimits();
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste", ...VOICE_ENV });
   const restoreSupabase = setSupabaseEnv();
   let geminiCalls = 0;
   const { restore } = stubFetch({
     ...semDadosHandlers(),
+    "faber.exemplo.run.app": () => voiceServiceOk(),
     "generativelanguage.googleapis.com": (call) => {
       geminiCalls += 1;
-      if (call.url.includes("-tts")) return geminiTtsOk();
       // 1ª chamada transcreve, 2ª responde.
       return geminiCalls === 1
         ? geminiOk("Tem blitz na BR-101?")
@@ -6076,7 +6103,7 @@ Deno.test("voz handler: mandou áudio, resposta volta com voz e transcrição", 
     assertEquals(body.transcript, "Tem blitz na BR-101?");
     assert(body.reply?.includes("Tá tudo certo"));
     assertEquals(body.voiceAudio?.mimeType, "audio/wav");
-    assertEquals(body.voiceAudio?.voice, "Fenrir");
+    assertEquals(body.voiceAudio?.voice, "faber");
   } finally {
     restore();
     restoreSupabase();
@@ -6086,14 +6113,13 @@ Deno.test("voz handler: mandou áudio, resposta volta com voz e transcrição", 
 
 Deno.test("voz+habilidades: áudio pedindo resumo volta falado, com transcrição", async () => {
   resetRateLimits();
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste", ...VOICE_ENV });
   const restoreSupabase = setSupabaseEnv();
   const { restore } = stubFetch({
     ...semDadosHandlers(),
-    "generativelanguage.googleapis.com": (call) =>
-      call.url.includes("-tts")
-        ? geminiTtsOk()
-        : geminiOk("Como tá minha viagem?"),
+    "faber.exemplo.run.app": () => voiceServiceOk(),
+    "generativelanguage.googleapis.com": () => geminiOk("Como tá minha viagem?"),
   });
   try {
     const response = await handleRequest(binoChatRequest("usuario-voz-resumo", {
@@ -6112,7 +6138,7 @@ Deno.test("voz+habilidades: áudio pedindo resumo volta falado, com transcriçã
     assert(body.reply?.includes("Não achei viagem aberta"));
     assertEquals(body.summary, undefined);
     assertEquals(body.voiceAudio?.mimeType, "audio/wav");
-    assertEquals(body.voiceAudio?.voice, "Fenrir");
+    assertEquals(body.voiceAudio?.voice, "faber");
   } finally {
     restore();
     restoreSupabase();
@@ -6272,14 +6298,15 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
 
 Deno.test("voz handler: TTS fora não derruba a resposta, volta voiceFallback", async () => {
   resetRateLimits();
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste", ...VOICE_ENV });
   const restoreSupabase = setSupabaseEnv();
   let geminiCalls = 0;
   const { restore } = stubFetch({
     ...semDadosHandlers(),
+    "faber.exemplo.run.app": () => httpError(503),
     "generativelanguage.googleapis.com": (call) => {
       geminiCalls += 1;
-      if (call.url.includes("-tts")) return httpError(503);
       return geminiCalls === 1
         ? geminiOk("Tem blitz na BR-101?")
         : geminiOk("Tá tudo certo por aqui, parceiro.");
@@ -6373,9 +6400,10 @@ Deno.test("nível do tanque: litros pra encher agora e daqui a 150 km", () => {
 
 Deno.test("voz handler: Ouvir com TTS fora estorna a cota", async () => {
   resetRateLimits();
-  const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "teste-gemini" });
+  clearVoiceCacheForTests();
+  const restoreEnv = setFallbackEnv({ ...VOICE_ENV });
   const { restore } = stubFetch({
-    "generativelanguage.googleapis.com": () => httpError(503),
+    "faber.exemplo.run.app": () => httpError(503),
   });
   try {
     const response = await handleRequest(binoChatRequest("usuario-voz-3", {
