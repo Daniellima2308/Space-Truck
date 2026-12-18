@@ -50,7 +50,7 @@ class Chunk:
 
 _ABBREVIATIONS = ("Sr.", "Sra.", "Dr.", "Dra.", "Prof.", "Profa.", "etc.", "Av.", "pág.")
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÀ-Ú0-9\"“'‘(])")
-_CLAUSE_END = re.compile(r"(?<=[,;:])\s+")
+_CLAUSE_END = re.compile(r"(?<=[,;:]) ")
 
 
 def normalize_text(text: str) -> str:
