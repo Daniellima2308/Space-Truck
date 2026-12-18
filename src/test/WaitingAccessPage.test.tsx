@@ -111,9 +111,8 @@ describe("WaitingAccessPage", () => {
   it("renders the waitlisted access state", () => {
     renderWaitingAccessPage();
 
-    expect(screen.getByText(/Lugar confirmado/i)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Tu tá na fila da abertura." })).toBeInTheDocument();
-    expect(screen.getByText(/ninguém passa na tua frente/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Teu lugar tá garantido." })).toBeInTheDocument();
+    expect(screen.getByText(/Número fixo, por ordem de chegada/i)).toBeInTheDocument();
     expect(screen.getByAltText(/Bino dando boas-vindas/i)).toBeInTheDocument();
   });
 
@@ -148,7 +147,7 @@ describe("WaitingAccessPage", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderWaitingAccessPage();
     fireEvent.click(await screen.findByRole("button", { name: /^Copiar$/i }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("ref=BINO-7K2QX9")));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("/i/7K2QX9")));
     expect(screen.getByText(/1 de 3 confirmados/i)).toBeInTheDocument();
   });
 
@@ -165,7 +164,7 @@ describe("WaitingAccessPage", () => {
 
     expect(screen.getByText("Acesso não liberado")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Seu acesso não está liberado." })).toBeInTheDocument();
-    expect(screen.queryByText(/Lugar confirmado/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Teu lugar tá garantido/i)).not.toBeInTheDocument();
   });
 
   it("renders the suspended access state", () => {

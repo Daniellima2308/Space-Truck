@@ -135,136 +135,38 @@ const WaitingAccessPage = () => {
           </div>
         ) : (
           <>
-            <p className="mt-10 text-xs font-bold uppercase tracking-[0.22em] text-profit">
-              ● Lugar confirmado
-            </p>
-            <h1 className="mt-3 text-4xl font-black leading-tight">Tu tá na fila da abertura.</h1>
-            <p className="mt-3 text-base leading-relaxed text-muted-foreground">
-              A liberação é em lotes, por ordem de chegada. Teu número é fixo: ninguém passa na
-              tua frente, nem indicando.
-            </p>
+            <h1 className="mt-10 text-4xl font-black leading-tight">Teu lugar tá garantido.</h1>
 
-            <article
-              aria-live="polite"
-              className="relative mt-8 overflow-hidden rounded-3xl border border-border bg-secondary/60 p-6"
-            >
+            <article aria-live="polite" className="relative mt-8 overflow-hidden rounded-3xl border border-border bg-secondary/60 p-6">
               <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">
-                    Teu número
-                  </p>
-                  <span className="mt-2 inline-flex rounded-full bg-profit/15 px-3 py-1 text-xs font-bold text-profit">
-                    Ordem garantida
-                  </span>
-                </div>
-                <img
-                  src={BINO_LANDING_ASSETS.welcome}
-                  alt="Bino dando boas-vindas à fila do acesso antecipado do Space Truck"
-                  className="h-24 w-20 shrink-0 object-contain object-bottom"
-                />
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-muted-foreground">Teu número na fila</p>
+                <img src={BINO_LANDING_ASSETS.welcome} alt="Bino dando boas-vindas à fila do acesso antecipado do Space Truck" className="h-20 w-16 shrink-0 object-contain object-bottom" />
               </div>
-
               {gift ? (
-                <p className="mt-2 text-6xl font-black tabular-nums tracking-tight text-profit sm:text-7xl">
-                  {formatNumber(gift.queuePosition)}
-                </p>
+                <p className="mt-1 text-7xl font-black tabular-nums tracking-tight text-profit">{formatNumber(gift.queuePosition)}</p>
               ) : (
-                <p className="mt-2 text-2xl font-black leading-snug">
-                  Tua vaga tá reservada na ordem de chegada.
-                </p>
+                <p className="mt-2 text-2xl font-black leading-snug">Tua vaga tá reservada.</p>
               )}
-              <p className="mt-3 text-sm text-muted-foreground">
-                Lote de abertura · Grátis pra esperar
-              </p>
-
-              <div className="mt-6 border-t border-border pt-5">
-                {freeMonthEarned ? (
-                  <p className="flex items-center gap-2 text-sm font-bold text-profit">
-                    <FontAwesomeIcon icon={iconCheck} aria-hidden="true" className="h-4 w-4" />
-                    3 de 3 confirmados · 1 mês grátis liberado na tua conta
-                  </p>
-                ) : (
-                  <>
-                    <p className="text-sm font-bold">
-                      3 parceiros confirmados = 1 mês grátis
-                    </p>
-                    <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
-                      <span aria-hidden="true" className="tracking-[0.3em]">
-                        {Array.from({ length: REFERRAL_GOAL }, (_, index) =>
-                          index < confirmed ? "●" : "○",
-                        ).join(" ")}
-                      </span>
-                      {confirmed} de {REFERRAL_GOAL} confirmados
-                    </p>
-                  </>
-                )}
-              </div>
+              <p className="mt-3 text-sm text-muted-foreground">Número fixo, por ordem de chegada. Grátis pra esperar.</p>
+              {maskedEmail && <p className="mt-1 text-sm text-muted-foreground">Aviso chega em <strong className="text-foreground">{maskedEmail}</strong> quando teu lote abrir.</p>}
             </article>
 
-            {maskedEmail && (
-              <p className="mt-6 text-sm leading-relaxed text-muted-foreground">
-                Quando teu lote abrir, teu link pessoal chega em{" "}
-                <strong className="text-foreground">{maskedEmail}</strong>. Se não ver na entrada,
-                confere o spam.
-              </p>
-            )}
-
             {gift && (
-              <div className="mt-8 border-t border-border pt-6">
-                <h2 className="text-xl font-black">Chama 3 parceiros de estrada</h2>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  Cada parceiro que entrar pelo teu link e confirmar o e-mail conta aqui. Com 3
-                  confirmados, tu ganha 1 mês grátis.
+              <div className="mt-8">
+                <h2 className="text-2xl font-black leading-tight">3 parceiros confirmados = <span className="text-profit">1 mês grátis</span></h2>
+                <p className="mt-3 flex items-center gap-3 text-base font-bold">
+                  <span aria-hidden="true" className="tracking-[0.3em]">{Array.from({length:REFERRAL_GOAL},(_,i)=>i<confirmed?"●":"○").join(" ")}</span>
+                  {freeMonthEarned ? "1 mês grátis liberado na tua conta" : `${confirmed} de ${REFERRAL_GOAL} confirmados`}
                 </p>
-
-                <div className="mt-4 flex items-center gap-2">
-                  <code className="min-w-0 flex-1 truncate rounded-xl border border-border bg-secondary/50 px-4 py-3 text-sm font-bold">
-                    {displayLink}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void copyLink()}
-                    className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-border px-4 text-sm font-bold hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                  >
-                    <FontAwesomeIcon icon={iconCopy} aria-hidden="true" className="h-4 w-4" />
-                    Copiar
-                  </button>
+                <p className="mt-2 text-sm text-muted-foreground">Manda teu link pra 3 parceiros. Quando eles confirmarem o e-mail, o mês grátis é teu.</p>
+                <a href={`https://wa.me/?text=${encodeURIComponent(`${referralShareText(gift.queuePosition)} ${shortLink}`)}`} target="_blank" rel="noreferrer" className="mt-5 inline-flex min-h-14 w-full items-center justify-center rounded-xl bg-primary px-4 text-base font-black text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Mandar no WhatsApp →</a>
+                <div className="mt-3 flex items-center gap-2">
+                  <code className="min-w-0 flex-1 truncate rounded-xl border border-border bg-secondary/50 px-4 py-3 text-sm font-bold">{displayLink}</code>
+                  <button type="button" onClick={() => void copyLink()} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-xl border border-border px-4 text-sm font-bold hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><FontAwesomeIcon icon={iconCopy} aria-hidden="true" className="h-4 w-4" />Copiar</button>
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => void downloadCredentialCard(gift)}
-                  className="mt-3 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-border px-4 text-sm font-bold hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  <FontAwesomeIcon icon={iconShare2} aria-hidden="true" className="h-4 w-4" />
-                  Baixar card {formatNumber(gift.queuePosition)} pro Status
-                </button>
-                <div aria-hidden="true" className="my-4 border-t-2 border-dashed border-profit/50" />
-                <a
-                  href={`https://wa.me/?text=${encodeURIComponent(`${referralShareText(gift.queuePosition)} ${shortLink}`)}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-4 text-base font-black text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                >
-                  Mandar no WhatsApp →
-                </a>
+                <button type="button" onClick={() => void downloadCredentialCard(gift)} className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-bold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"><FontAwesomeIcon icon={iconShare2} aria-hidden="true" className="h-4 w-4" />Baixar card pro Status</button>
               </div>
             )}
-
-            <footer className="mt-auto pt-10 text-sm text-muted-foreground">
-              <a className="font-bold text-foreground underline-offset-4 hover:underline" href="/ferramentas/custo-km">
-                Simular um frete →
-              </a>{" "}
-              ·{" "}
-              <a
-                className="font-bold text-foreground underline-offset-4 hover:underline"
-                href="https://instagram.com/spacetruck.app"
-                target="_blank"
-                rel="noreferrer"
-              >
-                @spacetruck.app
-              </a>
-            </footer>
           </>
         )}
       </section>
