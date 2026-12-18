@@ -86,49 +86,22 @@ describe("correctVehicleOdometer", () => {
     expect(mocks.from).not.toHaveBeenCalled();
   });
 
-  it("sem RPC, UPDATE condicional atômico aplica", async () => {
+  it("sem RPC, erro honesto sem UPDATE direto (fatia 4)", async () => {
     mocks.rpc.mockResolvedValue({
       data: null,
       error: { code: "PGRST202", message: "not found" },
     });
-    const builder: Record<string, unknown> = {};
-    builder.update = vi.fn(() => builder);
-    builder.eq = vi.fn(() => builder);
-    builder.select = vi.fn(async () => ({ data: [{ id: "vehicle-1" }], error: null }));
-    mocks.from.mockReturnValue(builder);
-    await expect(correctVehicleOdometer(base)).resolves.toEqual({
-      revision: 3,
-      currentKm: 500,
-    });
-    expect(builder.update).toHaveBeenCalledWith({
-      current_km: 500,
-      st245_revision: 3,
-    });
-  });
-
-  it("sem RPC e zero linhas é conflito, nunca força", async () => {
-    mocks.rpc.mockResolvedValue({
-      data: null,
-      error: { code: "42883", message: "undefined function" },
-    });
-    const builder: Record<string, unknown> = {};
-    builder.update = vi.fn(() => builder);
-    builder.eq = vi.fn(() => builder);
-    builder.select = vi.fn(async () => ({ data: [], error: null }));
-    mocks.from.mockReturnValue(builder);
-    await expect(correctVehicleOdometer(base)).rejects.toBeInstanceOf(
-      OdometerRevisionConflictError,
+    await expect(correctVehicleOdometer(base)).rejects.toThrow(
+      "não foi confirmada pelo servidor",
     );
+    expect(mocks.from).not.toHaveBeenCalled();
   });
 
-  it("sem RPC, redução proibida preserva leitura", async () => {
-    mocks.rpc.mockResolvedValue({
-      data: null,
-      error: { code: "PGRST202", message: "not found" },
-    });
+  it("redução proibida preserva leitura sem chamar RPC", async () => {
     await expect(
       correctVehicleOdometer({ ...base, newKm: 50, allowDecrease: false }),
     ).resolves.toEqual({ revision: 2, currentKm: 100 });
+    expect(mocks.rpc).not.toHaveBeenCalled();
     expect(mocks.from).not.toHaveBeenCalled();
   });
 });

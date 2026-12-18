@@ -69,9 +69,9 @@ export function clearCompleteFreightOperationId(
 }
 
 /**
- * A RPC só existe depois da migration aplicada em produção. Enquanto ela
- * não está lá, o cliente cai para o caminho antigo em vez de quebrar a
- * conclusão de frete. Qualquer outro erro é conflito/falha real e sobe.
+ * Fatia 4 da #245: sem fallback de gravação solta. Se a RPC estiver
+ * indisponível, o chamador preserva a tentativa (chave/fila) e mostra
+ * erro honesto — nunca conclui/promove com UPDATEs separados.
  */
 export function isRpcUnavailable(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;

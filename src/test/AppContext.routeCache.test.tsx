@@ -444,6 +444,24 @@ describe("AppContext route cache flows", () => {
     sharedMocks.fromMock.mockClear();
     sharedMocks.rpcMock.mockReset();
     sharedMocks.rpcMock.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      if (_name === "complete_and_promote_freight") {
+        const freight = dbState.freights.find(row => row.id === args.p_freight_id);
+        if (!freight) return { data: null, error: { code: "P0001", message: "freight_not_found" } };
+        freight.status = "completed";
+        let promoted: string | null = null;
+        if (args.p_promote_next) {
+          const target = typeof args.p_promotion_target_id === "string"
+            ? dbState.freights.find(row => row.id === args.p_promotion_target_id)
+            : dbState.freights.find(row => row.trip_id === args.p_trip_id && row.status === "planned");
+          if (target && target.status === "planned") {
+            target.status = "in_progress";
+            promoted = String(target.id);
+          } else if (target) {
+            promoted = String(target.id);
+          }
+        }
+        return { data: { status: "applied", promoted_freight_id: promoted }, error: null };
+      }
       if (_name === "correct_vehicle_odometer") {
         const vehicle = dbState.vehicles.find(row => row.id === args.p_vehicle_id);
         offlineState.odometerUpdateAttempts++;
@@ -984,23 +1002,26 @@ describe("AppContext route cache flows", () => {
   });
 
   it("finaliza a viagem sem zerar a leitura do odômetro já registrada", async () => {
+    dbState.trips[0].id = "123e4567-e89b-42d3-a456-426614174001";
+    dbState.freights[0].id = "123e4567-e89b-42d3-a456-426614174002";
+    dbState.freights[0].trip_id = "123e4567-e89b-42d3-a456-426614174001";
     offlineState.online = false;
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 105 }];
     dbState.freights.push({
       ...dbState.freights[0],
-      id: "freight-2",
+      id: "123e4567-e89b-42d3-a456-426614174003",
       created_at: "2026-03-19T12:00:00.000Z",
     });
     offlineState.queue = [
-      { id: "start", type: "startFreight", payload: { freightId: "freight-1" } },
+      { id: "start", type: "startFreight", payload: { freightId: "123e4567-e89b-42d3-a456-426614174002" } },
       {
-        id: "complete", type: "completeFreight",
-        payload: { freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned" },
+        id: "123e4567-e89b-42d3-a456-426614174010", type: "completeFreight",
+        payload: { freightId: "123e4567-e89b-42d3-a456-426614174002", tripId: "123e4567-e89b-42d3-a456-426614174001", option: "start_next_if_planned" },
       },
       {
         id: "00000000-0000-4000-8000-000000000010", type: "finishTrip",
         payload: {
-          tripId: "trip-1", activeFreightId: "freight-2", vehicleId: "vehicle-1",
+          tripId: "123e4567-e89b-42d3-a456-426614174001", activeFreightId: "123e4567-e89b-42d3-a456-426614174003", vehicleId: "vehicle-1",
           arrivalKm: 0, finalTripDistance: 400, plannedFreightIds: [],
         },
       },
@@ -1012,7 +1033,7 @@ describe("AppContext route cache flows", () => {
       window.dispatchEvent(new Event("online"));
     });
     expect(operations.updates.filter(({ table }) => table === "freights")
-      .map(({ values }) => values.status)).toEqual(["in_progress", "completed", "in_progress"]);
+      .map(({ values }) => values.status)).toEqual(["in_progress"]);
     expect(dbState.trips[0]).toMatchObject({ status: "finished", estimated_distance: 400 });
     expect(dbState.vehicles[0].current_km).toBe(105);
     expect(offlineState.queue).toHaveLength(0);
@@ -1020,17 +1041,20 @@ describe("AppContext route cache flows", () => {
   });
 
   it("aguarda exclusão pendente antes de promover o próximo frete", async () => {
+    dbState.trips[0].id = "123e4567-e89b-42d3-a456-426614174001";
+    dbState.freights[0].id = "123e4567-e89b-42d3-a456-426614174002";
+    dbState.freights[0].trip_id = "123e4567-e89b-42d3-a456-426614174001";
     offlineState.online = false;
     offlineState.failFreightDelete = true;
     dbState.freights[0].status = "in_progress";
     dbState.freights.push(
-      { ...dbState.freights[0], id: "freight-2", status: "planned", created_at: "2026-03-19" },
-      { ...dbState.freights[0], id: "freight-3", status: "planned", created_at: "2026-03-20" },
+      { ...dbState.freights[0], id: "123e4567-e89b-42d3-a456-426614174003", status: "planned", created_at: "2026-03-19" },
+      { ...dbState.freights[0], id: "123e4567-e89b-42d3-a456-426614174004", status: "planned", created_at: "2026-03-20" },
     );
     offlineState.queue = [
-      { id: "delete-next", type: "deleteFreight", payload: { id: "freight-2" } },
-      { id: "complete-first", type: "completeFreight", payload: {
-        freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned",
+      { id: "delete-next", type: "deleteFreight", payload: { id: "123e4567-e89b-42d3-a456-426614174003" } },
+      { id: "123e4567-e89b-42d3-a456-426614174010", type: "completeFreight", payload: {
+        freightId: "123e4567-e89b-42d3-a456-426614174002", tripId: "123e4567-e89b-42d3-a456-426614174001", option: "start_next_if_planned",
       } },
     ];
     const { unmount } = await renderApp();
@@ -1048,29 +1072,32 @@ describe("AppContext route cache flows", () => {
     });
     await waitFor(() => expect(offlineState.queue).toHaveLength(0));
     expect(dbState.freights.map(({ id, status }) => ({ id, status }))).toEqual([
-      { id: "freight-1", status: "completed" },
-      { id: "freight-3", status: "in_progress" },
+      { id: "123e4567-e89b-42d3-a456-426614174002", status: "completed" },
+      { id: "123e4567-e89b-42d3-a456-426614174004", status: "in_progress" },
     ]);
     unmount();
   });
 
   it("não promove dois fretes se a confirmação local da primeira promoção falhar", async () => {
+    dbState.trips[0].id = "123e4567-e89b-42d3-a456-426614174001";
+    dbState.freights[0].id = "123e4567-e89b-42d3-a456-426614174002";
+    dbState.freights[0].trip_id = "123e4567-e89b-42d3-a456-426614174001";
     offlineState.online = false;
-    offlineState.failQueueRemovalId = "complete-first";
+    offlineState.failQueueRemovalId = "123e4567-e89b-42d3-a456-426614174010";
     dbState.freights[0].status = "in_progress";
     dbState.freights.push(
-      { ...dbState.freights[0], id: "freight-2", status: "planned", created_at: "2026-03-19" },
-      { ...dbState.freights[0], id: "freight-3", status: "planned", created_at: "2026-03-20" },
+      { ...dbState.freights[0], id: "123e4567-e89b-42d3-a456-426614174003", status: "planned", created_at: "2026-03-19" },
+      { ...dbState.freights[0], id: "123e4567-e89b-42d3-a456-426614174004", status: "planned", created_at: "2026-03-20" },
     );
-    offlineState.queue = [{ id: "complete-first", type: "completeFreight", payload: {
-      freightId: "freight-1", tripId: "trip-1", option: "start_next_if_planned",
+    offlineState.queue = [{ id: "123e4567-e89b-42d3-a456-426614174010", type: "completeFreight", payload: {
+      freightId: "123e4567-e89b-42d3-a456-426614174002", tripId: "123e4567-e89b-42d3-a456-426614174001", option: "start_next_if_planned",
     } }];
     const { unmount } = await renderApp();
     await act(async () => {
       offlineState.online = true;
       window.dispatchEvent(new Event("online"));
     });
-    expect(offlineState.queue[0].payload.promotionTargetId).toBe("freight-2");
+    expect(offlineState.queue[0].payload.promotionTargetId).toBe("123e4567-e89b-42d3-a456-426614174003");
     expect(dbState.freights.map(row => row.status)).toEqual(["completed", "in_progress", "planned"]);
 
     await act(async () => {
@@ -1083,21 +1110,24 @@ describe("AppContext route cache flows", () => {
   });
 
   it("conclui o frete sem trocar o destino fixo removido e libera a fila da viagem", async () => {
+    dbState.trips[0].id = "123e4567-e89b-42d3-a456-426614174001";
+    dbState.freights[0].id = "123e4567-e89b-42d3-a456-426614174002";
+    dbState.freights[0].trip_id = "123e4567-e89b-42d3-a456-426614174001";
     offlineState.online = false;
     dbState.freights[0].status = "in_progress";
-    dbState.freights.push({ ...dbState.freights[0], id: "freight-3", status: "planned" });
+    dbState.freights.push({ ...dbState.freights[0], id: "123e4567-e89b-42d3-a456-426614174004", status: "planned" });
     offlineState.queue = [
       {
-        id: "complete-first",
+        id: "123e4567-e89b-42d3-a456-426614174010",
         type: "completeFreight",
         payload: {
-          freightId: "freight-1",
-          tripId: "trip-1",
+          freightId: "123e4567-e89b-42d3-a456-426614174002",
+          tripId: "123e4567-e89b-42d3-a456-426614174001",
           option: "start_next_if_planned",
-          promotionTargetId: "freight-2",
+          promotionTargetId: "123e4567-e89b-42d3-a456-426614174003",
         },
       },
-      { id: "delete-next", type: "deleteFreight", payload: { id: "freight-3", tripId: "trip-1" } },
+      { id: "delete-next", type: "deleteFreight", payload: { id: "123e4567-e89b-42d3-a456-426614174004", tripId: "123e4567-e89b-42d3-a456-426614174001" } },
     ];
     const { unmount } = await renderApp();
 
@@ -1108,10 +1138,10 @@ describe("AppContext route cache flows", () => {
 
     expect(offlineState.queue).toHaveLength(0);
     expect(dbState.freights.map(({ id, status }) => ({ id, status }))).toEqual([
-      { id: "freight-1", status: "completed" },
+      { id: "123e4567-e89b-42d3-a456-426614174002", status: "completed" },
     ]);
     expect(operations.updates.filter(({ table }) => table === "freights")
-      .map(({ values }) => values.status)).toEqual(["completed"]);
+      .map(({ values }) => values.status)).toEqual([]);
     unmount();
   });
 

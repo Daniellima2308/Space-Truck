@@ -359,7 +359,17 @@ describe("AppContext freight mutations", () => {
         vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
         return { data: { status: "applied", revision: vehicle.st245_revision, current_km: vehicle.current_km }, error: null };
       }
-      return { data: null, error: { code: 'PGRST202', message: 'complete_and_promote_freight not found' } };
+      if (_name === "complete_and_promote_freight") {
+        const freight = dbState.freights.find(row => row.id === args.p_freight_id);
+        if (freight) freight.status = "completed";
+        let promoted: string | null = null;
+        if (args.p_promote_next) {
+          const next = dbState.freights.find(row => row.trip_id === args.p_trip_id && row.status === "planned");
+          if (next) { next.status = "in_progress"; promoted = String(next.id); }
+        }
+        return { data: { status: "applied", promoted_freight_id: promoted }, error: null };
+      }
+      return { data: null, error: { code: 'PGRST202', message: 'not found' } };
     });
     localStorage.clear();
     dbErrors.freights_select = null;
@@ -780,19 +790,25 @@ describe("AppContext freight mutations", () => {
   });
 
   it("completeFreight complete_only marca como completed sem promover próximo", async () => {
+    dbState.trips[0].id = "123e4567-e89b-42d3-a456-426614174001";
+    dbState.freights.forEach((f) => { f.trip_id = "123e4567-e89b-42d3-a456-426614174001"; });
+    dbState.freights.find((f) => f.id === "freight-in-progress")!.id = "123e4567-e89b-42d3-a456-426614174002";
     const { app, unmount } = await renderApp();
-    await app.completeFreight("trip-1", "freight-in-progress", "complete_only");
+    await app.completeFreight("123e4567-e89b-42d3-a456-426614174001", "123e4567-e89b-42d3-a456-426614174002", "complete_only");
 
-    const freight = dbState.freights.find((f) => f.id === "freight-in-progress");
+    const freight = dbState.freights.find((f) => f.id === "123e4567-e89b-42d3-a456-426614174002");
     expect(freight?.status).toBe("completed");
     unmount();
   });
 
   it("completeFreight start_next_if_planned promove próximo planned para in_progress", async () => {
+    dbState.trips[0].id = "123e4567-e89b-42d3-a456-426614174001";
+    dbState.freights.forEach((f) => { f.trip_id = "123e4567-e89b-42d3-a456-426614174001"; });
+    dbState.freights.find((f) => f.id === "freight-in-progress")!.id = "123e4567-e89b-42d3-a456-426614174002";
     dbState.freights.push({
-      id: "next-planned",
+      id: "123e4567-e89b-42d3-a456-426614174003",
       user_id: "user-1",
-      trip_id: "trip-1",
+      trip_id: "123e4567-e89b-42d3-a456-426614174001",
       origin: "B",
       destination: "C",
       km_initial: 300,
@@ -807,14 +823,14 @@ describe("AppContext freight mutations", () => {
 
     const { app, unmount } = await renderApp();
     const result = await app.completeFreight(
-      "trip-1",
-      "freight-in-progress",
+      "123e4567-e89b-42d3-a456-426614174001",
+      "123e4567-e89b-42d3-a456-426614174002",
       "start_next_if_planned",
     );
 
-    const nextFreight = dbState.freights.find((f) => f.id === "next-planned");
+    const nextFreight = dbState.freights.find((f) => f.id === "123e4567-e89b-42d3-a456-426614174003");
     expect(nextFreight?.status).toBe("in_progress");
-    expect(result.promotedFreightId).toBe("next-planned");
+    expect(result.promotedFreightId).toBe("123e4567-e89b-42d3-a456-426614174003");
     unmount();
   });
 
@@ -859,11 +875,14 @@ describe("AppContext freight mutations", () => {
   });
 
   it("completeFreight start_next_if_planned sem próximo retorna promotedFreightId null", async () => {
+    dbState.trips[0].id = "123e4567-e89b-42d3-a456-426614174001";
+    dbState.freights.forEach((f) => { f.trip_id = "123e4567-e89b-42d3-a456-426614174001"; });
+    dbState.freights.find((f) => f.id === "freight-in-progress")!.id = "123e4567-e89b-42d3-a456-426614174002";
     // Only in_progress, no planned
     const { app, unmount } = await renderApp();
     const result = await app.completeFreight(
-      "trip-1",
-      "freight-in-progress",
+      "123e4567-e89b-42d3-a456-426614174001",
+      "123e4567-e89b-42d3-a456-426614174002",
       "start_next_if_planned",
     );
 

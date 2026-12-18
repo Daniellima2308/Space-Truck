@@ -30,6 +30,10 @@ export async function correctVehicleOdometer(params: {
   if (params.newKm === params.expectedKm) {
     return { revision: params.expectedRevision, currentKm: params.expectedKm };
   }
+  if (!params.allowDecrease && params.newKm < params.expectedKm) {
+    // Replay atrasado nunca reduz: preserva a leitura do snapshot.
+    return { revision: params.expectedRevision, currentKm: params.expectedKm };
+  }
   const operationId = crypto.randomUUID();
   const { data, error } = await supabase.rpc("correct_vehicle_odometer", {
     p_operation_id: operationId,
@@ -48,21 +52,10 @@ export async function correctVehicleOdometer(params: {
     return { revision: result.revision, currentKm: params.newKm };
   }
   if (isOdometerRevisionConflict(error)) throw new OdometerRevisionConflictError();
-  if (!isRpcUnavailable(error)) throw error;
-
-  // Janela entre merge e migration: UPDATE condicional atômico com o
-  // mesmo snapshot. Zero linhas = outra gravação venceu; nunca força.
-  if (!params.allowDecrease && params.newKm < params.expectedKm) {
-    return { revision: params.expectedRevision, currentKm: params.expectedKm };
+  if (isRpcUnavailable(error)) {
+    // Fatia 4 da #245: sem UPDATE direto de reserva. A correção só vale
+    // pela RPC versionada; indisponibilidade é erro honesto, sem gravar.
+    throw new Error("A correção do odômetro não foi confirmada pelo servidor. Tente novamente.");
   }
-  const { data: updated, error: updateError } = await supabase
-    .from("vehicles")
-    .update({ current_km: params.newKm, st245_revision: params.expectedRevision + 1 })
-    .eq("id", params.vehicleId)
-    .eq("current_km", params.expectedKm)
-    .eq("st245_revision", params.expectedRevision)
-    .select("id");
-  if (updateError) throw updateError;
-  if (!updated || updated.length !== 1) throw new OdometerRevisionConflictError();
-  return { revision: params.expectedRevision + 1, currentKm: params.newKm };
+  throw error;
 }
