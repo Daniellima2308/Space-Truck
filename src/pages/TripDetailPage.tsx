@@ -292,7 +292,7 @@ const TripDetailPage = () => {
   const revenueForBar = isOpen ? grossToDate : grossTotal;
   const commissionsForBar = isOpen ? commissionsToDate : commissionsTotal;
   const costForBar = totalOperationalCosts + commissionsForBar;
-  const revenueShare = revenueForBar + costForBar > 0 ? Math.round((revenueForBar / (revenueForBar + costForBar)) * 100) : 50;
+  const revenueShare = revenueForBar + costForBar > 0 ? Math.round((revenueForBar / (revenueForBar + costForBar)) * 100) : 0;
   const activeFreight = getCurrentFreight(trip);
   const smartBanner = computeSmartBanner(
     trip,
@@ -537,7 +537,7 @@ const TripDetailPage = () => {
           <div className="mt-4 space-y-2" aria-label="Receita contra despesa">
             <div className="flex h-2.5 overflow-hidden rounded-[12px] bg-secondary" role="img" aria-label={`Bruto de frete ${formatCurrency(revenueForBar)}, custo ${formatCurrency(costForBar)}`}>
               <div className="bg-profit" style={{ width: `${revenueShare}%` }} />
-              <div className="bg-expense" style={{ width: `${100 - revenueShare}%` }} />
+              <div className="bg-expense" style={{ width: `${revenueForBar + costForBar > 0 ? 100 - revenueShare : 0}%` }} />
             </div>
             <div className="tabular-nums flex items-center justify-between text-sm font-semibold">
               <span className="text-profit">+ {formatCurrency(revenueForBar)}</span>
