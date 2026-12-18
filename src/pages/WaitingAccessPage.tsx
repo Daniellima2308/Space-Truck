@@ -43,7 +43,6 @@ const WaitingAccessPage = () => {
   useEffect(() => {
     if (!user) return;
     void flushPendingLegalAcceptance((attrs) => supabase.auth.updateUser(attrs));
-    void flushPendingSignupMarks();
   }, [user]);
 
   // Tela do presente: número na fila, selo e link pessoal. Sem número
@@ -51,9 +50,13 @@ const WaitingAccessPage = () => {
   useEffect(() => {
     if (!user || !isWaitlisted) return;
     let cancelled = false;
-    void getMyWaitlistGift().then((data) => {
-      if (!cancelled) setGift(data);
-    });
+    // Reivindica as marcas do Google antes de ler o presente, pra
+    // mensagem de benefício registrado não ficar pra trás.
+    void flushPendingSignupMarks()
+      .then(() => getMyWaitlistGift())
+      .then((data) => {
+        if (!cancelled) setGift(data);
+      });
     return () => {
       cancelled = true;
     };
@@ -187,10 +190,15 @@ const WaitingAccessPage = () => {
                       <button
                         type="button"
                         onClick={() => {
+                          const link = referralLink(gift.referralCode);
+                          if (!navigator.clipboard) {
+                            toast({ title: "Teu link pessoal", description: link });
+                            return;
+                          }
                           void navigator.clipboard
-                            ?.writeText(referralLink(gift.referralCode))
+                            .writeText(link)
                             .then(() => toast({ title: "Link copiado!" }))
-                            .catch(() => toast({ title: "Teu link pessoal", description: referralLink(gift.referralCode) }));
+                            .catch(() => toast({ title: "Teu link pessoal", description: link }));
                         }}
                         className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/70 px-4 py-2.5 text-sm font-bold text-foreground transition-colors hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       >

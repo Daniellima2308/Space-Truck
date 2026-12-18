@@ -175,6 +175,10 @@ BEGIN
       AND user_id <> auth.uid();
   END IF;
 
+  -- Só esta RPC pode preencher marca vazia; update direto no perfil,
+  -- não (trigger prevent_waitlist_marks_tampering confere a flag).
+  PERFORM set_config('app.claiming_signup_marks', 'on', true);
+
   UPDATE public.profiles
   SET
     referred_by = COALESCE(referred_by, referrer_id),
@@ -264,10 +268,15 @@ BEGIN
     AND NOT public.is_current_user_admin()
     AND (
       NEW.referral_code IS DISTINCT FROM OLD.referral_code
-      OR (OLD.referred_by IS NOT NULL AND NEW.referred_by IS DISTINCT FROM OLD.referred_by)
-      OR (OLD.signup_origin IS NOT NULL AND NEW.signup_origin IS DISTINCT FROM OLD.signup_origin)
-      OR (OLD.signup_keyword IS NOT NULL AND NEW.signup_keyword IS DISTINCT FROM OLD.signup_keyword)
-      OR (OLD.signup_post IS NOT NULL AND NEW.signup_post IS DISTINCT FROM OLD.signup_post)
+      OR (
+        COALESCE(current_setting('app.claiming_signup_marks', true), '') <> 'on'
+        AND (
+          NEW.referred_by IS DISTINCT FROM OLD.referred_by
+          OR NEW.signup_origin IS DISTINCT FROM OLD.signup_origin
+          OR NEW.signup_keyword IS DISTINCT FROM OLD.signup_keyword
+          OR NEW.signup_post IS DISTINCT FROM OLD.signup_post
+        )
+      )
     )
   THEN
     RAISE EXCEPTION 'Waitlist marks are set once at signup';
