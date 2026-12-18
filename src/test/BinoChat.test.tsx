@@ -1155,10 +1155,12 @@ describe("cobertura do chat do Bino", () => {
   });
 
   it("sem suporte a áudio, o microfone explica em vez de travar", async () => {
-    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
+    localStorage.removeItem("space-truck:bino-media-legal-v12");
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByTestId("bino-chat-mic"));
+    expect(await screen.findByText("Antes de mandar foto ou áudio pro Bino")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Entendi, continuar" }));
     expect(await screen.findByText(/não grava áudio/i)).toBeInTheDocument();
   });
 
