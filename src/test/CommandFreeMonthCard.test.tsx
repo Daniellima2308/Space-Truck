@@ -29,6 +29,18 @@ describe("CommandFreeMonthCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("mostra o mês já resgatado e ativo", async () => {
+    serviceMock.fetchMyPlan.mockResolvedValue({
+      plan: "command",
+      planEndsAt: "2027-01-18T12:00:00Z",
+      freeMonthEarned: true,
+      freeMonthRedeemedAt: "2026-12-18T12:00:00Z",
+      canRedeemFreeMonth: false,
+    });
+    render(<CommandFreeMonthCard />);
+    expect(await screen.findByText(/ativo até/i, {}, { timeout: 5000 })).toBeInTheDocument();
+  });
+
   it("resgata o mês Command de quem ganhou", async () => {
     serviceMock.fetchMyPlan
       .mockResolvedValueOnce({

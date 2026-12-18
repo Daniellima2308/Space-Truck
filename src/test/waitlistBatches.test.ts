@@ -12,6 +12,7 @@ vi.mock("@/integrations/supabase/client", () => ({
 
 import {
   approveWaitlistBatch,
+  cancelWaitlistBatch,
   createWaitlistBatch,
   fetchMyPlan,
   fetchWaitlistOverview,
@@ -145,6 +146,14 @@ describe("waitlistBatches", () => {
       startsAt: "2026-12-18T12:00:00Z",
       endsAt: "2027-01-18T12:00:00Z",
       alreadyRedeemed: false,
+    });
+  });
+
+  it("cancela rascunho pela RPC do admin", async () => {
+    rpcMock.mockResolvedValue({ data: true, error: null });
+    await cancelWaitlistBatch("b2");
+    expect(rpcMock).toHaveBeenCalledWith("admin_cancel_waitlist_batch", {
+      p_batch_id: "b2",
     });
   });
 

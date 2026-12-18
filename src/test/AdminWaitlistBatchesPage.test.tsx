@@ -100,6 +100,23 @@ describe("AdminWaitlistBatchesPage", () => {
     );
   });
 
+  it("cancela o rascunho sem tirar ninguém da fila", async () => {
+    serviceMock.fetchWaitlistOverview.mockResolvedValue({
+      ...baseOverview,
+      draftBatchId: "b2",
+      draftBatchNumber: 2,
+      draftMemberCount: 5,
+    });
+    serviceMock.cancelWaitlistBatch.mockResolvedValue(undefined);
+    renderWithQuery(<AdminWaitlistBatchesPage />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: /cancelar rascunho/i }, { timeout: 5000 }),
+    );
+    await waitFor(() =>
+      expect(serviceMock.cancelWaitlistBatch).toHaveBeenCalledWith("b2"),
+    );
+  });
+
   it("quem não é admin vê a tela barrada", async () => {
     serviceMock.fetchWaitlistOverview.mockRejectedValue(new Error("Admin only"));
     renderWithQuery(<AdminWaitlistBatchesPage />);

@@ -10,7 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
  * tipada e chamada.
  */
 
-// TODO: remover este cast estreito depois de regenerar os tipos do
+// Cast estreito até regenerar os tipos do
 // Supabase a partir do schema vivo (as RPCs de lote/resgate são novas).
 type WaitlistRpcClient = {
   rpc(
