@@ -21,6 +21,8 @@ const sharedMocks = vi.hoisted(() => ({
   user: { id: "user-1" } as { id: string } | null,
 }));
 
+const dbErrors = vi.hoisted(() => ({ trips_insert_code: null as string | null }));
+
 const fieldValidationMocks = vi.hoisted(() => ({
   validatePositiveNumber: vi.fn().mockReturnValue({ isValid: true }),
   validateKmByContext: vi.fn().mockReturnValue({ isValid: true, warnings: [] }),
@@ -242,6 +244,9 @@ function makeBuilder(table: TableName) {
       return { data: result.data[0] ?? null, error: null };
     }),
     single: vi.fn(async () => {
+      if (table === "trips" && state.mode === "insert" && dbErrors.trips_insert_code) {
+        return { data: null, error: { message: "duplicate key", code: dbErrors.trips_insert_code } };
+      }
       if (state.mode === "insert" && state.lastInserted?.length) {
         return { data: state.lastInserted[0], error: null };
       }
@@ -298,6 +303,7 @@ describe("AppContext trip mutations", () => {
     offlineState.online = true;
     offlineState.failEnqueue = false;
     sharedMocks.user = { id: "user-1" };
+    dbErrors.trips_insert_code = null;
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
     sharedMocks.rpcMock.mockReset();
@@ -693,6 +699,16 @@ describe("AppContext trip mutations", () => {
   it("addTrip com viagem ativa existente lança erro", async () => {
     // trip-1 is already open for vehicle-1
     const { app, unmount } = await renderApp();
+    await expect(app.addTrip("vehicle-1")).rejects.toThrow(
+      "Este veículo já possui uma viagem em andamento.",
+    );
+    unmount();
+  });
+
+  it("addTrip traduz conflito do servidor (23505) para viagem em andamento", async () => {
+    dbState.trips = [];
+    const { app, unmount } = await renderApp();
+    dbErrors.trips_insert_code = "23505";
     await expect(app.addTrip("vehicle-1")).rejects.toThrow(
       "Este veículo já possui uma viagem em andamento.",
     );

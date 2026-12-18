@@ -32,6 +32,7 @@ const fieldValidationMocks = vi.hoisted(() => ({
 const dbErrors = vi.hoisted(() => ({
   freights_select: null as string | null,
   freights_insert: null as string | null,
+  freights_update_code: null as string | null,
 }));
 
 vi.mock("@/hooks/use-toast", () => ({
@@ -216,6 +217,9 @@ function makeBuilder(table: TableName) {
     if (table === "freights" && dbErrors.freights_insert && state.mode === "update") {
       return { data: [], error: { message: dbErrors.freights_insert } };
     }
+    if (table === "freights" && dbErrors.freights_update_code && state.mode === "update") {
+      return { data: [], error: { message: "duplicate key", code: dbErrors.freights_update_code } };
+    }
     const rows = applyFilters(dbState[table], state.filters);
     if (state.mode === "update" && state.updateValues) {
       rows.forEach((row) => Object.assign(row, state.updateValues));
@@ -349,6 +353,7 @@ describe("AppContext freight mutations", () => {
     localStorage.clear();
     dbErrors.freights_select = null;
     dbErrors.freights_insert = null;
+    dbErrors.freights_update_code = null;
     fieldValidationMocks.validatePositiveNumber.mockReturnValue({ isValid: true });
     fieldValidationMocks.validatePercent.mockReturnValue({ isValid: true });
     fieldValidationMocks.validateKmByContext.mockReturnValue({ isValid: true, warnings: [] });
@@ -716,6 +721,20 @@ describe("AppContext freight mutations", () => {
     expect(result.status).toBe("started");
     const freight = dbState.freights.find((f) => f.id === "planned-only");
     expect(freight?.status).toBe("in_progress");
+    unmount();
+  });
+
+  it("startFreight traduz conflito do servidor (23505) para bloqueio com frete ativo", async () => {
+    dbState.freights = [
+      { id: "planned-only", user_id: "user-1", trip_id: "trip-1", origin: "A", destination: "B", km_initial: 100, km_final: 0, gross_value: 1000, commission_percent: 10, commission_value: 100, status: "planned", estimated_distance: 0, created_at: now },
+    ];
+    const { app, unmount } = await renderApp();
+    // Outro dispositivo iniciou um frete depois da leitura local.
+    dbState.freights.push({ id: "ativo-remoto", user_id: "user-1", trip_id: "trip-1", origin: "C", destination: "D", km_initial: 200, km_final: 0, gross_value: 900, commission_percent: 10, commission_value: 90, status: "in_progress", estimated_distance: 0, created_at: now });
+    dbErrors.freights_update_code = "23505";
+    const result = await app.startFreight("trip-1", "planned-only");
+    expect(result.status).toBe("blocked_active_freight");
+    expect(result.activeFreightId).toBe("ativo-remoto");
     unmount();
   });
 
