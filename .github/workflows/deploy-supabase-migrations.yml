@@ -153,7 +153,7 @@ jobs:
         run: |
           # Preview is read-only, so include out-of-order files to name every
           # pending migration. Applying them still requires the scoped input.
-          supabase db push --dry-run --include-all --remote | tee /tmp/pending-migrations.txt
+          supabase db push --dry-run --include-all --remote 2>&1 | tee /tmp/pending-migrations.txt
 
       - name: Deploy Supabase migrations
         if: env.DRY_RUN == 'false' && env.CONFIRM_PRODUCTION == 'true'
