@@ -444,6 +444,22 @@ describe("AppContext route cache flows", () => {
     sharedMocks.fromMock.mockClear();
     sharedMocks.rpcMock.mockReset();
     sharedMocks.rpcMock.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      if (_name === "correct_vehicle_odometer") {
+        const vehicle = dbState.vehicles.find(row => row.id === args.p_vehicle_id);
+        offlineState.odometerUpdateAttempts++;
+        if (offlineState.failOdometerUpdate) {
+          return { data: null, error: { code: "P0001", message: "Falha simulada no odômetro" } };
+        }
+        if (!vehicle || Number(vehicle.st245_revision ?? 0) !== args.p_expected_revision || Number(vehicle.current_km ?? 0) !== args.p_expected_km) {
+          return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+        }
+        if (args.p_allow_decrease === false && Number(args.p_new_km) < Number(vehicle.current_km ?? 0)) {
+          return { data: null, error: { code: "P0001", message: "odometer_decrease_not_allowed" } };
+        }
+        vehicle.current_km = args.p_new_km;
+        vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
+        return { data: { status: "applied", revision: vehicle.st245_revision, current_km: vehicle.current_km }, error: null };
+      }
       const trip = dbState.trips.find(row => row.id === args.p_trip_id);
       const vehicle = dbState.vehicles.find(row => row.id === trip?.vehicle_id);
       if (!trip || !vehicle || trip.status !== "open") {
@@ -840,12 +856,7 @@ describe("AppContext route cache flows", () => {
     expect(dbState.freights[0].km_initial).toBe(80);
     expect(dbState.vehicles[0].current_km).toBe(1300);
     expect(getOfflineRecalculations("user-1")).toHaveLength(0);
-    const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
-    expect(odometerUpdate?.filters).toContainEqual({
-      column: "current_km",
-      value: 80,
-      type: "lte",
-    });
+    expect(operations.updates.find(({ table }) => table === "vehicles")).toBeUndefined();
   });
 
   it("não reduz leitura mais recente mesmo com flag legada de correção no marcador", async () => {
@@ -858,10 +869,7 @@ describe("AppContext route cache flows", () => {
     expect(result?.errors).toBe(0);
     expect(dbState.vehicles[0].current_km).toBe(1300);
     expect(getOfflineRecalculations("user-1")).toHaveLength(0);
-    const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
-    expect(odometerUpdate?.filters).toContainEqual(
-      expect.objectContaining({ column: "current_km", type: "lte" }),
-    );
+    expect(operations.updates.find(({ table }) => table === "vehicles")).toBeUndefined();
   });
 
   it("não reduz leitura mais recente mesmo com flag legada de correção na fila", async () => {
@@ -878,10 +886,7 @@ describe("AppContext route cache flows", () => {
     expect(result?.errors).toBe(0);
     expect(dbState.vehicles[0].current_km).toBe(1300);
     expect(offlineState.queue).toHaveLength(0);
-    const odometerUpdate = operations.updates.find(({ table }) => table === "vehicles");
-    expect(odometerUpdate?.filters).toContainEqual(
-      expect.objectContaining({ column: "current_km", type: "lte" }),
-    );
+    expect(operations.updates.find(({ table }) => table === "vehicles")).toBeUndefined();
   });
 
   it("não anuncia sincronização de fila ilegível nem remove recálculos", async () => {

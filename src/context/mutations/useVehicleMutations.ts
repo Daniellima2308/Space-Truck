@@ -10,6 +10,7 @@ import {
 import {
   validatePositiveNumber,
 } from "@/lib/fieldValidation";
+import { correctVehicleOdometer, isOdometerRevisionConflict } from "@/lib/odometerCorrection";
 import {
   getMaintenanceAlerts,
   checkAndNotifyMaintenance,
@@ -61,7 +62,6 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
         plate?: string;
         is_fleet_owner?: boolean;
         driver_name?: string | null;
-        current_km?: number;
         operation_profile?: VehicleOperationProfile;
         driver_bond?: DriverBond | null;
         default_commission_percent?: number | null;
@@ -73,7 +73,6 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
       if (v.isFleetOwner !== undefined)
         updateData.is_fleet_owner = v.isFleetOwner;
       if (v.driverName !== undefined) updateData.driver_name = v.driverName;
-      if (v.currentKm !== undefined) updateData.current_km = v.currentKm;
 
       if (
         v.operationProfile !== undefined ||
@@ -95,12 +94,36 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
         updateData.default_commission_percent =
           normalizedProfile.defaultCommissionPercent;
       }
-      const { error } = await supabase
-        .from("vehicles")
-        .update(updateData)
-        .eq("id", id);
-      if (error)
-        throw new Error(error.message || "Falha ao atualizar o veículo.");
+      if (Object.keys(updateData).length > 0) {
+        const { error } = await supabase
+          .from("vehicles")
+          .update(updateData)
+          .eq("id", id);
+        if (error)
+          throw new Error(error.message || "Falha ao atualizar o veículo.");
+      }
+
+      // Odômetro é operação distinta e versionada (fatia 3 da #245):
+      // nunca entra no UPDATE genérico do veículo.
+      if (v.currentKm !== undefined) {
+        const currentVehicle = data.vehicles.find((vehicle) => vehicle.id === id);
+        if (!currentVehicle) throw new Error("Veículo não encontrado. Atualize os dados e tente novamente.");
+        try {
+          await correctVehicleOdometer({
+            vehicleId: id,
+            expectedRevision: currentVehicle.revision ?? 0,
+            expectedKm: currentVehicle.currentKm || 0,
+            newKm: v.currentKm,
+            allowDecrease: true,
+          });
+        } catch (error) {
+          if (isOdometerRevisionConflict(error)) {
+            await fetchData();
+            throw new Error("O odômetro mudou em outro dispositivo. Atualize os dados e tente novamente.");
+          }
+          throw error;
+        }
+      }
 
       await fetchData({ throwOnError: true });
     },
@@ -194,15 +217,26 @@ export function useVehicleMutations({ user, data, fetchData }: VehicleMutationsP
         return;
       }
 
-      const { error } = await supabase
-        .from("vehicles")
-        .update({ current_km: km })
-        .eq("id", vehicleId);
-
-      if (error) {
+      const currentVehicle = data.vehicles.find((v) => v.id === vehicleId);
+      if (!currentVehicle) {
+        toast({ title: "Não deu para salvar", description: "Veículo não encontrado. Atualize os dados e tente novamente.", variant: "destructive" });
+        return;
+      }
+      try {
+        await correctVehicleOdometer({
+          vehicleId,
+          expectedRevision: currentVehicle.revision ?? 0,
+          expectedKm: currentVehicle.currentKm || 0,
+          newKm: km,
+          allowDecrease: true,
+        });
+      } catch (error) {
+        if (isOdometerRevisionConflict(error)) await fetchData();
         toast({
           title: "Não deu para salvar",
-          description: error.message || "Falha ao atualizar o KM do veículo.",
+          description: isOdometerRevisionConflict(error)
+            ? "O odômetro mudou em outro dispositivo. Confira o valor atual e tente novamente."
+            : (error as { message?: string })?.message || "Falha ao atualizar o KM do veículo.",
           variant: "destructive",
         });
         return;
