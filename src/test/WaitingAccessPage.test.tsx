@@ -111,7 +111,7 @@ describe("WaitingAccessPage", () => {
   it("renders the waitlisted access state", () => {
     renderWaitingAccessPage();
 
-    expect(screen.getByRole("heading", { name: "Teu lugar tá garantido." })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Você entrou na fila" })).toBeInTheDocument();
     expect(screen.getByText(/Número fixo, por ordem de chegada/i)).toBeInTheDocument();
     expect(screen.getByAltText(/Bino dando boas-vindas/i)).toBeInTheDocument();
   });
@@ -128,9 +128,12 @@ describe("WaitingAccessPage", () => {
     renderWaitingAccessPage();
 
     expect((await screen.findAllByText(/Nº 042/)).length).toBeGreaterThan(0);
-    expect(screen.getByText(/1 mês grátis liberado/i)).toBeInTheDocument();
+    expect(screen.queryByText(/1 mês grátis no lançamento/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Mês grátis liberado/i)).toBeInTheDocument();
     expect(screen.getByText(/\/i\/7K2QX9/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Mandar no WhatsApp/i })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Você ganhou 1 mês grátis no plano command/i })).toBeInTheDocument();
+    expect(screen.getByText(/Mensagem que vai no WhatsApp/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Enviar no WhatsApp/i })).toBeInTheDocument();
     expect(screen.queryByText(/sobe na fila|Parceiro fundador/i)).not.toBeInTheDocument();
   });
 
@@ -146,6 +149,9 @@ describe("WaitingAccessPage", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderWaitingAccessPage();
+    expect(await screen.findByRole("heading", { name: /Quer Ganhar 1 mês grátis no plano command\?/i })).toBeInTheDocument();
+    expect(screen.getByText(/Compartilhe esse link com 3 amigos no privado/i)).toBeInTheDocument();
+    expect(screen.getByText(/3 amigos com cadastro confirmado/i)).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: /^Copiar$/i }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("/i/7K2QX9")));
     expect(screen.getByText(/1 de 3 confirmados/i)).toBeInTheDocument();
@@ -153,7 +159,7 @@ describe("WaitingAccessPage", () => {
 
   it("sem número do banco mostra lugar guardado, sem inventar posição", async () => {
     renderWaitingAccessPage();
-    expect(await screen.findByText(/Tua vaga tá reservada/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Sua vaga está reservada/i)).toBeInTheDocument();
     expect(screen.queryByText(/Nº \d/i)).not.toBeInTheDocument();
   });
 
@@ -164,7 +170,7 @@ describe("WaitingAccessPage", () => {
 
     expect(screen.getByText("Acesso não liberado")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Seu acesso não está liberado." })).toBeInTheDocument();
-    expect(screen.queryByText(/Teu lugar tá garantido/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Você entrou na fila/i)).not.toBeInTheDocument();
   });
 
   it("renders the suspended access state", () => {

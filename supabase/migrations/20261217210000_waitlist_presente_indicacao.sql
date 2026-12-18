@@ -3,7 +3,7 @@
 -- ========================
 -- Decisões do Daniel (18/12/2026): credencial numerada pós-cadastro,
 -- número fixo por ordem de chegada (ninguém fura, nem indicando);
--- indicação simples: 3 parceiros com e-mail confirmado = 1 mês grátis,
+-- indicação simples: 3 parceiros com e-mail confirmado = 1 mês grátis no plano Command,
 -- registrado em waitlist_referral_rewards (auditável). Origem do link
 -- registrada sem furar a fila.
 --
@@ -193,11 +193,11 @@ END;
 $$;
 
 -- Benefício de indicação registrado e auditável: 3 parceiros com
--- e-mail confirmado = 1 mês grátis (sem plano específico prometido).
+-- e-mail confirmado = 1 mês grátis no plano Command.
 -- Só o servidor escreve (RLS ligada, sem policy pro cliente).
 CREATE TABLE IF NOT EXISTS public.waitlist_referral_rewards (
   user_id UUID PRIMARY KEY REFERENCES public.profiles(user_id) ON DELETE CASCADE,
-  reward_type TEXT NOT NULL DEFAULT 'free_month' CHECK (reward_type = 'free_month'),
+  reward_type TEXT NOT NULL DEFAULT 'command_free_month' CHECK (reward_type = 'command_free_month'),
   confirmed_referrals_at_earn BIGINT NOT NULL CHECK (confirmed_referrals_at_earn >= 3),
   earned_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -206,7 +206,7 @@ REVOKE ALL ON TABLE public.waitlist_referral_rewards FROM PUBLIC, anon, authenti
 
 -- Leitura da credencial: posição fixa por ordem de chegada entre
 -- waitlisted (indicação nunca muda a posição), código pessoal,
--- parceiros confirmados e benefício de 1 mês grátis. Ao bater 3
+-- parceiros confirmados e benefício de 1 mês grátis no Command. Ao bater 3
 -- confirmados, registra o benefício uma única vez (idempotente).
 CREATE OR REPLACE FUNCTION public.get_my_waitlist()
 RETURNS TABLE (
@@ -249,16 +249,17 @@ BEGIN
     WHERE p.access_status = 'waitlisted'
   )
   SELECT
-    r.position,
-    r.referral_code,
+    COALESCE(r.position, 0),
+    p.referral_code,
     confirmed_total,
     EXISTS (
-      SELECT 1 FROM public.waitlist_referral_rewards w WHERE w.user_id = r.user_id
+      SELECT 1 FROM public.waitlist_referral_rewards w WHERE w.user_id = p.user_id
     ),
-    r.signup_origin,
-    r.signup_keyword
-  FROM ranked r
-  WHERE r.user_id = auth.uid();
+    p.signup_origin,
+    p.signup_keyword
+  FROM public.profiles p
+  LEFT JOIN ranked r ON r.user_id = p.user_id
+  WHERE p.user_id = auth.uid();
 END;
 $$;
 

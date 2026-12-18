@@ -4,7 +4,7 @@ import { supabase } from "@/integrations/supabase/client";
  * Presente pós-cadastro da fila do acesso antecipado (Daniel, 18/12/2026):
  * credencial numerada, número fixo por ordem de chegada (ninguém fura,
  * nem indicando) e compartilhamento pra autodivulgação. Indicação
- * simples: 3 parceiros com e-mail confirmado = 1 mês grátis registrado
+ * simples: 3 parceiros com e-mail confirmado = 1 mês grátis no plano Command registrado
  * no banco. Origem do link registrada sem furar a fila.
  *
  * E-mail/senha: marcas vão no user_metadata do signUp e o banco grava no
@@ -152,7 +152,7 @@ export async function getMyWaitlistGift(): Promise<WaitlistGift | null> {
   if (error || !Array.isArray(data) || data.length === 0) return null;
   const row = data[0] as WaitlistRow;
   const position = Number(row.queue_position);
-  if (!Number.isFinite(position) || position < 1 || !row.referral_code) return null;
+  if (!Number.isFinite(position) || position < 0 || !row.referral_code) return null;
   return {
     queuePosition: position,
     referralCode: row.referral_code,
@@ -171,9 +171,8 @@ export function referralLink(referralCode: string, origin = typeof window !== "u
   return `${origin}/i/${encodeURIComponent(suffix)}`;
 }
 
-export function referralShareText(queuePosition?: number): string {
-  const numero = queuePosition ? ` (nº ${queuePosition})` : "";
-  return `Peguei meu número na fila do Space Truck${numero}, app de caminhoneiro pra fechar a conta da viagem sem chute. A fila é grátis e o número é fixo. Garante o teu pelo meu link:`;
+export function referralShareText(): string {
+  return "Fala parceiro, dá uma olhada nessa calculadora de frete feita por caminhoneiro. Bota carga, diesel, pedágio e comissão e vê na hora se o frete paga. Já tá aberta no site e entrei na fila do app:";
 }
 
 /** d***@gmail.com: confirma o destino sem expor o e-mail inteiro. */
