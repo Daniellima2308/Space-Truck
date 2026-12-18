@@ -137,6 +137,23 @@ describe("WaitingAccessPage", () => {
     expect(screen.getByText(/sobe na fila/i)).toBeInTheDocument();
   });
 
+  it("compartilha e copia o link pessoal de indicação", async () => {
+    giftMock.data = {
+      queuePosition: 7,
+      referralCode: "BINO-7K2QX9",
+      confirmedReferrals: 1,
+      founderBadge: false,
+      signupOrigin: "indicacao",
+      signupKeyword: null,
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    renderWaitingAccessPage();
+    fireEvent.click(await screen.findByRole("button", { name: /Copiar link/i }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("ref=BINO-7K2QX9")));
+    expect(screen.getByText(/1 amigo confirmado/i)).toBeInTheDocument();
+  });
+
   it("sem número do banco mostra lugar guardado, sem inventar posição", async () => {
     renderWaitingAccessPage();
     expect(await screen.findByText("Acesso antecipado garantido")).toBeInTheDocument();
