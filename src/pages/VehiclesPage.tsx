@@ -213,7 +213,14 @@ const VehiclesPage = () => {
     // apagado de fato. Se a leitura remota falhar, não confirma nada.
     let remoteCounts: { openCount: number; finishedCount: number };
     try {
-      remoteCounts = await getVehicleTripCounts(vehicleId);
+      // Timeout: sem ele, uma contagem que nunca resolve deixaria a trava
+      // presa e todos os botões excluir desabilitados até recarregar.
+      remoteCounts = await Promise.race([
+        getVehicleTripCounts(vehicleId),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("timeout")), 15000),
+        ),
+      ]);
     } catch {
       toast({
         title: "Não deu para excluir",
@@ -350,7 +357,7 @@ const VehiclesPage = () => {
                   <FontAwesomeIcon icon={iconWrench} className="w-4 h-4 text-muted-foreground" />
                 </button>
                 <button onClick={() => handleDeleteVehicle(v.id)} disabled={isDeletingVehicleId !== null} aria-label="Excluir veículo"
-                  className="p-2 rounded-lg hover:bg-expense/10 transition-colors">
+                  className="p-2 rounded-lg hover:bg-expense/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                   <FontAwesomeIcon icon={iconTrash2} className="w-4 h-4 text-expense" />
                 </button>
               </div>
