@@ -10,6 +10,16 @@ import { supabase } from "@/integrations/supabase/client";
  * tipada e chamada.
  */
 
+// TODO: remover este cast estreito depois de regenerar os tipos do
+// Supabase a partir do schema vivo (as RPCs de lote/resgate são novas).
+type WaitlistRpcClient = {
+  rpc(
+    fn: string,
+    args?: Record<string, unknown>,
+  ): Promise<{ data: unknown; error: Error | null }>;
+};
+const rpcClient = supabase as unknown as WaitlistRpcClient;
+
 export type WaitlistPreviewPerson = {
   queuePosition: number;
   emailMasked: string | null;
@@ -51,7 +61,7 @@ type OverviewRow = {
 };
 
 export async function fetchWaitlistOverview(previewSize = 20): Promise<WaitlistOverview> {
-  const { data, error } = await supabase.rpc("admin_waitlist_overview", {
+  const { data, error } = await rpcClient.rpc("admin_waitlist_overview", {
     p_preview_size: previewSize,
   });
   if (error) throw error;
@@ -77,33 +87,37 @@ export async function fetchWaitlistOverview(previewSize = 20): Promise<WaitlistO
 }
 
 export async function createWaitlistBatch(size: number) {
-  const { data, error } = await supabase.rpc("admin_create_waitlist_batch", {
+  const { data, error } = await rpcClient.rpc("admin_create_waitlist_batch", {
     p_size: size,
   });
   if (error) throw error;
-  const row = Array.isArray(data) ? data[0] : data;
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    batch_id: string; batch_number: number; member_count: number;
+  };
   return {
-    batchId: row.batch_id as string,
+    batchId: row.batch_id,
     batchNumber: Number(row.batch_number),
     memberCount: Number(row.member_count),
   };
 }
 
 export async function approveWaitlistBatch(batchId: string) {
-  const { data, error } = await supabase.rpc("admin_approve_waitlist_batch", {
+  const { data, error } = await rpcClient.rpc("admin_approve_waitlist_batch", {
     p_batch_id: batchId,
   });
   if (error) throw error;
-  const row = Array.isArray(data) ? data[0] : data;
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    batch_id: string; batch_number: number; member_count: number;
+  };
   return {
-    batchId: row.batch_id as string,
+    batchId: row.batch_id,
     batchNumber: Number(row.batch_number),
     releasedCount: Number(row.released_count),
   };
 }
 
 export async function cancelWaitlistBatch(batchId: string) {
-  const { error } = await supabase.rpc("admin_cancel_waitlist_batch", {
+  const { error } = await rpcClient.rpc("admin_cancel_waitlist_batch", {
     p_batch_id: batchId,
   });
   if (error) throw error;
@@ -135,9 +149,13 @@ export type MyPlan = {
 };
 
 export async function fetchMyPlan(): Promise<MyPlan> {
-  const { data, error } = await supabase.rpc("get_my_plan");
+  const { data, error } = await rpcClient.rpc("get_my_plan");
   if (error) throw error;
-  const row = Array.isArray(data) ? data[0] : data;
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    plan: MyPlan["plan"]; plan_ends_at: string | null;
+    free_month_earned: boolean; free_month_redeemed_at: string | null;
+    can_redeem_free_month: boolean;
+  };
   return {
     plan: row.plan,
     planEndsAt: row.plan_ends_at,
@@ -148,13 +166,15 @@ export async function fetchMyPlan(): Promise<MyPlan> {
 }
 
 export async function redeemCommandFreeMonth() {
-  const { data, error } = await supabase.rpc("redeem_command_free_month");
+  const { data, error } = await rpcClient.rpc("redeem_command_free_month");
   if (error) throw error;
-  const row = Array.isArray(data) ? data[0] : data;
+  const row = (Array.isArray(data) ? data[0] : data) as {
+    plan: string; starts_at: string; ends_at: string; already_redeemed: boolean;
+  };
   return {
-    plan: row.plan as string,
-    startsAt: row.starts_at as string,
-    endsAt: row.ends_at as string,
+    plan: row.plan,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
     alreadyRedeemed: Boolean(row.already_redeemed),
   };
 }
