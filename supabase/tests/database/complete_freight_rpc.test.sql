@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(7);
+SELECT plan(8);
 
 SELECT is(
   (SELECT pg_get_userbyid(p.proowner)
@@ -49,6 +49,11 @@ SELECT ok(
   has_column_privilege('st245_finish_writer', 'public.freights', 'status', 'UPDATE')
   AND has_column_privilege('st245_finish_writer', 'public.freights', 'created_at', 'SELECT'),
   'writer role has only the freight columns the RPC needs'
+);
+
+SELECT ok(
+  NOT has_table_privilege('st245_finish_writer', 'public.freights', 'UPDATE'),
+  'writer role has no table-wide UPDATE on freights'
 );
 
 SELECT * FROM finish();

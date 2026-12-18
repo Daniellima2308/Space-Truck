@@ -52,14 +52,23 @@ describe("freightCompletionRpc (fatia 1 da #245)", () => {
       error: null,
     });
 
-    const result = await completeFreightViaRpc({
+    const first = await completeFreightViaRpc({
+      operationId,
+      tripId,
+      freightId,
+      promoteNext: false,
+    });
+    const replay = await completeFreightViaRpc({
       operationId,
       tripId,
       freightId,
       promoteNext: false,
     });
 
-    expect(result.promotedFreightId).toBeNull();
+    expect(first.promotedFreightId).toBeNull();
+    expect(replay).toEqual(first);
+    expect(rpcMock).toHaveBeenCalledTimes(2);
+    expect(rpcMock.mock.calls[0][1]).toEqual(rpcMock.mock.calls[1][1]);
   });
 
   it("conflito do servidor sobe como erro, sem sucesso falso", async () => {

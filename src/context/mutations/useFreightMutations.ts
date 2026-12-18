@@ -618,8 +618,13 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             if (user && (code === "P0001" || code === "42501" || code === "22023")) {
               clearCompleteFreightOperationId(user.id, tripId, freightId, promoteNext);
             }
+            if (code === "P0001" || code === "42501" || code === "22023") {
+              throw new Error(
+                "A viagem mudou em outro dispositivo. Atualize os dados e tente novamente.",
+              );
+            }
             throw new Error(
-              "A viagem mudou em outro dispositivo. Atualize os dados e tente novamente.",
+              "A conclusão não foi confirmada. Confira o sinal e tente novamente; a tentativa foi preservada.",
             );
           }
         }

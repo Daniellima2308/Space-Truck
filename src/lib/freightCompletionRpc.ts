@@ -80,7 +80,7 @@ export function isRpcUnavailable(error: unknown): boolean {
   return (
     code === "PGRST202" ||
     code === "42883" ||
-    message.includes("complete_and_promote_freight")
+    message.includes("Could not find the function")
   );
 }
 
