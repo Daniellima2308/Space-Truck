@@ -15,7 +15,9 @@ import {
 } from "@/lib/fieldValidation";
 import { getFreightStatusForInsert } from "@/lib/freightStatus";
 import {
+  clearCompleteFreightOperationId,
   completeFreightViaRpc,
+  getCompleteFreightOperationId,
   isRpcUnavailable,
   isUuid,
 } from "@/lib/freightCompletionRpc";
@@ -591,17 +593,31 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
       // idempotente. IDs fora do formato UUID (registros locais antigos)
       // e a janela até a migration entrar em produção usam o caminho antigo.
       if (isUuid(tripId) && isUuid(freightId)) {
+        const promoteNext = option === "start_next_if_planned";
+        const operationId = user
+          ? getCompleteFreightOperationId(user.id, tripId, freightId, promoteNext)
+          : crypto.randomUUID();
         try {
           const { promotedFreightId } = await completeFreightViaRpc({
-            operationId: crypto.randomUUID(),
+            operationId,
             tripId,
             freightId,
-            promoteNext: option === "start_next_if_planned",
+            promoteNext,
           });
+          if (user) {
+            clearCompleteFreightOperationId(user.id, tripId, freightId, promoteNext);
+          }
           await fetchData();
           return { promotedFreightId };
         } catch (error) {
           if (!isRpcUnavailable(error)) {
+            // Conflito definitivo: a tentativa foi recusada pelo servidor,
+            // então a próxima ação do motorista merece chave nova. Erro de
+            // rede/resposta perdida mantém a chave para recuperar o recibo.
+            const code = (error as { code?: unknown })?.code;
+            if (user && (code === "P0001" || code === "42501" || code === "22023")) {
+              clearCompleteFreightOperationId(user.id, tripId, freightId, promoteNext);
+            }
             throw new Error(
               "A viagem mudou em outro dispositivo. Atualize os dados e tente novamente.",
             );

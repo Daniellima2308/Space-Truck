@@ -305,7 +305,9 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
 
   // Fatia 1 da #245: concluir + promover numa transação, com o ID da fila
   // como chave idempotente — replay após resposta perdida devolve o recibo.
-  if (await tryCompleteFreightRpc(action, true, target)) return;
+  // Destino nulo registrado significa "nenhum trecho escolhido": concluir
+  // sem promover, nunca deixar a RPC escolher outro trecho depois.
+  if (await tryCompleteFreightRpc(action, target !== null, target)) return;
 
   await updateFreightStatus(context, freightId, "completed");
   if (!target) return;

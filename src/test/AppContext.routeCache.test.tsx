@@ -1094,6 +1094,48 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("replay offline conclui pela RPC com o ID da fila e destino nulo sem promover outro", async () => {
+    const tripUuid = "123e4567-e89b-42d3-a456-426614174001";
+    const freightUuid = "123e4567-e89b-42d3-a456-426614174002";
+    const actionUuid = "123e4567-e89b-42d3-a456-426614174010";
+    dbState.trips[0].id = tripUuid;
+    dbState.freights[0].id = freightUuid;
+    dbState.freights[0].trip_id = tripUuid;
+    dbState.freights[0].status = "in_progress";
+    sharedMocks.rpcMock.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+      if (name !== "complete_and_promote_freight") {
+        return { data: null, error: { code: "PGRST202", message: "not found" } };
+      }
+      const freight = dbState.freights.find(row => row.id === args.p_freight_id);
+      if (freight) freight.status = "completed";
+      return { data: { status: "applied", promoted_freight_id: null }, error: null };
+    });
+    offlineState.online = false;
+    offlineState.queue = [{
+      id: actionUuid, type: "completeFreight",
+      payload: {
+        freightId: freightUuid, tripId: tripUuid,
+        option: "start_next_if_planned", promotionTargetId: null,
+      },
+    }];
+    const { unmount } = await renderApp();
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    await waitFor(() => expect(offlineState.queue).toHaveLength(0));
+    expect(sharedMocks.rpcMock).toHaveBeenCalledWith(
+      "complete_and_promote_freight",
+      expect.objectContaining({
+        p_operation_id: actionUuid,
+        p_promote_next: false,
+        p_promotion_target_id: null,
+      }),
+    );
+    expect(dbState.freights[0].status).toBe("completed");
+    unmount();
+  });
+
   it("não reduz uma leitura mais recente ao repetir encerramento offline antigo", async () => {
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 1500 }];
     offlineState.queue = [{

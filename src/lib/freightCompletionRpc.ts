@@ -18,6 +18,56 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_PATTERN.test(value);
 }
 
+const OPERATION_STORAGE_PREFIX = "space-truck:complete-freight-operation:v1:";
+
+function operationStorageKey(
+  userId: string,
+  tripId: string,
+  freightId: string,
+  promoteNext: boolean,
+): string {
+  return `${OPERATION_STORAGE_PREFIX}${encodeURIComponent(userId)}:${encodeURIComponent(tripId)}:${encodeURIComponent(freightId)}:${promoteNext ? "promote" : "only"}`;
+}
+
+/**
+ * Chave idempotente estável da tentativa online: se a resposta se perder,
+ * repetir a ação reutiliza a mesma chave e o servidor devolve o recibo,
+ * em vez de tentar promover outro trecho. Limpa ao confirmar o resultado.
+ */
+export function getCompleteFreightOperationId(
+  userId: string,
+  tripId: string,
+  freightId: string,
+  promoteNext: boolean,
+): string {
+  const key = operationStorageKey(userId, tripId, freightId, promoteNext);
+  try {
+    const stored = localStorage.getItem(key);
+    if (isUuid(stored)) return stored;
+    const operationId = crypto.randomUUID();
+    localStorage.setItem(key, operationId);
+    return operationId;
+  } catch {
+    return crypto.randomUUID();
+  }
+}
+
+export function clearCompleteFreightOperationId(
+  userId: string,
+  tripId: string,
+  freightId: string,
+  promoteNext: boolean,
+): void {
+  try {
+    localStorage.removeItem(
+      operationStorageKey(userId, tripId, freightId, promoteNext),
+    );
+  } catch {
+    // Sem armazenamento, a próxima tentativa gera chave nova; o estado
+    // 'completed' na RPC ainda impede regressão.
+  }
+}
+
 /**
  * A RPC só existe depois da migration aplicada em produção. Enquanto ela
  * não está lá, o cliente cai para o caminho antigo em vez de quebrar a

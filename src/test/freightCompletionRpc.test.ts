@@ -7,7 +7,9 @@ vi.mock("@/integrations/supabase/client", () => ({
 }));
 
 import {
+  clearCompleteFreightOperationId,
   completeFreightViaRpc,
+  getCompleteFreightOperationId,
   isRpcUnavailable,
   isUuid,
 } from "@/lib/freightCompletionRpc";
@@ -96,6 +98,18 @@ describe("freightCompletionRpc (fatia 1 da #245)", () => {
       isRpcUnavailable({ code: "P0001", message: "active_freight_conflict" }),
     ).toBe(false);
     expect(isRpcUnavailable(null)).toBe(false);
+  });
+
+  it("chave online é estável até confirmar e limpa depois", () => {
+    localStorage.clear();
+    const first = getCompleteFreightOperationId("user-1", tripId, freightId, true);
+    const retry = getCompleteFreightOperationId("user-1", tripId, freightId, true);
+    expect(isUuid(first)).toBe(true);
+    expect(retry).toBe(first);
+
+    clearCompleteFreightOperationId("user-1", tripId, freightId, true);
+    const next = getCompleteFreightOperationId("user-1", tripId, freightId, true);
+    expect(next).not.toBe(first);
   });
 
   it("valida UUID antes de chamar a RPC", () => {

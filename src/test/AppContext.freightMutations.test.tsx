@@ -16,6 +16,7 @@ const offlineState = vi.hoisted(() => ({
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
+  rpcMock: vi.fn(),
   getRouteDistanceDiagnosticWithCacheMock: vi.fn(),
   refreshRouteDistanceCacheMock: vi.fn(),
 }));
@@ -303,6 +304,7 @@ sharedMocks.fromMock.mockImplementation((table: TableName) => makeBuilder(table)
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: sharedMocks.fromMock,
+    rpc: sharedMocks.rpcMock,
   },
 }));
 
@@ -342,6 +344,9 @@ describe("AppContext freight mutations", () => {
     offlineState.online = true;
     sharedMocks.toastMock.mockReset();
     sharedMocks.fromMock.mockClear();
+    sharedMocks.rpcMock.mockReset();
+    sharedMocks.rpcMock.mockResolvedValue({ data: null, error: { code: 'PGRST202', message: 'complete_and_promote_freight not found' } });
+    localStorage.clear();
     dbErrors.freights_select = null;
     dbErrors.freights_insert = null;
     fieldValidationMocks.validatePositiveNumber.mockReturnValue({ isValid: true });
@@ -763,6 +768,46 @@ describe("AppContext freight mutations", () => {
     const nextFreight = dbState.freights.find((f) => f.id === "next-planned");
     expect(nextFreight?.status).toBe("in_progress");
     expect(result.promotedFreightId).toBe("next-planned");
+    unmount();
+  });
+
+  it("completeFreight com UUID usa a RPC transacional e devolve o promovido", async () => {
+    const tripUuid = "123e4567-e89b-42d3-a456-426614174001";
+    const freightUuid = "123e4567-e89b-42d3-a456-426614174002";
+    const nextUuid = "123e4567-e89b-42d3-a456-426614174003";
+    sharedMocks.rpcMock.mockResolvedValue({
+      data: { status: "applied", promoted_freight_id: nextUuid },
+      error: null,
+    });
+
+    const { app, unmount } = await renderApp();
+    const result = await app.completeFreight(tripUuid, freightUuid, "start_next_if_planned");
+
+    expect(sharedMocks.rpcMock).toHaveBeenCalledWith(
+      "complete_and_promote_freight",
+      expect.objectContaining({
+        p_trip_id: tripUuid,
+        p_freight_id: freightUuid,
+        p_promote_next: true,
+        p_promotion_target_id: null,
+      }),
+    );
+    expect(result.promotedFreightId).toBe(nextUuid);
+    unmount();
+  });
+
+  it("completeFreight conflito da RPC vira erro claro, sem sucesso falso", async () => {
+    const tripUuid = "123e4567-e89b-42d3-a456-426614174001";
+    const freightUuid = "123e4567-e89b-42d3-a456-426614174002";
+    sharedMocks.rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "P0001", message: "active_freight_conflict" },
+    });
+
+    const { app, unmount } = await renderApp();
+    await expect(
+      app.completeFreight(tripUuid, freightUuid, "start_next_if_planned"),
+    ).rejects.toThrow("mudou em outro dispositivo");
     unmount();
   });
 
