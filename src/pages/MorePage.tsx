@@ -5,6 +5,7 @@ import { useAuth } from "@/context/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { CommandFreeMonthCard } from "@/components/CommandFreeMonthCard";
 import { FontAwesomeIcon, IconDefinition, iconUser, iconLock, iconBell, iconMessageCircle, iconLightbulb, iconLogOut, iconSun, iconMoon, iconMonitor, iconChevronRight, iconShield, iconHelpCircle, iconFileText, iconInfo, iconBug } from "@/lib/icons";
 
 export default function MorePage() {
@@ -15,7 +16,8 @@ export default function MorePage() {
   const [profile, setProfile] = useState<{
     display_name: string | null;
     avatar_url: string | null;
-  }>({ display_name: null, avatar_url: null });
+    role: string | null;
+  }>({ display_name: null, avatar_url: null, role: null });
 
   const [showPassword, setShowPassword] = useState(false);
   const [showSupport, setShowSupport] = useState(false);
@@ -29,7 +31,7 @@ export default function MorePage() {
     if (!user) return;
     supabase
       .from("profiles")
-      .select("display_name, avatar_url")
+      .select("display_name, avatar_url, role")
       .eq("user_id", user.id)
       .single()
       .then(({ data }) => {
@@ -123,6 +125,19 @@ export default function MorePage() {
           </div>
           <FontAwesomeIcon icon={iconChevronRight} className="w-5 h-5 text-muted-foreground shrink-0" />
         </button>
+
+        <CommandFreeMonthCard />
+
+        {profile.role === "admin" && (
+          <SectionBlock title="Fila do acesso antecipado">
+            <MenuItem
+              icon={iconBell}
+              label="Lotes da fila"
+              subtitle="Organizar, aprovar e avisar"
+              onClick={() => navigate("/admin/lotes")}
+            />
+          </SectionBlock>
+        )}
 
         {/* Conta e Segurança */}
         <SectionBlock title="Conta e Segurança">

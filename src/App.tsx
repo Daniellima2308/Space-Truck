@@ -41,6 +41,7 @@ const ResetPasswordPage = lazy(() => import("./pages/ResetPasswordPage"));
 const OperationPage = lazy(() => import("./pages/OperationPage"));
 const ToolsPage = lazy(() => import("./pages/ToolsPage"));
 const MorePage = lazy(() => import("./pages/MorePage"));
+const AdminWaitlistBatchesPage = lazy(() => import("./pages/AdminWaitlistBatchesPage"));
 const HelpCenterPage = lazy(() => import("./pages/HelpCenterPage"));
 const HelpTopicDetailPage = lazy(() => import("./pages/HelpTopicDetailPage"));
 const SupportRequestPage = lazy(() => import("./pages/SupportRequestPage"));
@@ -123,6 +124,7 @@ function ProtectedApp() {
           <Route path={nestedRoutePath("/operation")} element={<OperationPage />} />
           <Route path={nestedRoutePath("/tools")} element={<ToolsPage />} />
           <Route path={nestedRoutePath("/more")} element={<MorePage />} />
+          <Route path={nestedRoutePath("/admin/lotes")} element={<AdminWaitlistBatchesPage />} />
           <Route path={nestedRoutePath("/help")} element={<HelpCenterPage />} />
           <Route path={nestedRoutePath("/help/topico/:topicId")} element={<HelpTopicDetailPage />} />
           <Route path={nestedRoutePath("/help/tickets")} element={<SupportTicketsPage />} />

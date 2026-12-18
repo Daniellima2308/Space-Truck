@@ -121,8 +121,10 @@ describe("paginas publicas restantes (PR-A4)", () => {
       expect(html).not.toMatch(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
       expect(html.toLowerCase()).not.toContain("placeholder");
       expect(html).not.toMatch(/\[[A-ZÀ-Ú ]+\]/);
-      expect(html).toContain("Versão 1.0");
     }
+    expect(paginas.termos).toContain("Versão 1.1");
+    expect(paginas.privacidade).toContain("Versão 1.0");
+    expect(paginas.cookies).toContain("Versão 1.0");
     expect(paginas.termos).toContain("em lotes, por ordem de chegada");
     expect(paginas.termos).toContain("Esperar na fila é grátis");
     expect(paginas.privacidade).toContain("privacidade@spacetruckapp.com");
