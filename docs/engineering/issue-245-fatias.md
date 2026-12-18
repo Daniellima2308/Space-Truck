@@ -30,8 +30,14 @@ CI/Sonar verdes; a #246 só fecha quando as fatias cobrirem o escopo dela.
    revisão e ao KM do snapshot; correção manual e recálculo usam a
    operação distinta, replay atrasado nunca reduz, e a janela até a
    migration usa UPDATE condicional atômico com o mesmo snapshot.
-4. **Fechar o legado**: remover fallbacks de gravação solta, revogar DML
-   direto que contorna as RPCs e fechar a #246 com o escopo coberto.
+4. **Fechar o legado** (esta fatia): cliente sem fallback de gravação
+   solta (conclusão/promoção e odômetro só pelas RPCs; indisponibilidade
+   ou ID legado preserva a tentativa/fila com erro honesto) e gatilhos
+   no servidor recusando UPDATE direto de authenticated/anon que
+   conclua frete, encerre viagem ou mexa em odômetro/revisão fora das
+   RPCs. Início condicional de frete e edição de outros campos seguem
+   livres. A #246 fica pronta para fechar como substituída quando esta
+   fatia estiver em produção; a #245 segue aberta até a fatia 5.
 5. **Recuperação assistida** de registros antigos sem proprietário/ID,
    nunca atribuindo automaticamente à conta conectada.
 

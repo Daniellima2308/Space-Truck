@@ -235,14 +235,6 @@ async function confirmUpdatedRow(
   if (!data?.length) throw new Error("Registro não encontrado ou inacessível; alteração offline preservada.");
 }
 
-function updateFreightStatus(
-  { checked, userId }: SyncContext,
-  freightId: string,
-  status: "in_progress" | "completed",
-) {
-  return confirmUpdatedRow(checked(() => supabase.from("freights").update({ status })
-    .eq("id", freightId).eq("user_id", userId).select("id"), true));
-}
 
 /**
  * Replay do início de frete (fatia 2 da #245): condicional a partir de
@@ -271,18 +263,27 @@ async function startOfflineFreight(
 }
 
 /**
- * Tenta a conclusão transacional (fatia 1 da #245). Retorna false só quando
- * a RPC ainda não existe em produção ou os IDs são legados sem UUID — aí o
- * replay segue pelo caminho antigo. Conflito real sobe e preserva a fila.
+ * Conclusão transacional no replay (fatias 1+4 da #245): só pela RPC,
+ * com o ID da fila como chave idempotente. RPC indisponível ou IDs
+ * legados sem UUID preservam a ação na fila (recuperação assistida é a
+ * fatia 5) — nunca UPDATEs soltos de conclusão/promoção.
  */
-async function tryCompleteFreightRpc(
+async function completeFreightRpcOrPreserve(
   action: OfflineAction,
   promoteNext: boolean,
   promotionTargetId: string | null,
-): Promise<boolean> {
+): Promise<void> {
   const { freightId, tripId } = action.payload;
-  if (!isUuid(action.id) || !isUuid(tripId) || !isUuid(freightId)) return false;
-  if (promotionTargetId !== null && !isUuid(promotionTargetId)) return false;
+  if (
+    !isUuid(action.id) ||
+    !isUuid(tripId) ||
+    !isUuid(freightId) ||
+    (promotionTargetId !== null && !isUuid(promotionTargetId))
+  ) {
+    throw new Error(
+      "Registro antigo sem identificador válido; conclusão preservada para recuperação assistida.",
+    );
+  }
   try {
     await completeFreightViaRpc({
       operationId: action.id,
@@ -291,9 +292,12 @@ async function tryCompleteFreightRpc(
       promoteNext,
       promotionTargetId,
     });
-    return true;
   } catch (error) {
-    if (isRpcUnavailable(error)) return false;
+    if (isRpcUnavailable(error)) {
+      throw new Error(
+        "Conclusão não confirmada pelo servidor; a fila foi preservada.",
+      );
+    }
     throw error;
   }
 }
@@ -302,8 +306,7 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
   const { checked, userId, blockedRecords } = context;
   const { freightId, tripId, option } = action.payload;
   if (option !== "start_next_if_planned") {
-    if (await tryCompleteFreightRpc(action, false, null)) return;
-    await updateFreightStatus(context, freightId, "completed");
+    await completeFreightRpcOrPreserve(action, false, null);
     return;
   }
 
@@ -329,30 +332,9 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
     throw new Error("A promoção depende de uma alteração de frete ainda pendente.");
   }
 
-  // Fatia 1 da #245: concluir + promover numa transação, com o ID da fila
-  // como chave idempotente — replay após resposta perdida devolve o recibo.
   // Destino nulo registrado significa "nenhum trecho escolhido": concluir
   // sem promover, nunca deixar a RPC escolher outro trecho depois.
-  if (await tryCompleteFreightRpc(action, target !== null, target)) return;
-
-  await updateFreightStatus(context, freightId, "completed");
-  if (!target) return;
-
-  const { data: next } = await checked(() => supabase.from("freights")
-    .select("id,status").eq("id", target).eq("trip_id", tripId).eq("user_id", userId).maybeSingle());
-  if (!next) {
-    // A conclusão já foi aplicada; não escolha outro destino para promoção.
-    return;
-  }
-  if (next.status === "in_progress" || next.status === "completed") return;
-  if (next.status !== "planned") throw new Error("Estado inválido do frete escolhido.");
-
-  const { data: active } = await checked(() => supabase.from("freights")
-    .select("id").eq("trip_id", tripId).eq("user_id", userId)
-    .eq("status", "in_progress").limit(1).maybeSingle());
-  if (active) throw new Error("Outro frete está em andamento; promoção preservada na fila.");
-  await confirmUpdatedRow(checked(() => supabase.from("freights").update({ status: "in_progress" })
-    .eq("id", target).eq("user_id", userId).eq("status", "planned").select("id"), true));
+  await completeFreightRpcOrPreserve(action, target !== null, target);
 }
 
 async function finishOfflineTrip(action: OfflineAction, context: SyncContext) {

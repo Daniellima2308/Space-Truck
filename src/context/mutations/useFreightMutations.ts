@@ -626,75 +626,53 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         return { promotedFreightId: null };
       }
 
-      // Fatia 1 da #245: concluir + promover numa transação só, com recibo
-      // idempotente. IDs fora do formato UUID (registros locais antigos)
-      // e a janela até a migration entrar em produção usam o caminho antigo.
-      if (isUuid(tripId) && isUuid(freightId)) {
-        const promoteNext = option === "start_next_if_planned";
-        const operationId = user
-          ? getCompleteFreightOperationId(user.id, tripId, freightId, promoteNext)
-          : crypto.randomUUID();
-        try {
-          const { promotedFreightId } = await completeFreightViaRpc({
-            operationId,
-            tripId,
-            freightId,
-            promoteNext,
-          });
-          if (user) {
-            clearCompleteFreightOperationId(user.id, tripId, freightId, promoteNext);
-          }
-          await fetchData();
-          return { promotedFreightId };
-        } catch (error) {
-          if (!isRpcUnavailable(error)) {
-            // Conflito definitivo: a tentativa foi recusada pelo servidor,
-            // então a próxima ação do motorista merece chave nova. Erro de
-            // rede/resposta perdida mantém a chave para recuperar o recibo.
-            const code = (error as { code?: unknown })?.code;
-            if (user && (code === "P0001" || code === "42501" || code === "22023")) {
-              clearCompleteFreightOperationId(user.id, tripId, freightId, promoteNext);
-            }
-            if (code === "P0001" || code === "42501" || code === "22023") {
-              throw new Error(
-                "A viagem mudou em outro dispositivo. Atualize os dados e tente novamente.",
-              );
-            }
-            throw new Error(
-              "A conclusão não foi confirmada. Confira o sinal e tente novamente; a tentativa foi preservada.",
-            );
-          }
-        }
+      // Fatias 1+4 da #245: concluir + promover só pela transação no
+      // servidor, com recibo idempotente. Sem fallback de UPDATEs soltos:
+      // RPC indisponível ou ID legado preserva a tentativa e erra honesto
+      // (registro legado sem UUID é a fatia 5, recuperação assistida).
+      if (!isUuid(tripId) || !isUuid(freightId)) {
+        throw new Error(
+          "Este registro antigo precisa de recuperação assistida antes de concluir o frete.",
+        );
       }
-
-      await supabase
-        .from("freights")
-        .update({ status: "completed" })
-        .eq("id", freightId);
-
-      let promotedFreightId: string | null = null;
-
-      if (option === "start_next_if_planned") {
-        const { data: nextPlanned } = await supabase
-          .from("freights")
-          .select("id")
-          .eq("trip_id", tripId)
-          .eq("status", "planned")
-          .order("created_at", { ascending: true })
-          .limit(1)
-          .maybeSingle();
-
-        if (nextPlanned?.id) {
-          await supabase
-            .from("freights")
-            .update({ status: "in_progress" })
-            .eq("id", nextPlanned.id);
-          promotedFreightId = nextPlanned.id;
+      const promoteNext = option === "start_next_if_planned";
+      const operationId = user
+        ? getCompleteFreightOperationId(user.id, tripId, freightId, promoteNext)
+        : crypto.randomUUID();
+      try {
+        const { promotedFreightId } = await completeFreightViaRpc({
+          operationId,
+          tripId,
+          freightId,
+          promoteNext,
+        });
+        if (user) {
+          clearCompleteFreightOperationId(user.id, tripId, freightId, promoteNext);
         }
+        await fetchData();
+        return { promotedFreightId };
+      } catch (error) {
+        if (isRpcUnavailable(error)) {
+          throw new Error(
+            "A conclusão não foi confirmada pelo servidor. Tente novamente; a tentativa foi preservada.",
+          );
+        }
+        // Conflito definitivo: a tentativa foi recusada pelo servidor,
+        // então a próxima ação do motorista merece chave nova. Erro de
+        // rede/resposta perdida mantém a chave para recuperar o recibo.
+        const code = (error as { code?: unknown })?.code;
+        if (user && (code === "P0001" || code === "42501" || code === "22023")) {
+          clearCompleteFreightOperationId(user.id, tripId, freightId, promoteNext);
+        }
+        if (code === "P0001" || code === "42501" || code === "22023") {
+          throw new Error(
+            "A viagem mudou em outro dispositivo. Atualize os dados e tente novamente.",
+          );
+        }
+        throw new Error(
+          "A conclusão não foi confirmada. Confira o sinal e tente novamente; a tentativa foi preservada.",
+        );
       }
-
-      await fetchData();
-      return { promotedFreightId };
     },
     [fetchData, user],
   );
