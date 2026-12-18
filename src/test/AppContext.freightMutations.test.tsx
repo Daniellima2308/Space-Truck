@@ -738,6 +738,23 @@ describe("AppContext freight mutations", () => {
     unmount();
   });
 
+  it("startFreight do frete já em andamento é sucesso idempotente", async () => {
+    const { app, unmount } = await renderApp();
+    const result = await app.startFreight("trip-1", "freight-in-progress");
+    expect(result.status).toBe("started");
+    unmount();
+  });
+
+  it("startFreight com erro do servidor lança em vez de fingir sucesso", async () => {
+    dbState.freights = [
+      { id: "planned-only", user_id: "user-1", trip_id: "trip-1", origin: "A", destination: "B", km_initial: 100, km_final: 0, gross_value: 1000, commission_percent: 10, commission_value: 100, status: "planned", estimated_distance: 0, created_at: now },
+    ];
+    const { app, unmount } = await renderApp();
+    dbErrors.freights_update_code = "42501";
+    await expect(app.startFreight("trip-1", "planned-only")).rejects.toThrow();
+    unmount();
+  });
+
   // ─── completeFreight ──────────────────────────────────────────────────────
 
   it("completeFreight offline enfileira e retorna promotedFreightId null", async () => {
