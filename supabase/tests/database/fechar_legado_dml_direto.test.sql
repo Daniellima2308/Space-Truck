@@ -34,7 +34,7 @@ SELECT ok(
 SELECT ok(
   NOT has_function_privilege(
     'authenticated',
-    'private.st245_block_direct_protected_update()',
+    'private.st245_block_direct_freight_completion()',
     'EXECUTE'
   ),
   'authenticated nao executa a funcao do gatilho diretamente'
