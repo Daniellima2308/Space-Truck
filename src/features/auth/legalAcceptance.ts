@@ -10,11 +10,17 @@
  * aceite fica guardado no aparelho e é gravado na conta no primeiro
  * acesso (tela /aguardando chama `flushPendingLegalAcceptance`).
  */
-export const LEGAL_TERMS_VERSION = "1.0-2026-12-17";
+import { LEGAL_VERSION } from "@/lib/legalConfig";
+
+export const LEGAL_TERMS_VERSION = LEGAL_VERSION;
 
 export type LegalAcceptance = {
   version: string;
   accepted_at: string;
+  /** Origem do link de cadastro (indicação/Instagram), quando houver. */
+  origin?: string;
+  /** Consentimento opcional de novidades (checkbox separado). */
+  marketing_consent?: boolean;
 };
 
 const PENDING_KEY = "space-truck:legal-acceptance-pending";
@@ -26,8 +32,16 @@ const PENDING_KEY = "space-truck:legal-acceptance-pending";
  */
 export const PENDING_ACCEPTANCE_MAX_AGE_MS = 30 * 60 * 1000;
 
-export function buildLegalAcceptance(now = new Date()): LegalAcceptance {
-  return { version: LEGAL_TERMS_VERSION, accepted_at: now.toISOString() };
+export function buildLegalAcceptance(
+  now = new Date(),
+  opts: { origin?: string; marketingConsent?: boolean } = {},
+): LegalAcceptance {
+  return {
+    version: LEGAL_TERMS_VERSION,
+    accepted_at: now.toISOString(),
+    ...(opts.origin ? { origin: opts.origin } : {}),
+    marketing_consent: Boolean(opts.marketingConsent),
+  };
 }
 
 export function storePendingLegalAcceptance(acceptance: LegalAcceptance): void {
@@ -49,7 +63,14 @@ export function readPendingLegalAcceptance(now = Date.now()): LegalAcceptance | 
       window.localStorage.removeItem(PENDING_KEY);
       return null;
     }
-    return { version: parsed.version, accepted_at: parsed.accepted_at };
+    return {
+      version: parsed.version,
+      accepted_at: parsed.accepted_at,
+      ...(typeof parsed.origin === "string" ? { origin: parsed.origin } : {}),
+      ...(typeof parsed.marketing_consent === "boolean"
+        ? { marketing_consent: parsed.marketing_consent }
+        : {}),
+    };
   } catch {
     return null;
   }

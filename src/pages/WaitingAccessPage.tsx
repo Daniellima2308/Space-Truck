@@ -17,6 +17,7 @@ import {
 import { FontAwesomeIcon, iconCheck, iconCopy, iconLogOut, iconShare2 } from "@/lib/icons";
 import { supabase } from "@/integrations/supabase/client";
 import { flushPendingLegalAcceptance } from "@/features/auth/legalAcceptance";
+import { LEGAL_MICRO } from "@/lib/legalConfig";
 import { toast } from "@/hooks/use-toast";
 import { useBrandAsset } from "@/hooks/use-brand-asset";
 
@@ -152,6 +153,7 @@ const WaitingAccessPage = () => {
                 <p className="mt-2 text-2xl font-black leading-snug">Sua vaga está reservada.</p>
               )}
               <p className="mt-3 text-sm text-muted-foreground">Número fixo, por ordem de chegada. Grátis pra esperar.</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{LEGAL_MICRO.posCadastro}</p>
               {maskedEmail && <p className="mt-1 text-sm text-muted-foreground">Aviso chega em <strong className="text-foreground">{maskedEmail}</strong> quando seu lote abrir.</p>}
             </article>
 
