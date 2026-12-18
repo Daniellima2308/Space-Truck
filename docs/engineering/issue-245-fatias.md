@@ -25,8 +25,11 @@ CI/Sonar verdes; a #246 só fecha quando as fatias cobrirem o escopo dela.
    andamento por viagem, `bino_open_trip` traduzindo o conflito para
    `vehicle_busy`, e cliente tratando 23505 sem sucesso falso —
    inclusive replay offline condicional e idempotente.
-3. **Correção de odômetro versionada**: operação distinta, condicionada
-   à revisão atual, sem leitura antiga sobrescrever a mais recente.
+3. **Correção de odômetro versionada** (esta fatia): RPC
+   `correct_vehicle_odometer` com recibo idempotente, condicionada à
+   revisão e ao KM do snapshot; correção manual e recálculo usam a
+   operação distinta, replay atrasado nunca reduz, e a janela até a
+   migration usa UPDATE condicional atômico com o mesmo snapshot.
 4. **Fechar o legado**: remover fallbacks de gravação solta, revogar DML
    direto que contorna as RPCs e fechar a #246 com o escopo coberto.
 5. **Recuperação assistida** de registros antigos sem proprietário/ID,

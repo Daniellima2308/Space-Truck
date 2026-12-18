@@ -15,6 +15,7 @@ import { mapFreightRow, type FreightRow } from "@/lib/mappers";
 import { normalizeTripFreights } from "@/lib/freightStatus";
 import { fetchAllRows } from "@/lib/pagination";
 import { saveOfflineRecalculation } from "@/lib/offlineRecalculations";
+import { correctVehicleOdometer, isOdometerRevisionConflict } from "@/lib/odometerCorrection";
 
 const VALID_TRIP_STATUSES: ReadonlySet<string> = new Set<TripStatus>(["open", "finished"]);
 
@@ -389,42 +390,59 @@ export function getVehicleCurrentKmFromSources(params: {
 }
 
 export async function recalculateVehicleKm(vehicleId: string, preserveRecordedKm = false) {
-  const { data: vehicleTrips, error: tripsError } = await supabase
-    .from("trips")
-    .select("id")
-    .eq("vehicle_id", vehicleId);
-  if (tripsError) throw new Error(tripsError.message || "Falha ao consultar viagens do veículo.");
-  const tripIds = (vehicleTrips || []).map((t) => t.id);
+  // Snapshot ANTES das fontes: se uma correção mais recente entrar no
+  // meio, a revisão muda e este recálculo perde, em vez de sobrescrever.
+  // Um conflito refaz a leitura uma vez com o estado novo.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { data: vehicle, error: vehicleError } = await supabase
+      .from("vehicles")
+      .select("current_km,st245_revision")
+      .eq("id", vehicleId)
+      .maybeSingle();
+    if (vehicleError) throw new Error(vehicleError.message || "Falha ao consultar o veículo.");
+    if (!vehicle) return;
 
-  if (tripIds.length === 0) {
-    return;
-  }
+    const { data: vehicleTrips, error: tripsError } = await supabase
+      .from("trips")
+      .select("id")
+      .eq("vehicle_id", vehicleId);
+    if (tripsError) throw new Error(tripsError.message || "Falha ao consultar viagens do veículo.");
+    const tripIds = (vehicleTrips || []).map((t) => t.id);
+    if (tripIds.length === 0) return;
 
-  const [{ data: fuelings, error: fuelingsError }, { data: freights, error: freightsError }] = await Promise.all([
-    supabase.from("fuelings").select("km_current").in("trip_id", tripIds),
-    supabase
-      .from("freights")
-      .select("km_initial,status")
-      .in("trip_id", tripIds)
-      .in("status", ["in_progress", "completed"]),
-  ]);
+    const [{ data: fuelings, error: fuelingsError }, { data: freights, error: freightsError }] = await Promise.all([
+      supabase.from("fuelings").select("km_current").in("trip_id", tripIds),
+      supabase
+        .from("freights")
+        .select("km_initial,status")
+        .in("trip_id", tripIds)
+        .in("status", ["in_progress", "completed"]),
+    ]);
+    if (fuelingsError) throw new Error(fuelingsError.message || "Falha ao consultar abastecimentos.");
+    if (freightsError) throw new Error(freightsError.message || "Falha ao consultar fretes.");
 
-  if (fuelingsError) throw new Error(fuelingsError.message || "Falha ao consultar abastecimentos.");
-  if (freightsError) throw new Error(freightsError.message || "Falha ao consultar fretes.");
-
-  const { maxKm, hasKmRecords } = getVehicleCurrentKmFromSources({
-    fuelingKms: (fuelings || []).map((fueling) => fueling.km_current),
-    freightKms: (freights || []).map((freight) => freight.km_initial),
-  });
-
-  if (hasKmRecords) {
-    const update = supabase.from("vehicles").update({ current_km: maxKm }).eq("id", vehicleId);
-    // Uma repetição atrasada não pode reduzir uma leitura mais recente.
-    // O filtro é avaliado pelo banco no próprio UPDATE, não em uma leitura anterior.
-    await ensureMutation(
-      preserveRecordedKm ? update.lte("current_km", maxKm) : update,
-      "Falha ao atualizar odômetro do veículo.",
-    );
+    const { maxKm, hasKmRecords } = getVehicleCurrentKmFromSources({
+      fuelingKms: (fuelings || []).map((fueling) => fueling.km_current),
+      freightKms: (freights || []).map((freight) => freight.km_initial),
+    });
+    if (!hasKmRecords) return;
+    const expectedKm = vehicle.current_km || 0;
+    // Retry após conflito nunca reduz: a revisão nova pode ser uma
+    // correção manual mais recente que este recálculo antigo.
+    if ((preserveRecordedKm || attempt > 0) && maxKm < expectedKm) return;
+    try {
+      await correctVehicleOdometer({
+        vehicleId,
+        expectedRevision: vehicle.st245_revision ?? 0,
+        expectedKm,
+        newKm: maxKm,
+        allowDecrease: !preserveRecordedKm && attempt === 0,
+      });
+      return;
+    } catch (error) {
+      if (isOdometerRevisionConflict(error) && attempt === 0) continue;
+      throw error;
+    }
   }
 }
 
@@ -549,8 +567,8 @@ export async function recalculateAfterConfirmedWrite(params: {
     if (params.tripId) await updateTripEstimatedDistanceBySum(params.tripId, true);
     await recalculateVehicleKm(
       params.vehicleId,
-      // Uma intenção de correção antiga não comprova a versão atual do odômetro.
-      // Reduções automáticas em replay ficam proibidas até a issue #245.
+      // Replay antigo não reduz odômetro: correção versionada da fatia 3
+      // só aceita redução de recálculo atual, nunca de fila atrasada.
       params.offlineReplay === true,
     );
     return true;

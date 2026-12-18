@@ -317,6 +317,15 @@ describe("AppContext freight flow", () => {
     sharedMocks.fromMock.mockClear();
     sharedMocks.rpcMock.mockReset();
     sharedMocks.rpcMock.mockImplementation(async (_name: string, args: Record<string, unknown>) => {
+      if (_name === "correct_vehicle_odometer") {
+        const vehicle = dbState.vehicles.find(row => row.id === args.p_vehicle_id);
+        if (!vehicle || Number(vehicle.st245_revision ?? 0) !== args.p_expected_revision || Number(vehicle.current_km ?? 0) !== args.p_expected_km) {
+          return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+        }
+        vehicle.current_km = args.p_new_km;
+        vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
+        return { data: { status: "applied", revision: vehicle.st245_revision, current_km: vehicle.current_km }, error: null };
+      }
       const trip = dbState.trips.find(row => row.id === args.p_trip_id);
       const vehicle = dbState.vehicles.find(row => row.id === trip?.vehicle_id);
       if (!trip || !vehicle || trip.status !== "open") {

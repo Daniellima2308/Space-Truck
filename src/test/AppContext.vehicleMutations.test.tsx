@@ -16,6 +16,7 @@ const offlineState = vi.hoisted(() => ({
 const sharedMocks = vi.hoisted(() => ({
   toastMock: vi.fn(),
   fromMock: vi.fn(),
+  rpcMock: vi.fn(),
 }));
 
 const maintenanceMocks = vi.hoisted(() => ({
@@ -125,6 +126,7 @@ function seedDb() {
       is_fleet_owner: false,
       driver_name: null,
       current_km: 100,
+      st245_revision: 0,
       created_at: now,
     },
   ];
@@ -285,9 +287,25 @@ function makeBuilder(table: TableName) {
 
 sharedMocks.fromMock.mockImplementation((table: TableName) => makeBuilder(table));
 
+sharedMocks.rpcMock.mockImplementation(async (name: string, args: Record<string, unknown>) => {
+  if (name !== "correct_vehicle_odometer") return { data: null, error: { code: "PGRST202", message: "not found" } };
+  if (dbErrors.vehicles_update != null) {
+    const err = dbErrors.vehicles_update;
+    return { data: null, error: { message: typeof err === "string" ? err : err.message } };
+  }
+  const vehicle = dbState.vehicles.find((row) => row.id === args.p_vehicle_id);
+  if (!vehicle || Number(vehicle.st245_revision ?? 0) !== args.p_expected_revision || Number(vehicle.current_km ?? 0) !== args.p_expected_km) {
+    return { data: null, error: { code: "P0001", message: "revision_conflict" } };
+  }
+  vehicle.current_km = args.p_new_km;
+  vehicle.st245_revision = Number(vehicle.st245_revision ?? 0) + 1;
+  return { data: { status: "applied", revision: vehicle.st245_revision, current_km: vehicle.current_km }, error: null };
+});
+
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     from: sharedMocks.fromMock,
+    rpc: sharedMocks.rpcMock,
   },
 }));
 
@@ -660,6 +678,25 @@ describe("AppContext vehicle mutations", () => {
     await app.updateVehicleKm("vehicle-1", 500);
     const v = dbState.vehicles.find((x) => x.id === "vehicle-1");
     expect(Number(v?.current_km)).toBe(500);
+    unmount();
+  });
+
+  it("updateVehicle com KM usa operação versionada fora do UPDATE genérico", async () => {
+    const { app, unmount } = await renderApp();
+    await app.updateVehicle("vehicle-1", { brand: "Scania", currentKm: 700 });
+    expect(dbState.vehicles[0]).toMatchObject({ brand: "Scania", current_km: 700, st245_revision: 1 });
+    unmount();
+  });
+
+  it("updateVehicleKm com snapshot antigo não sobrescreve leitura mais recente", async () => {
+    const { app, unmount } = await renderApp();
+    dbState.vehicles[0].current_km = 900;
+    dbState.vehicles[0].st245_revision = 3;
+    await app.updateVehicleKm("vehicle-1", 500);
+    expect(Number(dbState.vehicles[0].current_km)).toBe(900);
+    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
+      expect.objectContaining({ variant: "destructive", description: expect.stringContaining("mudou em outro dispositivo") }),
+    );
     unmount();
   });
 
