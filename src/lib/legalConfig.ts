@@ -7,7 +7,7 @@
  *
  * Quando os planos pagos abrirem (CNPJ/contador): preencher Razão Social,
  * CNPJ e endereço comercial abaixo, trocar BILLING_ENABLED para true aqui
- * e no script das páginas estáticas, e subir a versão legal.
+ * e no script das 3 páginas estáticas (termos/privacidade/cookies), e subir a versão legal.
  *
  * Responsável definido pelo Daniel em 2026-12-18. Não inventar CNPJ
  * nem endereço residencial. V1.2 aprovada por Desiree de Souza Borba, OAB/RS 97.724 (informado pelo Daniel em 2026-12-18).

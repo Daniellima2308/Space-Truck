@@ -32,14 +32,7 @@ const RegisterPage = () => {
     typeof window === "undefined" ? {} : readSignupMarksFromSearch(window.location.search),
   );
 
-const acceptanceOrigin = [
-    signupMarks.origin,
-    signupMarks.keyword,
-    signupMarks.post,
-    signupMarks.referralCode,
-  ]
-    .filter(Boolean)
-    .join("/");
+const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indicacao" : undefined);
 
   if (loading) {
     return (

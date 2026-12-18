@@ -40,7 +40,9 @@ export function buildLegalAcceptance(
     version: LEGAL_TERMS_VERSION,
     accepted_at: now.toISOString(),
     ...(opts.origin ? { origin: opts.origin } : {}),
-    marketing_consent: Boolean(opts.marketingConsent),
+    ...(opts.marketingConsent !== undefined
+      ? { marketing_consent: opts.marketingConsent }
+      : {}),
   };
 }
 

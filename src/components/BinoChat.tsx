@@ -5177,7 +5177,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           <div className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-2xl">
             <h2 id="bino-media-legal-title" className="text-lg font-black text-foreground">{LEGAL_MICRO.binoMidiaTitulo}</h2>
             <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{LEGAL_MICRO.binoMidiaTexto}</p>
-            <button type="button" onClick={confirmMediaLegal} className="mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-4 text-base font-black text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+            <button type="button" autoFocus onClick={confirmMediaLegal} className="mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-4 text-base font-black text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
               {LEGAL_MICRO.binoMidiaBotao}
             </button>
           </div>
