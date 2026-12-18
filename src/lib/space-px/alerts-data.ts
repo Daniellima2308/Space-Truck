@@ -91,16 +91,18 @@ export async function fetchActiveAlerts(
   now: Date = new Date(),
   limit = 50,
 ): Promise<RoadAlert[]> {
+  const cutoff = new Date(now.getTime() - 12 * 60 * 60 * 1000).toISOString();
   const { data: alerts, error } = await db
     .from<SpacePxAlert>("space_px_alerts")
     .select(ALERT_COLUMNS)
     .eq("status", "ativo")
+    .or(`created_at.gte.${cutoff},last_confirmed_at.gte.${cutoff}`)
     .order("created_at", { ascending: false })
     .order("id", { ascending: false })
-    .limit(limit);
+    .limit(Math.max(limit * 4, 200));
   if (error || !alerts) fail("Falha ao carregar os avisos do Space PX", error);
 
-  const alive = alerts.filter((alert) => !isAlertExpired(alert, now));
+  const alive = alerts.filter((alert) => !isAlertExpired(alert, now)).slice(0, limit);
   if (alive.length === 0) return [];
 
   const alertIds = alive.map((alert) => alert.id);
@@ -214,13 +216,20 @@ export async function setAlertVerdict(
     if (error.code !== "23505") fail("Falha ao confirmar o aviso", error);
     // Outra aba já gravou: cai para a troca abaixo.
   }
-  const { error } = await db
+  const { data, error } = await db
     .from("space_px_alert_confirmations")
     .update({ verdict })
     .eq("alert_id", alertId)
     .eq("user_id", userId)
     .select("id");
   if (error) fail("Falha ao confirmar o aviso", error);
+  if ((data?.length ?? 0) > 0) return verdict;
+  const inserted = await db.from("space_px_alert_confirmations").insert({
+    alert_id: alertId,
+    user_id: userId,
+    verdict,
+  });
+  if (inserted.error) fail("Falha ao confirmar o aviso", inserted.error);
   return verdict;
 }
 

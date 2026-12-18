@@ -305,9 +305,9 @@ const SpacePXHomePage = () => {
       {urgent.length > 0 && (
         <Link
           to={appPath("/px/avisos")}
-          className="mx-4 mb-4 block rounded-2xl border border-red-500/50 bg-red-500/10 p-4"
+          className="mx-4 mb-4 block rounded-2xl border border-destructive/50 bg-destructive/10 p-4"
         >
-          <p className="text-sm font-bold">⚠ Aviso urgente na estrada</p>
+          <p className="text-sm font-bold">Aviso urgente na estrada</p>
           {urgent.slice(0, 3).map((alert) => (
             <p key={alert.id} className="mt-1 text-sm">
               {alertTypeLabel(alert.type)} — {[alert.route, alert.city, alert.location_label].filter(Boolean).join(" · ")}

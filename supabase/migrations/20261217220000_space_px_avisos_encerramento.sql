@@ -19,22 +19,27 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-  target_alert_id UUID := COALESCE(NEW.alert_id, OLD.alert_id);
+  target_alert_id UUID;
   gone_count INTEGER;
 BEGIN
-  SELECT count(*) INTO gone_count
-    FROM public.space_px_alert_confirmations
-    WHERE alert_id = target_alert_id AND verdict = 'ja_saiu';
-
-  IF gone_count >= 2 THEN
-    UPDATE public.space_px_alerts
-      SET status = 'encerrado'
-      WHERE id = target_alert_id AND status = 'ativo';
-  ELSE
-    UPDATE public.space_px_alerts
-      SET status = 'ativo'
-      WHERE id = target_alert_id AND status = 'encerrado';
-  END IF;
+  FOREACH target_alert_id IN ARRAY ARRAY[OLD.alert_id, NEW.alert_id]
+  LOOP
+    CONTINUE WHEN target_alert_id IS NULL;
+    SELECT count(*) INTO gone_count
+      FROM public.space_px_alert_confirmations
+      WHERE alert_id = target_alert_id AND verdict = 'ja_saiu';
+    IF gone_count >= 2 THEN
+      UPDATE public.space_px_alerts
+        SET status = 'encerrado'
+        WHERE id = target_alert_id AND status = 'ativo';
+    ELSIF TG_OP <> 'INSERT' AND OLD.verdict = 'ja_saiu' THEN
+      -- Só reabre quando um "Já saiu" foi desfeito/trocado; confirmação
+      -- nova nunca reabre aviso que o autor encerrou.
+      UPDATE public.space_px_alerts
+        SET status = 'ativo'
+        WHERE id = target_alert_id AND status = 'encerrado';
+    END IF;
+  END LOOP;
 
   RETURN COALESCE(NEW, OLD);
 END;
