@@ -1,4 +1,9 @@
 import { persistReceipt } from "@/lib/receiptStorage";
+import {
+  completeFreightViaRpc,
+  isRpcUnavailable,
+  isUuid,
+} from "@/lib/freightCompletionRpc";
 import { supabase } from "@/integrations/supabase/client";
 import { hasUnreadableOfflineQueue } from "@/lib/offlineStorageStatus";
 import { ensureOfflinePromotionTarget, ensureOfflineRecordId, getOfflineQueue, removeFromQueue, type OfflineAction } from "@/lib/offlineQueue";
@@ -239,10 +244,39 @@ function updateFreightStatus(
     .eq("id", freightId).eq("user_id", userId).select("id"), true));
 }
 
+/**
+ * Tenta a conclusão transacional (fatia 1 da #245). Retorna false só quando
+ * a RPC ainda não existe em produção ou os IDs são legados sem UUID — aí o
+ * replay segue pelo caminho antigo. Conflito real sobe e preserva a fila.
+ */
+async function tryCompleteFreightRpc(
+  action: OfflineAction,
+  promoteNext: boolean,
+  promotionTargetId: string | null,
+): Promise<boolean> {
+  const { freightId, tripId } = action.payload;
+  if (!isUuid(action.id) || !isUuid(tripId) || !isUuid(freightId)) return false;
+  if (promotionTargetId !== null && !isUuid(promotionTargetId)) return false;
+  try {
+    await completeFreightViaRpc({
+      operationId: action.id,
+      tripId,
+      freightId,
+      promoteNext,
+      promotionTargetId,
+    });
+    return true;
+  } catch (error) {
+    if (isRpcUnavailable(error)) return false;
+    throw error;
+  }
+}
+
 async function completeOfflineFreight(action: OfflineAction, context: SyncContext) {
   const { checked, userId, blockedRecords } = context;
   const { freightId, tripId, option } = action.payload;
   if (option !== "start_next_if_planned") {
+    if (await tryCompleteFreightRpc(action, false, null)) return;
     await updateFreightStatus(context, freightId, "completed");
     return;
   }
@@ -268,6 +302,10 @@ async function completeOfflineFreight(action: OfflineAction, context: SyncContex
   if (target && (target === freightId || blockedRecords.has(`freight:${target}`))) {
     throw new Error("A promoção depende de uma alteração de frete ainda pendente.");
   }
+
+  // Fatia 1 da #245: concluir + promover numa transação, com o ID da fila
+  // como chave idempotente — replay após resposta perdida devolve o recibo.
+  if (await tryCompleteFreightRpc(action, true, target)) return;
 
   await updateFreightStatus(context, freightId, "completed");
   if (!target) return;

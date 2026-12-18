@@ -726,6 +726,16 @@ export type Database = {
         Args: { amount: number; post_id: string }
         Returns: undefined
       }
+      complete_and_promote_freight: {
+        Args: {
+          p_freight_id: string
+          p_operation_id: string
+          p_promote_next: boolean
+          p_promotion_target_id: string | null
+          p_trip_id: string
+        }
+        Returns: Json
+      }
       finish_trip: {
         Args: {
           p_active_freight_id: string | null
