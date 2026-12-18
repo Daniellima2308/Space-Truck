@@ -1,4 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { appPath } from "@/lib/routes";
+import {
+  alertTypeLabel,
+  fetchActiveAlerts,
+  urgentAlerts,
+  type RoadAlert,
+} from "@/lib/space-px/alerts-data";
 import { useAuth } from "@/context/auth-context";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { toast } from "@/hooks/use-toast";
@@ -40,8 +48,8 @@ import SpacePXEmptyState from "./SpacePXEmptyState";
  * Feed cronológico dos posts das comunidades, com filtro "Tudo" ou só
  * as comunidades seguidas, criar post de texto ou dica, botão
  * inteligente de reação (Curtir/Útil, cap. 7), comentários e salvar.
- * Foto/vídeo/áudio entram quando existir bucket de mídia no Supabase;
- * aviso urgente fixo no topo é da Fase 5 (Avisos).
+ * Foto/vídeo/áudio entram quando existir bucket de mídia no Supabase.
+ * Aviso urgente (polícia/assalto) fica fixo no topo — Fase 5.
  */
 const primaryButtonClass = "bg-lime-400 text-black";
 
@@ -55,6 +63,7 @@ const SpacePXHomePage = () => {
   const [communities, setCommunities] = useState<SpacePxCommunity[]>([]);
   const [followedIds, setFollowedIds] = useState<Set<string>>(new Set());
   const [posts, setPosts] = useState<FeedPost[]>([]);
+  const [urgent, setUrgent] = useState<RoadAlert[]>([]);
   const [filter, setFilter] = useState<FeedFilter>("tudo");
 
   const [composerCommunityId, setComposerCommunityId] = useState("");
@@ -80,6 +89,7 @@ const SpacePXHomePage = () => {
   useEffect(() => {
     activeUserRef.current = userId;
     setPosts([]);
+    setUrgent([]);
     setOpenCommentsId(null);
     openCommentsRef.current = null;
     setComposerBody("");
@@ -116,6 +126,14 @@ const SpacePXHomePage = () => {
       );
       if (activeUserRef.current !== userId || loadSeqRef.current !== seq) return;
       setPosts(feed);
+      try {
+        const alerts = await fetchActiveAlerts(userId);
+        if (activeUserRef.current === userId && loadSeqRef.current === seq) {
+          setUrgent(urgentAlerts(alerts));
+        }
+      } catch {
+        // Faixa urgente é complemento: sem ela o feed segue normal.
+      }
     } catch {
       if (activeUserRef.current === userId && loadSeqRef.current === seq) setLoadError(true);
     } finally {
@@ -283,6 +301,22 @@ const SpacePXHomePage = () => {
           <ConnectionIndicator />
         </div>
       </header>
+
+      {urgent.length > 0 && (
+        <Link
+          to={appPath("/px/avisos")}
+          className="mx-4 mb-4 block rounded-2xl border border-destructive/50 bg-destructive/10 p-4"
+        >
+          <p className="text-sm font-bold">Aviso urgente na estrada</p>
+          {urgent.slice(0, 3).map((alert) => (
+            <p key={alert.id} className="mt-1 text-sm">
+              {alertTypeLabel(alert.type)} — {[alert.route, alert.city, alert.location_label].filter(Boolean).join(" · ")}
+              {" · "}{timeAgoLabel(alert.created_at)}
+            </p>
+          ))}
+          <p className="mt-2 text-xs font-bold">Ver e confirmar nos Avisos →</p>
+        </Link>
+      )}
 
       <section aria-label="Criar post" className="mx-4 rounded-2xl border border-border bg-card p-4">
         <div className="flex gap-2">
