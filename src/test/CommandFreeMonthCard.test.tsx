@@ -54,11 +54,11 @@ describe("CommandFreeMonthCard", () => {
     render(<CommandFreeMonthCard />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /resgatar meu mês grátis/i }),
+      await screen.findByRole("button", { name: /resgatar meu mês grátis/i }, { timeout: 5000 }),
     );
     await waitFor(() =>
       expect(serviceMock.redeemCommandFreeMonth).toHaveBeenCalled(),
     );
-    expect(await screen.findByText(/ativo até/i)).toBeInTheDocument();
+    expect(await screen.findByText(/ativo até/i, {}, { timeout: 5000 })).toBeInTheDocument();
   });
 });

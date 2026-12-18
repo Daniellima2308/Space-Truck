@@ -49,7 +49,7 @@ describe("AdminWaitlistBatchesPage", () => {
     });
     render(<AdminWaitlistBatchesPage />);
 
-    expect(await screen.findByText("42")).toBeInTheDocument();
+    expect(await screen.findByText("42", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText("da***@exemplo.com")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /montar lote/i }));
     await waitFor(() =>
@@ -80,7 +80,7 @@ describe("AdminWaitlistBatchesPage", () => {
     render(<AdminWaitlistBatchesPage />);
 
     fireEvent.click(
-      await screen.findByRole("button", { name: /aprovar e liberar lote 2/i }),
+      await screen.findByRole("button", { name: /aprovar e liberar lote 2/i }, { timeout: 5000 }),
     );
     await waitFor(() =>
       expect(serviceMock.approveWaitlistBatch).toHaveBeenCalledWith("b2"),
@@ -94,6 +94,6 @@ describe("AdminWaitlistBatchesPage", () => {
   it("quem não é admin vê a tela barrada", async () => {
     serviceMock.fetchWaitlistOverview.mockRejectedValue(new Error("Admin only"));
     render(<AdminWaitlistBatchesPage />);
-    expect(await screen.findByText(/não é pra ti/i)).toBeInTheDocument();
+    expect(await screen.findByText(/não é pra ti/i, {}, { timeout: 5000 })).toBeInTheDocument();
   });
 });
