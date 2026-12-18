@@ -18,7 +18,7 @@ Sem GPU, sem custo por caractere: paga só o tempo do container no
 
 ```sh
 curl -X POST "https://SEU-SERVICO.run.app/tts" \
-  -H "Authorization: Bearer SEU_TOKEN" \
+  -H "Authorization: Bearer $VOICE_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text": "Opa, e aí? Bora conferir o frete de hoje."}' \
   -o fala.wav
@@ -158,7 +158,7 @@ curl -X POST http://127.0.0.1:8080/tts \
    ```sh
    curl https://voice-faber-XXXX.run.app/health
    curl -X POST https://voice-faber-XXXX.run.app/tts \
-     -H "Authorization: Bearer SEU_TOKEN" \
+     -H "Authorization: Bearer $VOICE_SERVICE_TOKEN" \
      -H "Content-Type: application/json" \
      -d '{"text": "Opa, e aí? Teste da voz do Bino."}' -o fala.wav
    ```

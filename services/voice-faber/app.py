@@ -55,7 +55,7 @@ _CLAUSE_END = re.compile(r"(?<=[,;:])\s+")
 
 def normalize_text(text: str) -> str:
     """Colapsa espaços; preserva quebras de parágrafo como pausa maior."""
-    paragraphs = re.split(r"\n\s*\n", text.strip())
+    paragraphs = [p for p in text.strip().split("\n\n")]
     cleaned = [" ".join(p.split()) for p in paragraphs if p.strip()]
     return "\n\n".join(cleaned)
 

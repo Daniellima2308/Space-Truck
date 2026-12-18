@@ -28,6 +28,11 @@ from collections import OrderedDict
 
 import modal
 
+try:
+    from fastapi import Request
+except ImportError:  # ambiente local sem FastAPI; na imagem do Modal existe
+    Request = object  # type: ignore[assignment,misc]
+
 APP_NAME = "spacetruck-voice-qwen"
 MODEL_ID = "Qwen/Qwen3-TTS-12Hz-1.7B-Base"
 VOLUME_NAME = "spacetruck-voice-qwen"
@@ -50,7 +55,7 @@ image = (
         "numpy==2.1.3",
         "soundfile==0.12.1",
         "fastapi==0.115.6",
-        "huggingface-hub==0.28.1",
+        "huggingface-hub==0.34.0",
     )
     .env({"HF_HOME": f"{DATA_DIR}/hf", "TOKENIZERS_PARALLELISM": "false"})
 )
@@ -69,7 +74,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+(?=[A-ZÀ-Ú0-9\"“'‘(])")
 
 def chunk_text(text: str, max_chars: int = 240) -> list[tuple[str, int]]:
     """[(trecho, pausa_depois_ms)] — mesmas pausas naturais do voice-faber."""
-    paragraphs = [" ".join(p.split()) for p in re.split(r"\n\s*\n", text.strip()) if p.strip()]
+    paragraphs = [" ".join(p.split()) for p in text.strip().split("\n\n") if p.strip()]
     chunks: list[tuple[str, int]] = []
     for p_idx, paragraph in enumerate(paragraphs):
         sentences = [s.strip() for s in _SENTENCE_END.split(paragraph) if s.strip()]
@@ -85,8 +90,10 @@ def chunk_text(text: str, max_chars: int = 240) -> list[tuple[str, int]]:
                     if cut < max_chars // 3:
                         cut = piece.rfind(" ", 0, max_chars)
                     if cut <= 0:
-                        cut = max_chars
-                    split.extend([piece[:cut + 1].strip(), piece[cut + 1:].strip()])
+                        # Sem separador: corte duro garante progresso.
+                        split.extend([piece[:max_chars], piece[max_chars:]])
+                    else:
+                        split.extend([piece[:cut + 1].strip(), piece[cut + 1:].strip()])
                 pieces = [p for p in split if p]
             for piece_idx, piece in enumerate(pieces):
                 if piece_idx < len(pieces) - 1:

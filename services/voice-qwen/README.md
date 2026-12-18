@@ -21,7 +21,7 @@ segundo de uso e desligando sozinha quando ninguém chama.
 
 ```sh
 curl -X POST "https://SEU-WORKSPACE--spacetruck-voice-qwen-voiceqwen-web.modal.run/tts" \
-  -H "Authorization: Bearer SEU_TOKEN" \
+  -H "Authorization: Bearer $VOICE_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text": "Opa, e aí? Bora conferir o frete de hoje."}' \
   -o fala.wav
@@ -106,7 +106,7 @@ com uma frase variada (números, pergunta, afirmação — ajuda a clonagem):
 
 ```sh
 curl -X POST "https://SEU-SERVICO.run.app/tts" \
-  -H "Authorization: Bearer SEU_TOKEN" \
+  -H "Authorization: Bearer $VOICE_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text": "Opa, e aí, motorista? Hoje o frete de Osório pra São Paulo tá pagando bem. Confere o tanque, o óleo e os pneus antes de sair, que a estrada não perdoa descuido. Bora rodar com segurança!"}' \
   -o faber.wav
@@ -138,7 +138,7 @@ Teste:
 ```sh
 curl "https://SEU-WORKSPACE--spacetruck-voice-qwen-voiceqwen-web.modal.run/health"
 curl -X POST "https://SEU-WORKSPACE--spacetruck-voice-qwen-voiceqwen-web.modal.run/tts" \
-  -H "Authorization: Bearer SEU_TOKEN" \
+  -H "Authorization: Bearer $VOICE_SERVICE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"text": "Opa, e aí? Teste da voz clonada do Bino."}' -o fala.wav
 ```
