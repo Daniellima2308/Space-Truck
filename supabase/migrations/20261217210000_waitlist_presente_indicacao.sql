@@ -268,6 +268,7 @@ BEGIN
     AND NOT public.is_current_user_admin()
     AND (
       NEW.referral_code IS DISTINCT FROM OLD.referral_code
+      OR NEW.created_at IS DISTINCT FROM OLD.created_at
       OR (
         COALESCE(current_setting('app.claiming_signup_marks', true), '') <> 'on'
         AND (

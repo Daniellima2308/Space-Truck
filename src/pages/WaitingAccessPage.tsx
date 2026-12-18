@@ -136,7 +136,7 @@ const WaitingAccessPage = () => {
                     Acesso antecipado garantido
                   </span>
                   {gift?.founderBadge && (
-                    <span className="inline-flex items-center gap-2 rounded-full border border-profit/50 px-3 py-1.5 text-xs font-black uppercase tracking-[0.14em] text-profit">
+                    <span className="inline-flex items-center gap-2 rounded-full border border-profit/50 bg-background/80 px-3 py-1.5 text-xs font-black uppercase tracking-[0.14em] text-foreground">
                       <FontAwesomeIcon icon={iconUsers} aria-hidden="true" className="h-3.5 w-3.5" />
                       Parceiro fundador
                     </span>

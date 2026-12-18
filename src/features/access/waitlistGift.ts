@@ -30,7 +30,7 @@ export type WaitlistGift = {
 };
 
 const PENDING_KEY = "space-truck:signup-marks-pending";
-export const PENDING_MARKS_MAX_AGE_MS = 30 * 60 * 1000;
+const PENDING_MARKS_MAX_AGE_MS = 30 * 60 * 1000;
 
 /** Mesmo formato que o banco aceita: curto, sem espaço, sem injeção. */
 export function sanitizeMark(raw: string | null | undefined): string | undefined {
@@ -164,7 +164,7 @@ export async function getMyWaitlistGift(): Promise<WaitlistGift | null> {
 }
 
 /** Link pessoal de indicação: amigo cadastra igual todo mundo, na fila. */
-export function referralLink(referralCode: string, origin = window.location.origin): string {
+export function referralLink(referralCode: string, origin = typeof window !== "undefined" ? window.location.origin : ""): string {
   return `${origin}/register?ref=${encodeURIComponent(referralCode)}&origem=indicacao`;
 }
 
