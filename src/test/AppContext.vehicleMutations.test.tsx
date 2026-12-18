@@ -681,6 +681,13 @@ describe("AppContext vehicle mutations", () => {
     unmount();
   });
 
+  it("updateVehicle com KM usa operação versionada fora do UPDATE genérico", async () => {
+    const { app, unmount } = await renderApp();
+    await app.updateVehicle("vehicle-1", { brand: "Scania", currentKm: 700 });
+    expect(dbState.vehicles[0]).toMatchObject({ brand: "Scania", current_km: 700, st245_revision: 1 });
+    unmount();
+  });
+
   it("updateVehicleKm com snapshot antigo não sobrescreve leitura mais recente", async () => {
     const { app, unmount } = await renderApp();
     dbState.vehicles[0].current_km = 900;
