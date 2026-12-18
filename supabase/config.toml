@@ -10,3 +10,6 @@ verify_jwt = true
 
 [functions.send-contact-email]
 verify_jwt = false
+
+[functions.notify-waitlist-batch]
+verify_jwt = true
