@@ -554,10 +554,47 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
         return { status: "started" };
       }
 
-      await supabase
+      // Fatia 2 da #245: início condicional (só sai de "planned") e
+      // erro nunca vira sucesso. Se outro dispositivo iniciou um
+      // frete desta viagem primeiro, o índice único parcial recusa
+      // com 23505 e a resposta é o mesmo bloqueio da conferência
+      // local, com o frete ativo de verdade.
+      const { data: started, error: startError } = await supabase
         .from("freights")
         .update({ status: "in_progress" })
-        .eq("id", freightId);
+        .eq("id", freightId)
+        .eq("status", "planned")
+        .select("id");
+      if (startError?.code === "23505") {
+        const { data: active } = await supabase
+          .from("freights")
+          .select("id")
+          .eq("trip_id", tripId)
+          .eq("status", "in_progress")
+          .limit(1)
+          .maybeSingle();
+        await fetchData();
+        return {
+          status: "blocked_active_freight",
+          activeFreightId: active?.id ?? freightId,
+        };
+      }
+      if (startError) throw new Error(startError.message);
+      if (!started || started.length === 0) {
+        // Já não estava "planned": outro caminho mexeu neste frete.
+        await fetchData();
+        const { data: current } = await supabase
+          .from("freights")
+          .select("id, status")
+          .eq("id", freightId)
+          .maybeSingle();
+        if (current?.status === "in_progress") {
+          return { status: "started" };
+        }
+        throw new Error(
+          "Este frete mudou em outro dispositivo. Atualize os dados e tente novamente.",
+        );
+      }
       await fetchData();
       showActionSuccess(
         "Frete iniciado",
