@@ -262,7 +262,7 @@ const FreightAnalysisPage = () => {
     return () => { if (routeTimerRef.current) clearTimeout(routeTimerRef.current); };
   }, [origin, destination, calcRoute]);
 
-  // Auto-fetch toll via TollGuru when route + axles change (unless manually edited)
+  // Pedágio automático pelo motor próprio (tollEngine) quando rota/eixos mudam
   useEffect(() => {
     if (tollManuallyEdited) return;
     if (!coordsRef.current || distanceKm <= 0) return;
@@ -487,7 +487,7 @@ const FreightAnalysisPage = () => {
                   {loadingToll && <span className="text-[10px] text-primary-text font-medium animate-pulse">consultando...</span>}
                   {!loadingToll && !tollManuallyEdited && distanceKm > 0 && (
                     <span className="text-[10px] text-primary-text font-medium">
-                      ({tollSource === "api" ? "TollGuru" : "estimado"})
+                      ({tollSource === "api" ? "calculado" : "estimado"})
                     </span>
                   )}
                 </label>

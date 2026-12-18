@@ -52,7 +52,10 @@ describe("edge rate limit", () => {
     const routeMessage = buildRateLimitMessage("calculate-route", 100);
     expect(routeMessage).toContain("cálculo de rota");
     expect(routeMessage).toContain("100");
-    expect(routeMessage).toContain("amanhã");
+    // O dia do contador é UTC: zera 21h de Brasília, não meia-noite local.
+    expect(routeMessage).toContain("21h");
+    expect(routeMessage).not.toContain("amanhã");
+    expect(routeMessage).not.toContain("meia-noite");
 
     const tollMessage = buildRateLimitMessage("calculate-toll", 100);
     expect(tollMessage).toContain("cálculo de pedágio");

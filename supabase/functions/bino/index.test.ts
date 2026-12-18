@@ -1113,7 +1113,7 @@ Deno.test("fallback: Gemini 503 → OpenRouter responde com o mesmo prompt, pers
     const openRouterBody = calls[1].body as {
       model: string;
       messages: Array<{ role: string; content: string }>;
-      reasoning_effort?: string;
+      reasoning?: { effort?: string; exclude?: boolean };
       max_tokens?: number;
     };
     assertEquals(openRouterBody.model, "openrouter/free");
@@ -1133,10 +1133,11 @@ Deno.test("fallback: Gemini 503 → OpenRouter responde com o mesmo prompt, pers
       role: "user",
       content: "Opa, como q usa esse app?",
     });
-    // O modelo do OpenRouter não é de raciocínio: sem reasoning_effort e
-    // com o orçamento normal de 500 tokens.
-    assertEquals(openRouterBody.reasoning_effort, undefined);
-    assertEquals(openRouterBody.max_tokens, 500);
+    // O roteador grátis pode cair num modelo de raciocínio: pensamento
+    // limitado (effort low, sem devolver o raciocínio) e orçamento de
+    // 1024 tokens pra resposta não vir vazia/cortada.
+    assertEquals(openRouterBody.reasoning, { effort: "low", exclude: true });
+    assertEquals(openRouterBody.max_tokens, 1024);
   } finally {
     restore();
     restoreEnv();

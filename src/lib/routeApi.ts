@@ -72,7 +72,12 @@ function mapRouteInvokeErrorToUserReason(errorMessage: string): string {
     normalized.includes("rate_limit_exceeded") ||
     normalized.includes("limite diário")
   ) {
-    return "Você atingiu o limite diário de cálculos de rota (100 por dia). Tente novamente amanhã — o limite zera à meia-noite.";
+    // O limite real vem na mensagem do servidor (100/dia autenticado,
+    // 20/dia no balde anônimo) e o dia do contador é UTC: zera às 21h
+    // de Brasília, não à meia-noite local.
+    const limitMatch = normalized.match(/(\d+) por dia/);
+    const limitText = limitMatch ? ` (${limitMatch[1]} por dia)` : "";
+    return `Você atingiu o limite diário de cálculos de rota${limitText}. O limite zera às 21h (horário de Brasília).`;
   }
 
   if (normalized.includes("tomtom_api_key") || normalized.includes("api key")) {
