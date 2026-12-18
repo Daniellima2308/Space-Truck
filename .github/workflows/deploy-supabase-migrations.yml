@@ -38,7 +38,7 @@ on:
         type: choice
         options:
           - 'NO'
-          - '20261217210000_waitlist_presente_indicacao.sql'
+          - '20261218180000_lotes_aviso_resgate_command.sql'
 
 permissions:
   contents: read
@@ -168,8 +168,8 @@ jobs:
             exit 0
           fi
 
-          if [ "$INCLUDE_ALL_MIGRATION" != "20261217210000_waitlist_presente_indicacao.sql" ]; then
-            echo "::error::--include-all is authorized only for 20261217210000_waitlist_presente_indicacao.sql."
+          if [ "$INCLUDE_ALL_MIGRATION" != "20261218180000_lotes_aviso_resgate_command.sql" ]; then
+            echo "::error::--include-all is authorized only for 20261218180000_lotes_aviso_resgate_command.sql."
             exit 1
           fi
 
