@@ -263,7 +263,10 @@ async function startOfflineFreight(
   const { data: current } = await checked(() => supabase.from("freights")
     .select("id, status").eq("id", freightId).eq("user_id", userId)
     .maybeSingle(), true);
-  if (current?.status === "in_progress") return;
+  // "completed" também é desfecho já aplicado: o início aconteceu e
+  // outro dispositivo concluiu antes do replay; travar a fila aqui
+  // bloquearia as ações seguintes da viagem sem ganho nenhum.
+  if (current?.status === "in_progress" || current?.status === "completed") return;
   throw new Error("Registro não encontrado ou inacessível; alteração offline preservada.");
 }
 

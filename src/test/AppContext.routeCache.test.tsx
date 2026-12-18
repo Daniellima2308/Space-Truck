@@ -962,6 +962,22 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("replay de início com frete já concluído em outro dispositivo não trava a fila", async () => {
+    offlineState.online = false;
+    dbState.freights[0].status = "completed";
+    offlineState.queue = [
+      { id: "start", type: "startFreight", payload: { tripId: "trip-1", freightId: "freight-1" } },
+    ];
+    const { unmount } = await renderApp();
+    await act(async () => {
+      offlineState.online = true;
+      window.dispatchEvent(new Event("online"));
+    });
+    expect(dbState.freights[0].status).toBe("completed");
+    expect(offlineState.queue).toHaveLength(0);
+    unmount();
+  });
+
   it("finaliza a viagem sem zerar a leitura do odômetro já registrada", async () => {
     offlineState.online = false;
     dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 105 }];
