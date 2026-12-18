@@ -39,6 +39,7 @@ on:
         options:
           - 'NO'
           - '20261217210000_waitlist_presente_indicacao.sql'
+          - '20261218180000_lotes_aviso_resgate_command.sql'
 
 permissions:
   contents: read
@@ -168,16 +169,16 @@ jobs:
             exit 0
           fi
 
-          if [ "$INCLUDE_ALL_MIGRATION" != "20261217210000_waitlist_presente_indicacao.sql" ]; then
-            echo "::error::--include-all is authorized only for 20261217210000_waitlist_presente_indicacao.sql."
+          if [ "$INCLUDE_ALL_MIGRATION" != "20261218180000_lotes_aviso_resgate_command.sql" ]; then
+            echo "::error::--include-all is authorized only for 20261218180000_lotes_aviso_resgate_command.sql."
             exit 1
           fi
 
           pending="$(grep -Eo '[0-9]{14}_[A-Za-z0-9_]+\.sql' /tmp/pending-migrations.txt | sort -u || true)"
           echo "Pending migrations from preview:"
           echo "$pending"
-          if [ "$pending" != "$INCLUDE_ALL_MIGRATION" ]; then
-            echo "::error::Refusing --include-all: pending migrations are not exactly $INCLUDE_ALL_MIGRATION."
+          expected_pending="$(printf '%s\n%s' "$INCLUDE_ALL_MIGRATION" "20261218190000_fechar_legado_dml_direto.sql")"; if [ "$pending" != "$expected_pending" ]; then
+            echo "::error::Refusing --include-all: pending migrations are not exactly $INCLUDE_ALL_MIGRATION and 20261218190000_fechar_legado_dml_direto.sql."
             exit 1
           fi
 
