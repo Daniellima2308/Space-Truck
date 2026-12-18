@@ -22,3 +22,13 @@ Object.defineProperty(window, "matchMedia", {
     dispatchEvent: () => {},
   }),
 });
+
+// Aviso legal v1.2 antes de foto/áudio pro Bino: aceito por padrão nos
+// testes; o teste do aviso limpa a flag explicitamente.
+beforeEach(() => {
+  try {
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
+  } catch {
+    // ambiente sem storage
+  }
+});
