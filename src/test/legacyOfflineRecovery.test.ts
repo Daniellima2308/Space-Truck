@@ -127,6 +127,34 @@ describe("recuperação assistida da fila legada (#245 fatia 5)", () => {
     expect(verified).toEqual(new Set([`trips:${TRIP}`]));
   });
 
+  it("mapeia referências de todos os tipos conhecidos", () => {
+    const vehicle = "55555555-5555-4555-8555-555555555555";
+    seedLegacy([
+      { id: "a", type: "finishTrip", createdAt: "2026-12-01T10:00:00Z", payload: { tripId: TRIP, vehicleId: vehicle, activeFreightId: FREIGHT } },
+      { id: "b", type: "completeFreight", createdAt: "2026-12-01T10:01:00Z", payload: { tripId: TRIP, freightId: FREIGHT, promotionTargetId: null } },
+      { id: "c", type: "recalculateVehicle", createdAt: "2026-12-01T10:02:00Z", payload: { vehicleId: vehicle, tripId: TRIP } },
+      { id: "d", type: "deleteFreight", createdAt: "2026-12-01T10:03:00Z", payload: { tripId: TRIP, id: FREIGHT } },
+      { id: "e", type: "startFreight", createdAt: "2026-12-01T10:04:00Z", payload: { freightId: FREIGHT } },
+    ]);
+    const inventory = readLegacyRecoveryInventory();
+    expect(inventory.items.every((item) => item.blockedReason === null)).toBe(true);
+    expect(inventory.items[0].references).toHaveLength(3);
+  });
+
+  it("erro do servidor na conferência não adota nada", async () => {
+    const inMock = vi.fn().mockResolvedValue({ data: null, error: { message: "falha" } });
+    supabaseMock.from.mockReturnValue({
+      select: vi.fn(() => ({ eq: vi.fn(() => ({ in: inMock })) })),
+    });
+    await expect(verifyLegacyReferences("user-a", [
+      { fingerprint: "x", type: "addExpense", references: [{ table: "trips", id: TRIP }], blockedReason: null },
+    ])).rejects.toThrow("conferir os registros");
+  });
+
+  it("sem usuário autenticado, adoção é recusada", async () => {
+    await expect(adoptVerifiedLegacyActions("", new Set(), true)).rejects.toThrow("não autenticado");
+  });
+
   it("repetir a recuperação não duplica o que já foi adotado", async () => {
     const action = { id: "old-1", type: "addExpense", createdAt: "2026-12-01T10:00:00Z", payload: { trip_id: TRIP } };
     seedLegacy([action]);
