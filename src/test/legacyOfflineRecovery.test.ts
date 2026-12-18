@@ -1,0 +1,97 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";
+
+vi.mock("@/integrations/supabase/client", () => ({
+  supabase: { from: vi.fn() },
+}));
+
+import {
+  adoptVerifiedLegacyActions,
+  readLegacyRecoveryInventory,
+} from "@/lib/legacyOfflineRecovery";
+import { getOfflineQueue } from "@/lib/offlineQueue";
+
+const TRIP = "11111111-1111-4111-8111-111111111111";
+const FREIGHT = "22222222-2222-4222-8222-222222222222";
+const OTHER_TRIP = "33333333-3333-4333-8333-333333333333";
+
+function seedLegacy(actions: unknown[]) {
+  localStorage.setItem("copiloto-offline-queue", JSON.stringify(actions));
+}
+
+describe("recuperação assistida da fila legada (#245 fatia 5)", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mockOfflineQueueWebLocks();
+  });
+
+  it("inventaria sem expor conteúdo e classifica o que não dá para comprovar", () => {
+    seedLegacy([
+      { id: "old-1", type: "addExpense", createdAt: "2026-12-01T10:00:00Z", payload: { trip_id: TRIP, value: 50 } },
+      { id: "old-2", type: "addPersonalExpense", createdAt: "2026-12-01T10:01:00Z", payload: { value: 20 } },
+      { id: "old-3", type: "completeFreight", createdAt: "2026-12-01T10:02:00Z", payload: { tripId: "sem-uuid", freightId: FREIGHT } },
+      { id: "old-4", type: "tipoInventado", createdAt: "2026-12-01T10:03:00Z", payload: {} },
+    ]);
+    const inventory = readLegacyRecoveryInventory();
+    expect(inventory.total).toBe(4);
+    expect(inventory.items.map((item) => item.blockedReason)).toEqual([
+      null,
+      "sem referência comprovável",
+      "identificador inválido",
+      "tipo desconhecido",
+    ]);
+    expect(JSON.stringify(inventory)).not.toContain("value");
+  });
+
+  it("fila ilegível é preservada e sinalizada, sem adoção", async () => {
+    localStorage.setItem("copiloto-offline-queue", "invalid");
+    expect(readLegacyRecoveryInventory()).toEqual({ total: 0, unreadable: true, items: [] });
+    await expect(
+      adoptVerifiedLegacyActions("user-a", new Set(), true),
+    ).rejects.toThrow();
+    expect(localStorage.getItem("copiloto-offline-queue")).toBe("invalid");
+  });
+
+  it("sem confirmação da conta original, nada é atribuído", async () => {
+    seedLegacy([
+      { id: "old-1", type: "addExpense", createdAt: "2026-12-01T10:00:00Z", payload: { trip_id: TRIP } },
+    ]);
+    await expect(
+      adoptVerifiedLegacyActions("user-a", new Set([`trips:${TRIP}`]), false),
+    ).rejects.toThrow("conta original não confirmada");
+    expect(getOfflineQueue("user-a")).toEqual([]);
+    expect(localStorage.getItem("copiloto-offline-queue")).toContain("old-1");
+  });
+
+  it("adota só o comprovado na conta, preserva o resto e gera UUID de operação", async () => {
+    seedLegacy([
+      { id: "old-1", type: "addExpense", createdAt: "2026-12-01T10:00:00Z", payload: { trip_id: TRIP, value: 50 } },
+      { id: "old-2", type: "addExpense", createdAt: "2026-12-01T10:01:00Z", payload: { trip_id: OTHER_TRIP, value: 70 } },
+      { id: "old-3", type: "addPersonalExpense", createdAt: "2026-12-01T10:02:00Z", payload: { value: 20 } },
+    ]);
+    const result = await adoptVerifiedLegacyActions(
+      "user-a",
+      new Set([`trips:${TRIP}`]),
+      true,
+    );
+    expect(result).toEqual({ adopted: 1, preserved: 2 });
+    const queue = getOfflineQueue("user-a");
+    expect(queue).toHaveLength(1);
+    expect(queue[0].payload.trip_id).toBe(TRIP);
+    expect(queue[0].id).toMatch(/^[0-9a-f-]{36}$/);
+    const legacy = JSON.parse(localStorage.getItem("copiloto-offline-queue") ?? "[]");
+    expect(legacy.map((entry: { id: string }) => entry.id)).toEqual(["old-2", "old-3"]);
+  });
+
+  it("repetir a recuperação não duplica o que já foi adotado", async () => {
+    const action = { id: "old-1", type: "addExpense", createdAt: "2026-12-01T10:00:00Z", payload: { trip_id: TRIP } };
+    seedLegacy([action]);
+    await adoptVerifiedLegacyActions("user-a", new Set([`trips:${TRIP}`]), true);
+    // Simula fechamento entre gravar a fila da conta e limpar a legada.
+    seedLegacy([action]);
+    const result = await adoptVerifiedLegacyActions("user-a", new Set([`trips:${TRIP}`]), true);
+    expect(result).toEqual({ adopted: 1, preserved: 0 });
+    expect(getOfflineQueue("user-a")).toHaveLength(1);
+    expect(localStorage.getItem("copiloto-offline-queue")).toBeNull();
+  });
+});
