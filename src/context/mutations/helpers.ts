@@ -427,14 +427,16 @@ export async function recalculateVehicleKm(vehicleId: string, preserveRecordedKm
     });
     if (!hasKmRecords) return;
     const expectedKm = vehicle.current_km || 0;
-    if (preserveRecordedKm && maxKm < expectedKm) return;
+    // Retry após conflito nunca reduz: a revisão nova pode ser uma
+    // correção manual mais recente que este recálculo antigo.
+    if ((preserveRecordedKm || attempt > 0) && maxKm < expectedKm) return;
     try {
       await correctVehicleOdometer({
         vehicleId,
         expectedRevision: vehicle.st245_revision ?? 0,
         expectedKm,
         newKm: maxKm,
-        allowDecrease: !preserveRecordedKm,
+        allowDecrease: !preserveRecordedKm && attempt === 0,
       });
       return;
     } catch (error) {
