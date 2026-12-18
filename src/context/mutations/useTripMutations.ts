@@ -65,6 +65,14 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
         })
         .select()
         .single();
+      // Fatia 2 da #245: o índice único parcial no servidor recusa a
+      // segunda viagem aberta do veículo (corrida entre dispositivos
+      // ou app x Bino); traduz o conflito para a mesma mensagem da
+      // conferência local, sem vazar erro de banco para o motorista.
+      if (error?.code === "23505") {
+        await fetchData();
+        throw new Error("Este veículo já possui uma viagem em andamento.");
+      }
       if (error || !inserted)
         throw new Error(error?.message || "Failed to create trip");
       const trip: Trip = {

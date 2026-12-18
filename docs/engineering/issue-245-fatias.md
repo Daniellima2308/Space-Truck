@@ -18,9 +18,13 @@ CI/Sonar verdes; a #246 só fecha quando as fatias cobrirem o escopo dela.
    replay offline usando o ID da fila como chave. Cliente online e
    offline usam a RPC; caminho antigo só como fallback enquanto a
    migration não está em produção ou para IDs legados sem UUID.
-2. **Início de viagem/frete sem corrida**: uma viagem aberta por veículo
-   e um frete em andamento por viagem garantidos no servidor
-   (índice único parcial após conferir duplicatas, ou RPC condicional).
+2. **Início de viagem/frete sem corrida** (esta fatia): índice único
+   parcial `trips_single_open_per_vehicle_idx` (uma viagem aberta por
+   veículo; duplicata pré-existente faz a migration falhar sem fechar
+   nada automaticamente), reafirmação do índice de um frete em
+   andamento por viagem, `bino_open_trip` traduzindo o conflito para
+   `vehicle_busy`, e cliente tratando 23505 sem sucesso falso —
+   inclusive replay offline condicional e idempotente.
 3. **Correção de odômetro versionada**: operação distinta, condicionada
    à revisão atual, sem leitura antiga sobrescrever a mais recente.
 4. **Fechar o legado**: remover fallbacks de gravação solta, revogar DML

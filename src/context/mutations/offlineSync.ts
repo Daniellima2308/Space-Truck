@@ -245,6 +245,29 @@ function updateFreightStatus(
 }
 
 /**
+ * Replay do início de frete (fatia 2 da #245): condicional a partir de
+ * "planned". Se o próprio frete já está em andamento (resposta perdida
+ * ou outro dispositivo iniciou o mesmo), é sucesso idempotente. Se
+ * outro frete da viagem está ativo, o índice único parcial recusa e o
+ * erro preserva a ação na fila — nunca dois em andamento.
+ */
+async function startOfflineFreight(
+  { checked, userId }: SyncContext,
+  freightId: string,
+) {
+  const { data } = await checked(() => supabase.from("freights")
+    .update({ status: "in_progress" })
+    .eq("id", freightId).eq("user_id", userId).eq("status", "planned")
+    .select("id"), true);
+  if (data?.length) return;
+  const { data: current } = await checked(() => supabase.from("freights")
+    .select("id, status").eq("id", freightId).eq("user_id", userId)
+    .maybeSingle(), true);
+  if (current?.status === "in_progress") return;
+  throw new Error("Registro não encontrado ou inacessível; alteração offline preservada.");
+}
+
+/**
  * Tenta a conclusão transacional (fatia 1 da #245). Retorna false só quando
  * a RPC ainda não existe em produção ou os IDs são legados sem UUID — aí o
  * replay segue pelo caminho antigo. Conflito real sobe e preserva a fila.
@@ -592,7 +615,7 @@ function applyOfflineAction(action: OfflineAction, context: SyncContext): Promis
     case "deleteFreight":
       return deleteOfflineFreight(action, context);
     case "startFreight":
-      return updateFreightStatus(context, payload.freightId, "in_progress");
+      return startOfflineFreight(context, payload.freightId);
     case "completeFreight":
       return completeOfflineFreight(action, context);
     case "finishTrip":
