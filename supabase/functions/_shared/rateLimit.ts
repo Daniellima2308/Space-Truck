@@ -12,14 +12,20 @@
 // usuário naquela função; chamadas só com a anon key (sem usuário real)
 // consomem 1 de um balde compartilhado bem mais restrito. O contador vive na
 // tabela `public.edge_function_rate_limits` e é incrementado de forma atômica
-// pela RPC `public.check_edge_function_rate_limit` (ver migration
-// `20261210230000_edge_function_rate_limit.sql`).
+// pela RPC `public.check_edge_function_rate_limit` (ver migrations
+// `20261210230000_edge_function_rate_limit.sql` e
+// `20261218014500_fix_edge_function_rate_limit_auth.sql`). A RPC deriva o
+// balde da sessão (`auth.uid()` ou o sentinela anônimo), sem confiar no
+// `p_user_id` enviado, e aplica no banco os mesmos tetos das constantes
+// abaixo — assim ninguém infla o contador de outro usuário nem pede um
+// `p_limit` gigante direto via PostgREST.
 //
 // Valores provisórios e generosos — um caminhoneiro planeja poucas rotas por
 // dia, e cada chamada de `calculate-route` pode custar até 3 transações
 // TomTom (2 geocodificações + 1 roteamento). Daniel pode (e deve) ajustar
-// estes números quando tiver dados reais de uso: basta mudar as constantes
-// abaixo e fazer deploy das funções; a migration não precisa mudar.
+// estes números quando tiver dados reais de uso: reduzir basta mudar as
+// constantes abaixo e fazer deploy das funções; aumentar acima dos tetos
+// atuais exige atualizar também a RPC numa migration nova.
 //
 // Segurança: se a checagem falhar por qualquer motivo (banco fora, migration
 // ainda não aplicada, rede), o fluxo NÃO trava — a chamada é liberada
