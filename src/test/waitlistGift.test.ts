@@ -115,12 +115,27 @@ describe("getMyWaitlistGift", () => {
     await expect(getMyWaitlistGift()).resolves.toBeNull();
   });
 
-  it("link pessoal é curto e texto de compartilhar leva o número", () => {
+  it("link pessoal é curto e mensagem pronta vende a calculadora, sem recompensa", () => {
     expect(referralLink("BINO-7K2QX9", "https://spacetruckapp.com")).toBe(
       "https://spacetruckapp.com/i/7K2QX9",
     );
-    expect(referralShareText(42)).toContain("nº 42");
+    expect(referralShareText()).toContain("calculadora de frete");
+    expect(referralShareText()).not.toMatch(/mês grátis|recompensa/i);
     expect(maskEmail("daniel@gmail.com")).toBe("d***@gmail.com");
     expect(maskEmail(null)).toBeNull();
+  });
+});
+
+describe("waitlistGift bordas", () => {
+  beforeEach(() => { window.localStorage.clear(); rpcMock.mockReset(); });
+  it("rejeita marca pendente inválida e e-mail inválido", () => {
+    window.localStorage.setItem("space-truck:signup-marks-pending", "{quebrado");
+    expect(readPendingSignupMarks()).toBeNull();
+    expect(maskEmail("sem-arroba")).toBeNull();
+    expect(sanitizeReferralCode(null)).toBeUndefined();
+  });
+  it("rejeita linha inválida do banco", async () => {
+    rpcMock.mockResolvedValue({ data: [{ queue_position: -1, referral_code: "", confirmed_referrals: 0, free_month_earned: false, signup_origin: null, signup_keyword: null }], error: null });
+    await expect(getMyWaitlistGift()).resolves.toBeNull();
   });
 });

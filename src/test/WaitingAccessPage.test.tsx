@@ -218,3 +218,30 @@ describe("WaitingAccessPage", () => {
     expect(mockedSignOut).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("WaitingAccessPage ações da credencial", () => {
+  beforeEach(() => {
+    authMock.user = { id: "user-123", email: "driver@spacetruck.test" };
+    accessProfileMock.data = profileWithStatus("waitlisted");
+    giftMock.data = { queuePosition: 9, referralCode: "BINO-7K2QX9", confirmedReferrals: 2, freeMonthEarned: false, signupOrigin: "indicacao", signupKeyword: null };
+  });
+  it("mostra 2 bolinhas confirmadas e baixa card", async () => {
+    const ctx = { fillRect: vi.fn(), strokeRect: vi.fn(), fillText: vi.fn(), fillStyle: "", strokeStyle: "", lineWidth: 0, font: "" };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((cb) => cb(new Blob(["png"], { type: "image/png" })));
+    Object.defineProperty(URL, "createObjectURL", { value: vi.fn(() => "blob:card"), configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: vi.fn(), configurable: true });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    renderWaitingAccessPage();
+    expect(await screen.findByLabelText(/2 de 3 cadastros confirmados/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Baixar card pro Status/i }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(ctx.fillText).toHaveBeenCalledWith("Nº 009", 96, 520);
+  });
+  it("copiar sem clipboard não quebra a tela", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn().mockRejectedValue(new Error("denied")) }, configurable: true });
+    renderWaitingAccessPage();
+    fireEvent.click(await screen.findByRole("button", { name: /^Copiar$/i }));
+    expect(await screen.findByText(/0 de 3|2 de 3 confirmados/i)).toBeInTheDocument();
+  });
+});
