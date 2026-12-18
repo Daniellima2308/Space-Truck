@@ -215,12 +215,17 @@ const VehiclesPage = () => {
     try {
       // Timeout: sem ele, uma contagem que nunca resolve deixaria a trava
       // presa e todos os botões excluir desabilitados até recarregar.
-      remoteCounts = await Promise.race([
-        getVehicleTripCounts(vehicleId),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error("timeout")), 15000),
-        ),
-      ]);
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        remoteCounts = await Promise.race([
+          getVehicleTripCounts(vehicleId),
+          new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error("timeout")), 15000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeoutId);
+      }
     } catch {
       toast({
         title: "Não deu para excluir",
