@@ -203,13 +203,29 @@ const VehiclesPage = () => {
   };
 
   const handleDeleteVehicle = async (vehicleId: string) => {
+    // Trava desde o clique: a contagem remota demora e, sem isto, um segundo
+    // toque disparava outra contagem/confirmação/exclusão em paralelo (#266).
+    if (isDeletingVehicleId !== null) return;
+    setIsDeletingVehicleId(vehicleId);
     // A confirmação usa a contagem REMOTA (não o cache local). O cache pode
     // estar desatualizado e mostrar menos viagens finalizadas do que o banco
     // tem — o motorista confirmaria apagar menos histórico do que seria
     // apagado de fato. Se a leitura remota falhar, não confirma nada.
     let remoteCounts: { openCount: number; finishedCount: number };
     try {
-      remoteCounts = await getVehicleTripCounts(vehicleId);
+      // Timeout: sem ele, uma contagem que nunca resolve deixaria a trava
+      // presa e todos os botões excluir desabilitados até recarregar.
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        remoteCounts = await Promise.race([
+          getVehicleTripCounts(vehicleId),
+          new Promise<never>((_, reject) => {
+            timeoutId = setTimeout(() => reject(new Error("timeout")), 15000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeoutId);
+      }
     } catch {
       toast({
         title: "Não deu para excluir",
@@ -217,6 +233,7 @@ const VehiclesPage = () => {
           "Não foi possível verificar as viagens do veículo. Tente novamente.",
         variant: "destructive",
       });
+      setIsDeletingVehicleId(null);
       return;
     }
     if (remoteCounts.openCount > 0) {
@@ -226,6 +243,7 @@ const VehiclesPage = () => {
           "Este veículo tem uma viagem ativa. Finalize a viagem antes de excluir o veículo.",
         variant: "destructive",
       });
+      setIsDeletingVehicleId(null);
       return;
     }
     const finishedTripsCount = remoteCounts.finishedCount;
@@ -235,13 +253,15 @@ const VehiclesPage = () => {
         !confirm(
           `Este veículo tem ${finishedTripsCount} ${finishedTripsCount === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?`,
         )
-      )
+      ) {
+        setIsDeletingVehicleId(null);
         return;
+      }
     } else if (!confirm("Excluir veículo?")) {
+      setIsDeletingVehicleId(null);
       return;
     }
 
-    setIsDeletingVehicleId(vehicleId);
     try {
       await deleteVehicle(
         vehicleId,
@@ -341,8 +361,8 @@ const VehiclesPage = () => {
                   className="p-2 rounded-lg hover:bg-accent transition-colors" title="Ver Manutenções">
                   <FontAwesomeIcon icon={iconWrench} className="w-4 h-4 text-muted-foreground" />
                 </button>
-                <button onClick={() => handleDeleteVehicle(v.id)} disabled={isDeletingVehicleId === v.id}
-                  className="p-2 rounded-lg hover:bg-expense/10 transition-colors">
+                <button onClick={() => handleDeleteVehicle(v.id)} disabled={isDeletingVehicleId !== null} aria-label="Excluir veículo"
+                  className="p-2 rounded-lg hover:bg-expense/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                   <FontAwesomeIcon icon={iconTrash2} className="w-4 h-4 text-expense" />
                 </button>
               </div>
