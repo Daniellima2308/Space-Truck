@@ -8,6 +8,12 @@ import { GoogleButton } from "@/components/auth/GoogleButton";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
 import { buildLegalAcceptance, storePendingLegalAcceptance } from "@/features/auth/legalAcceptance";
+import {
+  readSignupMarksFromSearch,
+  type SignupMarks,
+  signupMarksMetadata,
+  storePendingSignupMarks,
+} from "@/features/access/waitlistGift";
 
 const RegisterPage = () => {
   const { user, loading } = useAuth();
@@ -18,6 +24,11 @@ const RegisterPage = () => {
   const [password, setPassword] = useState("");
   const [accepted, setAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  // Marcas do link (indicação de amigo ou palavra do Instagram): o
+  // cadastro é igual pra todo mundo, na fila; o benefício fica registrado.
+  const [signupMarks] = useState<SignupMarks>(() =>
+    typeof window === "undefined" ? {} : readSignupMarksFromSearch(window.location.search),
+  );
 
   if (loading) {
     return (
@@ -34,6 +45,7 @@ const RegisterPage = () => {
     // OAuth não carrega metadata: o aceite fica no aparelho e é gravado
     // na conta no primeiro acesso (tela /aguardando).
     storePendingLegalAcceptance(buildLegalAcceptance());
+    storePendingSignupMarks(signupMarks);
     setSubmitting(true);
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
@@ -53,7 +65,7 @@ const RegisterPage = () => {
       email,
       password,
       options: {
-        data: { full_name: name, legal_acceptance: buildLegalAcceptance() },
+        data: { full_name: name, legal_acceptance: buildLegalAcceptance(), ...signupMarksMetadata(signupMarks) },
         emailRedirectTo: `${window.location.origin}/aguardando`,
       },
     });
