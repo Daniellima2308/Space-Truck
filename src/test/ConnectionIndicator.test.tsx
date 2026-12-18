@@ -1,5 +1,5 @@
 import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { usePendingOfflineCount } from "@/hooks/usePendingOfflineCount";
@@ -8,6 +8,13 @@ import { addToOfflineQueue } from "@/lib/offlineQueue";
 vi.mock("@/context/auth-context", () => ({
   useAuth: () => ({ user: { id: "account-a" } }),
 }));
+
+const recoveryMocks = vi.hoisted(() => ({
+  readLegacyRecoveryInventory: vi.fn(),
+  verifyLegacyReferences: vi.fn(),
+  adoptVerifiedLegacyActions: vi.fn(),
+}));
+vi.mock("@/lib/legacyOfflineRecovery", () => recoveryMocks);
 
 describe("indicador de armazenamento e conexão", () => {
   beforeEach(() => {
@@ -39,6 +46,26 @@ describe("indicador de armazenamento e conexão", () => {
     render(<ConnectionIndicator />);
     expect(screen.getByText("Sincronização pendente (1)")).toBeInTheDocument();
     expect(screen.getByText(/Registros offline antigos preservados/)).toBeInTheDocument();
+  });
+
+  it("recuperação assistida confirma conta original e mostra só contagens", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    localStorage.setItem("copiloto-offline-queue", '[{"id":"legacy"}]');
+    recoveryMocks.readLegacyRecoveryInventory.mockReturnValue({
+      total: 2, unreadable: false, items: [],
+    });
+    recoveryMocks.verifyLegacyReferences.mockResolvedValue(new Set());
+    recoveryMocks.adoptVerifiedLegacyActions.mockResolvedValue({ adopted: 1, preserved: 1 });
+    render(<ConnectionIndicator />);
+    fireEvent.click(screen.getByRole("button", { name: "Conferir recuperação" }));
+    await waitFor(() => {
+      expect(screen.getByText(/1 registro\(s\) comprovado/)).toBeInTheDocument();
+    });
+    expect(screen.getByText(/sem comprovação continuam preservados/)).toBeInTheDocument();
+    expect(recoveryMocks.adoptVerifiedLegacyActions).toHaveBeenCalledWith(
+      "account-a", expect.any(Set), true,
+    );
   });
 
   it("mantém o mesmo estado quando a leitura não muda e respeita a troca de conta", async () => {

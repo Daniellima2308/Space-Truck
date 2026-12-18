@@ -5,6 +5,8 @@ import { FontAwesomeIcon, iconCloudOff, iconRefreshCw } from "@/lib/icons";
 
 export function ConnectionIndicator() {
   const [online, setOnline] = useState(navigator.onLine);
+  const [recovering, setRecovering] = useState(false);
+  const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
   const { user } = useAuth();
   const { count: pendingCount, legacy, unreadable } = usePendingOfflineCount(user?.id);
 
@@ -19,7 +21,46 @@ export function ConnectionIndicator() {
     };
   }, []);
 
-  if (online && pendingCount === 0 && !legacy && !unreadable) return null;
+  if (online && pendingCount === 0 && !legacy && !unreadable && !recoveryMessage) return null;
+
+  /**
+   * Recuperação assistida (#245 fatia 5): só adota o que for comprovado
+   * como desta conta no servidor, após a pessoa confirmar que esta é a
+   * conta original do aparelho. O conteúdo antigo nunca é exibido e o
+   * que não for comprovado continua preservado.
+   */
+  async function handleLegacyRecovery() {
+    if (!user?.id || recovering) return;
+    // Import dinâmico: o indicador não carrega o cliente Supabase à toa.
+    const { adoptVerifiedLegacyActions, readLegacyRecoveryInventory, verifyLegacyReferences } =
+      await import("@/lib/legacyOfflineRecovery");
+    const inventory = readLegacyRecoveryInventory();
+    if (inventory.unreadable || inventory.total === 0) {
+      setRecoveryMessage("Os registros antigos estão ilegíveis e foram preservados. Procure o suporte sem limpar os dados.");
+      return;
+    }
+    const confirmed = window.confirm(
+      `Foram encontrados ${inventory.total} registro(s) offline antigo(s) sem conta identificada neste aparelho.\n\n` +
+      "Só continue se esta conta conectada for a conta original que criou esses registros. " +
+      "Vamos conferir no servidor quais pertencem a esta conta; os demais continuam preservados, sem serem apagados nem atribuídos a outra conta.",
+    );
+    if (!confirmed) return;
+    setRecovering(true);
+    try {
+      const verified = await verifyLegacyReferences(user.id, inventory.items);
+      const result = await adoptVerifiedLegacyActions(user.id, verified, true);
+      setRecoveryMessage(
+        result.adopted > 0
+          ? `${result.adopted} registro(s) comprovado(s) desta conta entraram na fila de sincronização.` +
+            (result.preserved > 0 ? ` ${result.preserved} sem comprovação continuam preservados.` : "")
+          : "Nenhum registro antigo pôde ser comprovado como desta conta. Todos continuam preservados, sem limpeza.",
+      );
+    } catch {
+      setRecoveryMessage("Não foi possível conferir os registros antigos agora. Eles continuam preservados; tente de novo com conexão.");
+    } finally {
+      setRecovering(false);
+    }
+  }
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
@@ -45,6 +86,21 @@ export function ConnectionIndicator() {
           <FontAwesomeIcon icon={iconCloudOff} className="w-3.5 h-3.5" />
           {unreadable && <span>Fila offline ilegível. Não limpe os dados do aplicativo.</span>}
           {legacy && <span>Registros offline antigos preservados. Recuperação necessária. Não limpe os dados nem cadastre novamente os registros sem conferência.</span>}
+          {legacy && online && user?.id && (
+            <button
+              type="button"
+              onClick={handleLegacyRecovery}
+              disabled={recovering}
+              className="underline underline-offset-2 disabled:opacity-50"
+            >
+              {recovering ? "Conferindo…" : "Conferir recuperação"}
+            </button>
+          )}
+        </output>
+      )}
+      {recoveryMessage && (
+        <output className="flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/15 text-primary-text text-[10px] font-semibold">
+          <span>{recoveryMessage}</span>
         </output>
       )}
     </div>

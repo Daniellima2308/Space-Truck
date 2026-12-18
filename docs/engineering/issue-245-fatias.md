@@ -38,8 +38,16 @@ CI/Sonar verdes; a #246 só fecha quando as fatias cobrirem o escopo dela.
    RPCs. Início condicional de frete e edição de outros campos seguem
    livres. A #246 fica pronta para fechar como substituída quando esta
    fatia estiver em produção; a #245 segue aberta até a fatia 5.
-5. **Recuperação assistida** de registros antigos sem proprietário/ID,
-   nunca atribuindo automaticamente à conta conectada.
+5. **Recuperação assistida** (esta fatia): inventário da fila legada
+   sem exibir conteúdo, confirmação explícita de que a conta conectada
+   é a original e comprovação no servidor (RLS + `user_id` da sessão)
+   de todas as referências UUID da operação antes de adotá-la na fila
+   da conta. Sem referência comprovável, com ID inválido ou tipo
+   desconhecido, o registro permanece preservado na fila legada — nunca
+   atribuído automaticamente, nunca descartado. Repetir a recuperação
+   não duplica (impressão digital da operação legada). Com as cinco
+   fatias, o escopo da #246 fica coberto pelas fatias e ela fecha como
+   substituída, sem merge da PR gigante.
 
 ## Regras de cada fatia
 

@@ -6,7 +6,11 @@ O cache e a fila offline usam chaves v2 específicas da conta autenticada. O pro
 
 As chaves globais `copiloto-offline-queue` e `copiloto-data-cache` não identificam seu proprietário. São preservadas, mas não são lidas nem sincronizadas automaticamente. A aplicação alerta sobre uma fila antiga ou ilegível, sem exibir seu conteúdo. Não limpe os dados do navegador. A recuperação da fila antiga exige identificar o proprietário de cada registro. Não existe migração automática segura. O cache anterior pode ser reconstruído ao conectar a conta correta.
 
-## Procedimento de recuperação assistida (sem migração automática)
+## Recuperação assistida no aplicativo (fatia 5 da #245)
+
+O indicador de conexão oferece "Conferir recuperação" quando há fila legada e conexão. O fluxo nunca exibe o conteúdo antigo (só contagens), pede confirmação explícita de que a conta conectada é a conta original do aparelho e confere no servidor, sob RLS e com o `user_id` da sessão, se todas as referências UUID de cada operação (viagem, veículo, frete, despesa, abastecimento) pertencem a essa conta. Só o comprovado entra na fila da conta, com UUID de operação quando o ID legado não era UUID; repetir a recuperação não duplica. Operação sem referência comprovável, com ID inválido, tipo desconhecido ou fila ilegível permanece preservada na chave legada, sem descarte e sem atribuição a outra conta. Não há botão de importação irrestrita nem exportação da fila.
+
+## Procedimento manual de recuperação assistida (sem migração automática)
 
 1. Preserve o armazenamento do dispositivo original: não limpe os dados, não reinstale o aplicativo e não execute uma versão antiga que sincronize a fila global.
 2. Identifique a conta original de cada operação com o responsável pelo dispositivo. Em atendimento autorizado, mantenha uma cópia local protegida da fila original, sem enviar seu conteúdo a serviços externos.
@@ -28,7 +32,7 @@ As gravações da fila usam uma trava de Web Locks por conta; sem esse recurso, 
 
 ## Decisão sobre a fila legada
 
-Não oferecer um botão de importação, uma exportação irrestrita nem reenviar a fila sob o usuário conectado. O teste de reconexão e troca de conta verifica que a fila global válida não é enviada, atribuída nem modificada. Isso valida a quarentena, não a recuperação efetiva. A recuperação depende de evidência de autoria, conciliação de cada operação com o banco e confirmação pelo responsável; os casos ambíguos não devem ser reaplicados. A implantação precisa considerar se há dispositivos com essas pendências antes de autorizar o merge. Nenhum dado real foi recuperado neste trabalho.
+Não oferecer importação irrestrita, exportação da fila nem reenvio sob o usuário conectado sem a comprovação da fatia 5. O teste de reconexão e troca de conta verifica que a fila global válida não é enviada, atribuída nem modificada. Isso valida a quarentena, não a recuperação efetiva. A recuperação depende de evidência de autoria, conciliação de cada operação com o banco e confirmação pelo responsável; os casos ambíguos não devem ser reaplicados. A implantação precisa considerar se há dispositivos com essas pendências antes de autorizar o merge. Nenhum dado real foi recuperado neste trabalho.
 
 ## Validação
 
