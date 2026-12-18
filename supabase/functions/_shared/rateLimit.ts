@@ -97,9 +97,12 @@ export function buildRateLimitMessage(
     functionName === "calculate-toll"
       ? "cálculo de pedágio"
       : "cálculo de rota";
+  // O contador usa CURRENT_DATE do banco (UTC): o dia vira à meia-noite
+  // UTC, ou seja, 21h no horário de Brasília — não "amanhã à meia-noite"
+  // pra quem está no Brasil.
   return (
     `Você atingiu o limite diário de ${label} ` +
-    `(${limit} por dia). Tente novamente amanhã — o limite zera à meia-noite.`
+    `(${limit} por dia). O limite zera às 21h (horário de Brasília).`
   );
 }
 

@@ -220,7 +220,7 @@ describe("routeApi diagnostics", () => {
     maybeSingleMock.mockResolvedValue({ data: null, error: null });
     vi.mocked(invokeEdgeFunction).mockRejectedValue(
       new Error(
-        "Falha ao acessar calculate-route: HTTP 429 (Edge Function returned a non-2xx status code)",
+        "Falha ao acessar calculate-route: HTTP 429 (Edge Function returned a non-2xx status code) — Você atingiu o limite diário de cálculo de rota (20 por dia). O limite zera às 21h (horário de Brasília).",
       ),
     );
 
@@ -232,6 +232,8 @@ describe("routeApi diagnostics", () => {
 
     expect(result.distanceKm).toBeNull();
     expect(result.reason).toContain("limite diário");
+    expect(result.reason).toContain("(20 por dia)");
+    expect(result.reason).toContain("21h (horário de Brasília)");
     expect(result.reason).not.toContain("Edge Function");
     expect(result.source).toBe("provider");
   });

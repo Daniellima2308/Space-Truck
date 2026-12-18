@@ -4858,7 +4858,14 @@ async function callOpenRouter(
               { role: "user", content: prompt },
             ],
             temperature: BRAIN_TEMPERATURE[role],
-            max_tokens: 500,
+            // O roteador grátis pode escolher um modelo de RACIOCÍNIO, e os
+            // tokens de raciocínio saem do mesmo orçamento de max_tokens
+            // (docs do OpenRouter): com 500 o pensamento comia o orçamento
+            // e a resposta vinha vazia/cortada, igual ao Groq gpt-oss.
+            // reasoning effort "low" limita o pensamento (~20% do
+            // orçamento) e exclude não devolve o raciocínio na resposta.
+            max_tokens: 1024,
+            reasoning: { effort: "low", exclude: true },
           }),
           signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
         },

@@ -45,6 +45,65 @@ describe("invokeEdgeFunction", () => {
     );
   });
 
+  it("inclui o detalhe do corpo da resposta (limite da quota)", async () => {
+    invokeMock.mockResolvedValue({
+      data: null,
+      error: {
+        name: "FunctionsHttpError",
+        message: "Edge Function returned a non-2xx status code",
+        context: {
+          status: 429,
+          clone: () => ({
+            text: async () =>
+              JSON.stringify({
+                error:
+                  "Você atingiu o limite diário de cálculo de rota (20 por dia). O limite zera às 21h (horário de Brasília).",
+              }),
+          }),
+        },
+      },
+    });
+
+    await expect(
+      invokeEdgeFunction("calculate-route", { origin: "A" }),
+    ).rejects.toThrow("(20 por dia)");
+  });
+
+  it("usa o corpo em texto puro quando não é JSON", async () => {
+    invokeMock.mockResolvedValue({
+      data: null,
+      error: {
+        name: "FunctionsHttpError",
+        message: "Edge Function returned a non-2xx status code",
+        context: { status: 500, text: async () => "falha interna da edge" },
+      },
+    });
+
+    await expect(
+      invokeEdgeFunction("calculate-route", { origin: "A" }),
+    ).rejects.toThrow("falha interna da edge");
+  });
+
+  it("sem detalhe no corpo mantém só o status", async () => {
+    invokeMock.mockResolvedValue({
+      data: null,
+      error: {
+        name: "FunctionsHttpError",
+        message: "Edge Function returned a non-2xx status code",
+        context: {
+          status: 429,
+          clone: () => ({ text: async () => JSON.stringify({}) }),
+        },
+      },
+    });
+
+    await expect(
+      invokeEdgeFunction("calculate-route", { origin: "A" }),
+    ).rejects.toThrow(
+      "Falha ao acessar calculate-route: HTTP 429 (Edge Function returned a non-2xx status code)",
+    );
+  });
+
   it("mantém a mensagem original quando não há status HTTP", async () => {
     invokeMock.mockResolvedValue({
       data: null,
