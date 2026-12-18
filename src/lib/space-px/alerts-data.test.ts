@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  alertTypeLabel,
   createAlert,
+  deleteOwnAlert,
   fetchActiveAlerts,
   isUrgentAlertType,
   setAlertVerdict,
@@ -139,5 +141,18 @@ describe("avisos da estrada (Fase 5)", () => {
     const updateDb = fakeDb({});
     expect(await setAlertVerdict("eu", "aviso-1", "ainda_la", "ja_saiu", updateDb.db)).toBe("ainda_la");
     expect(updateDb.calls[0].op).toBe("update");
+  });
+
+  it("apaga o próprio e rotula tipo", async () => {
+    const { db, calls } = fakeDb({ space_px_alerts: { data: [{ id: "aviso-1" }] } });
+    expect(await deleteOwnAlert("eu", "aviso-1", db)).toBe(true);
+    expect(calls[0].op).toBe("delete");
+    expect(alertTypeLabel("assalto")).toMatch(/Assalto/);
+    expect(alertTypeLabel("outro")).toMatch(/Outro/);
+  });
+
+  it("falha de carga vira erro tratado", async () => {
+    const { db } = fakeDb({ space_px_alerts: { data: null, error: { message: "x" } } });
+    await expect(fetchActiveAlerts("eu", db, now)).rejects.toThrow(/Falha ao carregar/);
   });
 });
