@@ -128,9 +128,9 @@ describe("WaitingAccessPage", () => {
     };
     renderWaitingAccessPage();
 
-    expect(await screen.findByText("Nº 042")).toBeInTheDocument();
+    expect((await screen.findAllByText(/Nº 042/)).length).toBeGreaterThan(0);
     expect(screen.getByText(/1 mês grátis liberado/i)).toBeInTheDocument();
-    expect(screen.getByText(/spacetruckapp|localhost/i)).toBeInTheDocument();
+    expect(screen.getByText(/\/i\/7K2QX9/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Mandar no WhatsApp/i })).toBeInTheDocument();
     expect(screen.queryByText(/sobe na fila|Parceiro fundador/i)).not.toBeInTheDocument();
   });
