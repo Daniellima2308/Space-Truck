@@ -10,6 +10,7 @@ import { authErrorMessage } from "@/features/auth/authErrors";
 import { buildLegalAcceptance, storePendingLegalAcceptance } from "@/features/auth/legalAcceptance";
 import {
   readSignupMarksFromSearch,
+  type SignupMarks,
   signupMarksMetadata,
   storePendingSignupMarks,
 } from "@/features/access/waitlistGift";
@@ -25,7 +26,7 @@ const RegisterPage = () => {
   const [submitting, setSubmitting] = useState(false);
   // Marcas do link (indicação de amigo ou palavra do Instagram): o
   // cadastro é igual pra todo mundo, na fila; o benefício fica registrado.
-  const [signupMarks] = useState(() =>
+  const [signupMarks] = useState<SignupMarks>(() =>
     typeof window === "undefined" ? {} : readSignupMarksFromSearch(window.location.search),
   );
 

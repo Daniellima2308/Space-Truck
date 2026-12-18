@@ -92,6 +92,7 @@ DECLARE
     AND normalized_email = bootstrap_admin_email;
   ref_code TEXT := upper(NULLIF(trim(COALESCE(NEW.raw_user_meta_data->>'referral_code', '')), ''));
   referrer_id UUID;
+  attempt INT := 0;
 BEGIN
   IF ref_code IS NOT NULL THEN
     SELECT user_id INTO referrer_id
@@ -100,7 +101,10 @@ BEGIN
       AND user_id <> NEW.id;
   END IF;
 
-  INSERT INTO public.profiles (
+  LOOP
+    attempt := attempt + 1;
+    BEGIN
+      INSERT INTO public.profiles (
     user_id,
     display_name,
     role,
@@ -111,7 +115,8 @@ BEGIN
     referred_by,
     signup_origin,
     signup_keyword,
-    signup_post
+    signup_post,
+    referral_code
   )
   VALUES (
     NEW.id,
@@ -124,9 +129,19 @@ BEGIN
     referrer_id,
     public.sanitize_signup_mark(NEW.raw_user_meta_data->>'signup_origin'),
     public.sanitize_signup_mark(NEW.raw_user_meta_data->>'signup_keyword'),
-    public.sanitize_signup_mark(NEW.raw_user_meta_data->>'signup_post')
-  )
-  ON CONFLICT (user_id) DO NOTHING;
+    public.sanitize_signup_mark(NEW.raw_user_meta_data->>'signup_post'),
+    public.generate_referral_code()
+      )
+      ON CONFLICT (user_id) DO NOTHING;
+      EXIT;
+    EXCEPTION WHEN unique_violation THEN
+      -- Colisão rara do código aleatório: gera outro e tenta de novo,
+      -- sem derrubar o cadastro de quem chegou.
+      IF attempt >= 5 THEN
+        RAISE;
+      END IF;
+    END;
+  END LOOP;
 
   RETURN NEW;
 END;
@@ -166,9 +181,10 @@ BEGIN
     signup_origin = COALESCE(signup_origin, public.sanitize_signup_mark(p_signup_origin)),
     signup_keyword = COALESCE(signup_keyword, public.sanitize_signup_mark(p_signup_keyword)),
     signup_post = COALESCE(signup_post, public.sanitize_signup_mark(p_signup_post))
-  WHERE user_id = auth.uid();
+  WHERE user_id = auth.uid()
+    AND created_at > now() - interval '30 minutes';
 
-  RETURN TRUE;
+  RETURN FOUND;
 END;
 $$;
 
