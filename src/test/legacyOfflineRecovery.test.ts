@@ -83,6 +83,38 @@ describe("recuperação assistida da fila legada (#245 fatia 5)", () => {
     expect(legacy.map((entry: { id: string }) => entry.id)).toEqual(["old-2", "old-3"]);
   });
 
+  it("preserva edição antiga que conflita com pendência mais recente da conta", async () => {
+    const expense = "44444444-4444-4444-8444-444444444444";
+    localStorage.setItem(
+      "copiloto-offline-queue:v2:user-a",
+      JSON.stringify([
+        { id: "new-1", type: "updateExpense", createdAt: "2026-12-10T10:00:00Z", payload: { id: expense, value: 100 } },
+      ]),
+    );
+    seedLegacy([
+      { id: "old-1", type: "updateExpense", createdAt: "2026-11-01T10:00:00Z", payload: { id: expense, value: 50 } },
+    ]);
+    const result = await adoptVerifiedLegacyActions(
+      "user-a",
+      new Set([`expenses:${expense}`]),
+      true,
+    );
+    expect(result).toEqual({ adopted: 0, preserved: 1 });
+    expect(getOfflineQueue("user-a")).toHaveLength(1);
+    expect(localStorage.getItem("copiloto-offline-queue")).toContain("old-1");
+  });
+
+  it("emite o evento de enfileiramento após adotar, para sincronizar sem recarregar", async () => {
+    seedLegacy([
+      { id: "old-1", type: "addExpense", createdAt: "2026-12-01T10:00:00Z", payload: { trip_id: TRIP } },
+    ]);
+    const listener = vi.fn();
+    window.addEventListener("copiloto-offline-queue-enqueued", listener);
+    await adoptVerifiedLegacyActions("user-a", new Set([`trips:${TRIP}`]), true);
+    window.removeEventListener("copiloto-offline-queue-enqueued", listener);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it("repetir a recuperação não duplica o que já foi adotado", async () => {
     const action = { id: "old-1", type: "addExpense", createdAt: "2026-12-01T10:00:00Z", payload: { trip_id: TRIP } };
     seedLegacy([action]);

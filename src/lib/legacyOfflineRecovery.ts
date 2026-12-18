@@ -2,7 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { isUuid } from "./freightCompletionRpc";
 import type { OfflineAction } from "./offlineQueue";
 import { runOfflineQueueWriteExclusive } from "./offlineQueueWriteLock";
-import { LEGACY_OFFLINE_QUEUE_KEY, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
+import { LEGACY_OFFLINE_QUEUE_KEY, OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } from "./offlineStorageKeys";
 import { parseOfflineQueue } from "./offlineStorageStatus";
 
 /**
@@ -176,13 +176,17 @@ export async function verifyLegacyReferences(
     }
   }
   for (const [table, ids] of byTable) {
-    const { data, error } = await supabase
-      .from(table)
-      .select("id")
-      .eq("user_id", userId)
-      .in("id", [...ids]);
-    if (error) throw new Error("Não foi possível conferir os registros no servidor.");
-    for (const row of data ?? []) verified.add(`${table}:${row.id}`);
+    const allIds = [...ids];
+    // Lotes pequenos: fila legada grande não estoura URL/parâmetros.
+    for (let start = 0; start < allIds.length; start += 100) {
+      const { data, error } = await supabase
+        .from(table)
+        .select("id")
+        .eq("user_id", userId)
+        .in("id", allIds.slice(start, start + 100));
+      if (error) throw new Error("Não foi possível conferir os registros no servidor.");
+      for (const row of data ?? []) verified.add(`${table}:${row.id}`);
+    }
   }
   return verified;
 }
@@ -219,10 +223,22 @@ export async function adoptVerifiedLegacyActions(
     );
     const remaining: OfflineAction[] = [];
     let adopted = 0;
+    // Conflito com pendência mais recente da conta: adotar a edição
+    // antiga depois inverteria a ordem e sobrescreveria o valor novo.
+    // Ação ambígua fica preservada para conciliação, nunca entra cega.
+    const pendingReferences = new Set<string>();
+    for (const pending of accountQueue) {
+      if (pending.type.startsWith("add")) continue;
+      for (const ref of legacyActionReferences(pending) ?? []) {
+        pendingReferences.add(`${ref.table}:${ref.id}`);
+      }
+    }
     for (const action of legacyQueue) {
       const item = classify(action);
       const proven = item.blockedReason === null &&
-        item.references.every((ref) => verified.has(`${ref.table}:${ref.id}`));
+        item.references.every((ref) => verified.has(`${ref.table}:${ref.id}`)) &&
+        (action.type.startsWith("add") ||
+          item.references.every((ref) => !pendingReferences.has(`${ref.table}:${ref.id}`)));
       if (!proven) {
         remaining.push(action);
         continue;
@@ -245,5 +261,8 @@ export async function adoptVerifiedLegacyActions(
     }
     result = { adopted, preserved: remaining.length };
   });
+  if (result.adopted > 0) {
+    window.dispatchEvent(new CustomEvent(OFFLINE_QUEUE_ENQUEUED_EVENT, { detail: userId }));
+  }
   return result;
 }
