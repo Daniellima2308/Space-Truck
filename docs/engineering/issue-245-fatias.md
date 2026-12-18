@@ -1,0 +1,38 @@
+# #245 em fatias — integridade transacional
+
+Decisão de 18/12/2026: retomar a #245/#246 em fatias pequenas e seguras,
+sem mergear a PR gigante #246. Cada fatia entra com testes, revisores e
+CI/Sonar verdes; a #246 só fecha quando as fatias cobrirem o escopo dela.
+
+## O que já estava pronto antes das fatias
+
+- `finish_trip` transacional e idempotente (migration de 09/12/2026):
+  encerramento de viagem com recibo, revisões e locks.
+- Replay offline com destino de promoção pré-registrado e fila por conta.
+
+## Fatias
+
+1. **Conclusão + promoção de frete transacional** (esta fatia):
+   RPC `complete_and_promote_freight` com recibo idempotente, locks
+   viagem → fretes, escolha do próximo trecho dentro da transação e
+   replay offline usando o ID da fila como chave. Cliente online e
+   offline usam a RPC; caminho antigo só como fallback enquanto a
+   migration não está em produção ou para IDs legados sem UUID.
+2. **Início de viagem/frete sem corrida**: uma viagem aberta por veículo
+   e um frete em andamento por viagem garantidos no servidor
+   (índice único parcial após conferir duplicatas, ou RPC condicional).
+3. **Correção de odômetro versionada**: operação distinta, condicionada
+   à revisão atual, sem leitura antiga sobrescrever a mais recente.
+4. **Fechar o legado**: remover fallbacks de gravação solta, revogar DML
+   direto que contorna as RPCs e fechar a #246 com o escopo coberto.
+5. **Recuperação assistida** de registros antigos sem proprietário/ID,
+   nunca atribuindo automaticamente à conta conectada.
+
+## Regras de cada fatia
+
+- Usuário derivado da sessão, nunca do payload; RLS preservada e role
+  restrita sem BYPASSRLS, como na `finish_trip`.
+- Mesma chave + mesma entrada devolve o recibo; entrada diferente é
+  conflito explícito, sem gravação parcial.
+- Migration só vale em produção após o workflow manual validado;
+  cliente precisa tolerar a janela entre merge e aplicação.
