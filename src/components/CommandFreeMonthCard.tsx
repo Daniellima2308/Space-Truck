@@ -31,7 +31,7 @@ export function CommandFreeMonthCard() {
     };
   }, []);
 
-  if (!plan || !plan.freeMonthEarned) return null;
+  if (!plan?.freeMonthEarned) return null;
 
   const endsLabel = plan.planEndsAt
     ? new Date(plan.planEndsAt).toLocaleDateString("pt-BR")

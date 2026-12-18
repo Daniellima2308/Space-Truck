@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "@/hooks/use-toast";
 import {
   approveWaitlistBatch,
@@ -17,23 +18,22 @@ import {
  * Só admin aprovado enxerga (o banco barra o resto nas RPCs).
  */
 export default function AdminWaitlistBatchesPage() {
-  const [overview, setOverview] = useState<WaitlistOverview | null>(null);
   const [size, setSize] = useState(20);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const reload = useCallback(async () => {
-    try {
-      setOverview(await fetchWaitlistOverview(50));
-      setError(null);
-    } catch {
-      setError("Não consegui ler a fila. Se tu não é admin, esta tela não é pra ti.");
-    }
-  }, []);
-
-  useEffect(() => {
-    void reload();
-  }, [reload]);
+  const {
+    data: overview,
+    isError,
+    refetch,
+  } = useQuery<WaitlistOverview>({
+    queryKey: ["admin-waitlist-overview"],
+    queryFn: () => fetchWaitlistOverview(50),
+  });
+  const reload = async () => {
+    await refetch();
+  };
+  const error = isError
+    ? "Não consegui ler a fila. Se tu não é admin, esta tela não é pra ti."
+    : null;
 
   const run = async (action: () => Promise<string>) => {
     setBusy(true);
@@ -62,10 +62,10 @@ export default function AdminWaitlistBatchesPage() {
   }
   if (!overview) {
     return (
-      <div className="min-h-screen bg-background px-4 pt-6 pb-44" role="status">
+      <output className="block min-h-screen bg-background px-4 pt-6 pb-44">
         <h1 className="text-2xl font-black tracking-tight">Lotes da fila</h1>
         <p className="mt-3 text-sm text-muted-foreground">Lendo a fila…</p>
-      </div>
+      </output>
     );
   }
 

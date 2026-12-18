@@ -1,4 +1,13 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReactElement } from "react";
+
+function renderWithQuery(ui: ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const serviceMock = vi.hoisted(() => ({
@@ -47,7 +56,7 @@ describe("AdminWaitlistBatchesPage", () => {
       batchNumber: 2,
       memberCount: 20,
     });
-    render(<AdminWaitlistBatchesPage />);
+    renderWithQuery(<AdminWaitlistBatchesPage />);
 
     expect(await screen.findByText("42", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText("da***@exemplo.com")).toBeInTheDocument();
@@ -77,7 +86,7 @@ describe("AdminWaitlistBatchesPage", () => {
       pending: 0,
       configured: true,
     });
-    render(<AdminWaitlistBatchesPage />);
+    renderWithQuery(<AdminWaitlistBatchesPage />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: /aprovar e liberar lote 2/i }, { timeout: 5000 }),
@@ -93,7 +102,7 @@ describe("AdminWaitlistBatchesPage", () => {
 
   it("quem não é admin vê a tela barrada", async () => {
     serviceMock.fetchWaitlistOverview.mockRejectedValue(new Error("Admin only"));
-    render(<AdminWaitlistBatchesPage />);
+    renderWithQuery(<AdminWaitlistBatchesPage />);
     expect(await screen.findByText(/não é pra ti/i, {}, { timeout: 5000 })).toBeInTheDocument();
   });
 });
