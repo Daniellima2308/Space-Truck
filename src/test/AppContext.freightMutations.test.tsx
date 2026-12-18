@@ -859,6 +859,34 @@ describe("AppContext freight mutations", () => {
     unmount();
   });
 
+  it("completeFreight com ID legado pede recuperação assistida, sem gravar solto (fatia 4)", async () => {
+    const { app, unmount } = await renderApp();
+    await expect(
+      app.completeFreight("trip-1", "freight-in-progress", "complete_only"),
+    ).rejects.toThrow("recuperação assistida");
+    expect(sharedMocks.rpcMock).not.toHaveBeenCalledWith(
+      "complete_and_promote_freight",
+      expect.anything(),
+    );
+    unmount();
+  });
+
+  it("completeFreight sem RPC erra honesto e preserva tentativa (fatia 4)", async () => {
+    sharedMocks.rpcMock.mockResolvedValue({
+      data: null,
+      error: { code: "PGRST202", message: "not found" },
+    });
+    const { app, unmount } = await renderApp();
+    await expect(
+      app.completeFreight(
+        "123e4567-e89b-42d3-a456-426614174001",
+        "123e4567-e89b-42d3-a456-426614174002",
+        "complete_only",
+      ),
+    ).rejects.toThrow("tentativa foi preservada");
+    unmount();
+  });
+
   it("completeFreight conflito da RPC vira erro claro, sem sucesso falso", async () => {
     const tripUuid = "123e4567-e89b-42d3-a456-426614174001";
     const freightUuid = "123e4567-e89b-42d3-a456-426614174002";
