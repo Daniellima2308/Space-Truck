@@ -146,6 +146,25 @@ Deno.serve(async (req) => {
   let failed = 0;
   for (const member of members) {
     const batch = member.waitlist_batches as unknown as { batch_number: number };
+    // Quem foi bloqueado/suspenso entre rascunho e aprovação não foi
+    // liberado: não recebe e-mail dizendo que já pode entrar.
+    const { data: memberProfile } = await admin
+      .from("profiles")
+      .select("access_status")
+      .eq("user_id", member.user_id)
+      .maybeSingle();
+    if (memberProfile?.access_status !== "approved") {
+      failed += 1;
+      await admin
+        .from("waitlist_batch_members")
+        .update({
+          notification_status: "failed",
+          notification_attempts: (member.notification_attempts ?? 0) + 1,
+          notification_error: "access_not_approved",
+        })
+        .eq("user_id", member.user_id);
+      continue;
+    }
     const { data: authUser } = await admin.auth.admin.getUserById(member.user_id);
     const email = authUser?.user?.email;
     let errorMessage: string | null = null;

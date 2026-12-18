@@ -137,7 +137,10 @@ BEGIN
       WHERE b.status = 'draft'),
     (SELECT b.batch_number FROM public.waitlist_batches b WHERE b.status = 'released' ORDER BY b.batch_number DESC LIMIT 1),
     (SELECT b.released_at FROM public.waitlist_batches b WHERE b.status = 'released' ORDER BY b.batch_number DESC LIMIT 1),
-    (SELECT count(*) FROM public.waitlist_batch_members WHERE notification_status = 'pending'),
+    (SELECT count(*) FROM public.waitlist_batch_members
+      WHERE notification_status = 'pending'
+         OR (notification_status = 'sending'
+             AND notification_claimed_at < now() - interval '15 minutes')),
     (SELECT count(*) FROM public.waitlist_batch_members WHERE notification_status = 'failed'),
     COALESCE((
       SELECT jsonb_agg(row_to_json(p) ORDER BY p.queue_position)
@@ -415,6 +418,10 @@ BEGIN
     RAISE EXCEPTION 'Authentication required';
   END IF;
 
+  -- Cliques concorrentes do mesmo usuário serializam aqui; o UNIQUE
+  -- (user_id, source) é a segunda trava.
+  PERFORM pg_advisory_xact_lock(hashtext('redeem_command_free_month:' || auth.uid()::text));
+
   -- Idempotente: clicar duas vezes devolve a mesma concessão.
   SELECT g.plan, g.starts_at, g.ends_at INTO existing
   FROM public.user_plan_grants g
@@ -445,7 +452,8 @@ BEGIN
   END IF;
 
   INSERT INTO public.user_plan_grants (user_id, plan, source, starts_at, ends_at)
-  VALUES (auth.uid(), 'command', 'referral_reward', grant_starts, grant_ends);
+  VALUES (auth.uid(), 'command', 'referral_reward', grant_starts, grant_ends)
+  ON CONFLICT (user_id, source) DO NOTHING;
 
   UPDATE public.waitlist_referral_rewards
   SET redeemed_at = grant_starts
