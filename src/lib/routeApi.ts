@@ -75,7 +75,7 @@ function mapRouteInvokeErrorToUserReason(errorMessage: string): string {
     // O limite real vem na mensagem do servidor (100/dia autenticado,
     // 20/dia no balde anônimo) e o dia do contador é UTC: zera às 21h
     // de Brasília, não à meia-noite local.
-    const limitMatch = normalized.match(/(\d+) por dia/);
+    const limitMatch = /(\d{1,4}) por dia/.exec(normalized);
     const limitText = limitMatch ? ` (${limitMatch[1]} por dia)` : "";
     return `Você atingiu o limite diário de cálculos de rota${limitText}. O limite zera às 21h (horário de Brasília).`;
   }

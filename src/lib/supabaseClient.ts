@@ -37,6 +37,46 @@ function getFunctionsHttpStatus(error: unknown): number | null {
   return typeof status === "number" ? status : null;
 }
 
+// O corpo da resposta non-2xx traz o detalhe útil (ex.: a mensagem de
+// quota com o limite real, "100 por dia"). Sem ler o corpo, o chamador só
+// vê o erro genérico do supabase-js e o detalhe se perde.
+async function getFunctionsHttpBodyDetail(
+  error: unknown,
+): Promise<string | null> {
+  if (!error || typeof error !== "object") return null;
+  const context = (error as { context?: unknown }).context;
+  if (!context || typeof context !== "object") return null;
+
+  const response = context as {
+    clone?: () => { text: () => Promise<string> };
+    text?: () => Promise<string>;
+  };
+  try {
+    const readable =
+      typeof response.clone === "function" ? response.clone() : response;
+    if (typeof readable.text !== "function") return null;
+    const raw = (await readable.text()).trim();
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw) as {
+        error?: unknown;
+        message?: unknown;
+      };
+      const detail =
+        typeof parsed.error === "string"
+          ? parsed.error
+          : typeof parsed.message === "string"
+            ? parsed.message
+            : null;
+      return detail && detail.length > 0 ? detail : null;
+    } catch {
+      return raw;
+    }
+  } catch {
+    return null;
+  }
+}
+
 export async function invokeEdgeFunction<T = unknown>(
   functionName: string,
   body: Record<string, unknown>,
@@ -47,10 +87,12 @@ export async function invokeEdgeFunction<T = unknown>(
 
   if (error) {
     const httpStatus = getFunctionsHttpStatus(error);
-    const detail =
+    const bodyDetail = await getFunctionsHttpBodyDetail(error);
+    const base =
       httpStatus === null
         ? getEdgeErrorMessage(error)
         : `HTTP ${httpStatus} (${getEdgeErrorMessage(error)})`;
+    const detail = bodyDetail ? `${base} — ${bodyDetail}` : base;
     throw new Error(`Falha ao acessar ${functionName}: ${detail}`);
   }
 
