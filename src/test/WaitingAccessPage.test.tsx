@@ -43,7 +43,7 @@ const giftMock = vi.hoisted(() => ({
     queuePosition: number;
     referralCode: string;
     confirmedReferrals: number;
-    founderBadge: boolean;
+    freeMonthEarned: boolean;
     signupOrigin: string | null;
     signupKeyword: string | null;
   },
@@ -111,30 +111,28 @@ describe("WaitingAccessPage", () => {
   it("renders the waitlisted access state", () => {
     renderWaitingAccessPage();
 
-    expect(screen.getByText("Lugar guardado na fila")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Tu tá na fila do acesso antecipado." })).toBeInTheDocument();
-    expect(screen.getByText(/Teu lugar tá guardado/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lugar confirmado/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Tu tá na fila da abertura." })).toBeInTheDocument();
+    expect(screen.getByText(/ninguém passa na tua frente/i)).toBeInTheDocument();
     expect(screen.getByAltText(/Bino dando boas-vindas/i)).toBeInTheDocument();
   });
 
-  it("mostra a tela do presente com número, selo e compartilhar", async () => {
+  it("mostra credencial numerada e mês grátis com 3 confirmados", async () => {
     giftMock.data = {
       queuePosition: 42,
       referralCode: "BINO-7K2QX9",
       confirmedReferrals: 3,
-      founderBadge: true,
+      freeMonthEarned: true,
       signupOrigin: "instagram",
       signupKeyword: "bino",
     };
     renderWaitingAccessPage();
 
-    expect(await screen.findByText("Acesso antecipado garantido")).toBeInTheDocument();
-    expect(screen.getByText("42")).toBeInTheDocument();
-    expect(screen.getByText(/benefício de acesso antecipado ficou registrado/i)).toBeInTheDocument();
-    expect(screen.getByText("Parceiro fundador")).toBeInTheDocument();
-    expect(screen.getByText("BINO-7K2QX9")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Compartilhar meu link/i })).toBeInTheDocument();
-    expect(screen.getByText(/sobe na fila/i)).toBeInTheDocument();
+    expect(await screen.findByText("Nº 042")).toBeInTheDocument();
+    expect(screen.getByText(/1 mês grátis liberado/i)).toBeInTheDocument();
+    expect(screen.getByText(/spacetruckapp|localhost/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Mandar no WhatsApp/i })).toBeInTheDocument();
+    expect(screen.queryByText(/sobe na fila|Parceiro fundador/i)).not.toBeInTheDocument();
   });
 
   it("compartilha e copia o link pessoal de indicação", async () => {
@@ -142,22 +140,22 @@ describe("WaitingAccessPage", () => {
       queuePosition: 7,
       referralCode: "BINO-7K2QX9",
       confirmedReferrals: 1,
-      founderBadge: false,
+      freeMonthEarned: false,
       signupOrigin: "indicacao",
       signupKeyword: null,
     };
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderWaitingAccessPage();
-    fireEvent.click(await screen.findByRole("button", { name: /Copiar link/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Copiar$/i }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(expect.stringContaining("ref=BINO-7K2QX9")));
-    expect(screen.getByText(/1 amigo confirmado/i)).toBeInTheDocument();
+    expect(screen.getByText(/1 de 3 confirmados/i)).toBeInTheDocument();
   });
 
   it("sem número do banco mostra lugar guardado, sem inventar posição", async () => {
     renderWaitingAccessPage();
-    expect(await screen.findByText("Acesso antecipado garantido")).toBeInTheDocument();
-    expect(screen.queryByText(/Teu número na fila/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Tua vaga tá reservada/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Nº \d/i)).not.toBeInTheDocument();
   });
 
   it("renders a blocked access state without waitlist copy", () => {
@@ -167,7 +165,7 @@ describe("WaitingAccessPage", () => {
 
     expect(screen.getByText("Acesso não liberado")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Seu acesso não está liberado." })).toBeInTheDocument();
-    expect(screen.queryByText("Lugar guardado na fila")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Lugar confirmado/i)).not.toBeInTheDocument();
   });
 
   it("renders the suspended access state", () => {

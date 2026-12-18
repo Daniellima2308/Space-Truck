@@ -1,11 +1,11 @@
 import { supabase } from "@/integrations/supabase/client";
 
 /**
- * Presente pós-cadastro da fila do acesso antecipado (Daniel, 17/12/2026):
- * selo de lugar garantido, número na fila, como funciona em linguagem
- * simples, compartilhar com link pessoal. Indicação de amigo com cadastro
- * confirmado sobe na fila; 3+ = selo parceiro fundador. Origem do link
- * (post/palavra do Instagram) registrada sem furar a fila.
+ * Presente pós-cadastro da fila do acesso antecipado (Daniel, 18/12/2026):
+ * credencial numerada, número fixo por ordem de chegada (ninguém fura,
+ * nem indicando) e compartilhamento pra autodivulgação. Indicação
+ * simples: 3 parceiros com e-mail confirmado = 1 mês grátis registrado
+ * no banco. Origem do link registrada sem furar a fila.
  *
  * E-mail/senha: marcas vão no user_metadata do signUp e o banco grava no
  * nascimento do perfil. Google: marcas ficam no aparelho (validade curta,
@@ -24,7 +24,7 @@ export type WaitlistGift = {
   queuePosition: number;
   referralCode: string;
   confirmedReferrals: number;
-  founderBadge: boolean;
+  freeMonthEarned: boolean;
   signupOrigin: string | null;
   signupKeyword: string | null;
 };
@@ -137,7 +137,7 @@ type WaitlistRow = {
   queue_position: number | string;
   referral_code: string;
   confirmed_referrals: number | string;
-  founder_badge: boolean;
+  free_month_earned: boolean;
   signup_origin: string | null;
   signup_keyword: string | null;
 };
@@ -157,16 +157,29 @@ export async function getMyWaitlistGift(): Promise<WaitlistGift | null> {
     queuePosition: position,
     referralCode: row.referral_code,
     confirmedReferrals: Number(row.confirmed_referrals) || 0,
-    founderBadge: Boolean(row.founder_badge),
+    freeMonthEarned: Boolean(row.free_month_earned),
     signupOrigin: row.signup_origin,
     signupKeyword: row.signup_keyword,
   };
 }
 
-/** Link pessoal de indicação: amigo cadastra igual todo mundo, na fila. */
+export const REFERRAL_GOAL = 3;
+
+/** Link curto pessoal: /i/XXXXXX redireciona pro cadastro com a indicação. */
 export function referralLink(referralCode: string, origin = typeof window !== "undefined" ? window.location.origin : ""): string {
-  return `${origin}/register?ref=${encodeURIComponent(referralCode)}&origem=indicacao`;
+  const suffix = referralCode.replace(/^BINO-/, "");
+  return `${origin}/i/${encodeURIComponent(suffix)}`;
 }
 
-export const REFERRAL_SHARE_TEXT =
-  "Garanti meu lugar na fila do acesso antecipado do Space-Truck, o app que mostra se a viagem deu lucro de verdade. Entra pelo meu link e garante o teu também:";
+export function referralShareText(queuePosition?: number): string {
+  const numero = queuePosition ? ` (nº ${queuePosition})` : "";
+  return `Peguei meu número na fila do Space Truck${numero}, app de caminhoneiro pra fechar a conta da viagem sem chute. A fila é grátis e o número é fixo. Garante o teu pelo meu link:`;
+}
+
+/** d***@gmail.com: confirma o destino sem expor o e-mail inteiro. */
+export function maskEmail(email: string | null | undefined): string | null {
+  if (!email) return null;
+  const [local, domain] = email.split("@");
+  if (!local || !domain) return null;
+  return `${local.slice(0, 1)}***@${domain}`;
+}

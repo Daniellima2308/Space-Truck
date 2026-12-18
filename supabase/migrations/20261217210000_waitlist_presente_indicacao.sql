@@ -1,10 +1,11 @@
 -- ========================
 -- FILA DO ACESSO ANTECIPADO: presente, indicação e origem do link
 -- ========================
--- Decisões do Daniel (17/12/2026): tela do presente pós-cadastro com
--- número na fila; indicação de amigo com cadastro confirmado sobe na
--- fila; 3+ indicações confirmadas = selo parceiro fundador; origem do
--- link (post/palavra do Instagram) registrada sem furar a fila.
+-- Decisões do Daniel (18/12/2026): credencial numerada pós-cadastro,
+-- número fixo por ordem de chegada (ninguém fura, nem indicando);
+-- indicação simples: 3 parceiros com e-mail confirmado = 1 mês grátis,
+-- registrado em waitlist_referral_rewards (auditável). Origem do link
+-- registrada sem furar a fila.
 --
 -- Anti-fraude por desenho:
 -- - referred_by é gravado uma única vez, no nascimento do perfil, a
@@ -77,8 +78,7 @@ $$;
 -- Nascimento do perfil: registra indicação e origem vindas do metadata
 -- do cadastro (e-mail/senha) ou do aceite pendente gravado no primeiro
 -- acesso (Google). O link não fura a fila: access_status continua
--- 'waitlisted' e a ordem é a de chegada, com adiantamento só por
--- indicação confirmada (ver get_my_waitlist).
+-- 'waitlisted' e a ordem é só a de chegada (ver get_my_waitlist).
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -192,59 +192,74 @@ BEGIN
 END;
 $$;
 
--- Leitura da tela do presente: posição, código pessoal, indicações
--- confirmadas, selo parceiro fundador (3+) e origem registrada.
--- Posição: ordem de chegada entre waitlisted; cada indicação confirmada
--- adianta o relógio efetivo em 1 dia (teto de 10), sem prometer número
--- exato de casas e sem dinheiro/desconto envolvido.
+-- Benefício de indicação registrado e auditável: 3 parceiros com
+-- e-mail confirmado = 1 mês grátis (sem plano específico prometido).
+-- Só o servidor escreve (RLS ligada, sem policy pro cliente).
+CREATE TABLE IF NOT EXISTS public.waitlist_referral_rewards (
+  user_id UUID PRIMARY KEY REFERENCES public.profiles(user_id) ON DELETE CASCADE,
+  reward_type TEXT NOT NULL DEFAULT 'free_month' CHECK (reward_type = 'free_month'),
+  confirmed_referrals_at_earn BIGINT NOT NULL CHECK (confirmed_referrals_at_earn >= 3),
+  earned_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.waitlist_referral_rewards ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.waitlist_referral_rewards FROM PUBLIC, anon, authenticated;
+
+-- Leitura da credencial: posição fixa por ordem de chegada entre
+-- waitlisted (indicação nunca muda a posição), código pessoal,
+-- parceiros confirmados e benefício de 1 mês grátis. Ao bater 3
+-- confirmados, registra o benefício uma única vez (idempotente).
 CREATE OR REPLACE FUNCTION public.get_my_waitlist()
 RETURNS TABLE (
   queue_position BIGINT,
   referral_code TEXT,
   confirmed_referrals BIGINT,
-  founder_badge BOOLEAN,
+  free_month_earned BOOLEAN,
   signup_origin TEXT,
   signup_keyword TEXT
 )
-LANGUAGE sql
-STABLE
+LANGUAGE plpgsql
+VOLATILE
 SECURITY DEFINER
 SET search_path = public
 AS $$
-  WITH confirmed AS (
-    SELECT p.referred_by AS referrer_id, count(*) AS total
-    FROM public.profiles p
-    JOIN auth.users u ON u.id = p.user_id
-    WHERE p.referred_by IS NOT NULL
-      AND u.email_confirmed_at IS NOT NULL
-    GROUP BY p.referred_by
-  ),
-  ranked AS (
+DECLARE
+  confirmed_total BIGINT;
+BEGIN
+  SELECT count(*) INTO confirmed_total
+  FROM public.profiles p
+  JOIN auth.users u ON u.id = p.user_id
+  WHERE p.referred_by = auth.uid()
+    AND u.email_confirmed_at IS NOT NULL;
+
+  IF confirmed_total >= 3 AND auth.uid() IS NOT NULL THEN
+    INSERT INTO public.waitlist_referral_rewards (user_id, confirmed_referrals_at_earn)
+    VALUES (auth.uid(), confirmed_total)
+    ON CONFLICT (user_id) DO NOTHING;
+  END IF;
+
+  RETURN QUERY
+  WITH ranked AS (
     SELECT
       p.user_id,
       p.referral_code,
       p.signup_origin,
       p.signup_keyword,
-      COALESCE(c.total, 0) AS confirmed_total,
-      row_number() OVER (
-        ORDER BY
-          p.created_at - (least(COALESCE(c.total, 0), 10) * interval '1 day'),
-          p.created_at,
-          p.user_id
-      ) AS position
+      row_number() OVER (ORDER BY p.created_at, p.user_id) AS position
     FROM public.profiles p
-    LEFT JOIN confirmed c ON c.referrer_id = p.user_id
     WHERE p.access_status = 'waitlisted'
   )
   SELECT
-    position,
-    referral_code,
+    r.position,
+    r.referral_code,
     confirmed_total,
-    confirmed_total >= 3,
-    signup_origin,
-    signup_keyword
-  FROM ranked
-  WHERE user_id = auth.uid();
+    EXISTS (
+      SELECT 1 FROM public.waitlist_referral_rewards w WHERE w.user_id = r.user_id
+    ),
+    r.signup_origin,
+    r.signup_keyword
+  FROM ranked r
+  WHERE r.user_id = auth.uid();
+END;
 $$;
 
 REVOKE ALL ON FUNCTION public.get_my_waitlist() FROM PUBLIC;

@@ -2,6 +2,11 @@
   "trailingSlash": false,
   "redirects": [
     {
+      "source": "/i/:code",
+      "destination": "/register?ref=BINO-:code&origem=indicacao",
+      "permanent": false
+    },
+    {
       "source": "/inicio",
       "destination": "/",
       "permanent": true

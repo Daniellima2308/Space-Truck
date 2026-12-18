@@ -11,7 +11,9 @@ import {
   getMyWaitlistGift,
   readPendingSignupMarks,
   readSignupMarksFromSearch,
+  maskEmail,
   referralLink,
+  referralShareText,
   sanitizeMark,
   sanitizeReferralCode,
   signupMarksMetadata,
@@ -82,14 +84,14 @@ describe("waitlistGift marks", () => {
 describe("getMyWaitlistGift", () => {
   beforeEach(() => rpcMock.mockReset());
 
-  it("mapeia posição, selo fundador e origem do banco", async () => {
+  it("mapeia posição fixa, mês grátis e origem do banco", async () => {
     rpcMock.mockResolvedValue({
       data: [
         {
           queue_position: 42,
           referral_code: "BINO-7K2QX9",
           confirmed_referrals: 3,
-          founder_badge: true,
+          free_month_earned: true,
           signup_origin: "instagram",
           signup_keyword: "bino",
         },
@@ -100,7 +102,7 @@ describe("getMyWaitlistGift", () => {
       queuePosition: 42,
       referralCode: "BINO-7K2QX9",
       confirmedReferrals: 3,
-      founderBadge: true,
+      freeMonthEarned: true,
       signupOrigin: "instagram",
       signupKeyword: "bino",
     });
@@ -113,9 +115,12 @@ describe("getMyWaitlistGift", () => {
     await expect(getMyWaitlistGift()).resolves.toBeNull();
   });
 
-  it("link pessoal leva código e origem de indicação", () => {
+  it("link pessoal é curto e texto de compartilhar leva o número", () => {
     expect(referralLink("BINO-7K2QX9", "https://spacetruckapp.com")).toBe(
-      "https://spacetruckapp.com/register?ref=BINO-7K2QX9&origem=indicacao",
+      "https://spacetruckapp.com/i/7K2QX9",
     );
+    expect(referralShareText(42)).toContain("nº 42");
+    expect(maskEmail("daniel@gmail.com")).toBe("d***@gmail.com");
+    expect(maskEmail(null)).toBeNull();
   });
 });
