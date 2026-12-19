@@ -425,6 +425,11 @@ Deno.test("voz: código Q soletra, nunca junta as letras", () => {
     "Tá no quê-á-pê aí? Teu quê-tê-agá tá pertinho, quê-ésse-éle?",
   );
   assertEquals(voiceText("qap, qth de sossego"), "quê-á-pê, quê-tê-agá de sossego");
+  assertEquals(
+    voiceText("QRA QRG QRL QRM QRN QRT QRV QSY QTR"),
+    "quê-érre-á quê-érre-gê quê-érre-éle quê-érre-ême quê-érre-êne " +
+      "quê-érre-tê quê-érre-vê quê-ésse-ípsilon quê-tê-érre",
+  );
   // Palavra comum que só parece código não vira soletração.
   assertEquals(voiceText("Qualquer coisa me chama."), "Qualquer coisa me chama.");
   // No teto de caracteres, a soletração nunca sai pela metade.
