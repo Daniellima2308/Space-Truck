@@ -75,6 +75,7 @@ vi.mock("@/lib/icons", () => ({
   iconHistory: {},
   iconImage: {},
   iconLoader2: {},
+  iconLock: {},
   iconMessageCircle: {},
   iconPlay: {}, iconPause: {}, iconMic: {},
   iconMoreVertical: {},
@@ -1751,8 +1752,8 @@ describe("cobertura do chat do Bino", () => {
 
     // MouseEvent com pointerId: jsdom não tem PointerEvent com
     // clientX, e sem pointerId o filtro de dedo não é exercitado.
-    const pointerEvent = (type: string, clientX: number, pointerId = 11) => {
-      const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 600 });
+    const pointerEvent = (type: string, clientX: number, pointerId = 11, clientY = 600) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
       Object.defineProperty(event, "pointerId", { value: pointerId });
       return event;
     };
@@ -1808,6 +1809,74 @@ describe("cobertura do chat do Bino", () => {
         fireEvent(window, pointerEvent("pointermove", 295, 12));
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Desliza pra cancelar/i);
         fireEvent(window, pointerEvent("pointerup", 295, 12));
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("barra segue o dedo deslizando pra esquerda, 1:1", async () => {
+      vi.useFakeTimers();
+      try {
+        const getUserMedia = vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        });
+        setupAudio(getUserMedia);
+        render(<BinoChat />);
+        swipeSideToComposer();
+        fireEvent(screen.getByTestId("bino-mini-mic"), pointerEvent("pointerdown", 300, 21));
+        await act(async () => { await Promise.resolve(); });
+        const bar = screen.getByTestId("bino-chat-recording");
+        fireEvent(window, pointerEvent("pointermove", 260, 21));
+        expect(bar.style.transform).toContain("translate3d(-40px");
+        fireEvent(window, pointerEvent("pointermove", 228, 21));
+        expect(bar.style.transform).toContain("translate3d(-72px");
+        expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
+        // Voltar com o dedo: barra volta junto e desarma.
+        fireEvent(window, pointerEvent("pointermove", 290, 21));
+        expect(bar.style.transform).toContain("translate3d(-10px");
+        expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Desliza pra cancelar/i);
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(1500);
+        });
+        fireEvent(window, pointerEvent("pointerup", 290, 21));
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("deslizar pra cima trava: soltar continua gravando sem segurar", async () => {
+      vi.useFakeTimers();
+      try {
+        const getUserMedia = vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        });
+        setupAudio(getUserMedia);
+        openChat();
+        fireEvent(screen.getByTestId("bino-chat-mic"), pointerEvent("pointerdown", 300, 22, 600));
+        await act(async () => { await Promise.resolve(); });
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(1500);
+        });
+        fireEvent(window, pointerEvent("pointermove", 300, 22, 560));
+        expect(screen.getByTestId("bino-rec-lock")).toBeTruthy();
+        fireEvent(window, pointerEvent("pointermove", 300, 22, 520));
+        expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra travar/i);
+        fireEvent(window, pointerEvent("pointerup", 300, 22, 520));
+        await act(async () => { await Promise.resolve(); });
+        // Travado: nada enviado, barra continua com cadeado.
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+        expect(screen.getByTestId("bino-chat-recording")).toBeTruthy();
+        expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Gravando travado/i);
+        act(() => { vi.advanceTimersByTime(2000); });
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
         await act(async () => { await Promise.resolve(); });
         expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
       } finally {
