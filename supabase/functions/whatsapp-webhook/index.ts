@@ -26,23 +26,24 @@ async function notifyHuman(phone:string,message:string){
     body:JSON.stringify({from,to:[to],subject:"[Space Truck] atendimento WhatsApp",
       text:`Telefone: ${phone}\n\n${message}\n\nResponder pelo WhatsApp Business oficial.`})}).catch(()=>null);
 }
-async function reprocessFuel(db:any,userId:string,tripId:string){
+type Db=ReturnType<typeof createClient>;
+async function reprocessFuel(db:Db,userId:string,tripId:string){
   const {data:trip}=await db.from("trips").select("vehicle_id").eq("id",tripId).eq("user_id",userId).maybeSingle();
   if(!trip?.vehicle_id)return;
   const {data:trips}=await db.from("trips").select("id").eq("vehicle_id",trip.vehicle_id).eq("user_id",userId).limit(10000);
-  const ids=(trips??[]).map((t:any)=>t.id); if(!ids.length)return;
+  const ids=(trips??[]).map((t:{id:string})=>t.id); if(!ids.length)return;
   const [{data:freights},{data:fuelings}]=await Promise.all([
     db.from("freights").select("trip_id,km_initial,status").in("trip_id",ids).limit(10000),
     db.from("fuelings").select("*").in("trip_id",ids).limit(10000)]);
   const tripObjs=ids.map((id:string)=>({id,
-    fuelings:(fuelings??[]).filter((f:any)=>f.trip_id===id).map((f:any)=>({kmCurrent:f.km_current})),
-    freights:(freights??[]).filter((f:any)=>f.trip_id===id).map((f:any)=>({kmInitial:f.km_initial,status:f.status}))}));
-  const plan=buildFuelingFinancialPlan({tripStartKmMap:buildTripStartKmMap(tripObjs as any),
-    fuelings:(fuelings??[]).map((f:any)=>({id:f.id,tripId:f.trip_id,stationName:f.station,
-      totalValue:getFuelingOriginalTotalValue({totalValue:f.total_value,originalTotalValue:f.original_total_value}),
-      liters:f.liters,kmCurrent:f.km_current,fullTank:f.full_tank??false,date:f.date,
-      receiptUrl:f.receipt_url,originalTotalValue:f.original_total_value}))});
-  const fids=(fuelings??[]).map((f:any)=>f.id);
+    fuelings:(fuelings??[]).filter((f:Record<string,unknown>)=>f.trip_id===id).map((f:Record<string,unknown>)=>({kmCurrent:f.km_current as number})),
+    freights:(freights??[]).filter((f:Record<string,unknown>)=>f.trip_id===id).map((f:Record<string,unknown>)=>({kmInitial:f.km_initial as number,status:f.status as string}))}));
+  const plan=buildFuelingFinancialPlan({tripStartKmMap:buildTripStartKmMap(tripObjs),
+    fuelings:(fuelings??[]).map((f:Record<string,unknown>)=>({id:f.id as string,tripId:f.trip_id as string,stationName:f.station as string,
+      totalValue:getFuelingOriginalTotalValue({totalValue:f.total_value as number,originalTotalValue:f.original_total_value as number|null}),
+      liters:f.liters as number,kmCurrent:f.km_current as number,fullTank:(f.full_tank as boolean)??false,date:f.date as string,
+      receiptUrl:f.receipt_url as string|null,originalTotalValue:f.original_total_value as number|null}))});
+  const fids=(fuelings??[]).map((f:Record<string,unknown>)=>f.id as string);
   if(fids.length)await db.from("expenses").delete().in("source_fueling_id",fids);
   for(const c of plan)await db.from("fuelings").update({total_value:c.effectiveTripValue,
     price_per_liter:c.pricePerLiter,average:c.average,allocated_value:c.allocatedValue,
@@ -83,7 +84,7 @@ Deno.serve(async(req)=>{
   }
   return new Response("ok",{status:200});
 });
-async function processMessage(db:any,msg:any){
+async function processMessage(db:Db,msg:{id:string;from:string;type:string;text:string}){
     const code=extractLinkCode(msg.text);
     if(code){
       const {data}=await db.rpc("claim_whatsapp_link",{p_phone:msg.from,p_code:code});
