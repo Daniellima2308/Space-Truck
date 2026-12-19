@@ -1,10 +1,10 @@
 /**
  * Animações do Bino (pacote offline).
  *
- * Os 22 GIFs originais (~36 MB) foram normalizados para uma âncora
- * comum (mesmo centro, mesma base, mesma escala de cabeça/ombros
- * dentro do círculo) e convertidos para WebP animado 192px
- * (~2,4 MB no total). A fonte vive em base64 em
+ * Versão Chibi (cabeça grande, moletom preto neon, olho todo preto,
+ * logo oficial no boné — decisão do Daniel em 2026-12-18): as 22
+ * animações foram refeitas nas mesmas situações/gestos, pose inteira
+ * animada em código (gesto uma vez, pausa, loop), WebP 192px. A fonte vive em base64 em
  * `.github/bino-animacoes-b64/` e o plugin do Vite decodifica no
  * build pra `/branding/bino/animacoes/`; o service worker (gerado
  * no build, cache versionado pelo hash do pacote) baixa tudo uma
