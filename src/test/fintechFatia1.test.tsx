@@ -77,3 +77,65 @@ describe("Fintech fatia 1", () => {
     vi.unstubAllGlobals();
   });
 });
+
+import { OperationHero } from "@/components/operation/OperationHero";
+import { OperationTripCard } from "@/components/operation/OperationTripCard";
+import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
+
+describe("Fintech fatia 1 — operação", () => {
+  const vehicle = { id: "v1", brand: "Scania", model: "R 450", plate: "ABC1D23", currentKm: 100000 } as Vehicle;
+  const trip = {
+    id: "t1",
+    vehicleId: "v1",
+    status: "open",
+    createdAt: new Date().toISOString(),
+    freights: [{ id: "f1", origin: "Osório, RS", destination: "São Paulo, SP", status: "in_progress", value: 6800, commissionPercent: 17 }],
+    expenses: [],
+    fuelings: [],
+  } as unknown as Trip;
+
+  it("OperationHero viagem ativa: Continuar em limão", () => {
+    render(
+      <MemoryRouter>
+        <OperationHero vehicles={[vehicle]} activeTrips={[trip]} onNewTrip={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Scania R 450")).toBeInTheDocument();
+    const continuar = screen.getByRole("button", { name: /Continuar/ });
+    expect(continuar.className).toContain("bg-primary");
+  });
+
+  it("OperationHero sem veículo e sem viagem", () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <OperationHero vehicles={[]} activeTrips={[]} onNewTrip={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Nenhum veículo cadastrado")).toBeInTheDocument();
+    rerender(
+      <MemoryRouter>
+        <OperationHero vehicles={[vehicle]} activeTrips={[]} onNewTrip={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Pronto para operar")).toBeInTheDocument();
+  });
+
+  it("OperationTripCard e Card renderizam", () => {
+    render(
+      <MemoryRouter>
+        <OperationTripCard trip={trip} />
+        <Card>
+          <CardHeader>
+            <CardTitle>Título</CardTitle>
+            <CardDescription>Descrição</CardDescription>
+          </CardHeader>
+          <CardContent>Conteúdo</CardContent>
+          <CardFooter>Rodapé</CardFooter>
+        </Card>
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Título")).toBeInTheDocument();
+    expect(screen.getByText("Conteúdo")).toBeInTheDocument();
+    expect(screen.getByText("Rodapé")).toBeInTheDocument();
+  });
+});
