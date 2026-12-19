@@ -138,6 +138,26 @@ describe("chat do Bino", () => {
     expect(screen.getAllByText(/tuas contas/i)).toHaveLength(1);
   });
 
+  it("caixa expandida segue o mesmo padrão da caixinha do gesto", () => {
+    render(<BinoChat />);
+    fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
+    const composer = screen.getByTestId("bino-chat-composer");
+    expect(composer.className).toContain("border-border/60");
+    expect(composer.className).toContain("bg-card");
+    expect(composer.className).toContain("shadow-2xl");
+    const input = screen.getByTestId("bino-chat-input");
+    expect(input.className).toContain("bg-muted/70");
+    const mic = screen.getByTestId("bino-chat-mic");
+    const send = screen.getByTestId("bino-chat-send");
+    // Ordem igual à miniatura: anexar, campo, microfone, enviar.
+    expect(input.compareDocumentPosition(mic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(mic.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(send.className).toContain("h-12 w-12");
+    expect(send.className).toContain("bg-lime-400");
+    fireEvent.change(input, { target: { value: "Oi" } });
+    expect(send.className).toContain("bino-send-ready");
+  });
+
   it("envia a pergunta e mostra a resposta do Bino", async () => {
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
