@@ -1,4 +1,5 @@
 import { Vehicle, MaintenanceService, MaintenanceAlert } from "@/types";
+import { showLocalNotification } from "@/lib/nativeNotifications";
 
 export function getMaintenanceAlerts(
   vehicles: Vehicle[],
@@ -29,13 +30,11 @@ export function getMaintenanceAlerts(
 }
 
 export function checkAndNotifyMaintenance(alerts: MaintenanceAlert[]) {
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
-  
   for (const alert of alerts) {
     const statusText = alert.status === "overdue" ? "Vencida" : "Próxima";
-    new Notification("Alerta Space Truck 🚛", {
-      body: `Atenção: A manutenção de ${alert.service.serviceName} está ${statusText}. Verifique o aplicativo.`,
-      icon: "/logo.png",
-    });
+    void showLocalNotification(
+      "Alerta Space Truck 🚛",
+      `Atenção: A manutenção de ${alert.service.serviceName} está ${statusText}. Verifique o aplicativo.`,
+    ).catch(() => undefined);
   }
 }

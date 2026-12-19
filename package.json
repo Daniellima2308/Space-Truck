@@ -21,9 +21,19 @@
     "build-storybook": "storybook build",
     "test:e2e": "playwright test --config=playwright.config.ts",
     "test:e2e:smoke": "playwright test tests/e2e/app-smoke.spec.ts tests/e2e/visual.spec.ts --config=playwright.config.ts",
-    "test:a11y": "playwright test tests/e2e/accessibility-smoke.spec.ts --config=playwright.config.ts"
+    "test:a11y": "playwright test tests/e2e/accessibility-smoke.spec.ts --config=playwright.config.ts",
+    "build:mobile": "vite build && node scripts/prepare-mobile.mjs && cap sync android",
+    "cap:sync": "cap sync android"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/browser": "^9.0.2",
+    "@capacitor/clipboard": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/local-notifications": "^9.0.1",
+    "@capacitor/share": "^9.0.2",
     "@fortawesome/fontawesome-svg-core": "^7.2.0",
     "@fortawesome/free-regular-svg-icons": "^7.2.0",
     "@fortawesome/free-solid-svg-icons": "^7.2.0",
@@ -82,6 +92,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.10.2",
+    "@capacitor/cli": "^9.2.0",
     "@eslint/js": "^9.32.0",
     "@playwright/test": "^1.57.0",
     "@storybook/addon-a11y": "^10.6.8",

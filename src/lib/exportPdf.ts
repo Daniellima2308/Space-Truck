@@ -8,6 +8,7 @@ import {
   getLastDestination,
 } from "@/lib/calculations";
 import { sanitizeSegment, truncate } from "@/lib/pdfUtils";
+import { saveOrShareFile } from "@/lib/nativeBridge";
 
 // ─── Brand constants — update here for future rebranding ─────────────────────
 const PDF_BRAND_NAME = "Space Truck";
@@ -488,7 +489,7 @@ export async function exportSingleTripPdf(trip: Trip, vehicles: Vehicle[]) {
   addFooters(doc, generatedAt);
 
   const dateStr = sanitizeSegment(formatDate(trip.createdAt));
-  doc.save(`${PDF_FILE_PREFIX}-relatorio-viagem${platePart}-${dateStr}.pdf`);
+  await saveOrShareFile(doc.output("blob"), `${PDF_FILE_PREFIX}-relatorio-viagem${platePart}-${dateStr}.pdf`, "Relatório da viagem");
 }
 
 export async function exportMultipleTripsPdf(trips: Trip[], vehicles: Vehicle[], periodLabel: string) {
@@ -602,7 +603,9 @@ export async function exportMultipleTripsPdf(trips: Trip[], vehicles: Vehicle[],
 
   addFooters(doc, generatedAt);
 
-  doc.save(
+  await saveOrShareFile(
+    doc.output("blob"),
     `${PDF_FILE_PREFIX}-relatorio-consolidado-${sanitizeSegment(periodLabel)}.pdf`,
+    "Relatório consolidado de viagens",
   );
 }

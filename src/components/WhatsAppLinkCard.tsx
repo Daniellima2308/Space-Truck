@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "@/hooks/use-toast";
+import { copyText } from "@/lib/nativeBridge";
 import { fetchMyPlan, type MyPlan } from "@/features/access/waitlistBatches";
 import {
   createWhatsAppLinkCode,
@@ -86,7 +87,7 @@ export function WhatsAppLinkCard() {
   async function copyCode() {
     if (!code) return;
     try {
-      await navigator.clipboard.writeText(`VINCULAR ${code.code}`);
+      await copyText(`VINCULAR ${code.code}`);
       toast({ title: "Comando copiado" });
     } catch {
       toast({

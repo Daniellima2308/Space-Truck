@@ -1,21 +1,27 @@
 import { useState, useEffect } from "react";
 import { FontAwesomeIcon, iconBell } from "@/lib/icons";
+import {
+  notificationPermissionState,
+  requestNotificationPermission,
+  showLocalNotification,
+} from "@/lib/nativeNotifications";
 
 export function NotificationPrompt() {
   const [show, setShow] = useState(false);
 
   useEffect(() => {
-    if (!("Notification" in window)) return;
-    if (Notification.permission === "default") {
-      const dismissed = sessionStorage.getItem("notif-dismissed");
-      if (!dismissed) setShow(true);
-    }
+    void notificationPermissionState()
+      .then((state) => {
+        if (state === "prompt" && !sessionStorage.getItem("notif-dismissed")) {
+          setShow(true);
+        }
+      })
+      .catch(() => undefined);
   }, []);
 
   const handleEnable = async () => {
-    const result = await Notification.requestPermission();
-    if (result === "granted") {
-      new Notification("Space Truck 🚛", { body: "Alertas de manutenção ativados!" });
+    if (await requestNotificationPermission()) {
+      await showLocalNotification("Space Truck 🚛", "Alertas de manutenção ativados!");
     }
     setShow(false);
   };

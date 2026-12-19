@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { ThemeProvider } from "@/context/ThemeContext";
 import App from "./App.tsx";
 import "./index.css";
+import { isNativeApp } from "@/lib/nativeBridge";
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider>
@@ -16,7 +17,8 @@ createRoot(document.getElementById("root")!).render(
 // raiz é desregistrado pra não ficar preso no navegador de quem já usa;
 // as páginas do app seguem controladas pelo registro novo, que continua
 // interceptando as animações em /branding/bino/animacoes/.
-if ("serviceWorker" in navigator && import.meta.env.PROD) {
+// No APK os assets já vão dentro do app: service worker só traria cache velho.
+if (!isNativeApp() && "serviceWorker" in navigator && import.meta.env.PROD) {
   window.addEventListener("load", () => {
     void (async () => {
       try {

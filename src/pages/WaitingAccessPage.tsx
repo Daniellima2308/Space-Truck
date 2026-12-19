@@ -20,6 +20,7 @@ import { flushPendingLegalAcceptance } from "@/features/auth/legalAcceptance";
 import { LEGAL_MICRO } from "@/lib/legalConfig";
 import { toast } from "@/hooks/use-toast";
 import { useBrandAsset } from "@/hooks/use-brand-asset";
+import { copyText, saveOrShareFile } from "@/lib/nativeBridge";
 
 const formatNumber = (position: number) => `Nº ${String(position).padStart(3, "0")}`;
 
@@ -53,12 +54,7 @@ async function downloadCredentialCard(gift: WaitlistGift) {
   ctx.fillText("spacetruckapp.com", 96, 1210);
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
   if (!blob) return;
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `space-truck-${gift.queuePosition}.png`;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  await saveOrShareFile(blob, `space-truck-${gift.queuePosition}.png`, "Card do acesso antecipado");
 }
 
 const WaitingAccessPage = () => {
@@ -104,7 +100,7 @@ const WaitingAccessPage = () => {
   const copyLink = async () => {
     if (!gift) return;
     try {
-      await navigator.clipboard.writeText(shortLink);
+      await copyText(shortLink);
       toast({ title: "Link copiado!" });
     } catch {
       toast({ title: "Seu link pessoal", description: shortLink });
@@ -179,7 +175,7 @@ const WaitingAccessPage = () => {
             )}
             <div aria-hidden="true" className="mt-8 border-t-2 border-dashed border-profit/40" />
             <footer className="mt-auto pt-6 text-sm text-muted-foreground">
-              <a className="font-bold text-foreground underline-offset-4 hover:underline" href="/ferramentas/custo-km">Simular um frete →</a> · <a className="font-bold text-foreground underline-offset-4 hover:underline" href="https://instagram.com/spacetruck.app" target="_blank" rel="noreferrer">@spacetruck.app</a>
+              <a className="font-bold text-foreground underline-offset-4 hover:underline" href="https://spacetruckapp.com/ferramentas/custo-km" target="_blank" rel="noreferrer">Simular um frete →</a> · <a className="font-bold text-foreground underline-offset-4 hover:underline" href="https://instagram.com/spacetruck.app" target="_blank" rel="noreferrer">@spacetruck.app</a>
             </footer>
           </>
         )}

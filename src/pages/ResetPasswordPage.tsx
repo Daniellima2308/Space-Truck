@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "@/hooks/use-toast";
 import { useBrandAsset } from "@/hooks/use-brand-asset";
 import { PasswordField } from "@/components/auth/PasswordField";
@@ -8,10 +8,13 @@ import { authErrorMessage } from "@/features/auth/authErrors";
 
 const ResetPasswordPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const logoSrc = useBrandAsset("logoWithSlogan");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(
+    Boolean((location.state as { passwordRecovery?: boolean } | null)?.passwordRecovery),
+  );
 
   useEffect(() => {
     if (window.location.hash.includes("type=recovery")) {

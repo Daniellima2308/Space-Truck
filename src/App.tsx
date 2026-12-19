@@ -1,8 +1,8 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { AuthProvider } from "@/context/AuthContext";
 import { AppProvider } from "@/context/AppContext";
 import { AccessGuard } from "@/components/AccessGuard";
@@ -16,6 +16,10 @@ import { SUPPORT_REQUEST_ROUTE } from "@/features/help/supportRequestOptions";
 import { appPath, legacyToAppPath, nestedRoutePath } from "@/lib/routes";
 import { useAuth } from "@/context/auth-context";
 import { SimulacaoPonteCard } from "@/components/SimulacaoPonteCard";
+import { listenNativeAuthCallback } from "@/features/auth/nativeOAuth";
+import { listenNativeBackButton } from "@/lib/nativeBridge";
+import { authErrorMessage } from "@/features/auth/authErrors";
+import { toast } from "@/hooks/use-toast";
 const WaitingAccessPage = lazy(() => import("./pages/WaitingAccessPage"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const VehiclesPage = lazy(() => import("./pages/VehiclesPage"));
@@ -49,6 +53,61 @@ const SupportTicketsPage = lazy(() => import("./pages/SupportTicketsPage"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
 const queryClient = new QueryClient();
+
+/**
+ * No APK, o retorno do login Google chega por deep link
+ * (com.spacetruckapp.app://auth-callback): troca por sessão e cai na
+ * mesma tela de espera da web. Na web não faz nada.
+ */
+function NativeAuthCallbackListener() {
+  const navigate = useNavigate();
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    listenNativeAuthCallback((error, destination) => {
+      if (error) {
+        toast({
+          title: "Erro ao entrar",
+          description: authErrorMessage(error),
+          variant: "destructive",
+        });
+        void navigate("/login", { replace: true });
+      } else {
+        void navigate(destination, {
+          replace: true,
+          state: destination === "/reset-password" ? { passwordRecovery: true } : undefined,
+        });
+      }
+    })
+      .then((stopListening) => {
+        if (cancelled) stopListening();
+        else stop = stopListening;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [navigate]);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    listenNativeBackButton()
+      .then((stopListening) => {
+        if (cancelled) stopListening();
+        else stop = stopListening;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
+
+  return null;
+}
 
 function RouteFallback() {
   return (
@@ -161,6 +220,7 @@ const App = () => (
       <AuthProvider>
         <Toaster />
         <BrowserRouter>
+          <NativeAuthCallbackListener />
           <Suspense fallback={<RouteFallback />}>
           <Routes>
             {/* Public routes */}
