@@ -5083,10 +5083,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       setHoldMicRecording(true);
       start();
     },
-    onClick: () => {
+    onClick: (event: React.MouseEvent<HTMLButtonElement>) => {
       // Clique do toque que já gravou pelo pointerdown não reinicia;
-      // clique de teclado (sem pointer) grava como sempre.
-      if (Date.now() - suppressMicClickRef.current < 700) return;
+      // clique de teclado (detail 0, sem pointer) grava como sempre.
+      if (event.detail !== 0 && Date.now() - suppressMicClickRef.current < 700) return;
       if (!recording) start();
     },
     onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
