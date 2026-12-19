@@ -21,6 +21,7 @@ import { useAuth } from "@/context/auth-context";
 import { AppContext } from "@/context/app-context";
 import { reprocessFuelingsForTrip } from "@/context/mutations/helpers";
 import { appPath } from "@/lib/routes";
+import { LEGAL_MICRO } from "@/lib/legalConfig";
 import { useInRouterContext, useLocation, useNavigate } from "react-router-dom";
 import {
   FontAwesomeIcon,
@@ -1928,6 +1929,39 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   const [attachMenuFor, setAttachMenuFor] = useState<"chat" | "mini" | null>(
     null,
   );
+  // Micro-aviso legal v1.2 (Seção 4.3): antes do primeiro envio de
+  // foto ou áudio pro Bino, uma vez por aparelho.
+  const [showMediaLegalNotice, setShowMediaLegalNotice] = useState(false);
+  const pendingMediaActionRef = useRef<(() => void) | null>(null);
+  const mediaLegalSeenRef = useRef(false);
+  const mediaLegalSeen = () => {
+    if (mediaLegalSeenRef.current) return true;
+    try {
+      return window.localStorage.getItem("space-truck:bino-media-legal-v12") === "1";
+    } catch {
+      return false;
+    }
+  };
+  const guardMediaLegal = (action: () => void) => {
+    if (mediaLegalSeen()) {
+      action();
+      return;
+    }
+    pendingMediaActionRef.current = action;
+    setShowMediaLegalNotice(true);
+  };
+  const confirmMediaLegal = () => {
+    mediaLegalSeenRef.current = true;
+    try {
+      window.localStorage.setItem("space-truck:bino-media-legal-v12", "1");
+    } catch {
+      // Sem storage: aviso pode repetir; não trava o envio.
+    }
+    setShowMediaLegalNotice(false);
+    const action = pendingMediaActionRef.current;
+    pendingMediaActionRef.current = null;
+    action?.();
+  };
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   // Para onde o arquivo escolhido vai: conversa aberta ou miniatura.
@@ -4697,6 +4731,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // na conversa da miniatura — mesmo gravador, mesma transcrição,
   // sem abrir a tela cheia (Daniel, 2026-12-14).
   const startRecording = async (targetConversationId?: string) => {
+    if (!mediaLegalSeen()) {
+      guardMediaLegal(() => void startRecording(targetConversationId));
+      return;
+    }
     // Envio escolhido ainda esperando o evento stop: começar outra
     // gravação agora apagaria a autorização e derrubaria o envio.
     if (recording || authorizedRecorderRef.current !== null || !userId) return;
@@ -5058,7 +5096,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           type="button"
           role="menuitem"
           data-testid="bino-attach-camera"
-          onClick={() => cameraInputRef.current?.click()}
+          onClick={() => guardMediaLegal(() => cameraInputRef.current?.click())}
           className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-sm font-bold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <FontAwesomeIcon icon={iconCamera} className="h-5 w-5 text-muted-foreground" />
@@ -5068,7 +5106,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           type="button"
           role="menuitem"
           data-testid="bino-attach-gallery"
-          onClick={() => galleryInputRef.current?.click()}
+          onClick={() => guardMediaLegal(() => galleryInputRef.current?.click())}
           className="flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-sm font-bold text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <FontAwesomeIcon icon={iconImage} className="h-5 w-5 text-muted-foreground" />
@@ -5134,6 +5172,17 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
 
   return (
     <>
+      {showMediaLegalNotice && (
+        <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/60 p-4 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="bino-media-legal-title">
+          <div className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-2xl">
+            <h2 id="bino-media-legal-title" className="text-lg font-black text-foreground">{LEGAL_MICRO.binoMidiaTitulo}</h2>
+            <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{LEGAL_MICRO.binoMidiaTexto}</p>
+            <button type="button" autoFocus onClick={confirmMediaLegal} className="mt-5 inline-flex min-h-12 w-full items-center justify-center rounded-xl bg-primary px-4 text-base font-black text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
+              {LEGAL_MICRO.binoMidiaBotao}
+            </button>
+          </div>
+        </div>
+      )}
       <input
         ref={galleryInputRef}
         type="file"

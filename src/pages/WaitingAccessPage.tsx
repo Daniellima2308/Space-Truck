@@ -17,6 +17,7 @@ import {
 import { FontAwesomeIcon, iconCheck, iconCopy, iconLogOut, iconShare2 } from "@/lib/icons";
 import { supabase } from "@/integrations/supabase/client";
 import { flushPendingLegalAcceptance } from "@/features/auth/legalAcceptance";
+import { LEGAL_MICRO } from "@/lib/legalConfig";
 import { toast } from "@/hooks/use-toast";
 import { useBrandAsset } from "@/hooks/use-brand-asset";
 
@@ -152,13 +153,14 @@ const WaitingAccessPage = () => {
                 <p className="mt-2 text-2xl font-black leading-snug">Sua vaga está reservada.</p>
               )}
               <p className="mt-3 text-sm text-muted-foreground">Número fixo, por ordem de chegada. Grátis pra esperar.</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{LEGAL_MICRO.posCadastro}</p>
               {maskedEmail && <p className="mt-1 text-sm text-muted-foreground">Aviso chega em <strong className="text-foreground">{maskedEmail}</strong> quando seu lote abrir.</p>}
             </article>
 
             {gift && (
               <div className="mt-7 border-t border-white/10 pt-6">
                 <h2 className="text-[28px] font-black leading-[1.08]">{freeMonthEarned ? "Você ganhou 1 mês grátis no plano command" : "Quer Ganhar 1 mês grátis no plano command?"}</h2>
-                <p className="mt-3 text-base font-semibold leading-snug text-muted-foreground">Compartilhe esse link com 3 amigos no privado. <strong className="text-foreground">3 amigos com cadastro confirmado</strong> = 1 mês grátis quando o app for lançado.</p>
+                <p className="mt-3 text-base font-semibold leading-snug text-muted-foreground">Compartilhe esse link com 3 amigos no privado. <strong className="text-foreground">3 amigos com cadastro confirmado</strong> = 1 mês grátis quando seu acesso abrir.</p>
                 <div className="mt-4 flex items-center gap-3" aria-label={`${confirmed} de ${REFERRAL_GOAL} cadastros confirmados`}>
                   <span aria-hidden="true" className="flex gap-2">{Array.from({length:REFERRAL_GOAL},(_,i)=><span key={i} className={`h-2.5 w-2.5 rounded-full ${i<confirmed?"bg-profit":"border border-muted-foreground"}`} />)}</span>
                   <span className="text-sm font-bold">{freeMonthEarned ? "Mês grátis liberado na sua conta" : `${confirmed} de ${REFERRAL_GOAL} confirmados`}</span>

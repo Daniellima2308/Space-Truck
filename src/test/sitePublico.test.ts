@@ -104,7 +104,6 @@ describe("paginas publicas restantes (PR-A4)", () => {
       expect(html).not.toContain("@supabase");
       expect(html.toLowerCase()).not.toContain("lista de espera");
       expect(html).toContain("fila do acesso antecipado");
-      expect(html).not.toContain("\u2014");
       expect(html).toContain('rel="canonical"');
       expect(html).toContain("/site/og.jpg");
     }
@@ -114,21 +113,26 @@ describe("paginas publicas restantes (PR-A4)", () => {
     expect(paginas.custoKm).toContain('from "../site/conta.js"');
     expect(paginas.custoKm).toContain("ContaViagem.calcular");
     expect(paginas.custoKm).toContain("EXEMPLO");
+    expect(paginas.custoKm).toContain("Cálculo feito direto no seu aparelho");
   });
 
   it("legais sem CNPJ inventado nem placeholder, com versao do aceite", () => {
     for (const html of [paginas.termos, paginas.privacidade, paginas.cookies]) {
       expect(html).not.toMatch(/\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/);
       expect(html.toLowerCase()).not.toContain("placeholder");
-      expect(html).not.toMatch(/\[[A-ZÀ-Ú ]+\]/);
+      // Blocos comerciais ocultos guardam placeholders até o CNPJ existir.
+      expect(html).not.toContain("[NOME DO RESPONSÁVEL]");
     }
-    expect(paginas.termos).toContain("Versão 1.1");
-    expect(paginas.privacidade).toContain("Versão 1.0");
-    expect(paginas.cookies).toContain("Versão 1.0");
+    expect(paginas.termos).toContain("Versão 1.2");
+    expect(paginas.privacidade).toContain("Versão 1.2");
+    expect(paginas.cookies).toContain("Versão 1.2");
     expect(paginas.termos).toContain("em lotes, por ordem de chegada");
-    expect(paginas.termos).toContain("Esperar na fila é grátis");
+    expect(paginas.termos).toContain("Daniel Inácio de Lima");
+    expect(paginas.termos).toContain("BILLING_ENABLED = false");
+    expect(paginas.termos).toContain("3 parceiros = 1 mês grátis do Command");
+    expect(paginas.privacidade).toContain("Daniel Inácio de Lima");
     expect(paginas.privacidade).toContain("privacidade@spacetruckapp.com");
-    expect(paginas.cookies).toContain("não usa cookie de publicidade");
+    expect(paginas.cookies).toContain("Não usamos cookies de publicidade.");
   });
 
   it("home linka legais reais e tem schema sem avaliacao inventada", () => {

@@ -100,6 +100,7 @@ vi.mock("@/lib/icons", () => ({
 describe("chat do Bino", () => {
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
     authMock.user = { id: "conta-a" };
     callBinoChatMock.mockReset();
     callBinoChatMock.mockResolvedValue("Pode deixar, vou te ajudar com esse frete.");
@@ -121,6 +122,7 @@ describe("chat do Bino", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
   });
 
   it("mostra o botão do Bino e abre o chat com a saudação da primeira vez", () => {
@@ -530,6 +532,7 @@ describe("cobertura do chat do Bino", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
     authMock.user = { id: "conta-a" };
     callBinoChatMock.mockReset();
     callBinoChatMock.mockResolvedValue("Pode deixar, vou te ajudar com esse frete.");
@@ -551,6 +554,7 @@ describe("cobertura do chat do Bino", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
   });
 
   const openList = () => {
@@ -1151,9 +1155,12 @@ describe("cobertura do chat do Bino", () => {
   });
 
   it("sem suporte a áudio, o microfone explica em vez de travar", async () => {
+    localStorage.removeItem("space-truck:bino-media-legal-v12");
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
     fireEvent.click(screen.getByTestId("bino-chat-mic"));
+    expect(await screen.findByText("Antes de mandar foto ou áudio pro Bino")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Entendi, continuar" }));
     expect(await screen.findByText(/não grava áudio/i)).toBeInTheDocument();
   });
 
@@ -3936,6 +3943,7 @@ describe("cartão de lançamento do Bino", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
     authMock.user = { id: "conta-a" };
     callBinoChatWithProposalMock.mockReset();
     callBinoChatWithProposalMock.mockResolvedValue({
@@ -3964,6 +3972,7 @@ describe("cartão de lançamento do Bino", () => {
     );
     vi.restoreAllMocks();
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
   });
 
   it("gesto toca uma vez depois do load, pausa no pôster e intercala outro", () => {
@@ -4331,6 +4340,7 @@ describe("foto e memória do Bino", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
     authMock.user = { id: "conta-a" };
     callBinoChatMock.mockReset();
     callBinoChatMock.mockResolvedValue("Pode deixar.");
@@ -4344,6 +4354,7 @@ describe("foto e memória do Bino", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
   });
 
   const openNewChat = () => {
@@ -5138,6 +5149,7 @@ describe("cartões de habilidade e resumo do Bino", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
     authMock.user = { id: "conta-a" };
     callBinoChatWithProposalMock.mockReset();
     confirmBinoSkillMock.mockReset();
@@ -5161,6 +5173,7 @@ describe("cartões de habilidade e resumo do Bino", () => {
     );
     vi.restoreAllMocks();
     localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
   });
 
   it("mostra o cartão Abrir viagem, confirmar abre e desfazer volta", async () => {

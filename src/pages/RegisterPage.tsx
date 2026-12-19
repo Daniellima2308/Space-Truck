@@ -8,6 +8,7 @@ import { GoogleButton } from "@/components/auth/GoogleButton";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
 import { buildLegalAcceptance, storePendingLegalAcceptance } from "@/features/auth/legalAcceptance";
+import { LEGAL_MICRO } from "@/lib/legalConfig";
 import {
   readSignupMarksFromSearch,
   type SignupMarks,
@@ -23,12 +24,15 @@ const RegisterPage = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [accepted, setAccepted] = useState(false);
+  const [novidades, setNovidades] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // Marcas do link (indicação de amigo ou palavra do Instagram): o
   // cadastro é igual pra todo mundo, na fila; o benefício fica registrado.
   const [signupMarks] = useState<SignupMarks>(() =>
     typeof window === "undefined" ? {} : readSignupMarksFromSearch(window.location.search),
   );
+
+const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indicacao" : undefined);
 
   if (loading) {
     return (
@@ -44,7 +48,7 @@ const RegisterPage = () => {
     if (!accepted) return;
     // OAuth não carrega metadata: o aceite fica no aparelho e é gravado
     // na conta no primeiro acesso (tela /aguardando).
-    storePendingLegalAcceptance(buildLegalAcceptance());
+    storePendingLegalAcceptance(buildLegalAcceptance(new Date(), { origin: acceptanceOrigin || undefined, marketingConsent: novidades }));
     storePendingSignupMarks(signupMarks);
     setSubmitting(true);
     const { error } = await supabase.auth.signInWithOAuth({
@@ -65,7 +69,7 @@ const RegisterPage = () => {
       email,
       password,
       options: {
-        data: { full_name: name, legal_acceptance: buildLegalAcceptance(), ...signupMarksMetadata(signupMarks) },
+        data: { full_name: name, legal_acceptance: buildLegalAcceptance(new Date(), { origin: acceptanceOrigin || undefined, marketingConsent: novidades }), ...signupMarksMetadata(signupMarks) },
         emailRedirectTo: `${window.location.origin}/aguardando`,
       },
     });
@@ -154,16 +158,27 @@ const RegisterPage = () => {
               required
             />
             <span className="text-sm leading-relaxed text-muted-foreground">
-              Li e aceito os{" "}
+              Li e concordo com os{" "}
               <a href="/termos" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">
                 Termos de Uso
               </a>{" "}
               e a{" "}
               <a href="/privacidade" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">
                 Política de Privacidade
-              </a>
-              .
+              </a>{" "}
+              (v1.2). Entendo que a fila é gratuita, sem data fixa de liberação, e autorizo receber o aviso de abertura do meu lote no e-mail cadastrado (e WhatsApp, quando disponível).
             </span>
+          </label>
+
+          <label htmlFor="register-novidades" className="flex cursor-pointer items-start gap-3 rounded-xl border border-border/70 bg-secondary/40 p-3.5">
+            <input
+              id="register-novidades"
+              type="checkbox"
+              checked={novidades}
+              onChange={(e) => setNovidades(e.target.checked)}
+              className="mt-0.5 h-5 w-5 shrink-0 accent-[hsl(var(--primary))]"
+            />
+            <span className="text-sm leading-relaxed text-muted-foreground">{LEGAL_MICRO.cadastroNovidades}</span>
           </label>
 
           <button

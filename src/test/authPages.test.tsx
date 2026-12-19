@@ -109,7 +109,7 @@ describe("RegisterPage", () => {
     fireEvent.change(screen.getByLabelText("Teu nome"), { target: { value: "Daniel" } });
     fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "daniel@exemplo.com" } });
     fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo1" } });
-    fireEvent.click(screen.getByLabelText(/Li e aceito/));
+    fireEvent.click(screen.getByLabelText(/Li e concordo/));
     fireEvent.click(screen.getByRole("button", { name: "Entrar na fila do acesso antecipado" }));
 
     await waitFor(() => expect(supabaseMock.signUp).toHaveBeenCalledTimes(1));
@@ -117,12 +117,14 @@ describe("RegisterPage", () => {
     expect(arg.options.data.full_name).toBe("Daniel");
     expect(arg.options.data.legal_acceptance.version).toBe(LEGAL_TERMS_VERSION);
     expect(arg.options.data.legal_acceptance.accepted_at).toBeTruthy();
+    expect(arg.options.data.legal_acceptance.version).toBe("1.2");
+    expect(arg.options.data.legal_acceptance.marketing_consent).toBe(false);
     expect(arg.options.emailRedirectTo).toMatch(/\/aguardando$/);
   });
 
   it("Google no cadastro guarda aceite pendente e volta pra /aguardando", async () => {
     renderRegister();
-    fireEvent.click(screen.getByLabelText(/Li e aceito/));
+    fireEvent.click(screen.getByLabelText(/Li e concordo/));
     fireEvent.click(screen.getByRole("button", { name: /Entrar na fila do acesso antecipado com Google/ }));
 
     await waitFor(() => expect(supabaseMock.signInWithOAuth).toHaveBeenCalledTimes(1));
@@ -136,7 +138,7 @@ describe("RegisterPage", () => {
     fireEvent.change(screen.getByLabelText("Teu nome"), { target: { value: "Daniel" } });
     fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "daniel@exemplo.com" } });
     fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo1" } });
-    fireEvent.click(screen.getByLabelText(/Li e aceito/));
+    fireEvent.click(screen.getByLabelText(/Li e concordo/));
     fireEvent.click(screen.getByRole("button", { name: "Entrar na fila do acesso antecipado" }));
 
     await waitFor(() => expect(toastMock).toHaveBeenCalled());

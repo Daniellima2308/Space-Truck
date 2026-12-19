@@ -80,26 +80,36 @@ a.inline{color:var(--fg);font-weight:600;text-decoration:underline;text-underlin
 </header>
 <main class="wrap">
  <p class="eyebrow">Legal</p>
- <h1>Política de Cookies</h1>
- <p class="lead">Sem letra miúda: o que fica no teu aparelho, pra quê, e como apagar.</p>
-
- <h2>O resumo honesto</h2>
- <p>Hoje o site público do Space Truck <strong>não usa cookie de publicidade nem de rastreamento de terceiros</strong>. Não tem pixel, não tem analytics de terceiros e não tem rede social te seguindo daqui.</p>
- <h2>O que fica guardado no teu aparelho</h2>
- <ul>
-  <li><strong>Sessão da conta:</strong> quando tu entra no app, o navegador guarda o token da tua sessão pra tu não precisar logar a cada tela. Sem isso, login não funciona.</li>
-  <li><strong>Preferências:</strong> escolhas como o tema claro ou grafite podem ficar guardadas localmente.</li>
-  <li><strong>Simulação:</strong> se tu mexer no instrumento da página inicial e marcar pra levar os números pra tua conta, eles ficam guardados só na sessão do navegador, nunca no endereço da página, e são apagados depois do uso ou em até 7 dias.</li>
- </ul>
- <h2>Se isso mudar</h2>
- <p>Se um dia a gente usar medição de audiência ou qualquer cookie não essencial, ele só liga com o teu aceite, com opção de recusar do mesmo tamanho e destaque, e esta página é atualizada antes. Recusar nunca bloqueia o uso do site.</p>
- <h2>Como controlar</h2>
- <p>Tu pode apagar cookies e dados locais nas configurações do teu navegador a qualquer momento. Apagar a sessão só faz tu precisar entrar de novo. Dúvida: <a class="inline" href="mailto:privacidade@spacetruckapp.com">privacidade@spacetruckapp.com</a>.</p>
-<span class="versao">Versão 1.0 · 17 de dezembro de 2026</span>
- <h2>Guarda teu lugar na fila do acesso antecipado</h2>
+<h1>Política de Cookies — Space-Truck</h1>
+<p><strong>Versão:</strong> 1.2 | <strong>Última atualização:</strong> 18 de dezembro de 2026</p>
+<p>Usamos apenas o mínimo de cookies e armazenamento local do navegador necessário para o <code>spacetruckapp.com</code> funcionar bem.</p>
+<h2>O que usamos hoje</h2>
+<ul>
+<li><strong>Essenciais:</strong> mantêm sua sessão de login ativa e protegem o acesso à sua conta.</li>
+<li><strong>Preferências locais:</strong> guardam tema claro/escuro e, se você escolher salvar na calculadora gratuita de custo por km, mantêm os números no seu próprio navegador por até <strong>7 dias</strong>.</li>
+</ul>
+<h2>O que NÃO usamos hoje</h2>
+<ul>
+<li>Não usamos cookies de publicidade.</li>
+<li>Não usamos pixels de rastreamento de anúncios.</li>
+<li>Não usamos ferramentas de analytics de terceiros acompanhando sua navegação fora do site.</li>
+</ul>
+<h2>Se isso mudar no futuro</h2>
+<p>Qualquer cookie não essencial só será ligado mediante seu aceite prévio em banner claro, com botão de <strong>recusar</strong> no mesmo tamanho e destaque do botão de aceitar.</p>
+<p>Dúvidas: <strong>privacidade@spacetruckapp.com</strong>.</p>
+<span class="versao">Versão 1.2 · 18 de dezembro de 2026</span>
+<h2>Guarda teu lugar na fila do acesso antecipado</h2>
  <p>Tu entra na fila. Quando liberar, a gente te avisa e tu entra antes de todo mundo. Sem pagar nada pra esperar. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro.</p>
- <a class="btn" href="/register">Entrar na fila grátis</a><a class="btn-linha" href="/">Conhecer o Space Truck</a>
-
+ <a class="btn" href="/register">Entrar na fila grátis</a>
+<script>
+/* legalConfig (espelho de src/lib/legalConfig.ts): BILLING_ENABLED=false = pré-lançamento.
+   Ao ativar cobrança com CNPJ/contador, trocar para true nos dois lugares e preencher
+   Razão Social/CNPJ/endereço comercial na config. */
+const BILLING_ENABLED = false;
+for (const el of document.querySelectorAll('[data-legal-phase]')) {
+  el.hidden = BILLING_ENABLED ? el.dataset.legalPhase !== 'comercial' : el.dataset.legalPhase !== 'atual';
+}
+</script>
 </main>
 
 <footer class="wrap rodape">
