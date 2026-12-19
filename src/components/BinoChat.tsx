@@ -406,6 +406,7 @@ function BinoRecordingBar({
   holdToSend = false,
   slideCancelProgress = 0,
   slideCancelArmed = false,
+  pending = false,
 }: {
   seconds: number;
   /** Níveis reais do microfone (0..1), um por barrinha. */
@@ -425,13 +426,19 @@ function BinoRecordingBar({
   slideCancelProgress?: number;
   /** Passou do ponto: soltar cancela em vez de enviar. */
   slideCancelArmed?: boolean;
+  /** Microfone ainda abrindo (permissão/aparelho): a barra já
+   * aparece no apertar, pra nunca parecer que não gravou
+   * (Daniel, 2026-12-19: "só aparece em alguns momentos"). */
+  pending?: boolean;
 }) {
   const progress = Math.min(100, (seconds / MAX_AUDIO_SECONDS) * 100);
   const sendRef = useRef<HTMLButtonElement | null>(null);
   // Foco não se perde na troca campo↔barra (gitar, PR #307): entra
   // no botão de enviar e volta pro microfone ao sair da gravação.
   useEffect(() => {
-    sendRef.current?.focus({ preventScroll: true });
+    if (!pending) sendRef.current?.focus({ preventScroll: true });
+  }, [pending]);
+  useEffect(() => {
     return () => {
       window.requestAnimationFrame(() => {
         document
@@ -448,9 +455,11 @@ function BinoRecordingBar({
       <span role="status" aria-live="polite" className="sr-only">
         {slideCancelArmed
           ? "Solta pra cancelar a gravação."
-          : holdToSend
-            ? "Gravando áudio. Solta pra enviar, ou desliza pra esquerda pra cancelar."
-            : "Gravando áudio. Ao atingir 1 minuto, envia sozinho."}
+          : pending
+            ? "Preparando o microfone."
+            : holdToSend
+              ? "Gravando áudio. Solta pra enviar, ou desliza pra esquerda pra cancelar."
+              : "Gravando áudio. Ao atingir 1 minuto, envia sozinho."}
       </span>
       {silent && (
         <span role="status" aria-live="polite" className="sr-only">
@@ -510,16 +519,17 @@ function BinoRecordingBar({
             ref={sendRef}
             type="button"
             onClick={onSend}
+            disabled={pending}
             aria-label="Parar e enviar o áudio"
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition duration-150 hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${slideCancelArmed ? "opacity-35 saturate-50" : ""}`}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition duration-150 hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-40 ${slideCancelArmed ? "opacity-35 saturate-50" : ""}`}
           >
             <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
             <span className="sr-only">{compact ? "Enviar" : "Parar e enviar"}</span>
           </button>
         </div>
-        {(holdToSend || silent) && (
+        {(holdToSend || silent || pending) && (
           <p
-            data-testid={holdToSend ? "bino-hold-record-hint" : undefined}
+            data-testid={pending ? "bino-rec-pending" : holdToSend ? "bino-hold-record-hint" : undefined}
             role={silent && !holdToSend ? "status" : undefined}
             aria-hidden={holdToSend || undefined}
             className={`flex items-center justify-center gap-1 border-t border-border/50 px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 ${slideCancelArmed ? "text-red-500" : silent ? "text-amber-600" : "text-muted-foreground"}`}
@@ -527,6 +537,8 @@ function BinoRecordingBar({
           >
             {silent && !slideCancelArmed ? (
               "Não tô ouvindo nada — chega mais perto do microfone."
+            ) : pending && !slideCancelArmed ? (
+              "Preparando o microfone…"
             ) : (
               <>
                 <FontAwesomeIcon icon={iconChevronLeft} className={`h-3 w-3 ${slideCancelArmed ? "" : "bino-slide-cancel-nudge"}`} />
@@ -2037,6 +2049,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // parar, o áudio vai para a função `bino`, que transcreve e responde
   // — a transcrição aparece na bolha, junto do player.
   const [recording, setRecording] = useState(false);
+  // Microfone abrindo (getUserMedia pendente): a barra aparece já
+  // no apertar. Sem isso, aparelho/permissão demorando = segurar
+  // sem nada na tela e soltar descartava em silêncio (Daniel,
+  // 2026-12-19). Ref espelha pro handler de soltar na janela.
+  const [recordingPending, setRecordingPending] = useState(false);
+  const recordingPendingRef = useRef(false);
+  const setPending = useCallback((value: boolean) => {
+    recordingPendingRef.current = value;
+    setRecordingPending(value);
+  }, []);
   // Sinal pra fechar o cartãozinho do glossário PX ao gravar/enviar.
   const [fecharGlossarioSinal, setFecharGlossarioSinal] = useState(0);
   const fecharGlossario = () =>
@@ -2090,6 +2112,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // Envio da gravação só com escolha explícita ("Parar e enviar" ou
   // o teto de 60 s): evento stop por fim das trilhas não envia.
   const authorizedRecorderRef = useRef<MediaRecorder | null>(null);
+  const authorizedAtRef = useRef(0);
   // Conversas apagadas nesta sessão: leitura de áudio ainda pendente
   // delas é descartada — apagar a conversa (ou tudo) antes de o
   // FileReader terminar não pode enviar/enfileirar o áudio mesmo
@@ -4721,13 +4744,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       authorizedRecorderRef.current = null;
       stopRecordingTracks();
       setRecording(false);
+      setPending(false);
       return;
     }
     authorizedRecorderRef.current = recorder;
+    authorizedAtRef.current = Date.now();
     recorder.stop();
     stopRecordingTracks();
     setRecording(false);
-  }, [stopRecordingTracks]);
+    setPending(false);
+  }, [stopRecordingTracks, setPending]);
 
   // Descartar: invalida pedido de permissão pendente e joga fora o
   // que já gravou — nada é enviado nem guardado na conversa.
@@ -4742,7 +4768,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     if (recorder && recorder.state !== "inactive") recorder.stop();
     stopRecordingTracks();
     setRecording(false);
-  }, [stopRecordingTracks]);
+    setPending(false);
+  }, [stopRecordingTracks, setPending]);
 
   // Sair da tela da conversa (fechar o chat, voltar para a lista ou
   // abrir as configurações) DESCARTA a gravação: o usuário não
@@ -4791,7 +4818,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     }
     // Envio escolhido ainda esperando o evento stop: começar outra
     // gravação agora apagaria a autorização e derrubaria o envio.
-    if (recording || authorizedRecorderRef.current !== null || !userId) return;
+    // Autorização velha sem evento stop (gravador morreu) não pode
+    // travar o microfone pra sempre em silêncio: destrava.
+    if (
+      authorizedRecorderRef.current !== null &&
+      Date.now() - authorizedAtRef.current > 5000 &&
+      !recording
+    ) {
+      authorizedRecorderRef.current = null;
+    }
+    if (recording || recordingPendingRef.current || authorizedRecorderRef.current !== null || !userId) return;
     if (!targetConversationId && !active) return;
     fecharGlossario();
     const MediaRecorderCtor =
@@ -4804,6 +4840,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     }
     const conversationId = targetConversationId ?? (active as BinoConversation).id;
     const ownerId = userId;
+    // Barra já no apertar: microfone abrindo não é tela vazia.
+    setPending(true);
     const requestId = recordingRequestRef.current + 1;
     recordingRequestRef.current = requestId;
     let stream: MediaStream | null = null;
@@ -4813,6 +4851,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         // Saiu da conversa enquanto a permissão estava pendente:
         // solta o microfone e não começa a gravar fora de vista.
         stream.getTracks().forEach((track) => track.stop());
+        // Pedido velho não apaga o pending de um pedido novo.
         return;
       }
       const chunks: Blob[] = [];
@@ -4918,6 +4957,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         analyserActiveRef.current = false;
       }
       recorder.start();
+      setPending(false);
       setRecording(true);
       recordingTimerRef.current = window.setInterval(() => {
         recordingSecondsRef.current += 1;
@@ -4932,6 +4972,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
       if (recordingRequestRef.current !== requestId) return;
+      setPending(false);
       // Recorder nem começou: não deixa o analisador rodando sozinho.
       if (levelRafRef.current !== null) {
         window.cancelAnimationFrame(levelRafRef.current);
@@ -5120,7 +5161,18 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   const micHoldProps = (start: () => void) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
       if (event.button !== undefined && event.button !== 0) return;
-      if (recording || holdMicRef.current) return;
+      if (recording || recordingPendingRef.current) return;
+      // Toque anterior sem soltar ouvido (diálogo do sistema,
+      // gesto da borda): não trava o segurar pra sempre.
+      if (holdMicRef.current) {
+        holdMicRef.current.cleanup();
+        holdMicRef.current = null;
+        setHoldMicRecording(false);
+      }
+      // O botão sai da tela quando a barra entra: soltar a captura
+      // implícita do toque evita o Android cancelar o gesto no
+      // meio do segurar.
+      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* sem captura */ }
       const pointerId = event.pointerId;
       const pressedAt = Date.now();
       const startX = event.clientX;
@@ -5156,6 +5208,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           cancelRecording();
           return;
         }
+        // Microfone ainda abrindo ao soltar (permissão demorou ou
+        // o diálogo do sistema interrompeu o toque): não descarta
+        // em silêncio — vira barra de toque, ele fala e toca em
+        // enviar. Deslizar pra cancelar continua descartando.
+        if (recordingPendingRef.current && !slideArmed) return;
         // Cancelamento sempre descarta, mesmo no toque rápido:
         // gesto interrompido nunca captura nem envia sozinho.
         if (!cancelled && heldMs < 400) return; // toque: barra decide
@@ -5164,18 +5221,17 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           ? Date.now() - recordingStartedAtRef.current
           : 0;
         const recorderActive = Boolean(recorder && recorder.state !== "inactive");
-        // Segurou de verdade: envia o que capturou, mesmo se a
-        // permissão demorou e o áudio ficou curto (PR-Agent).
-        if (!cancelled && recorderActive && (recordedMs >= 600 || heldMs >= 700)) {
+        // Soltar só envia com fala captada de verdade. Microfone
+        // que abriu tarde (permissão/aparelho) fazia soltar enviar
+        // áudio de 0:00 sem gravar nada (vídeo do Daniel,
+        // 2026-12-19): nesse caso vira barra de toque — ele fala
+        // com a barra na tela e toca em enviar.
+        if (!cancelled && recorderActive && recordedMs < 600) return;
+        if (!cancelled && recorderActive) {
           stopRecording();
         } else {
-          // Permissão ainda pendente, cancelamento ou áudio curto
-          // demais: descarta, sem gravar invisível nem enviar vazio.
-          const warnShort = !cancelled && recorderActive;
+          // Cancelamento: descarta, sem gravar invisível.
           cancelRecording();
-          if (warnShort) {
-            showError("Áudio muito curto", "Segura o botão, fala e solta pra enviar.");
-          }
         }
       };
       const onUp = finish(false);
@@ -5552,7 +5608,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               </div>
             </div>
           )}
-          {composerOpen && recording && (
+          {composerOpen && (recording || recordingPending) && (
             <div style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[340px]">
               <BinoRecordingBar
                 seconds={recordingSeconds}
@@ -5563,13 +5619,20 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 holdToSend={holdMicRecording}
                 slideCancelProgress={holdSlideCancel.progress}
                 slideCancelArmed={holdSlideCancel.armed}
+                pending={recordingPending}
                 compact
                 showAvatar={!miniOpen}
               />
             </div>
           )}
-          {composerOpen && !recording && (
+          {composerOpen && !recording && !recordingPending && (
             <div style={{ maxWidth: "calc(100vw - 32px)" }} className="flex w-[340px] flex-col gap-2">
+              {!miniOpen && error && (
+                <div className="rounded-2xl border border-border/60 bg-card p-3 shadow-2xl" role="alert">
+                  <p className="text-xs font-black text-foreground">{errorTitle ?? "Não consegui responder"}</p>
+                  <p className="mt-0.5 text-xs font-semibold text-muted-foreground">{error}</p>
+                </div>
+              )}
               {renderAttachMenu("mini")}
               {renderImagePreview([miniId ?? "mini", "mini"])}
             <form
@@ -6971,7 +7034,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                   <label htmlFor="bino-chat-input" className="sr-only">
                     Escreva tua pergunta pra mim
                   </label>
-                  {recording ? (
+                  {recording || recordingPending ? (
                     <BinoRecordingBar
                       seconds={recordingSeconds}
                       levels={recordingLevels}
@@ -6981,6 +7044,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       holdToSend={holdMicRecording}
                 slideCancelProgress={holdSlideCancel.progress}
                 slideCancelArmed={holdSlideCancel.armed}
+                      pending={recordingPending}
                     />
                   ) : (
                   <>
