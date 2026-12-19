@@ -13,15 +13,16 @@ const PERIODS = [
 
 export function PeriodFilter({ value, onChange }: PeriodFilterProps) {
   return (
-    <div className="flex gap-1.5 overflow-x-auto pb-1">
+    <div className="no-scrollbar flex gap-1.5 overflow-x-auto">
       {PERIODS.map((p) => (
         <button
           key={p.value}
           onClick={() => onChange(p.value)}
-          className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
+          aria-pressed={value === p.value}
+          className={`h-12 whitespace-nowrap rounded-full border px-4 text-sm font-bold transition-colors ${
             value === p.value
-              ? "bg-primary text-primary-foreground"
-              : "bg-secondary text-secondary-foreground hover:bg-accent"
+              ? "border-foreground bg-foreground text-background"
+              : "border-border bg-card text-muted-foreground hover:text-foreground"
           }`}
         >
           {p.label}

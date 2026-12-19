@@ -22,8 +22,7 @@ export function BottomNav() {
 
   return (
     <nav
-      className="fixed bottom-0 left-0 right-0 z-40 border-t border-border safe-area-bottom"
-      style={{ background: "hsl(var(--card) / 0.97)", backdropFilter: "blur(20px)" }}
+      className="safe-area-bottom fixed bottom-0 left-0 right-0 z-40 border-t border-border bg-card"
     >
       <div className="flex items-stretch justify-around h-[64px] max-w-lg mx-auto">
         {NAV_ITEMS.map((item) => {
@@ -36,25 +35,20 @@ export function BottomNav() {
               key={item.path}
               id={item.id}
               onClick={() => navigate(item.path)}
+              aria-current={isActive ? "page" : undefined}
               className={cn(
-                "flex flex-col items-center justify-center gap-0.5 flex-1 px-1 py-2 transition-colors relative",
-                isActive ? "text-primary-text" : "text-muted-foreground hover:text-foreground"
+                "relative flex min-h-[64px] flex-1 flex-col items-center justify-center gap-1 px-1 py-2 transition-colors",
+                isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >
               {isActive && (
-                <span className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-primary" />
+                <span className="absolute left-1/2 top-0 h-[3px] w-8 -translate-x-1/2 rounded-full bg-foreground" />
               )}
-              <FontAwesomeIcon
-                icon={item.icon}
-                className={cn(
-                  "w-[22px] h-[22px]",
-                  isActive && "drop-shadow-[0_0_6px_hsl(var(--primary)/0.45)]"
-                )}
-              />
+              <FontAwesomeIcon icon={item.icon} className="h-[22px] w-[22px]" />
               <span
                 className={cn(
-                  "text-[10px] font-semibold leading-tight",
-                  isActive ? "text-primary-text" : ""
+                  "text-[11px] leading-tight",
+                  isActive ? "font-extrabold" : "font-semibold",
                 )}
               >
                 {item.label}

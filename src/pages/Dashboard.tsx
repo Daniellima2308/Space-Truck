@@ -112,8 +112,10 @@ const Dashboard = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen bg-background px-4 pt-6" role="status" aria-busy="true" aria-label="Carregando">
+        <div className="h-7 w-40 animate-pulse rounded-[12px] bg-muted" />
+        <div className="mt-5 h-44 animate-pulse rounded-[12px] bg-muted" />
+        <div className="mt-4 h-36 animate-pulse rounded-[12px] bg-muted" />
       </div>
     );
   }
@@ -128,7 +130,7 @@ const Dashboard = () => {
         </div>
       </header>
 
-      <div className="px-4 space-y-5 pt-1">
+      <div className="space-y-6 px-4 pt-2">
 
         {/* Attention zone: notifications + maintenance alerts */}
         <div className="space-y-2">
@@ -147,10 +149,8 @@ const Dashboard = () => {
         {hasVehicles && hasActiveTrip && (
           <section className="space-y-3">
             <div className="flex items-center gap-2">
-              <div className="w-2 h-2 rounded-full bg-profit animate-pulse-glow" />
-              <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-widest">
-                Operação em andamento
-              </h2>
+              <div className="h-2 w-2 rounded-full bg-profit animate-pulse-glow" />
+              <h2 className="text-lg font-extrabold tracking-tight">Operação em andamento</h2>
             </div>
             {activeTrips.map(trip => (
               <ActiveTripCard key={trip.id} trip={trip} />
@@ -161,19 +161,13 @@ const Dashboard = () => {
         {/* ── Analysis section: filters + summary ── */}
         {hasVehicles && (
           <section className="space-y-4">
-            <div className="flex items-center gap-2 pt-1">
-              <div className="flex-1 h-px bg-border/50" />
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-widest px-2">
-                Resumo
-              </span>
-              <div className="flex-1 h-px bg-border/50" />
-            </div>
+            <h2 className="pt-1 text-lg font-extrabold tracking-tight">Resumo</h2>
 
             {/* Filters: vehicle selector + period + PDF */}
             <div className="space-y-2">
               {data.vehicles.length >= 2 && (
                 <Select value={selectedVehicleId} onValueChange={setSelectedVehicleId}>
-                  <SelectTrigger className="w-full bg-secondary border-none text-sm h-[42px]">
+                  <SelectTrigger className="h-12 w-full rounded-[12px] border-input bg-card text-sm font-semibold">
                     <SelectValue placeholder="Todos os Veículos" />
                   </SelectTrigger>
                   <SelectContent>
@@ -199,7 +193,7 @@ const Dashboard = () => {
                         PERIOD_DISPLAY[period] || period
                       )
                     }
-                    className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-profit/10 text-profit hover:bg-profit/20 transition-colors text-xs font-bold whitespace-nowrap"
+                    className="flex h-12 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[12px] border border-border bg-card px-4 text-sm font-bold text-foreground transition-colors hover:bg-accent"
                     title={`Exportar relatório — ${PERIOD_DISPLAY[period] || period}`}
                   >
                     <FontAwesomeIcon icon={iconFileDown} className="w-4 h-4" /> PDF
@@ -222,7 +216,7 @@ const Dashboard = () => {
 
             {/* Period empty state: vehicles exist but no trips in selected period */}
             {!hasPeriodResults && (
-              <div className="gradient-card rounded-xl p-5 text-center space-y-2">
+              <div className="space-y-2 rounded-[12px] border border-dashed border-border bg-card p-5 text-center">
                 <p className="text-sm font-medium">
                   Nenhuma viagem {PERIOD_LABELS[period] || "neste período"}
                 </p>
@@ -237,13 +231,7 @@ const Dashboard = () => {
         {/* ── History preview ── */}
         {hasVehicles && (
           <>
-            <div className="flex items-center gap-2">
-              <div className="flex-1 h-px bg-border/50" />
-              <span className="text-xs text-muted-foreground font-medium uppercase tracking-widest px-2">
-                Histórico
-              </span>
-              <div className="flex-1 h-px bg-border/50" />
-            </div>
+            <h2 className="text-lg font-extrabold tracking-tight">Histórico</h2>
             <DashboardHistoryPreview trips={historyPreview} />
           </>
         )}

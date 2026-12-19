@@ -1,5 +1,5 @@
 import { formatCurrency } from "@/lib/calculations";
-import { FontAwesomeIcon, iconDollarSign, iconTrendingDown, iconTrendingUp, iconPercent, type IconDefinition } from "@/lib/icons";
+import { FontAwesomeIcon, iconDollarSign, iconTrendingDown, iconTrendingUp, iconPercent } from "@/lib/icons";
 
 interface SummaryCardsProps {
   grossRevenue: number;
@@ -8,51 +8,45 @@ interface SummaryCardsProps {
   totalCommissions: number;
 }
 
+/** Dinheiro com cor + sinal, número tabular. Zero não ganha sinal. */
+function signed(value: number, sign: "+" | "−"): string {
+  if (value === 0) return formatCurrency(0);
+  return `${sign} ${formatCurrency(Math.abs(value))}`;
+}
+
 export function SummaryCards({ grossRevenue, netRevenue, totalExpenses, totalCommissions }: SummaryCardsProps) {
-  const cards = [
-    {
-      label: "Faturamento Bruto",
-      value: formatCurrency(grossRevenue),
-      icon: iconDollarSign,
-      className: "gradient-card",
-      valueClass: "text-foreground",
-    },
-    {
-      label: "Valor Líquido",
-      value: formatCurrency(netRevenue),
-      icon: iconTrendingUp,
-      className: netRevenue >= 0 ? "gradient-active-trip glow-profit" : "gradient-card glow-expense",
-      valueClass: netRevenue >= 0 ? "text-profit" : "text-expense",
-    },
-    {
-      label: "Total Despesas",
-      value: formatCurrency(totalExpenses),
-      icon: iconTrendingDown,
-      className: "gradient-card",
-      valueClass: "text-expense",
-    },
-    {
-      label: "Total Comissões",
-      value: formatCurrency(totalCommissions),
-      icon: iconPercent,
-      className: "gradient-card",
-      valueClass: "text-warning",
-    },
+  const rows = [
+    { label: "Faturamento Bruto", icon: iconDollarSign, value: signed(grossRevenue, "+"), valueClass: "text-foreground" },
+    { label: "Total Despesas", icon: iconTrendingDown, value: signed(totalExpenses, "−"), valueClass: "text-expense" },
+    { label: "Total Comissões", icon: iconPercent, value: signed(totalCommissions, "−"), valueClass: "text-warning" },
   ];
 
   return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      {cards.map((card) => (
-        <div key={card.label} className={`${card.className} rounded-lg p-4`}>
-          <div className="flex items-center gap-2 mb-2">
-            <FontAwesomeIcon icon={card.icon} className="w-4 h-4 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground font-medium uppercase tracking-wide">
-              {card.label}
-            </span>
+    <div className="rounded-[12px] border border-border bg-card px-4 py-4">
+      {/* O número da decisão primeiro: líquido do período, grande. */}
+      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <FontAwesomeIcon icon={iconTrendingUp} className="h-3.5 w-3.5" />
+        Valor Líquido
+      </p>
+      <p
+        className={`tabular-nums mt-1 text-[34px] font-black leading-none tracking-tight ${
+          netRevenue > 0 ? "text-profit" : netRevenue < 0 ? "text-expense" : "text-foreground"
+        }`}
+      >
+        {signed(netRevenue, netRevenue < 0 ? "−" : "+")}
+      </p>
+
+      <dl className="mt-4 divide-y divide-border border-t border-border">
+        {rows.map((row) => (
+          <div key={row.label} className="flex min-h-12 items-center justify-between gap-3 py-2.5">
+            <dt className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              <FontAwesomeIcon icon={row.icon} className="h-3.5 w-3.5" />
+              {row.label}
+            </dt>
+            <dd className={`tabular-nums text-base font-bold ${row.valueClass}`}>{row.value}</dd>
           </div>
-          <p className={`text-xl font-bold font-mono ${card.valueClass}`}>{card.value}</p>
-        </div>
-      ))}
+        ))}
+      </dl>
     </div>
   );
 }

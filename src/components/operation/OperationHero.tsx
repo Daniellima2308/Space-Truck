@@ -36,11 +36,9 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
   // Scenario 1: no vehicles registered
   if (vehicles.length === 0) {
     return (
-      <div className="gradient-card rounded-2xl p-5 border border-border space-y-4">
+      <div className="space-y-4 rounded-[12px] border border-border bg-card p-5">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-muted flex items-center justify-center shrink-0">
-            <FontAwesomeIcon icon={iconTruck} className="w-5 h-5 text-muted-foreground" />
-          </div>
+          <FontAwesomeIcon icon={iconTruck} className="mt-0.5 h-6 w-6 shrink-0 text-foreground" />
           <div>
             <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground mb-0.5">
               Frota
@@ -53,7 +51,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
         </div>
         <button
           onClick={() => navigate("/vehicles")}
-          className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-primary/10 text-primary-text text-sm font-semibold hover:bg-primary/20 transition-colors"
+          className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[12px] bg-primary text-base font-extrabold text-primary-foreground transition-transform hover:bg-primary/90 active:scale-[0.98]"
         >
           <FontAwesomeIcon icon={iconPlus} className="w-4 h-4" />
           Cadastrar primeiro veículo
@@ -65,11 +63,9 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
   // Scenario 2: no active trips
   if (activeTrips.length === 0) {
     return (
-      <div className="rounded-2xl p-5 border border-border/60 bg-gradient-to-br from-card to-muted/20 space-y-4">
+      <div className="space-y-4 rounded-[12px] border border-border bg-card p-5">
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
-            <FontAwesomeIcon icon={iconTruck} className="w-5 h-5 text-primary-text" />
-          </div>
+          <FontAwesomeIcon icon={iconTruck} className="mt-0.5 h-6 w-6 shrink-0 text-foreground" />
           <div>
             <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground mb-0.5">
               Status
@@ -85,7 +81,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
         </div>
         <button
           onClick={onNewTrip}
-          className="w-full gradient-profit text-primary-foreground rounded-xl py-3 flex items-center justify-center gap-2 font-bold text-sm hover:opacity-90 transition-opacity"
+          className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[12px] bg-primary text-base font-extrabold text-primary-foreground transition-transform hover:bg-primary/90 active:scale-[0.98]"
         >
           <FontAwesomeIcon icon={iconPlus} className="w-4 h-4" />
           Nova Viagem
@@ -136,17 +132,15 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
     return (
       <>
         <div
-          className="gradient-active-trip rounded-2xl p-5 cursor-pointer space-y-4"
+          className="cursor-pointer space-y-4 rounded-[12px] border border-border bg-card p-5 transition-colors hover:bg-accent/40"
           onClick={() => navigate(`/trip/${trip.id}`)}
         >
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3">
-              <div className="relative">
-                <div className="w-10 h-10 rounded-xl bg-profit/10 flex items-center justify-center">
-                  <FontAwesomeIcon icon={iconTruck} className="w-5 h-5 text-profit" />
-                </div>
-                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-profit animate-pulse-glow border-2 border-background" />
-              </div>
+              <span className="relative mt-0.5 inline-flex shrink-0">
+                <FontAwesomeIcon icon={iconTruck} className="h-6 w-6 text-profit" />
+                <span className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full border-2 border-card bg-profit animate-pulse-glow" />
+              </span>
               <div>
                 <p className="text-[10px] uppercase tracking-widest font-semibold text-profit mb-0.5">
                   Em operação
@@ -171,7 +165,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
           </div>
 
           {currentFreight ? (
-            <div className="rounded-xl bg-profit/5 border border-profit/20 px-3.5 py-3 space-y-1">
+            <div className="space-y-1 border-l-[3px] border-profit py-1 pl-3">
               <p className="text-[10px] uppercase tracking-widest font-semibold text-profit">
                 Frete atual
               </p>
@@ -181,13 +175,13 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
               </div>
             </div>
           ) : isReadyToFinish ? (
-            <div className="rounded-xl bg-profit/8 border border-profit/30 px-3.5 py-3">
+            <div className="border-l-[3px] border-profit py-1 pl-3">
               <p className="text-xs font-semibold text-profit">
                 ✓ Todos os fretes concluídos — pronta para fechar.
               </p>
             </div>
           ) : (
-            <div className="rounded-xl bg-secondary/50 px-3.5 py-3">
+            <div className="border-l-[3px] border-border py-1 pl-3">
               <p className="text-xs text-muted-foreground">
                 {trip.freights.some((f) => f.status === "planned")
                   ? "Frete planejado aguardando início."
@@ -196,13 +190,13 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
             </div>
           )}
 
-          <div className="flex items-end justify-between pt-1 border-t border-border/40">
+          <div className="flex flex-col items-stretch gap-3 pt-1 border-t border-border/40 min-[420px]:flex-row min-[420px]:items-end min-[420px]:justify-between">
             <div className="space-y-0.5">
               <div>
                 <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground">
                   Bruto parcial
                 </p>
-                <p className="text-xl font-black font-mono text-profit">{formatCurrency(gross)}</p>
+                <p className="tabular-nums text-[28px] font-black leading-tight tracking-tight text-profit">{gross > 0 ? `+ ${formatCurrency(gross)}` : formatCurrency(gross)}</p>
               </div>
               {net !== 0 && (
                 <div className="flex items-center gap-1">
@@ -210,7 +204,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
                   <span className="text-[10px] text-muted-foreground">
                     Líq.{" "}
                     <span className={net >= 0 ? "text-profit font-semibold" : "text-expense font-semibold"}>
-                      {formatCurrency(net)}
+                      {net > 0 ? `+ ${formatCurrency(net)}` : formatCurrency(net)}
                     </span>
                   </span>
                 </div>
@@ -219,14 +213,14 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
             {isReadyToFinish ? (
               <button
                 onClick={(e) => { e.stopPropagation(); setShowFinishModal(true); }}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-profit text-profit-foreground text-xs font-bold hover:opacity-90 transition-opacity"
+                className="flex h-12 items-center justify-center gap-1.5 rounded-[12px] border border-profit/40 px-5 text-sm font-bold text-profit transition-colors hover:bg-profit/10"
               >
                 <FontAwesomeIcon icon={iconCheckCircle} className="w-3.5 h-3.5" /> Finalizar
               </button>
             ) : (
               <button
                 onClick={(e) => { e.stopPropagation(); navigate(`/trip/${trip.id}`); }}
-                className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-primary/10 text-primary-text text-xs font-semibold hover:bg-primary/20 transition-colors"
+                className="flex h-12 items-center justify-center gap-1.5 rounded-[12px] bg-primary px-5 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 Continuar <FontAwesomeIcon icon={iconChevronRight} className="w-3.5 h-3.5" />
               </button>
@@ -259,16 +253,12 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
   const tripsReadyToFinish = activeTrips.filter(isTripReadyToFinish);
 
   return (
-    <div className="rounded-2xl p-5 border border-warning/30 bg-gradient-to-br from-card to-warning/5 space-y-4">
+    <div className="space-y-4 rounded-[12px] border border-warning/40 bg-card p-5">
       <div className="flex items-start gap-3">
-        <div className="relative">
-          <div className="w-10 h-10 rounded-xl bg-warning/10 flex items-center justify-center">
-            <FontAwesomeIcon icon={iconRoute} className="w-5 h-5 text-warning" />
-          </div>
-          <span className="absolute -top-1 -right-1 w-5 h-5 rounded-full bg-warning flex items-center justify-center border-2 border-background">
-            <span className="text-[9px] font-black text-warning-foreground">{activeTrips.length}</span>
-          </span>
-        </div>
+        <span className="relative mt-0.5 inline-flex shrink-0">
+          <FontAwesomeIcon icon={iconRoute} className="h-6 w-6 text-warning" />
+          <span className="tabular-nums absolute -right-2.5 -top-2 flex h-5 w-5 items-center justify-center rounded-full border-2 border-card bg-warning text-[9px] font-black text-warning-foreground">{activeTrips.length}</span>
+        </span>
         <div>
           <p className="text-[10px] uppercase tracking-widest font-semibold text-warning mb-0.5">
             Múltiplas operações
@@ -292,25 +282,25 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
       </div>
 
       <div className="grid grid-cols-2 gap-2">
-        <div className="rounded-xl bg-secondary/60 px-3.5 py-2.5">
+        <div className="rounded-[12px] border border-border px-3.5 py-3">
           <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground">
             Receita bruta
           </p>
-          <p className="text-lg font-black font-mono text-profit">{formatCurrency(totalRevenue)}</p>
+          <p className="tabular-nums text-xl font-black tracking-tight text-profit">{totalRevenue > 0 ? `+ ${formatCurrency(totalRevenue)}` : formatCurrency(totalRevenue)}</p>
         </div>
-        <div className="rounded-xl bg-secondary/60 px-3.5 py-2.5">
+        <div className="rounded-[12px] border border-border px-3.5 py-3">
           <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground">
             Receita líquida
           </p>
-          <p className={`text-lg font-black font-mono ${totalNet >= 0 ? "text-profit" : "text-expense"}`}>
-            {formatCurrency(totalNet)}
+          <p className={`tabular-nums text-xl font-black tracking-tight ${totalNet > 0 ? "text-profit" : totalNet < 0 ? "text-expense" : "text-foreground"}`}>
+            {totalNet > 0 ? `+ ${formatCurrency(totalNet)}` : formatCurrency(totalNet)}
           </p>
         </div>
       </div>
 
       <button
         onClick={onNewTrip}
-        className="w-full flex items-center justify-center gap-2 py-2.5 rounded-xl border border-border text-sm font-semibold text-foreground hover:bg-secondary transition-colors"
+        className="flex h-12 w-full items-center justify-center gap-2 rounded-[12px] border border-border bg-card text-sm font-bold text-foreground transition-colors hover:bg-accent"
       >
         <FontAwesomeIcon icon={iconPlus} className="w-4 h-4" />
         Nova Viagem

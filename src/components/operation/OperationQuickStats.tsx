@@ -65,13 +65,13 @@ export function OperationQuickStats({ activeTrips, todayTrips }: OperationQuickS
       {stats.map((stat) => (
         <div
           key={stat.label}
-          className="bg-card border border-border rounded-2xl p-3.5 space-y-1.5"
+          className="space-y-1.5 rounded-[12px] border border-border bg-card p-4"
         >
           <div className="flex items-center gap-1.5 text-muted-foreground">
             <FontAwesomeIcon icon={stat.icon} className="w-3.5 h-3.5" />
             <span className="text-[10px] uppercase tracking-widest font-semibold">{stat.label}</span>
           </div>
-          <p className={`text-lg font-black ${stat.mono ? "font-mono" : ""} ${stat.valueClass}`}>
+          <p className={`tabular-nums text-xl font-black tracking-tight ${stat.valueClass}`}>
             {stat.value}
           </p>
         </div>

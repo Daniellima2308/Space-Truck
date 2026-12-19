@@ -113,7 +113,7 @@ export function OperationQuickActions({ vehicles, activeTrips, onNewTrip, single
 
   return (
     <section className="space-y-2">
-      <h2 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-0.5">
+      <h2 className="text-lg font-extrabold tracking-tight">
         Ações rápidas
       </h2>
       <div className="grid grid-cols-2 gap-2">
@@ -121,37 +121,29 @@ export function OperationQuickActions({ vehicles, activeTrips, onNewTrip, single
           <button
             key={action.label}
             onClick={action.onClick}
-            className={`flex flex-col items-start gap-1.5 rounded-xl p-3.5 text-left transition-colors ${
+            className={`flex min-h-[72px] flex-col items-start justify-center gap-1.5 rounded-[12px] border p-4 text-left transition-colors ${
               action.variant === "primary"
-                ? "bg-primary/10 border border-primary/20 hover:bg-primary/20"
+                ? "border-transparent bg-primary text-primary-foreground hover:bg-primary/90"
                 : action.variant === "success"
-                  ? "bg-profit/10 border border-profit/20 hover:bg-profit/20"
-                  : "bg-card border border-border hover:bg-secondary"
+                  ? "border-profit/40 bg-card hover:bg-accent/50"
+                  : "border-border bg-card hover:bg-accent/50"
             }`}
           >
             <FontAwesomeIcon
               icon={action.icon}
-              className={`w-4 h-4 ${
-                action.variant === "primary"
-                  ? "text-primary-text"
-                  : action.variant === "success"
-                    ? "text-profit"
-                    : "text-muted-foreground"
+              className={`h-5 w-5 ${
+                action.variant === "primary" ? "text-primary-foreground" : action.variant === "success" ? "text-profit" : "text-foreground"
               }`}
             />
             <div>
               <p
-                className={`text-xs font-bold ${
-                  action.variant === "primary"
-                    ? "text-primary-text"
-                    : action.variant === "success"
-                      ? "text-profit"
-                      : "text-foreground"
+                className={`text-sm font-extrabold ${
+                  action.variant === "primary" ? "text-primary-foreground" : action.variant === "success" ? "text-profit" : "text-foreground"
                 }`}
               >
                 {action.label}
               </p>
-              <p className="text-[10px] text-muted-foreground mt-0.5">{action.description}</p>
+              <p className={`mt-0.5 text-xs ${action.variant === "primary" ? "text-primary-foreground/80" : "text-muted-foreground"}`}>{action.description}</p>
             </div>
           </button>
         ))}

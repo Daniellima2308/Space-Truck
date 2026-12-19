@@ -58,7 +58,7 @@ export function TripHistoryList({ trips }: TripHistoryListProps) {
             type="button"
             onClick={() => navigate(appPath(`/trip/${trip.id}`))}
             aria-label={`Abrir viagem ${routeLabel}`}
-            className="gradient-card flex min-h-[64px] w-full items-center justify-between gap-3 rounded-lg p-4 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="flex min-h-[64px] w-full items-center justify-between gap-3 rounded-[12px] border border-border bg-card p-4 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span className="flex min-w-0 items-center gap-3">
               <FontAwesomeIcon icon={iconCheckCircle} className="h-4 w-4 shrink-0 text-muted-foreground" />
@@ -83,8 +83,8 @@ export function TripHistoryList({ trips }: TripHistoryListProps) {
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-2">
-              <span className={`tabular-nums text-sm font-bold ${net >= 0 ? "text-profit" : "text-expense"}`}>
-                {formatCurrency(net)}
+              <span className={`tabular-nums text-base font-extrabold ${net > 0 ? "text-profit" : net < 0 ? "text-expense" : "text-foreground"}`}>
+                {net > 0 ? `+ ${formatCurrency(net)}` : formatCurrency(net)}
               </span>
               <FontAwesomeIcon icon={iconChevronRight} className="h-4 w-4 text-muted-foreground" />
             </span>

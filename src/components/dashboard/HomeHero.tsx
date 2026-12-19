@@ -64,43 +64,32 @@ export function HomeHero({
   const isActive = content.variant === "active";
 
   return (
-    <div
-      className={`rounded-2xl p-6 space-y-4 ${
-        isActive
-          ? "gradient-active-trip glow-profit"
-          : "gradient-card border border-border/40"
-      }`}
-    >
-      <div className="flex items-start justify-between">
-        <div
-          className={`w-12 h-12 rounded-xl flex items-center justify-center ${
-            isActive ? "bg-profit/15" : "bg-secondary"
-          }`}
-        >
-          {isActive ? (
-            <div className="relative flex items-center justify-center w-6 h-6">
-              <div className="w-2 h-2 rounded-full bg-profit animate-pulse-glow absolute -top-1 -right-1" />
-              <FontAwesomeIcon icon={content.icon} className="w-6 h-6 text-profit" />
-            </div>
-          ) : (
-            <FontAwesomeIcon icon={content.icon} className="w-6 h-6 text-muted-foreground" />
+    <div className="space-y-4 rounded-[12px] border border-border bg-card p-5">
+      <div className="flex items-start justify-between gap-3">
+        <span className="relative inline-flex">
+          <FontAwesomeIcon
+            icon={content.icon}
+            className={`h-7 w-7 ${isActive ? "text-profit" : "text-foreground"}`}
+          />
+          {isActive && (
+            <span className="absolute -right-1.5 -top-1 h-2 w-2 rounded-full bg-profit animate-pulse-glow" />
           )}
-        </div>
+        </span>
         {isActive && activeTripsCount > 0 && (
-          <span className="text-xs font-semibold text-profit bg-profit/10 px-2.5 py-1 rounded-full">
+          <span className="tabular-nums rounded-full border border-profit/30 px-2.5 py-1 text-xs font-bold text-profit">
             {`${activeTripsCount} ${activeTripsCount === 1 ? "viagem ativa" : "viagens ativas"}`}
           </span>
         )}
       </div>
 
       <div>
-        <h2 className="text-base font-bold mb-1">{content.title}</h2>
-        <p className="text-sm text-muted-foreground leading-relaxed">{content.subtitle}</p>
+        <h2 className="mb-1 text-2xl font-black tracking-tight">{content.title}</h2>
+        <p className="text-sm leading-relaxed text-muted-foreground">{content.subtitle}</p>
       </div>
 
       <button
         onClick={onCta}
-        className="w-full gradient-profit text-primary-foreground rounded-xl p-3.5 flex items-center justify-center gap-2 font-bold text-sm hover:opacity-90 active:scale-[0.98] transition-all"
+        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[12px] bg-primary text-base font-extrabold text-primary-foreground transition-transform hover:bg-primary/90 active:scale-[0.98]"
       >
         <FontAwesomeIcon icon={content.ctaIcon} className="w-4 h-4" />
         {content.ctaLabel}

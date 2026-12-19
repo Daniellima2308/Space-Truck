@@ -42,12 +42,13 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
 
   return (
     <>
-      <div className="gradient-active-trip rounded-xl p-5 cursor-pointer transition-all hover:scale-[1.01]"
-        onClick={() => navigate(`/trip/${trip.id}`)}>
+      <div className="rounded-[12px] border border-border bg-card p-4 transition-colors hover:bg-accent/40">
+        <button type="button" aria-label="Abrir viagem ativa" onClick={() => navigate(`/trip/${trip.id}`)}
+          className="block w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full bg-profit animate-pulse-glow" />
-            <span className="text-xs font-semibold uppercase tracking-widest text-profit">Viagem Ativa</span>
+            <span className="text-xs font-bold uppercase tracking-wide text-profit">Viagem Ativa</span>
           </div>
           <FontAwesomeIcon icon={iconChevronRight} className="w-5 h-5 text-muted-foreground" />
         </div>
@@ -61,22 +62,23 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
           <FontAwesomeIcon icon={iconMapPin} className="w-5 h-5 text-muted-foreground" />
           <span className="text-sm text-muted-foreground">Último destino: <span className="text-foreground font-medium">{lastDest}</span></span>
         </div>
-        <div className="flex items-center justify-between">
+        <div className="space-y-3">
           <div>
             <span className="text-xs text-muted-foreground">Faturamento Parcial</span>
-            <p className="text-2xl font-bold font-mono text-profit">{formatCurrency(gross)}</p>
+            <p className="tabular-nums text-[28px] font-black leading-tight tracking-tight text-profit">{gross > 0 ? `+ ${formatCurrency(gross)}` : formatCurrency(gross)}</p>
           </div>
-          <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+        </div>
+        </button>
+          <div className="mt-3 flex gap-2">
             <button onClick={() => setShowFinishModal(true)}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-profit/10 text-profit text-xs font-semibold hover:bg-profit/20 transition-colors">
+              className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-profit/40 px-4 text-sm font-bold text-profit transition-colors hover:bg-profit/10">
               <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4" /> Finalizar
             </button>
             <button onClick={() => { if (confirm("Excluir viagem e todos os dados vinculados?")) deleteTrip(trip.id); }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-expense/10 text-expense text-xs font-semibold hover:bg-expense/20 transition-colors">
+              className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-border px-3 text-sm font-bold text-expense transition-colors hover:bg-expense/10">
               <FontAwesomeIcon icon={iconTrash2} className="w-4 h-4" /> Excluir
             </button>
           </div>
-        </div>
       </div>
       <FinishTripModal
         open={showFinishModal}
