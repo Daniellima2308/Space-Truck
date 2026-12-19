@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
 import { supabase } from "@/integrations/supabase/client";
+import { SupportModal } from "@/components/SupportModals";
 import { toast } from "@/hooks/use-toast";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { FontAwesomeIcon, IconDefinition, iconMenu, iconUser, iconLock, iconWrench, iconMessageCircle, iconLightbulb, iconLogOut, iconWallet } from "@/lib/icons";
@@ -11,7 +12,7 @@ const SUBJECT_OPTIONS = ["Dúvida", "Problema", "Sugestão", "Outros"] as const;
 export function HamburgerMenu() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { user, signOut } = useAuth();
+  const { signOut } = useAuth();
 
   // Modal states
   const [showPassword, setShowPassword] = useState(false);
@@ -19,8 +20,6 @@ export function HamburgerMenu() {
   const [showSuggestion, setShowSuggestion] = useState(false);
 
   const [newPassword, setNewPassword] = useState("");
-  const [supportMsg, setSupportMsg] = useState("");
-  const [suggestionMsg, setSuggestionMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const go = (path: string) => { setOpen(false); navigate(path); };
@@ -42,37 +41,6 @@ export function HamburgerMenu() {
     setSubmitting(false);
   };
 
-  const handleSendSupport = async () => {
-    if (!supportMsg.trim() || !user) return;
-    setSubmitting(true);
-    try {
-      await supabase.functions.invoke("send-contact-email", {
-        body: { subject_type: "Dúvida", message: supportMsg.trim() },
-      });
-      toast({ title: "Mensagem enviada!", description: "Nossa equipe vai responder em breve." });
-      setSupportMsg("");
-      setShowSupport(false);
-    } catch {
-      toast({ title: "Erro ao enviar", description: "Tente novamente.", variant: "destructive" });
-    }
-    setSubmitting(false);
-  };
-
-  const handleSendSuggestion = async () => {
-    if (!suggestionMsg.trim() || !user) return;
-    setSubmitting(true);
-    try {
-      await supabase.functions.invoke("send-contact-email", {
-        body: { subject_type: "Sugestão", message: suggestionMsg.trim() },
-      });
-      toast({ title: "Sugestão enviada!", description: "Obrigado pelo feedback!" });
-      setSuggestionMsg("");
-      setShowSuggestion(false);
-    } catch {
-      toast({ title: "Erro ao enviar", description: "Tente novamente.", variant: "destructive" });
-    }
-    setSubmitting(false);
-  };
 
   return (
     <>
@@ -126,42 +94,25 @@ export function HamburgerMenu() {
         </Modal>
       )}
 
-      {/* Support Modal */}
       {showSupport && (
-        <Modal title="💬 Falar com o Suporte" onClose={() => { setShowSupport(false); setSupportMsg(""); }}>
-          <textarea
-            placeholder="Descreva sua dúvida ou problema..."
-            value={supportMsg}
-            onChange={(e) => setSupportMsg(e.target.value)}
-            className="input-field w-full min-h-[120px] text-base"
-          />
-          <button
-            onClick={handleSendSupport}
-            disabled={submitting || !supportMsg.trim()}
-            className="w-full gradient-profit text-primary-foreground rounded-xl py-3 font-bold disabled:opacity-50"
-          >
-            {submitting ? "Enviando..." : "Enviar Mensagem"}
-          </button>
-        </Modal>
+        <SupportModal
+          kind="Dúvida"
+          title="💬 Falar com o Suporte"
+          placeholder="Descreva sua dúvida ou problema..."
+          buttonLabel="Enviar Mensagem"
+          buttonClassName="gradient-profit text-primary-foreground"
+          onClose={() => setShowSupport(false)}
+        />
       )}
-
-      {/* Suggestion Modal */}
       {showSuggestion && (
-        <Modal title="💡 Caixa de Sugestões" onClose={() => { setShowSuggestion(false); setSuggestionMsg(""); }}>
-          <textarea
-            placeholder="Compartilhe sua ideia para melhorar o app..."
-            value={suggestionMsg}
-            onChange={(e) => setSuggestionMsg(e.target.value)}
-            className="input-field w-full min-h-[120px] text-base"
-          />
-          <button
-            onClick={handleSendSuggestion}
-            disabled={submitting || !suggestionMsg.trim()}
-            className="w-full bg-warning text-warning-foreground rounded-xl py-3 font-bold disabled:opacity-50"
-          >
-            {submitting ? "Enviando..." : "Enviar Sugestão"}
-          </button>
-        </Modal>
+        <SupportModal
+          kind="Sugestão"
+          title="💡 Caixa de Sugestões"
+          placeholder="Compartilhe sua ideia para melhorar o app..."
+          buttonLabel="Enviar Sugestão"
+          buttonClassName="bg-warning text-warning-foreground"
+          onClose={() => setShowSuggestion(false)}
+        />
       )}
     </>
   );

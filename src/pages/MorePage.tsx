@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useTheme } from "next-themes";
 import { useAuth } from "@/context/auth-context";
 import { supabase } from "@/integrations/supabase/client";
+import { SupportModal } from "@/components/SupportModals";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { CommandFreeMonthCard } from "@/components/CommandFreeMonthCard";
@@ -23,8 +24,6 @@ export default function MorePage() {
   const [showSupport, setShowSupport] = useState(false);
   const [showSuggestion, setShowSuggestion] = useState(false);
   const [newPassword, setNewPassword] = useState("");
-  const [supportMsg, setSupportMsg] = useState("");
-  const [suggestionMsg, setSuggestionMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -60,37 +59,6 @@ export default function MorePage() {
     setSubmitting(false);
   };
 
-  const handleSendSupport = async () => {
-    if (!supportMsg.trim() || !user) return;
-    setSubmitting(true);
-    try {
-      await supabase.functions.invoke("send-contact-email", {
-        body: { subject_type: "Dúvida", message: supportMsg.trim() },
-      });
-      toast({ title: "Mensagem enviada!", description: "Nossa equipe vai responder em breve." });
-      setSupportMsg("");
-      setShowSupport(false);
-    } catch {
-      toast({ title: "Erro ao enviar", description: "Tente novamente.", variant: "destructive" });
-    }
-    setSubmitting(false);
-  };
-
-  const handleSendSuggestion = async () => {
-    if (!suggestionMsg.trim() || !user) return;
-    setSubmitting(true);
-    try {
-      await supabase.functions.invoke("send-contact-email", {
-        body: { subject_type: "Sugestão", message: suggestionMsg.trim() },
-      });
-      toast({ title: "Sugestão enviada!", description: "Obrigado pelo feedback!" });
-      setSuggestionMsg("");
-      setShowSuggestion(false);
-    } catch {
-      toast({ title: "Erro ao enviar", description: "Tente novamente.", variant: "destructive" });
-    }
-    setSubmitting(false);
-  };
 
   const getInitials = () => {
     if (profile.display_name) return profile.display_name.slice(0, 2).toUpperCase();
@@ -255,54 +223,25 @@ export default function MorePage() {
         </Modal>
       )}
 
-      {/* Support Modal */}
       {showSupport && (
-        <Modal
+        <SupportModal
+          kind="Dúvida"
           title="Falar com o Suporte"
-          onClose={() => {
-            setShowSupport(false);
-            setSupportMsg("");
-          }}
-        >
-          <textarea
-            placeholder="Descreva sua dúvida ou problema..."
-            value={supportMsg}
-            onChange={(e) => setSupportMsg(e.target.value)}
-            className="input-field w-full min-h-[120px] text-base"
-          />
-          <button
-            onClick={handleSendSupport}
-            disabled={submitting || !supportMsg.trim()}
-            className="w-full gradient-profit text-primary-foreground rounded-xl py-3 font-bold disabled:opacity-50"
-          >
-            {submitting ? "Enviando..." : "Enviar Mensagem"}
-          </button>
-        </Modal>
+          placeholder="Descreva sua dúvida ou problema..."
+          buttonLabel="Enviar Mensagem"
+          buttonClassName="gradient-profit text-primary-foreground"
+          onClose={() => setShowSupport(false)}
+        />
       )}
-
-      {/* Suggestion Modal */}
       {showSuggestion && (
-        <Modal
+        <SupportModal
+          kind="Sugestão"
           title="Caixa de Sugestões"
-          onClose={() => {
-            setShowSuggestion(false);
-            setSuggestionMsg("");
-          }}
-        >
-          <textarea
-            placeholder="Compartilhe sua ideia..."
-            value={suggestionMsg}
-            onChange={(e) => setSuggestionMsg(e.target.value)}
-            className="input-field w-full min-h-[120px] text-base"
-          />
-          <button
-            onClick={handleSendSuggestion}
-            disabled={submitting || !suggestionMsg.trim()}
-            className="w-full bg-warning text-warning-foreground rounded-xl py-3 font-bold disabled:opacity-50"
-          >
-            {submitting ? "Enviando..." : "Enviar Sugestão"}
-          </button>
-        </Modal>
+          placeholder="Compartilhe sua ideia..."
+          buttonLabel="Enviar Sugestão"
+          buttonClassName="bg-warning text-warning-foreground"
+          onClose={() => setShowSuggestion(false)}
+        />
       )}
     </div>
   );

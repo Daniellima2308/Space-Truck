@@ -4,6 +4,7 @@ import {
   ANONYMOUS_BUCKET_USER_ID,
   DAILY_LIMIT_ANONYMOUS_PER_FUNCTION,
   DAILY_LIMIT_PER_USER_PER_FUNCTION,
+  DAILY_LIMIT_SUPPORT_PER_USER,
   buildRateLimitMessage,
   checkEdgeFunctionRateLimit,
   enforceEdgeFunctionRateLimit,
@@ -24,6 +25,7 @@ describe("edge rate limit", () => {
     expect(DAILY_LIMIT_ANONYMOUS_PER_FUNCTION).toBe(20);
     expect(DAILY_LIMIT_ANONYMOUS_PER_FUNCTION).toBeLessThan(
       DAILY_LIMIT_PER_USER_PER_FUNCTION,
+  DAILY_LIMIT_SUPPORT_PER_USER,
     );
     expect(ANONYMOUS_BUCKET_USER_ID).toBe(
       "00000000-0000-0000-0000-000000000000",
@@ -35,6 +37,16 @@ describe("edge rate limit", () => {
       bucketUserId: "user-1",
       limit: 100,
     });
+  });
+
+  it("atendimento tem teto menor: cada chamada vira e-mail", () => {
+    expect(DAILY_LIMIT_SUPPORT_PER_USER).toBe(10);
+    expect(
+      resolveRateLimitBucket("user-1", DAILY_LIMIT_SUPPORT_PER_USER),
+    ).toEqual({ bucketUserId: "user-1", limit: 10 });
+    expect(buildRateLimitMessage("send-contact-email", 10)).toContain(
+      "mensagens de atendimento",
+    );
   });
 
   it("chamada sem usuário cai no balde anônimo compartilhado", () => {
