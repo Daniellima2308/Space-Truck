@@ -60,8 +60,10 @@ const OperationPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      <div className="min-h-screen bg-background px-4 pt-6" aria-busy="true" aria-label="Carregando">
+        <div className="h-8 w-36 animate-pulse rounded-[12px] bg-muted" />
+        <div className="mt-5 h-44 animate-pulse rounded-[12px] bg-muted" />
+        <div className="mt-4 h-28 animate-pulse rounded-[12px] bg-muted" />
       </div>
     );
   }
@@ -70,13 +72,13 @@ const OperationPage = () => {
     <div className="min-h-screen bg-background pb-44">
       {/* ── Header ── */}
       <header className="px-4 pt-6 pb-3">
-        <h1 className="text-2xl font-black tracking-tight">Operação</h1>
+        <h1 className="text-[28px] font-black leading-tight tracking-tight">Operação</h1>
         <p className="text-sm text-muted-foreground mt-0.5">
           Cockpit operacional · {new Date().toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}
         </p>
       </header>
 
-      <div className="px-4 space-y-5 pt-1">
+      <div className="space-y-6 px-4 pt-2">
         {/* ── Hero contextual ── */}
         <OperationHero
           vehicles={data.vehicles}
@@ -110,13 +112,7 @@ const OperationPage = () => {
         {!isSingleTrip && (
           sortedActiveTrips.length > 0 ? (
             <section className="space-y-3">
-              <div className="flex items-center gap-2">
-                <div className="flex-1 h-px bg-border/50" />
-                <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest px-2">
-                  Viagens em andamento
-                </span>
-                <div className="flex-1 h-px bg-border/50" />
-              </div>
+              <h2 className="text-lg font-extrabold tracking-tight">Viagens em andamento</h2>
               {sortedActiveTrips.map((trip) => (
                 <OperationTripCard key={trip.id} trip={trip} />
               ))}
@@ -124,10 +120,8 @@ const OperationPage = () => {
           ) : (
             /* ── Empty state premium ── */
             data.vehicles.length > 0 && (
-              <div className="flex flex-col items-center justify-center py-12 gap-5">
-                <div className="w-20 h-20 rounded-3xl bg-primary/5 border border-primary/10 flex items-center justify-center">
-                  <span className="text-4xl">🚛</span>
-                </div>
+              <div className="flex flex-col items-center justify-center gap-5 rounded-[12px] border border-dashed border-border bg-card px-5 py-10">
+                <span className="text-4xl" aria-hidden="true">🚛</span>
                 <div className="text-center space-y-1.5">
                   <p className="text-base font-bold text-foreground">Nenhuma viagem ativa</p>
                   <p className="text-sm text-muted-foreground max-w-[240px] leading-relaxed">
@@ -136,7 +130,7 @@ const OperationPage = () => {
                 </div>
                 <button
                   onClick={handleNewTrip}
-                  className="gradient-profit text-primary-foreground rounded-xl px-6 py-3 font-bold text-sm hover:opacity-90 transition-opacity"
+                  className="h-[52px] rounded-[12px] bg-primary px-6 text-base font-extrabold text-primary-foreground transition-transform hover:bg-primary/90 active:scale-[0.98]"
                 >
                   Iniciar nova viagem
                 </button>

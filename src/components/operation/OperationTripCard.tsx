@@ -44,22 +44,22 @@ const PRIORITY_META: Record<
 > = {
   active_freight: {
     label: "Frete em andamento",
-    badgeClass: "bg-info/10 text-info border-info/25",
+    badgeClass: "text-info border-info/40",
     dotClass: "bg-info",
   },
   ready_to_finish: {
     label: "Pronta para finalizar",
-    badgeClass: "bg-profit/10 text-profit border-profit/25",
+    badgeClass: "text-profit border-profit/40",
     dotClass: "bg-profit",
   },
   pending_planned: {
     label: "Frete planejado",
-    badgeClass: "bg-warning/10 text-warning border-warning/25",
+    badgeClass: "text-warning border-warning/40",
     dotClass: "bg-warning",
   },
   no_entries: {
     label: "Aguardando lançamentos",
-    badgeClass: "bg-muted text-muted-foreground border-border",
+    badgeClass: "text-muted-foreground border-border",
     dotClass: "bg-muted-foreground",
   },
 };
@@ -115,18 +115,16 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
   return (
     <>
       <div
-        className="gradient-active-trip rounded-xl cursor-pointer transition-all hover:scale-[1.005]"
+        className="cursor-pointer rounded-[12px] border border-border bg-card transition-colors hover:bg-accent/40"
         onClick={() => navigate(`/trip/${trip.id}`)}
       >
         {/* Header row */}
         <div className="px-4 pt-4 pb-3 flex items-start justify-between gap-2">
           <div className="flex items-start gap-2.5">
-            <div className="relative mt-0.5">
-              <div className="w-9 h-9 rounded-xl bg-profit/10 flex items-center justify-center">
-                <FontAwesomeIcon icon={iconTruck} className="w-4 h-4 text-profit" />
-              </div>
-              <span className={`absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-background ${meta.dotClass} animate-pulse-glow`} />
-            </div>
+            <span className="relative mt-0.5 inline-flex shrink-0">
+              <FontAwesomeIcon icon={iconTruck} className="h-5 w-5 text-profit" />
+              <span className={`absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full border-2 border-card ${meta.dotClass} animate-pulse-glow`} />
+            </span>
             <div>
               <p className="text-sm font-bold text-foreground leading-tight">
                 {vehicle ? `${vehicle.brand} ${vehicle.model}` : "Veículo não encontrado"}
@@ -158,7 +156,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
         {/* Route / freight info */}
         <div className="px-4 pb-3 space-y-2">
           {currentFreight ? (
-            <div className="flex items-center gap-2 rounded-lg bg-info/5 border border-info/20 px-3 py-2">
+            <div className="flex items-center gap-2 border-l-[3px] border-info py-1 pl-3">
               <FontAwesomeIcon icon={iconMapPin} className="w-3.5 h-3.5 text-info shrink-0" />
               <span className="text-xs text-foreground font-medium truncate">
                 {currentFreight.origin} → {currentFreight.destination}
@@ -196,7 +194,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
 
         {/* Footer: revenue + actions */}
         <div
-          className="px-4 pb-4 flex items-end justify-between border-t border-border/30 pt-3"
+          className="space-y-3 border-t border-border px-4 pb-4 pt-3"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="space-y-1">
@@ -204,7 +202,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
               <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-semibold">
                 Bruto parcial
               </p>
-              <p className="text-xl font-black font-mono text-profit">{formatCurrency(gross)}</p>
+              <p className="tabular-nums text-[26px] font-black leading-tight tracking-tight text-profit">{gross > 0 ? `+ ${formatCurrency(gross)}` : formatCurrency(gross)}</p>
             </div>
             {net !== 0 && (
               <div className="flex items-center gap-1">
@@ -212,7 +210,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
                 <span className="text-[10px] text-muted-foreground">
                   Líq.{" "}
                   <span className={net >= 0 ? "text-profit font-semibold" : "text-expense font-semibold"}>
-                    {formatCurrency(net)}
+                    {net > 0 ? `+ ${formatCurrency(net)}` : formatCurrency(net)}
                   </span>
                 </span>
               </div>
@@ -222,7 +220,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
             {priorityTag === "pending_planned" && !currentFreight && (
               <button
                 onClick={() => navigate(`/trip/${trip.id}`)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-warning/10 text-warning text-xs font-semibold hover:bg-warning/20 transition-colors"
+                className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-warning/40 px-4 text-sm font-bold text-warning transition-colors hover:bg-warning/10"
               >
                 <FontAwesomeIcon icon={iconPlayCircle} className="w-4 h-4" /> Iniciar trecho
               </button>
@@ -230,7 +228,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
             {priorityTag === "ready_to_finish" && (
               <button
                 onClick={() => setShowFinishModal(true)}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-profit/10 text-profit text-xs font-semibold hover:bg-profit/20 transition-colors"
+                className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-profit/40 px-4 text-sm font-bold text-profit transition-colors hover:bg-profit/10"
               >
                 <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4" /> Finalizar
               </button>
@@ -239,7 +237,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
               onClick={() => {
                 if (confirm("Excluir viagem e todos os dados vinculados?")) deleteTrip(trip.id);
               }}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-expense/10 text-expense text-xs font-semibold hover:bg-expense/20 transition-colors"
+              className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-border px-3 text-sm font-bold text-expense transition-colors hover:bg-expense/10"
             >
               <FontAwesomeIcon icon={iconTrash2} className="w-4 h-4" /> Excluir
             </button>

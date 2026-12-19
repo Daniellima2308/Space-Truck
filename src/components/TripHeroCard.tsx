@@ -63,9 +63,9 @@ export function TripHeroCard({ trip, vehicle }: TripHeroCardProps) {
       {currentFreight ? (
         <div className="space-y-2.5">
           <div className="space-y-1">
-            <p className="text-[10px] font-semibold uppercase tracking-wide text-primary-text">Frete atual</p>
+            <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">Frete atual</p>
             <p className="text-xs text-muted-foreground flex items-center gap-1.5 leading-tight">
-              <FontAwesomeIcon icon={iconMapPin} className="w-3.5 h-3.5 text-primary-text" /> {currentFreight.origin} → {currentFreight.destination}
+              <FontAwesomeIcon icon={iconMapPin} className="w-3.5 h-3.5 text-muted-foreground" /> {currentFreight.origin} → {currentFreight.destination}
             </p>
           </div>
 

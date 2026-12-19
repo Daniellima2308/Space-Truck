@@ -33,7 +33,7 @@
     --border: 100 6% 84%;
     --input: 100 6% 84%;
     --ring: 108 60% 38%;
-    --radius: 0.875rem;
+    --radius: 0.75rem;
     --profit: 142 72% 29%;
     --profit-foreground: 142 80% 97%;
     --expense: 0 74% 42%;
@@ -89,7 +89,7 @@
     --border: 220 11% 22%;
     --input: 220 11% 20%;
     --ring: 108 62% 64%;
-    --radius: 0.875rem;
+    --radius: 0.75rem;
     --profit: 160 84% 39%;
     --profit-foreground: 142 80% 10%;
     --expense: 0 91% 71%;
@@ -139,21 +139,25 @@
 }
 
 @layer utilities {
+  /* Fintech de Estrada: sem gradiente decorativo. Os nomes ficam por
+     compatibilidade com telas ainda nao redesenhadas; o visual e
+     chapado: limao so no botao principal (e no Bino). */
   .gradient-profit {
-    background: linear-gradient(135deg, hsl(var(--profit)) 0%, hsl(160 60% 40%) 100%);
+    background: hsl(var(--primary));
   }
 
   .gradient-expense {
-    background: linear-gradient(135deg, hsl(var(--expense)) 0%, hsl(15 80% 45%) 100%);
+    background: hsl(var(--expense));
   }
 
   .gradient-card {
-    background: linear-gradient(145deg, hsl(var(--card)) 0%, hsl(var(--surface-1)) 100%);
+    background: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
   }
 
   .gradient-active-trip {
-    background: linear-gradient(135deg, hsl(var(--card)) 0%, hsl(142 30% 14% / 0.6) 100%);
-    border: 1px solid hsl(var(--primary) / 0.3);
+    background: hsl(var(--card));
+    border: 1px solid hsl(var(--border));
   }
 
   .tabular-nums {
@@ -164,16 +168,8 @@
     font-family: 'JetBrains Mono', monospace;
   }
 
-  .glow-profit {
-    box-shadow: 0 0 20px hsl(var(--profit) / 0.15);
-  }
-
-  .glow-expense {
-    box-shadow: 0 0 20px hsl(var(--expense) / 0.15);
-  }
-
-  .glow-brand {
-    box-shadow: 0 0 16px hsl(var(--primary) / 0.2);
+  .glow-profit, .glow-expense, .glow-brand {
+    box-shadow: none;
   }
 
   .safe-area-bottom {
@@ -189,15 +185,15 @@
   }
 
   .chip {
-    @apply inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold border border-border bg-muted text-muted-foreground transition-colors;
+    @apply inline-flex min-h-8 items-center gap-1 px-3 py-1 rounded-full text-xs font-semibold border border-border bg-card text-muted-foreground transition-colors;
   }
 
   .chip-active {
-    @apply bg-primary/10 border-primary/30 text-primary-text;
+    @apply bg-foreground border-foreground text-background;
   }
 
   .input-field {
-    @apply bg-secondary text-foreground rounded-lg px-3 py-2.5 text-sm outline-none focus:ring-1 focus:ring-primary w-full;
+    @apply h-12 bg-card text-foreground rounded-[12px] border border-input px-3.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring w-full;
   }
 
   .input-field::placeholder {

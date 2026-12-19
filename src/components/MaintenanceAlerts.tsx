@@ -15,13 +15,11 @@ export function MaintenanceAlerts({ alerts }: Props) {
         return (
           <div
             key={alert.service.id}
-            className={`rounded-xl p-4 flex items-center gap-3 ${
-              isOverdue
-                ? "bg-expense/10 border border-expense/30"
-                : "bg-warning/10 border border-warning/30"
+            className={`flex items-center gap-3 rounded-[12px] border bg-card p-4 ${
+              isOverdue ? "border-expense/40" : "border-warning/40"
             }`}
           >
-            <div className={`p-2 rounded-lg ${isOverdue ? "bg-expense/20" : "bg-warning/20"}`}>
+            <div className="shrink-0">
               {isOverdue ? (
                 <FontAwesomeIcon icon={iconAlertTriangle} className="w-5 h-5 text-expense" />
               ) : (

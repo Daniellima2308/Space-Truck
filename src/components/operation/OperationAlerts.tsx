@@ -60,7 +60,7 @@ function deriveAlerts(activeTrips: Trip[], vehicles: Vehicle[], singleTripMode: 
         type: "active_freight",
         icon: iconMapPin,
         iconClass: "text-info",
-        borderClass: "border-info/25 bg-info/5",
+        borderClass: "border-info/40",
         title: "Frete em andamento",
         description: `${vehicleLabel}: ${currentFreight.origin} → ${currentFreight.destination}`,
         tripId: trip.id,
@@ -72,7 +72,7 @@ function deriveAlerts(activeTrips: Trip[], vehicles: Vehicle[], singleTripMode: 
         type: "ready_to_finish",
         icon: iconCheckCircle,
         iconClass: "text-profit",
-        borderClass: "border-profit/25 bg-profit/5",
+        borderClass: "border-profit/40",
         title: "Pronta para finalizar",
         description: `${vehicleLabel} — todos os fretes concluídos.`,
         tripId: trip.id,
@@ -84,7 +84,7 @@ function deriveAlerts(activeTrips: Trip[], vehicles: Vehicle[], singleTripMode: 
         type: "pending_planned",
         icon: iconAlertTriangle,
         iconClass: "text-warning",
-        borderClass: "border-warning/25 bg-warning/5",
+        borderClass: "border-warning/40",
         title: "Frete planejado aguardando",
         description: `${vehicleLabel} — inicie o próximo trecho.`,
         tripId: trip.id,
@@ -96,7 +96,7 @@ function deriveAlerts(activeTrips: Trip[], vehicles: Vehicle[], singleTripMode: 
         type: "needs_entry",
         icon: iconLightbulb,
         iconClass: "text-muted-foreground",
-        borderClass: "border-border bg-card",
+        borderClass: "border-border",
         title: "Aguardando lançamentos",
         description: `${vehicleLabel} — cadastre um frete para começar.`,
         tripId: trip.id,
@@ -120,13 +120,13 @@ function deriveAlerts(activeTrips: Trip[], vehicles: Vehicle[], singleTripMode: 
 function prepareAlertProps(alert: Alert): PreparedAlert {
   let buttonClass: string;
   if (alert.type === "ready_to_finish") {
-    buttonClass = "bg-profit text-profit-foreground hover:opacity-90";
+    buttonClass = "border border-profit/40 text-profit hover:bg-profit/10";
   } else if (alert.type === "active_freight") {
-    buttonClass = "bg-info/15 text-info hover:bg-info/25";
+    buttonClass = "border border-info/40 text-info hover:bg-info/10";
   } else if (alert.type === "pending_planned") {
-    buttonClass = "bg-warning/15 text-warning hover:bg-warning/25";
+    buttonClass = "border border-warning/40 text-warning hover:bg-warning/10";
   } else {
-    buttonClass = "bg-secondary text-foreground hover:bg-accent";
+    buttonClass = "border border-border text-foreground hover:bg-accent";
   }
 
   return {
@@ -201,11 +201,11 @@ export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false 
     <>
       <section className="space-y-2">
         <div className="flex items-center justify-between px-0.5">
-          <h2 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest">
+          <h2 className="text-lg font-extrabold tracking-tight">
             Atenção agora
           </h2>
           {urgentCount > 0 && (
-            <span className="text-[10px] font-bold text-warning bg-warning/10 px-2 py-0.5 rounded-full border border-warning/20">
+            <span className="tabular-nums rounded-full border border-warning/40 px-2.5 py-1 text-xs font-bold text-warning">
               {urgentCount} {urgentCount === 1 ? "item urgente" : "itens urgentes"}
             </span>
           )}
@@ -214,14 +214,12 @@ export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false 
           {visible.map((alert) => (
             <div
               key={alert.id}
-              className={`flex items-start gap-3 rounded-xl border p-3.5 ${alert.borderClass}`}
+              className={`flex items-center gap-3 rounded-[12px] border bg-card p-4 ${alert.borderClass}`}
             >
-              <div className="w-8 h-8 rounded-lg bg-background/70 flex items-center justify-center shrink-0 mt-0.5">
-                <FontAwesomeIcon icon={alert.icon} className={`w-4 h-4 ${alert.iconClass}`} />
-              </div>
+<FontAwesomeIcon icon={alert.icon} className={`h-5 w-5 shrink-0 ${alert.iconClass}`} />
               <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-foreground">{alert.title}</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5 leading-snug truncate">
+                <p className="text-sm font-extrabold text-foreground">{alert.title}</p>
+                <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
                   {alert.description}
                 </p>
               </div>
@@ -233,7 +231,7 @@ export function OperationAlerts({ activeTrips, vehicles, singleTripMode = false 
                     navigate(`/trip/${alert.tripId}`);
                   }
                 }}
-                className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[10px] font-bold transition-colors mt-0.5 ${alert.buttonClass}`}
+                className={`flex h-12 shrink-0 items-center gap-1 rounded-[12px] px-3.5 text-sm font-bold transition-colors ${alert.buttonClass}`}
               >
                 {alert.actionLabel}
                 {alert.showChevron && (

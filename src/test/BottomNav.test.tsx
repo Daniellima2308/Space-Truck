@@ -50,8 +50,8 @@ describe("BottomNav", () => {
   it("marks the exact app home route as active", () => {
     render(<BottomNav />);
 
-    expect(screen.getByRole("button", { name: /Início/i })).toHaveClass("text-primary-text");
-    expect(screen.getByRole("button", { name: /Operação/i })).not.toHaveClass("text-primary-text");
+    expect(screen.getByRole("button", { name: /Início/i })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: /Operação/i })).not.toHaveAttribute("aria-current");
   });
 
   it("marks nested section routes as active", () => {
@@ -59,8 +59,8 @@ describe("BottomNav", () => {
 
     render(<BottomNav />);
 
-    expect(screen.getByRole("button", { name: /Operação/i })).toHaveClass("text-primary-text");
-    expect(screen.getByRole("button", { name: /Início/i })).not.toHaveClass("text-primary-text");
+    expect(screen.getByRole("button", { name: /Operação/i })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: /Início/i })).not.toHaveAttribute("aria-current");
   });
 
   it("hides navigation during trip creation", () => {
