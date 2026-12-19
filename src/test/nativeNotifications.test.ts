@@ -82,3 +82,20 @@ describe("nativeNotifications na web", () => {
     });
   });
 });
+
+describe("nativeNotifications bordas", () => {
+  it("prompt-with-rationale vira prompt", async () => {
+    mocks.checkPermissions.mockResolvedValue({ display: "prompt-with-rationale" });
+    await expect(notificationPermissionState()).resolves.toBe("prompt");
+  });
+
+  it("web sem Notification é unsupported e não pede nem mostra", async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    vi.stubGlobal("Notification", undefined);
+    // jsdom pode manter a propriedade; remove pra simular WebView sem API.
+    delete (window as unknown as Record<string, unknown>).Notification;
+    await expect(notificationPermissionState()).resolves.toBe("unsupported");
+    await expect(requestNotificationPermission()).resolves.toBe(false);
+    await expect(showLocalNotification("Alerta", "oi")).resolves.toBeUndefined();
+  });
+});

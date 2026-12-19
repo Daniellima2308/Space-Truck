@@ -138,3 +138,26 @@ describe("nativeBridge na web", () => {
     expect(mocks.addListener).not.toHaveBeenCalled();
   });
 });
+
+describe("nativeBridge bordas", () => {
+  it("cancelar compartilhar não é erro; erro real sobe", async () => {
+    mocks.share.mockRejectedValueOnce(new Error("Share canceled"));
+    await expect(
+      saveOrShareFile(new Blob(["pdf"]), "relatorio.pdf", "Relatório"),
+    ).resolves.toBeUndefined();
+
+    mocks.share.mockRejectedValueOnce(new Error("sem app pra compartilhar"));
+    await expect(
+      saveOrShareFile(new Blob(["pdf"]), "relatorio.pdf", "Relatório"),
+    ).rejects.toThrow("sem app pra compartilhar");
+  });
+
+  it("copiar na web sem clipboard usa textarea", async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const exec = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { value: exec, configurable: true });
+    await copyText("oi");
+    expect(exec).toHaveBeenCalledWith("copy");
+  });
+});
