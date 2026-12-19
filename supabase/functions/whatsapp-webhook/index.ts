@@ -168,7 +168,8 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
           const {error:clearErr}=await db.from("whatsapp_sessions").update({
             pending_proposal:null,pending_expires_at:null,
             pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
-            updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
+            updated_at:new Date().toISOString()}).eq("phone_e164",msg.from)
+            .eq("updated_at",ctx.session_updated_at);
           if(clearErr)throw clearErr;
           await sendButtons(msg.from,sanitizeText(seen.text||"Olhei a foto, mas não achei notinha de despesa ou abastecimento.").text.slice(0,900),
             [{id:"atendimento",title:"Atendimento"},{id:"bino",title:"Lançar no Bino"}]);
@@ -180,7 +181,8 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
           const {error:clearErr}=await db.from("whatsapp_sessions").update({
             pending_proposal:null,pending_expires_at:null,
             pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
-            updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
+            updated_at:new Date().toISOString()}).eq("phone_e164",msg.from)
+            .eq("updated_at",ctx.session_updated_at);
           if(clearErr)throw clearErr;
           await send(msg.from,"Li a notinha, mas não achei viagem aberta. Abre a viagem no app e manda a foto de novo.");return;
         }

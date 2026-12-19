@@ -102,4 +102,23 @@ describe("WhatsAppLinkCard", () => {
       await screen.findByRole("button", { name: /gerar código/i }),
     ).toBeInTheDocument();
   });
+
+  it("revogação vale mesmo se a recarga falhar; conferir usa busy", async () => {
+    planMock.fetchMyPlan.mockResolvedValue(commandPlan);
+    linkMock.fetchWhatsAppLinkStatus
+      .mockResolvedValueOnce({
+        linked: true,
+        phoneMasked: "+55 ** *****-1396",
+        verifiedAt: "2026-12-19T12:00:00Z",
+      })
+      .mockRejectedValueOnce(new Error("offline"));
+    linkMock.revokeWhatsAppLink.mockResolvedValue(undefined);
+    render(<WhatsAppLinkCard />);
+    expect(await screen.findByText("+55 ** *****-1396")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /desvincular telefone/i }));
+    fireEvent.click(screen.getByRole("button", { name: /desvincular mesmo/i }));
+    expect(
+      await screen.findByRole("button", { name: /gerar código/i }),
+    ).toBeInTheDocument();
+  });
 });

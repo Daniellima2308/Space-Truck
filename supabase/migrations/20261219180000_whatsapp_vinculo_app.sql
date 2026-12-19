@@ -144,3 +144,25 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.claim_whatsapp_link(text,text) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_whatsapp_link(text,text) TO service_role;
+
+-- Contexto devolve updated_at da sessão: limpar proposta antiga só
+-- vale se ninguém gravou estado mais novo enquanto a foto era lida.
+DROP FUNCTION IF EXISTS public.whatsapp_context(text);
+CREATE FUNCTION public.whatsapp_context(p_phone text)
+RETURNS TABLE(user_id uuid, plan text, mode text, pending_proposal jsonb,
+  pending_expires_at timestamptz, pending_ambiguous_text text,
+  pending_ambiguous_expires_at timestamptz, last_record_table text, last_record_id uuid,
+  last_record_at timestamptz, human_until timestamptz, session_updated_at timestamptz)
+LANGUAGE sql SECURITY DEFINER SET search_path=public AS $$
+  SELECT l.user_id,
+    CASE WHEN EXISTS(SELECT 1 FROM public.user_plan_grants g
+      WHERE g.user_id=l.user_id AND g.plan='command'
+        AND g.starts_at<=now() AND g.ends_at>now()) THEN 'command' ELSE 'base' END,
+    COALESCE(s.mode,'support'), s.pending_proposal,s.pending_expires_at,s.pending_ambiguous_text,s.pending_ambiguous_expires_at,
+    s.last_record_table,s.last_record_id,s.last_record_at,s.human_until,s.updated_at
+  FROM (SELECT p_phone AS phone) p
+  LEFT JOIN public.whatsapp_links l ON l.phone_e164=p.phone AND l.revoked_at IS NULL
+  LEFT JOIN public.whatsapp_sessions s ON s.phone_e164=p.phone;
+$$;
+REVOKE ALL ON FUNCTION public.whatsapp_context(text) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.whatsapp_context(text) TO service_role;
