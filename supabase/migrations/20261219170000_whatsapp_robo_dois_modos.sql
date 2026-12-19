@@ -4,10 +4,12 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 CREATE TABLE IF NOT EXISTS public.whatsapp_links (
   user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  phone_e164 text NOT NULL UNIQUE CHECK (phone_e164 ~ '^55[0-9]{10,11}$'),
+  phone_e164 text NOT NULL CHECK (phone_e164 ~ '^55[0-9]{10,11}$'),
   verified_at timestamptz NOT NULL DEFAULT now(),
   revoked_at timestamptz
 );
+CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_links_phone_active_idx ON public.whatsapp_links(phone_e164) WHERE revoked_at IS NULL;
+CREATE TABLE IF NOT EXISTS public.whatsapp_link_attempts (phone_e164 text PRIMARY KEY, attempts integer NOT NULL DEFAULT 0, window_started_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS public.whatsapp_link_codes (
   user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
   code_hash text NOT NULL UNIQUE,
@@ -21,6 +23,7 @@ CREATE TABLE IF NOT EXISTS public.whatsapp_sessions (
   mode text NOT NULL DEFAULT 'support' CHECK (mode IN ('support','bino','human','ambiguous')),
   pending_proposal jsonb,
   pending_ambiguous_text text,
+  pending_ambiguous_expires_at timestamptz,
   pending_expires_at timestamptz,
   last_record_table text CHECK (last_record_table IN ('expenses','fuelings','freights')),
   last_record_id uuid,
@@ -43,12 +46,13 @@ CREATE TABLE IF NOT EXISTS public.whatsapp_support_tickets (
   status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','answered','closed')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE public.whatsapp_link_attempts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_link_codes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_support_tickets ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.whatsapp_links, public.whatsapp_link_codes,
+REVOKE ALL ON public.whatsapp_link_attempts, public.whatsapp_links, public.whatsapp_link_codes,
   public.whatsapp_sessions, public.whatsapp_events,
   public.whatsapp_support_tickets FROM PUBLIC, anon, authenticated;
 
@@ -59,7 +63,7 @@ DECLARE v_code text; v_try integer:=0;
 BEGIN
   IF auth.uid() IS NULL THEN RAISE EXCEPTION 'auth required'; END IF;
   LOOP
-    v_try:=v_try+1; v_code:=lpad((floor(random()*1000000))::int::text,6,'0');
+    v_try:=v_try+1; v_code:=lpad(((get_byte(gen_random_bytes(3),0)*65536+get_byte(gen_random_bytes(3),1)*256+get_byte(gen_random_bytes(3),2))%1000000)::text,6,'0');
     BEGIN
       INSERT INTO public.whatsapp_link_codes(user_id,code_hash,expires_at,attempts)
       VALUES(auth.uid(), encode(digest(v_code,'sha256'),'hex'), now()+interval '10 minutes',0)
@@ -86,8 +90,14 @@ GRANT EXECUTE ON FUNCTION public.revoke_whatsapp_link() TO authenticated;
 -- Só service_role (webhook assinado) reivindica código.
 CREATE OR REPLACE FUNCTION public.claim_whatsapp_link(p_phone text,p_code text)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=public,extensions AS $$
-DECLARE v_user uuid;
+DECLARE v_user uuid; v_attempts integer;
 BEGIN
+  INSERT INTO public.whatsapp_link_attempts(phone_e164,attempts,window_started_at)
+  VALUES(p_phone,1,now()) ON CONFLICT(phone_e164) DO UPDATE SET
+    attempts=CASE WHEN whatsapp_link_attempts.window_started_at<now()-interval '10 minutes' THEN 1 ELSE whatsapp_link_attempts.attempts+1 END,
+    window_started_at=CASE WHEN whatsapp_link_attempts.window_started_at<now()-interval '10 minutes' THEN now() ELSE whatsapp_link_attempts.window_started_at END
+  RETURNING attempts INTO v_attempts;
+  IF v_attempts>5 THEN RETURN NULL; END IF;
   SELECT user_id INTO v_user FROM public.whatsapp_link_codes
    WHERE code_hash=encode(digest(p_code,'sha256'),'hex')
      AND expires_at>now() AND attempts<5
@@ -112,14 +122,15 @@ GRANT EXECUTE ON FUNCTION public.claim_whatsapp_link(text,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.whatsapp_context(p_phone text)
 RETURNS TABLE(user_id uuid, plan text, mode text, pending_proposal jsonb,
-  pending_expires_at timestamptz, pending_ambiguous_text text, last_record_table text, last_record_id uuid,
+  pending_expires_at timestamptz, pending_ambiguous_text text,
+  pending_ambiguous_expires_at timestamptz, last_record_table text, last_record_id uuid,
   last_record_at timestamptz, human_until timestamptz)
 LANGUAGE sql SECURITY DEFINER SET search_path=public AS $$
   SELECT l.user_id,
     CASE WHEN EXISTS(SELECT 1 FROM public.user_plan_grants g
       WHERE g.user_id=l.user_id AND g.plan='command'
         AND g.starts_at<=now() AND g.ends_at>now()) THEN 'command' ELSE 'base' END,
-    COALESCE(s.mode,'support'), s.pending_proposal,s.pending_expires_at,s.pending_ambiguous_text,
+    COALESCE(s.mode,'support'), s.pending_proposal,s.pending_expires_at,s.pending_ambiguous_text,s.pending_ambiguous_expires_at,
     s.last_record_table,s.last_record_id,s.last_record_at,s.human_until
   FROM (SELECT p_phone AS phone) p
   LEFT JOIN public.whatsapp_links l ON l.phone_e164=p.phone AND l.revoked_at IS NULL

@@ -17,24 +17,29 @@ async function send(to:string,body:string):Promise<boolean>{
     body:JSON.stringify({messaging_product:"whatsapp",to,type:"text",text:{body:body.slice(0,4000)}})});
   return r.ok;
 }
-async function notifyHuman(phone:string,message:string){
+async function notifyHuman(phone:string,message:string):Promise<boolean>{
   const key=env("RESEND_API_KEY"),from=env("WAITLIST_EMAIL_FROM");
   const to=env("SUPPORT_NOTIFY_EMAIL")||"contato@spacetruckapp.com";
-  if(!key||!from)return;
-  await fetch("https://api.resend.com/emails",{method:"POST",
+  if(!key||!from)return false;
+  const r=await fetch("https://api.resend.com/emails",{method:"POST",
     headers:{Authorization:`Bearer ${key}`,"Content-Type":"application/json"},
     body:JSON.stringify({from,to:[to],subject:"[Space Truck] atendimento WhatsApp",
-      text:`Telefone: ${phone}\n\n${message}\n\nResponder pelo WhatsApp Business oficial.`})}).catch(()=>null);
+      text:`Telefone: ${phone}\n\n${message}\n\nResponder pelo WhatsApp Business oficial.`})}).catch(()=>null); return Boolean(r?.ok);
 }
 type Db=ReturnType<typeof createClient>;
+async function allRows(db:Db,table:string,ids:string[]){
+  const out:Record<string,unknown>[]=[];
+  for(let from=0;;from+=1000){const {data,error}=await db.from(table).select("*").in("trip_id",ids).range(from,from+999);
+    if(error)throw error; out.push(...((data??[]) as Record<string,unknown>[]));
+    if(!data||data.length<1000)break;}
+  return out;
+}
 async function reprocessFuel(db:Db,userId:string,tripId:string){
   const {data:trip}=await db.from("trips").select("vehicle_id").eq("id",tripId).eq("user_id",userId).maybeSingle();
   if(!trip?.vehicle_id)return;
   const {data:trips}=await db.from("trips").select("id").eq("vehicle_id",trip.vehicle_id).eq("user_id",userId).limit(10000);
   const ids=(trips??[]).map((t:{id:string})=>t.id); if(!ids.length)return;
-  const [{data:freights},{data:fuelings}]=await Promise.all([
-    db.from("freights").select("trip_id,km_initial,status").in("trip_id",ids).limit(10000),
-    db.from("fuelings").select("*").in("trip_id",ids).limit(10000)]);
+  const [freights,fuelings]=await Promise.all([allRows(db,"freights",ids),allRows(db,"fuelings",ids)]);
   const tripObjs=ids.map((id:string)=>({id,
     fuelings:(fuelings??[]).filter((f:Record<string,unknown>)=>f.trip_id===id).map((f:Record<string,unknown>)=>({kmCurrent:f.km_current as number})),
     freights:(freights??[]).filter((f:Record<string,unknown>)=>f.trip_id===id).map((f:Record<string,unknown>)=>({kmInitial:f.km_initial as number,status:f.status as string}))}));
@@ -44,13 +49,13 @@ async function reprocessFuel(db:Db,userId:string,tripId:string){
       liters:f.liters as number,kmCurrent:f.km_current as number,fullTank:(f.full_tank as boolean)??false,date:f.date as string,
       receiptUrl:f.receipt_url as string|null,originalTotalValue:f.original_total_value as number|null}))});
   const fids=(fuelings??[]).map((f:Record<string,unknown>)=>f.id as string);
-  if(fids.length)await db.from("expenses").delete().in("source_fueling_id",fids);
-  for(const c of plan)await db.from("fuelings").update({total_value:c.effectiveTripValue,
+  if(fids.length){const {error}=await db.from("expenses").delete().in("source_fueling_id",fids); if(error)throw error;}
+  for(const c of plan){const {error}=await db.from("fuelings").update({total_value:c.effectiveTripValue,
     price_per_liter:c.pricePerLiter,average:c.average,allocated_value:c.allocatedValue,
-    original_total_value:c.originalTotalValue}).eq("id",c.id).eq("user_id",userId);
+    original_total_value:c.originalTotalValue}).eq("id",c.id).eq("user_id",userId); if(error)throw error;}
   const rateio=plan.flatMap(c=>c.rateioExpenses.map(e=>({trip_id:e.tripId,user_id:userId,
     category:"combustivel_rateio",description:e.description,value:e.value,date:e.date,source_fueling_id:e.sourceFuelingId})));
-  if(rateio.length)await db.from("expenses").insert(rateio);
+  if(rateio.length){const {error}=await db.from("expenses").insert(rateio); if(error)throw error;}
 }
 Deno.serve(async(req)=>{
   const url=new URL(req.url);
@@ -75,7 +80,9 @@ Deno.serve(async(req)=>{
       const {data:ev}=await db.from("whatsapp_events").select("status,created_at").eq("message_id",msg.id).maybeSingle();
       if(ev?.status==="done")return;
       if(ev?.status==="processing"&&Date.now()-new Date(ev.created_at).getTime()<120000)return;
-      await db.from("whatsapp_events").update({status:"processing",created_at:new Date().toISOString()}).eq("message_id",msg.id);
+      const {data:claimed}=await db.from("whatsapp_events").update({status:"processing",created_at:new Date().toISOString()})
+        .eq("message_id",msg.id).eq("status",ev.status).eq("created_at",ev.created_at).select("message_id");
+      if(!claimed?.length)continue;
     } else if(evErr){ return new Response("event store failed",{status:500}); }
     try{ await processMessage(db,msg); }
     catch{ await db.from("whatsapp_events").update({status:"failed"}).eq("message_id",msg.id);
@@ -102,7 +109,8 @@ async function processMessage(db:Db,msg:{id:string;from:string;type:string;text:
       return;
     }
     if(ctx?.pending_proposal&&isCancel(msg.text)){
-      await db.from("whatsapp_sessions").update({pending_proposal:null,pending_expires_at:null,updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
+      const {error}=await db.from("whatsapp_sessions").update({pending_proposal:null,pending_expires_at:null,updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
+      if(error)throw error;
       await send(msg.from,"Cancelado. Nada foi lançado."); return;
     }
     if(linkedCommand&&isUndo(msg.text)){
@@ -122,33 +130,35 @@ async function processMessage(db:Db,msg:{id:string;from:string;type:string;text:
         pending_proposal:null,pending_expires_at:null,
         human_until:new Date(Date.now()+24*3600_000).toISOString(),updated_at:new Date().toISOString()});
       await db.from("whatsapp_support_tickets").insert({user_id:ctx?.user_id??null,phone_e164:msg.from,message:msg.text||`[${msg.type}]`});
-      await notifyHuman(msg.from,msg.text||`[${msg.type}]`);
-      await send(msg.from,"Chamei atendimento humano. Nada foi lançado. Pra voltar ao Bino depois, responde BINO.");
+      const notified=await notifyHuman(msg.from,msg.text||`[${msg.type}]`);
+      await send(msg.from,notified?"Chamei atendimento humano.":"Registrei teu pedido de atendimento.  Nada foi lançado. Pra voltar ao Bino depois, responde BINO.");
       return;
     }
     const choice=msg.text.trim().toLowerCase();
-    if(ctx?.pending_ambiguous_text&&(choice==="lançamento"||choice==="lancamento")){
+    const ambValid=ctx?.pending_ambiguous_text&&ctx?.pending_ambiguous_expires_at&&new Date(ctx.pending_ambiguous_expires_at)>new Date();
+    if(ambValid&&linkedCommand&&(choice==="lançamento"||choice==="lancamento")){
       msg={...msg,text:ctx.pending_ambiguous_text.replace(/^(como|onde|quando|quanto|qual|quais|por que|porque)\s+/i,"")};
       await db.from("whatsapp_sessions").update({pending_ambiguous_text:null}).eq("phone_e164",msg.from);
       // cai no modo bino abaixo com a mensagem original
-    } else if(ctx?.pending_ambiguous_text&&(choice==="dúvida"||choice==="duvida")){
+    } else if(ambValid&&(choice==="dúvida"||choice==="duvida")){
       await db.from("whatsapp_sessions").update({pending_ambiguous_text:null}).eq("phone_e164",msg.from);
       await send(msg.from,supportReply(ctx.pending_ambiguous_text)); return;
     } else if(mode==="ambiguous"){
-      await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx?.user_id??null,mode:"ambiguous",pending_ambiguous_text:msg.text,updated_at:new Date().toISOString()});
+      await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx?.user_id??null,mode:"ambiguous",pending_ambiguous_text:msg.text,pending_ambiguous_expires_at:new Date(Date.now()+10*60_000).toISOString(),updated_at:new Date().toISOString()});
       await send(msg.from,"Quer lançar na viagem ou tirar dúvida? Responde LANÇAMENTO ou DÚVIDA. Não gravei nada.");
       return;
     }
-    const effectiveMode=(ctx?.pending_ambiguous_text&&(choice==="lançamento"||choice==="lancamento"))?"bino":mode;
+    const effectiveMode=(ambValid&&linkedCommand&&(choice==="lançamento"||choice==="lancamento"))?"bino":mode;
     if(effectiveMode==="bino"){
       const {data:trip}=await db.from("trips").select("id").eq("user_id",ctx.user_id).eq("status","open")
         .order("created_at",{ascending:false}).limit(1).maybeSingle();
       if(!trip){await send(msg.from,"Não achei viagem aberta. Abre a viagem no app e manda de novo.");return;}
       const proposal=parseProposal(msg.text,{tripId:trip.id,tripLabel:"Viagem aberta"});
       if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Manda valor e tipo, por exemplo: gastei 200 de pedágio. Abastecimento precisa litros/km e tanque cheio ou parcial.");return;}
-      await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
+      const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
         pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
         updated_at:new Date().toISOString()});
+      if(upErr)throw upErr;
       await send(msg.from,`Confere: ${proposal.kind} de R$ ${proposal.value.toFixed(2).replace(".",",")} na viagem aberta. Responde CONFIRMAR pra gravar ou CANCELAR.`);
       return;
     }

@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { extractLinkCode,isConfirm,isUndo,normalizePhone,parseMetaWebhook,routeIntent,verifyMetaSignature } from "./whatsapp.ts";
+import { extractLinkCode,isCancel,isConfirm,isUndo,normalizePhone,parseMetaWebhook,routeIntent,verifyMetaSignature } from "./whatsapp.ts";
 Deno.test("roteador separa dúvida, lançamento e humano",()=>{
   assertEquals(routeIntent("gastei 200 de pedágio",true),"bino");
   assertEquals(routeIntent("como lanço 200 de pedágio?",true),"ambiguous");
@@ -9,7 +9,7 @@ Deno.test("roteador separa dúvida, lançamento e humano",()=>{
 Deno.test("telefone e código",()=>{
   assertEquals(normalizePhone("(51) 98039-1396"),"5551980391396");
   assertEquals(extractLinkCode("VINCULAR 123456"),"123456");
-  assert(isConfirm("confirmar")); assert(isUndo("desfazer"));
+  assert(isConfirm("Sim!")); assert(isCancel("cancelar.")); assert(isUndo("desfazer"));
 });
 Deno.test("payload Meta texto e botão",()=>{
   const msgs=parseMetaWebhook({entry:[{changes:[{value:{messages:[
@@ -24,5 +24,5 @@ Deno.test("assinatura HMAC",async()=>{
   const sig=[...new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw)))]
     .map(b=>b.toString(16).padStart(2,"0")).join("");
   assert(await verifyMetaSignature(raw,`sha256=${sig}`,secret));
-  assertEquals(await verifyMetaSignature(raw,"sha256=00",secret),false);
+  assertEquals(await verifyMetaSignature(raw,"sha256="+"0".repeat(64),secret),false);
 });

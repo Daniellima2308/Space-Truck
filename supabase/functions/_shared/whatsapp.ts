@@ -6,11 +6,11 @@ export function normalizePhone(value: string): string | null {
   return /^55\d{10,11}$/.test(withCountry) ? withCountry : null;
 }
 export function normalizeText(value: string): string {
-  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g, " ").trim();
 }
 const HUMAN = /\b(atendimento|humano|pessoa|suporte|problema|cobranca|reembolso|cancelar assinatura|falar com alguem)\b/;
 const SUPPORT = /^(como|onde|quando|quanto|qual|quais|por que|porque|duvida|ajuda)\b|\b(como funciona|nao consigo|erro|nao abre|nao entra)\b/;
-const LAUNCH = /\b(lanca|lance|registra|anota|gastei|paguei|abasteci|despesa|gasto|frete|diesel|pedagio|alimentacao|hospedagem|estacionamento|multa|manutencao)\b/;
+const LAUNCH = /\b(lanca|lance|lancar|registra|registrar|anota|anotar|gastei|paguei|pagar|abasteci|abastecer|despesa|gasto|frete|diesel|pedagio|alimentacao|hospedagem|estacionamento|multa|manutencao)\b/;
 export function routeIntent(text: string, linkedCommand: boolean): WhatsAppMode {
   const n = normalizeText(text);
   if (HUMAN.test(n)) return "human";

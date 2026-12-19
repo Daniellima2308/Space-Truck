@@ -12,7 +12,7 @@ Um número oficial, dois modos. Número dedicado informado por Daniel:
   avisa Daniel por e-mail, pausa lançamentos por 24 horas e não grava.
 - Ambíguo: pergunta lançamento ou dúvida, sem gravar.
 - Sem vínculo ou sem Command: só dúvida/atendimento.
-- Vínculo: app gera código de 6 dígitos válido por 10 minutos com
+- Vínculo: RPC autenticada gera código (tela do app pendente) de 6 dígitos válido por 10 minutos com
   `create_whatsapp_link_code`; usuário manda `VINCULAR 123456`.
   Telefone único por conta, revogável com `revoke_whatsapp_link`.
 
@@ -21,8 +21,7 @@ Um número oficial, dois modos. Número dedicado informado por Daniel:
 Webhook `whatsapp-webhook` com `verify_jwt=false` porque a Meta não
 manda JWT Supabase. A trava é assinatura `X-Hub-Signature-256`
 (HMAC SHA-256 com App Secret), verificação GET por verify token,
-idempotência por `message_id`, tabelas sem acesso de cliente e RPCs
-de escrita só para `service_role`. Confirmação confere vínculo,
+idempotência por `message_id`, tabelas sem acesso de cliente e RPCs de escrita do webhook só para `service_role`; gerar/revogar código é RPC autenticada do próprio usuário. Confirmação confere vínculo,
 Command vigente, proposta pendente não vencida e viagem aberta na
 mesma transação. Nunca pedir senha, CPF, placa ou código de login.
 
@@ -32,8 +31,9 @@ mesma transação. Nunca pedir senha, CPF, placa ou código de login.
    Phone Number ID e token permanente de System User.
 2. Secrets Supabase: `WHATSAPP_VERIFY_TOKEN` (inventado por Daniel),
    `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`,
-   `WHATSAPP_PHONE_NUMBER_ID`. Nunca colar segredo no chat/repo.
-3. Aplicar migration, deploy da função pelo workflow e cadastrar
+   `WHATSAPP_PHONE_NUMBER_ID`, mais `RESEND_API_KEY`,
+   `WAITLIST_EMAIL_FROM` e `SUPPORT_NOTIFY_EMAIL` já existentes. Nunca colar segredo no chat/repo.
+3. Aplicar migration, deploy da função pelo dashboard/CLI (workflow ainda sem opção por falta de permissão) e cadastrar
    webhook `https://<projeto>.supabase.co/functions/v1/whatsapp-webhook`,
    campo `messages`.
 4. Testar com número de Daniel: dúvida, atendimento, vínculo,
@@ -51,7 +51,7 @@ determinístico. Conferir tabela vigente antes de orçar.
 
 ## Limites desta entrega
 
-Texto e botões. Áudio/foto ainda não lançam; caem em dúvida ou
+Texto; botões interativos de saída ainda não. Áudio/foto ainda não lançam; caem em dúvida ou
 atendimento. Tela de gerar código no app é passo seguinte. Resposta
 humana sai pelo WhatsApp Business oficial; ticket e aviso por e-mail
 já ficam registrados.
