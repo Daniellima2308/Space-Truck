@@ -4402,7 +4402,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     warmTimerRef.current = window.setTimeout(stopWarmStream, 90000);
   }, [stopWarmStream]);
   const prewarmMic = useCallback(() => {
-    if (warmStreamRef.current || warmPromiseRef.current || mediaStreamRef.current) return;
+    if (warmStreamRef.current !== null || warmPromiseRef.current !== null || mediaStreamRef.current !== null) return;
     if (!navigator.mediaDevices?.getUserMedia || !navigator.permissions?.query) return;
     warmPromiseRef.current = (async () => {
       try {
@@ -4432,7 +4432,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     }
     warmStreamRef.current = null;
     const pending = warmPromiseRef.current;
-    if (pending) {
+    if (pending !== null) {
       const stream = await pending;
       if ((stream?.getAudioTracks?.() ?? stream?.getTracks() ?? []).some((track) => track.readyState === "live")) {
         if (warmStreamRef.current === stream) warmStreamRef.current = null;
@@ -4933,7 +4933,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     try {
       // Sem stream quente nem pré-aquecimento em andamento, chama
       // getUserMedia já neste tick — nenhum atraso extra.
-      if (warmStreamRef.current || warmPromiseRef.current) {
+      if (warmStreamRef.current !== null || warmPromiseRef.current !== null) {
         stream = await takeWarmStream();
         // Cancelou/saiu enquanto pré-aquecia: não reabre o mic
         // fora de vista (Codex, PR #377).

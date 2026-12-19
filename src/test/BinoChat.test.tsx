@@ -1605,6 +1605,8 @@ describe("cobertura do chat do Bino", () => {
       // Apertar reusou a stream quente: nenhuma segunda abertura.
       expect(getUserMedia).toHaveBeenCalledTimes(1);
       expect(FakeMediaRecorder.instances[0].state).toBe("recording");
+      fireEvent.click(screen.getByRole("button", { name: /Cancelar gravação/i }));
+      expect(track.stop).toHaveBeenCalled();
     });
 
     it("sem permissão concedida não pré-aquece e após enviar reusa a stream quente", async () => {
