@@ -436,7 +436,9 @@ function BinoRecordingBar({
   // Foco não se perde na troca campo↔barra (gitar, PR #307): entra
   // no botão de enviar e volta pro microfone ao sair da gravação.
   useEffect(() => {
-    sendRef.current?.focus({ preventScroll: true });
+    if (!pending) sendRef.current?.focus({ preventScroll: true });
+  }, [pending]);
+  useEffect(() => {
     return () => {
       window.requestAnimationFrame(() => {
         document
@@ -4849,7 +4851,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         // Saiu da conversa enquanto a permissão estava pendente:
         // solta o microfone e não começa a gravar fora de vista.
         stream.getTracks().forEach((track) => track.stop());
-        setPending(false);
+        // Pedido velho não apaga o pending de um pedido novo.
         return;
       }
       const chunks: Blob[] = [];
@@ -4969,8 +4971,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       }, 1000);
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
-      setPending(false);
       if (recordingRequestRef.current !== requestId) return;
+      setPending(false);
       // Recorder nem começou: não deixa o analisador rodando sozinho.
       if (levelRafRef.current !== null) {
         window.cancelAnimationFrame(levelRafRef.current);
@@ -5163,7 +5165,6 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       // Toque anterior sem soltar ouvido (diálogo do sistema,
       // gesto da borda): não trava o segurar pra sempre.
       if (holdMicRef.current) {
-        if (Date.now() - holdMicRef.current.pressedAt < 70_000) return;
         holdMicRef.current.cleanup();
         holdMicRef.current = null;
         setHoldMicRecording(false);
