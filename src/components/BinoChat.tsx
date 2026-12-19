@@ -2093,6 +2093,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   const warmStreamRef = useRef<MediaStream | null>(null);
   const warmPromiseRef = useRef<Promise<MediaStream | null> | null>(null);
   const warmTimerRef = useRef<number | null>(null);
+  const warmGenerationRef = useRef(0);
   const micPressAtRef = useRef(0);
   const recordingTimerRef = useRef<number | null>(null);
   const recordingSecondsRef = useRef(0);
@@ -4383,6 +4384,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   };
 
   const stopWarmStream = useCallback(() => {
+    warmGenerationRef.current += 1;
     if (warmTimerRef.current !== null) window.clearTimeout(warmTimerRef.current);
     warmTimerRef.current = null;
     warmStreamRef.current?.getTracks().forEach((track) => track.stop());
@@ -4402,14 +4404,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     warmTimerRef.current = window.setTimeout(stopWarmStream, 90000);
   }, [stopWarmStream]);
   const prewarmMic = useCallback(() => {
+    if (!userId) return;
     if (warmStreamRef.current !== null || warmPromiseRef.current !== null || mediaStreamRef.current !== null) return;
     if (!navigator.mediaDevices?.getUserMedia || !navigator.permissions?.query) return;
-    warmPromiseRef.current = (async () => {
+    const generation = warmGenerationRef.current;
+    const promise = (async (): Promise<MediaStream | null> => {
       try {
         const permission = await navigator.permissions.query({ name: "microphone" as PermissionName });
-        if (permission.state !== "granted") return null;
+        if (permission.state !== "granted" || warmGenerationRef.current !== generation) return null;
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        if (warmPromiseRef.current === null) {
+        if (warmGenerationRef.current !== generation) {
           stream.getTracks().forEach((track) => track.stop());
           return null;
         }
@@ -4418,10 +4422,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       } catch {
         return null;
       } finally {
-        warmPromiseRef.current = null;
+        if (warmPromiseRef.current === promise) warmPromiseRef.current = null;
       }
     })();
-  }, [keepWarmStream]);
+    warmPromiseRef.current = promise;
+  }, [keepWarmStream, userId]);
   const takeWarmStream = useCallback(async (): Promise<MediaStream | null> => {
     const warm = warmStreamRef.current;
     if ((warm?.getAudioTracks?.() ?? warm?.getTracks() ?? []).some((track) => track.readyState === "live")) {
@@ -4863,6 +4868,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // dentro de useEffect é o que a Codacy aponta como performance.
   const stopRecordingOnLeave = () => {
     cancelRecording();
+    stopWarmStream();
   };
 
   // Trocar de conta (ou sair) durante a gravação cancela o gravador,
