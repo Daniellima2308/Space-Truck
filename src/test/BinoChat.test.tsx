@@ -1487,7 +1487,10 @@ describe("cobertura do chat do Bino", () => {
     const originalCreateObjectURL = URL.createObjectURL;
     const originalRevokeObjectURL = URL.revokeObjectURL;
 
-    const setupAudio = (getUserMedia: ReturnType<typeof vi.fn>) => {
+    const setupAudio = (
+      getUserMedia: ReturnType<typeof vi.fn>,
+      options: { audioContextState?: string; analyserValue?: number } = {},
+    ) => {
       FakeMediaRecorder.instances = [];
       Object.defineProperty(window, "MediaRecorder", {
         configurable: true,
@@ -1501,12 +1504,24 @@ describe("cobertura do chat do Bino", () => {
         configurable: true,
         value: { getUserMedia },
       });
+      const audioContexts: Array<{
+        state: string;
+        onstatechange: (() => void) | null;
+        resume: ReturnType<typeof vi.fn>;
+      }> = [];
       class FakeAudioContext {
+        state = options.audioContextState ?? "running";
+        onstatechange: (() => void) | null = null;
+        resume = vi.fn(() => Promise.resolve());
+        constructor() {
+          audioContexts.push(this);
+        }
         createMediaStreamSource() { return { connect: vi.fn() }; }
         createAnalyser() {
           return {
             fftSize: 0, frequencyBinCount: 128,
-            getByteTimeDomainData: (data: Uint8Array) => data.fill(200),
+            getByteTimeDomainData: (data: Uint8Array) =>
+              data.fill(options.analyserValue ?? 200),
           };
         }
         close() { return Promise.resolve(); }
@@ -1514,6 +1529,7 @@ describe("cobertura do chat do Bino", () => {
       Object.defineProperty(window, "AudioContext", {
         configurable: true, value: FakeAudioContext,
       });
+      return { audioContexts };
     };
 
     afterEach(() => {
@@ -3254,6 +3270,218 @@ describe("cobertura do chat do Bino", () => {
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
       expect(await screen.findByText(/gravação parou sozinha/i)).toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("analisador suspenso não acusa silêncio nem descarta a fala gravada", async () => {
+      const track = { stop: vi.fn(), readyState: "live", muted: false };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia, { audioContextState: "suspended", analyserValue: 128 });
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(7000);
+        });
+        expect(screen.queryByText(/Não tô ouvindo nada/i)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => {});
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("analisador interrompido no meio invalida a prova de silêncio", async () => {
+      const track = { stop: vi.fn(), readyState: "live", muted: false };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      const { audioContexts } = setupAudio(getUserMedia, { analyserValue: 128 });
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(3000);
+        });
+        expect(screen.getAllByText(/Não tô ouvindo nada/i).length).toBeGreaterThan(0);
+        act(() => {
+          audioContexts[0].state = "interrupted";
+          audioContexts[0].onstatechange?.();
+          vi.advanceTimersByTime(200);
+        });
+        expect(screen.queryByText(/Não tô ouvindo nada/i)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => {});
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("silêncio real com analisador rodando continua sem enviar", async () => {
+      const track = { stop: vi.fn(), readyState: "live", muted: false };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia, { analyserValue: 128 });
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["silêncio"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(7000);
+        });
+        expect(screen.getAllByText(/Não tô ouvindo nada/i).length).toBeGreaterThan(0);
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => {});
+        expect(screen.getByText(/Não ouvi fala nesse áudio/i)).toBeInTheDocument();
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("fala baixa acima do ruído não vira aviso de silêncio", async () => {
+      const track = { stop: vi.fn(), readyState: "live", muted: false };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      // Desvio de 2/128: fala baixa, mas audível e acima do zero digital.
+      setupAudio(getUserMedia, { analyserValue: 130 });
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(7000);
+        });
+        expect(screen.queryByText(/Não tô ouvindo nada/i)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => {});
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("mute no meio invalida a prova na hora, parar antes do RAF envia", async () => {
+      const track: {
+        stop: ReturnType<typeof vi.fn>; readyState: string; muted: boolean;
+        onmute: (() => void) | null; onunmute: (() => void) | null;
+      } = { stop: vi.fn(), readyState: "live", muted: false, onmute: null, onunmute: null };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track], getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia, { analyserValue: 128 });
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(3000);
+        });
+        expect(screen.getAllByText(/Não tô ouvindo nada/i).length).toBeGreaterThan(0);
+        act(() => { track.muted = true; track.onmute?.(); });
+        expect(screen.queryByText(/Não tô ouvindo nada/i)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => {});
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("lacuna entre amostras do analisador invalida a prova de silêncio", async () => {
+      const track = { stop: vi.fn(), readyState: "live", muted: false };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track], getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia, { analyserValue: 128 });
+      vi.useFakeTimers();
+      const rafCallbacks: FrameRequestCallback[] = [];
+      const originalRaf = window.requestAnimationFrame;
+      window.requestAnimationFrame = (cb) => { rafCallbacks.push(cb); return rafCallbacks.length; };
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          // Amostras regulares por 3s: aviso de silêncio liga.
+          for (let t = 16; t <= 3000; t += 16) rafCallbacks.shift()?.(t);
+          vi.advanceTimersByTime(3000);
+          rafCallbacks.shift()?.(3200);
+        });
+        expect(screen.getAllByText(/Não tô ouvindo nada/i).length).toBeGreaterThan(0);
+        act(() => {
+          // RAF estrangulado: próxima amostra só 2s depois, contexto running.
+          rafCallbacks.shift()?.(5000);
+          rafCallbacks.shift()?.(5016);
+        });
+        expect(screen.queryByText(/Não tô ouvindo nada/i)).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => {});
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        window.requestAnimationFrame = originalRaf;
+        vi.useRealTimers();
+      }
+    });
+
+    it("microfone mutado pelo aparelho falha visível em vez de fingir gravação", async () => {
+      const track: {
+        stop: ReturnType<typeof vi.fn>;
+        readyState: string;
+        muted: boolean;
+        onmute: (() => void) | null;
+        onunmute: (() => void) | null;
+      } = {
+        stop: vi.fn(), readyState: "live", muted: false, onmute: null, onunmute: null,
+      };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia, { analyserValue: 128 });
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        act(() => {
+          track.muted = true;
+          track.onmute?.();
+          vi.advanceTimersByTime(1600);
+        });
+        expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+        expect(screen.getByText(/microfone foi silenciado pelo aparelho/i)).toBeInTheDocument();
+        expect(track.stop).toHaveBeenCalled();
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("teto de 60s vale pelo relógio, mesmo com timer atrasado em segundo plano", async () => {
