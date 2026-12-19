@@ -1,0 +1,76 @@
+name: Android APK (teste)
+
+# Gera o APK debug instalável do Space Truck (Capacitor) pra teste no
+# aparelho antes da Play Store. Assinatura de teste; a chave de upload
+# da loja entra numa etapa posterior, nunca neste workflow.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "capacitor.config.ts"
+      - "scripts/prepare-mobile.mjs"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk-debug:
+    name: APK debug
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Build web + sync Capacitor
+        run: npm run build:mobile
+
+      # PNGs de ícone/splash e o gradle-wrapper.jar são binários e não
+      # vivem no repo (push pelo conector só grava texto): gerados aqui.
+      - name: Gerar ícones e splash
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 scripts/generate-android-icons.py
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.8.2"
+
+      - name: Build APK debug
+        working-directory: android
+        run: gradle assembleDebug --console=plain
+
+      - name: Publicar APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: space-truck-apk-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
