@@ -13,6 +13,7 @@ on:
           - calculate-toll
           - send-contact-email
           - bino
+          - notify-waitlist-batch
 
 permissions:
   contents: read
