@@ -1672,6 +1672,14 @@ describe("cobertura do chat do Bino", () => {
       }
     });
 
+    // MouseEvent com pointerId: jsdom não tem PointerEvent com
+    // clientX, e sem pointerId o filtro de dedo não é exercitado.
+    const pointerEvent = (type: string, clientX: number, pointerId = 11) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX, clientY: 600 });
+      Object.defineProperty(event, "pointerId", { value: pointerId });
+      return event;
+    };
+
     it("segurar e deslizar pra esquerda cancela na caixinha, sem enviar", async () => {
       vi.useFakeTimers();
       try {
@@ -1682,7 +1690,7 @@ describe("cobertura do chat do Bino", () => {
         render(<BinoChat />);
         swipeSideToComposer();
         const mic = screen.getByTestId("bino-mini-mic");
-        fireEvent(mic, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+        fireEvent(mic, pointerEvent("pointerdown", 300));
         await act(async () => { await Promise.resolve(); });
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Desliza pra cancelar/i);
         const recorder = FakeMediaRecorder.instances[0];
@@ -1690,9 +1698,9 @@ describe("cobertura do chat do Bino", () => {
           recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
           vi.advanceTimersByTime(1500);
         });
-        fireEvent(window, new MouseEvent("pointermove", { bubbles: true, clientX: 210, clientY: 600 }));
+        fireEvent(window, pointerEvent("pointermove", 210));
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
-        fireEvent(window, new MouseEvent("pointerup", { bubbles: true, clientX: 210, clientY: 600 }));
+        fireEvent(window, pointerEvent("pointerup", 210));
         await act(async () => { await Promise.resolve(); });
         expect(callBinoAudioMock).not.toHaveBeenCalled();
         expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
@@ -1711,18 +1719,18 @@ describe("cobertura do chat do Bino", () => {
         setupAudio(getUserMedia);
         openChat();
         const mic = screen.getByTestId("bino-chat-mic");
-        fireEvent(mic, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+        fireEvent(mic, pointerEvent("pointerdown", 300, 12));
         await act(async () => { await Promise.resolve(); });
         const recorder = FakeMediaRecorder.instances[0];
         act(() => {
           recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
           vi.advanceTimersByTime(1500);
         });
-        fireEvent(window, new MouseEvent("pointermove", { bubbles: true, clientX: 200, clientY: 600 }));
+        fireEvent(window, pointerEvent("pointermove", 200, 12));
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
-        fireEvent(window, new MouseEvent("pointermove", { bubbles: true, clientX: 295, clientY: 600 }));
+        fireEvent(window, pointerEvent("pointermove", 295, 12));
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Desliza pra cancelar/i);
-        fireEvent(window, new MouseEvent("pointerup", { bubbles: true, clientX: 295, clientY: 600 }));
+        fireEvent(window, pointerEvent("pointerup", 295, 12));
         await act(async () => { await Promise.resolve(); });
         expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
       } finally {
@@ -1739,19 +1747,19 @@ describe("cobertura do chat do Bino", () => {
         setupAudio(getUserMedia);
         openChat();
         const mic = screen.getByTestId("bino-chat-mic");
-        fireEvent(mic, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+        fireEvent(mic, pointerEvent("pointerdown", 300, 13));
         await act(async () => { await Promise.resolve(); });
         const recorder = FakeMediaRecorder.instances[0];
         act(() => {
           recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
         });
-        fireEvent(window, new MouseEvent("pointermove", { bubbles: true, clientX: 200, clientY: 600 }));
+        fireEvent(window, pointerEvent("pointermove", 200, 13));
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
         act(() => { vi.advanceTimersByTime(61_000); });
         await act(async () => { await Promise.resolve(); });
         expect(callBinoAudioMock).not.toHaveBeenCalled();
         expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
-        fireEvent(window, new MouseEvent("pointerup", { bubbles: true, clientX: 200, clientY: 600 }));
+        fireEvent(window, pointerEvent("pointerup", 200, 13));
         await act(async () => { await Promise.resolve(); });
         expect(callBinoAudioMock).not.toHaveBeenCalled();
       } finally {

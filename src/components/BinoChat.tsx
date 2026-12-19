@@ -4762,6 +4762,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       holdMicRef.current?.cleanup();
       holdMicRef.current = null;
       setHoldMicRecording(false);
+      holdSlideArmedRef.current = false;
+      setHoldSlideCancel({ progress: 0, armed: false });
       cancelRecording();
     };
   }, [userId, cancelRecording]);
