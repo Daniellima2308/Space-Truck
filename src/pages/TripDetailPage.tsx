@@ -607,12 +607,14 @@ const TripDetailPage = () => {
 
         <section className="space-y-2">
           <div>
-            <h2 className="text-base font-black tracking-tight text-foreground">Frete atual</h2>
+            <h2 className="text-base font-black tracking-tight text-foreground">{isOpen ? "Frete atual" : "Último frete"}</h2>
             <p className="text-xs text-muted-foreground">
-              Acompanhe o trecho que está rodando agora e o que falta para chegar.
+              {isOpen
+                ? "Acompanhe o trecho que está rodando agora e o que falta para chegar."
+                : "Viagem finalizada: rota e odômetro do fechamento desta viagem."}
             </p>
           </div>
-          <TripHeroCard trip={trip} vehicle={vehicle} />
+          <TripHeroCard trip={trip} vehicle={isOpen || !vehicle ? vehicle : { ...vehicle, currentKm: 0 }} />
         </section>
 
         <div id="lancamentos" className="space-y-2">

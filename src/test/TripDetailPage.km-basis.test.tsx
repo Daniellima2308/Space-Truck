@@ -30,7 +30,11 @@ vi.mock("@/components/FinishTripModal", () => ({
 }));
 
 vi.mock("@/components/TripHeroCard", () => ({
-  TripHeroCard: () => <div>Hero mock</div>,
+  TripHeroCard: ({ trip, vehicle }: { trip: { freights: Array<{ origin: string; destination: string; status: string }> }; vehicle?: { currentKm: number } }) => (
+    <div>
+      Hero mock {trip.freights.map((f) => `${f.origin} → ${f.destination} (${f.status})`).join(" · ")} odômetro {vehicle?.currentKm ?? 0}
+    </div>
+  ),
 }));
 
 vi.mock("@/components/trip/FreightTab", () => ({
@@ -170,7 +174,7 @@ describe("TripDetailPage KM basis", () => {
     expect(screen.getByRole("img", { name: /Bruto de frete R\$\s*2\.000,00, custo R\$\s*400,00/ })).toBeInTheDocument();
     expect(screen.getByText("Bruto de frete")).toBeInTheDocument();
     // Frete atual e cabeçalho antigo visíveis sem toque
-    expect(screen.getByText("Hero mock")).toBeInTheDocument();
+    expect(screen.getByText(/Hero mock .*odômetro/)).toBeInTheDocument();
     expect(screen.getByText("Viagem")).toBeInTheDocument();
     expect(screen.getByText("Placa ABC1D23")).toBeInTheDocument();
     expect(screen.getByText("Viagem em andamento")).toBeInTheDocument();
@@ -264,8 +268,10 @@ describe("TripDetailPage KM basis", () => {
     expect(screen.getByText("Quanto sobrou da viagem")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Lançar gasto" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Lançar frete" })).not.toBeInTheDocument();
-    // Viagem finalizada também mostra Frete atual e o resumo inteiro, sem toque
-    expect(screen.getByText("Hero mock")).toBeInTheDocument();
+    // Viagem finalizada também mostra o último frete e o resumo inteiro, sem toque,
+    // com odômetro do fechamento (0 = sem km global posterior do veículo)
+    expect(screen.getByText(/Hero mock .*odômetro 0/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Último frete" })).toBeInTheDocument();
     expect(screen.getByText("Viagem finalizada")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /PDF/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Finalizar viagem/ })).not.toBeInTheDocument();
