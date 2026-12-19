@@ -1,5 +1,39 @@
 export type WhatsAppMode = "support" | "bino" | "human" | "ambiguous";
-export interface WhatsAppInbound { id: string; from: string; type: string; text: string; }
+export interface WhatsAppInbound {
+  id: string; from: string; type: string; text: string;
+  mediaId?: string; mediaMimeType?: string;
+}
+export interface WhatsAppButton { id: string; title: string; }
+
+/** Payload interativo oficial da Meta (reply buttons, máx. 3). */
+export function buildButtonsPayload(to: string, body: string, buttons: WhatsAppButton[]) {
+  return {
+    messaging_product: "whatsapp",
+    to,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: body.slice(0, 1024) },
+      action: {
+        buttons: buttons.slice(0, 3).map((b) => ({
+          type: "reply",
+          reply: { id: b.id.slice(0, 256), title: b.title.slice(0, 20) },
+        })),
+      },
+    },
+  };
+}
+
+const BUTTON_COMMANDS: Record<string, string> = {
+  confirmar: "CONFIRMAR",
+  cancelar: "CANCELAR",
+  desfazer: "DESFAZER",
+  lancamento: "LANÇAMENTO",
+  duvida: "DÚVIDA",
+  atendimento: "ATENDIMENTO",
+  bino: "BINO",
+  "lancar no bino": "BINO",
+};
 export function normalizePhone(value: string): string | null {
   const digits = value.replace(/\D/g, "");
   const withCountry = digits.length === 11 ? `55${digits}` : digits;
@@ -42,8 +76,18 @@ export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
         const textObj = m.text as {body?: unknown} | undefined;
         const button = m.button as {text?: unknown; payload?: unknown} | undefined;
         const interactive = m.interactive as {button_reply?: {title?: unknown; id?: unknown}; list_reply?: {title?: unknown; id?: unknown}} | undefined;
-        const text = String(textObj?.body ?? button?.payload ?? button?.text ?? interactive?.button_reply?.id ?? interactive?.button_reply?.title ?? interactive?.list_reply?.id ?? interactive?.list_reply?.title ?? "").slice(0, 4000);
-        out.push({ id: m.id, from, type: String(m.type ?? "unknown"), text });
+        const type = String(m.type ?? "unknown");
+        const media = (type === "audio" || type === "image")
+          ? m[type] as { id?: unknown; mime_type?: unknown; caption?: unknown } | undefined
+          : undefined;
+        const rawText = String(textObj?.body ?? media?.caption ?? button?.payload ?? button?.text ?? interactive?.button_reply?.id ?? interactive?.button_reply?.title ?? interactive?.list_reply?.id ?? interactive?.list_reply?.title ?? "").slice(0, 4000);
+        const key = normalizeText(rawText);
+        const text = Object.prototype.hasOwnProperty.call(BUTTON_COMMANDS, key) ? BUTTON_COMMANDS[key] : rawText;
+        out.push({
+          id: m.id, from, type, text,
+          mediaId: typeof media?.id === "string" ? media.id : undefined,
+          mediaMimeType: typeof media?.mime_type === "string" ? media.mime_type : undefined,
+        });
       }
     }
   }
@@ -65,4 +109,20 @@ export function supportReply(text: string): string {
   if (/\b(plano|command|orbit|preco|valor)\b/.test(n)) return "Os planos ainda não estão à venda. O Bino no WhatsApp para lançamentos é recurso do Command quando ele abrir. Se quiser uma pessoa, responde ATENDIMENTO.";
   if (/\b(vincular|telefone|whatsapp)\b/.test(n)) return "Pra vincular, gera o código no app e manda aqui: VINCULAR 123456. Nunca manda senha, CPF, placa ou código de login.";
   return "Opa, e aí? Posso tirar dúvida do Space Truck. Se for lançamento da viagem, precisa conta Command vinculada. Pra falar com pessoa, responde ATENDIMENTO.";
+}
+
+export const MAX_WHATSAPP_MEDIA_BYTES = 2_000_000;
+const AUDIO_MIMES = new Set(["audio/ogg","audio/opus","audio/mp4","audio/mpeg","audio/aac","audio/wav","audio/flac","audio/webm","audio/m4a"]);
+const IMAGE_MIMES = new Set(["image/jpeg","image/png","image/webp"]);
+export function validateMediaMeta(kind: "audio" | "image", mimeType: unknown, fileSize: unknown): string | null {
+  const mime = String(mimeType ?? "").split(";")[0].trim().toLowerCase();
+  if (!(kind === "audio" ? AUDIO_MIMES : IMAGE_MIMES).has(mime)) return null;
+  const size = Number(fileSize);
+  if (fileSize == null || fileSize === "" || !Number.isFinite(size) || size <= 0 || size > MAX_WHATSAPP_MEDIA_BYTES) return null;
+  return mime;
+}
+export type MediaGate = "human" | "support" | "download";
+export function mediaGate(linkedCommand: boolean, humanActive: boolean, caption: string): MediaGate {
+  if (humanActive || routeIntent(caption, linkedCommand) === "human") return "human";
+  return linkedCommand ? "download" : "support";
 }
