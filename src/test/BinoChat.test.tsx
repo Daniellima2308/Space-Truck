@@ -1607,6 +1607,32 @@ describe("cobertura do chat do Bino", () => {
       expect(FakeMediaRecorder.instances[0].state).toBe("recording");
     });
 
+    it("sem permissão concedida não pré-aquece e após enviar reusa a stream quente", async () => {
+      const track = { stop: vi.fn(), readyState: "live" };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia);
+      Object.defineProperty(navigator, "permissions", {
+        configurable: true,
+        value: { query: vi.fn().mockResolvedValue({ state: "prompt" }) },
+      });
+      openChat();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(getUserMedia).not.toHaveBeenCalled();
+      const recorder = await startFakeRecording();
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+      await screen.findByTestId("bino-chat-audio");
+      // Segunda fala reusa a stream quente, sem reabrir o aparelho.
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    });
+
     const swipeSideToComposer = () => {
       const btn = screen.getByTestId("bino-chat-button");
       fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));

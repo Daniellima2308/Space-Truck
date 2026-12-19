@@ -4933,9 +4933,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     try {
       // Sem stream quente nem pré-aquecimento em andamento, chama
       // getUserMedia já neste tick — nenhum atraso extra.
-      stream = warmStreamRef.current || warmPromiseRef.current
-        ? (await takeWarmStream()) ?? await navigator.mediaDevices.getUserMedia({ audio: true })
-        : await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (warmStreamRef.current || warmPromiseRef.current) {
+        stream = await takeWarmStream();
+        // Cancelou/saiu enquanto pré-aquecia: não reabre o mic
+        // fora de vista (Codex, PR #377).
+        if (!stream && recordingRequestRef.current !== requestId) return;
+      }
+      stream ??= await navigator.mediaDevices.getUserMedia({ audio: true });
       if (recordingRequestRef.current !== requestId) {
         // Saiu da conversa enquanto a permissão estava pendente:
         // solta o microfone e não começa a gravar fora de vista.
