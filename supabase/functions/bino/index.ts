@@ -5897,7 +5897,11 @@ export function voiceText(text: string): string {
     cut.lastIndexOf("! "),
     cut.lastIndexOf("? "),
   );
-  return (lastSentence > 200 ? cut.slice(0, lastSentence + 1) : cut).trim();
+  if (lastSentence > 200) return cut.slice(0, lastSentence + 1).trim();
+  // Sem frase completa no teto, corta na última palavra inteira: nunca
+  // devolve soletração pela metade ("quê-") nem palavra cortada.
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 200 ? cut.slice(0, lastSpace) : cut).trim();
 }
 
 function bytesToBase64(bytes: Uint8Array): string {

@@ -427,6 +427,9 @@ Deno.test("voz: código Q soletra, nunca junta as letras", () => {
   assertEquals(voiceText("qap, qth de sossego"), "quê-á-pê, quê-tê-agá de sossego");
   // Palavra comum que só parece código não vira soletração.
   assertEquals(voiceText("Qualquer coisa me chama."), "Qualquer coisa me chama.");
+  // No teto de caracteres, a soletração nunca sai pela metade.
+  const longo = voiceText(`${"trecho ".repeat(84)}abcde QAP ${"segue ".repeat(30)}`);
+  assert(!longo.endsWith("quê-") && !longo.endsWith("quê-á"), longo.slice(-30));
 });
 
 Deno.test("persona: chat continua com respostas curtas", () => {
