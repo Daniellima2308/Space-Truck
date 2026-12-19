@@ -435,4 +435,5 @@
   .bino-motion-scope .animate-pulse {
     animation: none;
   }
+  .bino-rec-level { transition: none; }
 }

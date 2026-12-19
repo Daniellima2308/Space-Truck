@@ -506,7 +506,7 @@ function BinoRecordingBar({
             className="flex h-12 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 text-sm font-black text-black shadow-[0_6px_18px_rgba(163,230,53,0.35)] transition hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-4"
           >
             <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
-            {compact ? "Enviar" : "Parar e enviar"}
+            <span className="max-[380px]:sr-only">{compact ? "Enviar" : "Parar e enviar"}</span>
           </button>
         </div>
         <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-foreground/10">
