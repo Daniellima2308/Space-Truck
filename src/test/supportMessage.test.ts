@@ -5,7 +5,7 @@ vi.mock("@/integrations/supabase/client", () => ({
   supabase: { functions: { invoke: (...args: unknown[]) => invoke(...args) } },
 }));
 
-import { sendSupportMessage } from "@/lib/supportMessage";
+import { sendSupportMessage, supportResultToast } from "@/lib/supportMessage";
 
 describe("sendSupportMessage", () => {
   it("notified true vira sucesso completo", async () => {
@@ -29,5 +29,10 @@ describe("sendSupportMessage", () => {
     invoke.mockResolvedValue({ data: null, error: new Error("400") });
     const result = await sendSupportMessage("Dúvida", "x".repeat(5001));
     expect(result.status).toBe("failed");
+  });
+  it("toast distingue falha, guardado e avisado", () => {
+    expect(supportResultToast({ status: "failed", message: "x" }, "Dúvida").failed).toBe(true);
+    expect(supportResultToast({ status: "stored_not_notified" }, "Sugestão").description).toContain("guardada");
+    expect(supportResultToast({ status: "notified" }, "Dúvida").description).toContain("responder");
   });
 });

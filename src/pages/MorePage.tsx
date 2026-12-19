@@ -5,6 +5,7 @@ import { useAuth } from "@/context/auth-context";
 import { supabase } from "@/integrations/supabase/client";
 import {
   sendSupportMessage,
+  supportResultToast,
   SUPPORT_MESSAGE_MAX_LENGTH,
 } from "@/lib/supportMessage";
 import { toast } from "@/hooks/use-toast";
@@ -69,18 +70,9 @@ export default function MorePage() {
     setSubmitting(true);
     try {
       const result = await sendSupportMessage("Dúvida", supportMsg);
-      if (result.status === "failed") {
-        toast({ title: "Erro ao enviar", description: result.message, variant: "destructive" });
-        setSubmitting(false);
-        return;
-      }
-      toast({
-        title: "Mensagem enviada!",
-        description:
-          result.status === "notified"
-            ? "Nossa equipe vai responder em breve."
-            : "Mensagem guardada. O aviso por e-mail não saiu agora, mas ela ficou registrada.",
-      });
+      const feedback = supportResultToast(result, "Dúvida");
+      toast({ title: feedback.title, description: feedback.description, ...(feedback.failed ? { variant: "destructive" as const } : {}) });
+      if (feedback.failed) { setSubmitting(false); return; }
       setSupportMsg("");
       setShowSupport(false);
     } catch {
@@ -94,18 +86,9 @@ export default function MorePage() {
     setSubmitting(true);
     try {
       const result = await sendSupportMessage("Sugestão", suggestionMsg);
-      if (result.status === "failed") {
-        toast({ title: "Erro ao enviar", description: result.message, variant: "destructive" });
-        setSubmitting(false);
-        return;
-      }
-      toast({
-        title: "Sugestão enviada!",
-        description:
-          result.status === "notified"
-            ? "Obrigado pelo feedback!"
-            : "Sugestão guardada. O aviso por e-mail não saiu agora, mas ela ficou registrada.",
-      });
+      const feedback = supportResultToast(result, "Sugestão");
+      toast({ title: feedback.title, description: feedback.description, ...(feedback.failed ? { variant: "destructive" as const } : {}) });
+      if (feedback.failed) { setSubmitting(false); return; }
       setSuggestionMsg("");
       setShowSuggestion(false);
     } catch {

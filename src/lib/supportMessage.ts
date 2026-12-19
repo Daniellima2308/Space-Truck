@@ -30,3 +30,23 @@ export async function sendSupportMessage(
   if (data?.notified === false) return { status: "stored_not_notified" };
   return { status: "notified" };
 }
+
+export function supportResultToast(
+  result: SupportSendResult,
+  kind: "Dúvida" | "Sugestão",
+): { title: string; description: string; failed: boolean } {
+  if (result.status === "failed") {
+    return { title: "Erro ao enviar", description: result.message, failed: true };
+  }
+  const noun = kind === "Dúvida" ? "Mensagem" : "Sugestão";
+  return {
+    title: `${noun} enviada!`,
+    description:
+      result.status === "notified"
+        ? kind === "Dúvida"
+          ? "Nossa equipe vai responder em breve."
+          : "Obrigado pelo feedback!"
+        : `${noun} guardada. O aviso por e-mail não saiu agora, mas ela ficou registrada.`,
+    failed: false,
+  };
+}
