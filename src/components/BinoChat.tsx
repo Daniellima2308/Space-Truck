@@ -581,13 +581,13 @@ function BinoRecordingBar({
             aria-hidden={holdToSend || locked || undefined}
             className={`flex items-center justify-center gap-1 border-t border-border/50 px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 ${slideCancelArmed ? "text-red-500" : slideLockArmed || locked ? "text-lime-600" : silent ? "text-amber-600" : "text-muted-foreground"}`}
           >
-            {locked ? (
+            {silent && !slideCancelArmed && !slideLockArmed ? (
+              "Não tô ouvindo nada — chega mais perto do microfone."
+            ) : locked ? (
               <>
                 <FontAwesomeIcon icon={iconLock} className="h-3 w-3" />
                 Gravando travado · toca em enviar
               </>
-            ) : silent && !slideCancelArmed && !slideLockArmed ? (
-              "Não tô ouvindo nada — chega mais perto do microfone."
             ) : pending && !slideCancelArmed && !slideLockArmed ? (
               "Preparando o microfone…"
             ) : slideLockArmed ? (
@@ -5067,6 +5067,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         // tela e avisa, em vez de fingir que continua gravando.
         stopRecordingTracks();
         setRecording(false);
+        setRecordingLocked(false);
         if (!recordingCancelledRef.current) {
           showError(
             "Não consegui gravar o áudio",
@@ -5090,6 +5091,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         stopRecordingTracks();
         setRecording(false);
         setPending(false);
+        setRecordingLocked(false);
         showError(
           "Não consegui gravar o áudio",
           "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve tua pergunta.",
@@ -5117,6 +5119,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       analyserActiveRef.current = false;
       analyserSampledRef.current = false;
       setRecordingSilent(false);
+      setRecordingLocked(false);
       // Captura PRIMEIRO, onda depois: montar o analisador antes
       // atrasava o começo da fala (Daniel, 2026-12-19).
       recorder.start(100);
@@ -5437,12 +5440,15 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       const startY = event.clientY;
       const SLIDE_CANCEL_PX = 72;
       const SLIDE_LOCK_PX = 64;
-      // A barra segue o dedo: cada movimento vira dx/dy na hora
-      // (o navegador já entrega pointermove no ritmo do frame).
-      const onMove = (moveEvent: PointerEvent) => {
-        if (moveEvent.pointerId !== pointerId) return;
-        const dx = Math.max(0, startX - moveEvent.clientX);
-        const dy = Math.max(0, startY - moveEvent.clientY);
+      // A barra segue o dedo: dx/dy agrupados num frame só, pra
+      // pointer de alta frequência não renderizar a tela inteira
+      // a cada movimento (cubic, PR #383).
+      let moveFrame: number | null = null;
+      let latest: { dx: number; dy: number } | null = null;
+      const applyMove = () => {
+        moveFrame = null;
+        if (!latest) return;
+        const { dx, dy } = latest;
         // Direção dominante decide: esquerda cancela, cima trava.
         const cancelArmed = dx >= SLIDE_CANCEL_PX && dx >= dy;
         const lockArmed = dy >= SLIDE_LOCK_PX && dy > dx;
@@ -5453,8 +5459,21 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         holdLockArmedRef.current = lockArmed;
         setHoldSlide({ dx, dy, cancelArmed, lockArmed });
       };
+      const onMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        latest = {
+          dx: Math.max(0, startX - moveEvent.clientX),
+          dy: Math.max(0, startY - moveEvent.clientY),
+        };
+        if (moveFrame === null) moveFrame = window.requestAnimationFrame(applyMove);
+      };
       const finish = (cancelled: boolean) => (upEvent: PointerEvent) => {
         if (upEvent.pointerId !== pointerId) return;
+        // Movimento ainda no frame pendente conta no soltar.
+        if (moveFrame !== null) {
+          window.cancelAnimationFrame(moveFrame);
+          applyMove();
+        }
         const slideArmed = holdSlideArmedRef.current;
         const lockArmed = holdLockArmedRef.current;
         cleanup();
@@ -5510,6 +5529,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       const onUp = finish(false);
       const onCancel = finish(true);
       const cleanup = () => {
+        if (moveFrame !== null) window.cancelAnimationFrame(moveFrame);
+        moveFrame = null;
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onCancel);
         window.removeEventListener("lostpointercapture", onCancel);

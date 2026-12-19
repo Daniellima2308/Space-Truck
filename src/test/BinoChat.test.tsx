@@ -1777,6 +1777,7 @@ describe("cobertura do chat do Bino", () => {
           vi.advanceTimersByTime(1500);
         });
         fireEvent(window, pointerEvent("pointermove", 210));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
         fireEvent(window, pointerEvent("pointerup", 210));
         await act(async () => { await Promise.resolve(); });
@@ -1805,8 +1806,10 @@ describe("cobertura do chat do Bino", () => {
           vi.advanceTimersByTime(1500);
         });
         fireEvent(window, pointerEvent("pointermove", 200, 12));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
         fireEvent(window, pointerEvent("pointermove", 295, 12));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Desliza pra cancelar/i);
         fireEvent(window, pointerEvent("pointerup", 295, 12));
         await act(async () => { await Promise.resolve(); });
@@ -1829,12 +1832,15 @@ describe("cobertura do chat do Bino", () => {
         await act(async () => { await Promise.resolve(); });
         const bar = screen.getByTestId("bino-chat-recording");
         fireEvent(window, pointerEvent("pointermove", 260, 21));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(bar.style.transform).toContain("translate3d(-40px");
         fireEvent(window, pointerEvent("pointermove", 228, 21));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(bar.style.transform).toContain("translate3d(-72px");
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
         // Voltar com o dedo: barra volta junto e desarma.
         fireEvent(window, pointerEvent("pointermove", 290, 21));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(bar.style.transform).toContain("translate3d(-10px");
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Desliza pra cancelar/i);
         const recorder = FakeMediaRecorder.instances[0];
@@ -1866,8 +1872,10 @@ describe("cobertura do chat do Bino", () => {
           vi.advanceTimersByTime(1500);
         });
         fireEvent(window, pointerEvent("pointermove", 300, 22, 560));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(screen.getByTestId("bino-rec-lock")).toBeTruthy();
         fireEvent(window, pointerEvent("pointermove", 300, 22, 520));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra travar/i);
         fireEvent(window, pointerEvent("pointerup", 300, 22, 520));
         await act(async () => { await Promise.resolve(); });
@@ -1900,6 +1908,7 @@ describe("cobertura do chat do Bino", () => {
           recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
         });
         fireEvent(window, pointerEvent("pointermove", 200, 13));
+        act(() => { vi.advanceTimersByTime(16); });
         expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
         act(() => { vi.advanceTimersByTime(61_000); });
         await act(async () => { await Promise.resolve(); });
