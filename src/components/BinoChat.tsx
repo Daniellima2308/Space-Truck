@@ -5134,7 +5134,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           failRecording();
         };
         track.onmute = () => {
-          if (mediaRecorderRef.current === recorder) scheduleMutedFailure();
+          if (mediaRecorderRef.current !== recorder) return;
+          // Invalida já no evento: parar antes do próximo RAF não
+          // pode descartar a fala com prova de silêncio velha.
+          if (!hasLiveUnmutedTrack()) {
+            analyserActiveRef.current = false;
+            analyserSampledRef.current = false;
+            analyserGapRef.current = true;
+            setRecordingSilent(false);
+          }
+          scheduleMutedFailure();
         };
         track.onunmute = () => {
           if (hasLiveUnmutedTrack() && mutedTimer !== null) {
@@ -5220,6 +5229,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           const data = new Uint8Array(analyser.fftSize);
           let lastPaint = 0;
           let lastResumeAttempt = 0;
+          let lastSampleAt = 0;
           const paint = (now: number) => {
             // Loop de gravação anterior não pinta na nova nem
             // segue rodando depois do parar.
@@ -5236,6 +5246,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               levelRafRef.current = window.requestAnimationFrame(paint);
               return;
             }
+            // Lacuna entre amostras: fala pode ter passado sem o
+            // analisador ver, mesmo com o contexto ainda running.
+            // Qualquer buraco invalida a prova desta gravação —
+            // enviar silêncio é recuperável, perder fala não.
+            if (lastSampleAt && now - lastSampleAt > 250) {
+              analyserGapRef.current = true;
+              reliableSince = 0;
+              setRecordingSilent(false);
+            }
+            lastSampleAt = now;
             analyserActiveRef.current = true;
             analyserSampledRef.current = !analyserGapRef.current;
             if (!reliableSince) reliableSince = Date.now();
@@ -5258,7 +5278,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 [...current.slice(-15), Math.max(0.08, level)],
               );
               setRecordingSilent(
-                Date.now() - reliableSince > 2500 &&
+                !analyserGapRef.current &&
+                  Date.now() - reliableSince > 2500 &&
                   recordingPeakRef.current < 0.012,
               );
             }
