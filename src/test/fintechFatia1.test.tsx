@@ -139,3 +139,71 @@ describe("Fintech fatia 1 — operação", () => {
     expect(screen.getByText("Rodapé")).toBeInTheDocument();
   });
 });
+
+import { TripHistoryList } from "@/components/TripHistoryList";
+import { ActiveTripCard } from "@/components/ActiveTripCard";
+
+describe("Fintech fatia 1 — ramos restantes", () => {
+  const vehicle = { id: "v1", brand: "Scania", model: "R 450", plate: "ABC1D23", currentKm: 100000 } as Vehicle;
+  const mkTrip = (id: string, freights: unknown[]) =>
+    ({
+      id,
+      vehicleId: "v1",
+      status: "open",
+      createdAt: new Date().toISOString(),
+      freights,
+      expenses: [],
+      fuelings: [],
+    }) as unknown as Trip;
+
+  it("OperationAlerts: pronta, planejada e aguardando", () => {
+    const trips = [
+      mkTrip("t1", [{ id: "f1", origin: "A", destination: "B", status: "completed", value: 1000 }]),
+      mkTrip("t2", [{ id: "f2", origin: "C", destination: "D", status: "planned", value: 1000 }]),
+      mkTrip("t3", []),
+    ];
+    render(
+      <MemoryRouter>
+        <OperationAlerts activeTrips={trips} vehicles={[vehicle]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Pronta para finalizar/)).toBeInTheDocument();
+    expect(screen.getByText(/Frete planejado aguardando/)).toBeInTheDocument();
+    expect(screen.getByText(/Aguardando lançamentos/)).toBeInTheDocument();
+  });
+
+  it("OperationHero pronta pra finalizar e múltiplas viagens", () => {
+    const ready = mkTrip("t1", [{ id: "f1", origin: "A", destination: "B", status: "completed", value: 6800, commissionPercent: 17 }]);
+    const { rerender } = render(
+      <MemoryRouter>
+        <OperationHero vehicles={[vehicle]} activeTrips={[ready]} onNewTrip={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: /Finalizar/ })).toBeInTheDocument();
+    rerender(
+      <MemoryRouter>
+        <OperationHero vehicles={[vehicle]} activeTrips={[ready, mkTrip("t2", [])]} onNewTrip={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getAllByText(/2/).length).toBeGreaterThan(0);
+  });
+
+  it("TripHistoryList vazia e com viagem; ActiveTripCard", () => {
+    const done = mkTrip("t9", [
+      { id: "f9", origin: "Porto Alegre, RS", destination: "Curitiba, PR", status: "completed", value: 2592, commissionPercent: 17, kmInitial: 1000, kmFinal: 2000, createdAt: new Date().toISOString() },
+    ]);
+    const { rerender } = render(
+      <MemoryRouter>
+        <TripHistoryList trips={[]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Nenhuma viagem finalizada/)).toBeInTheDocument();
+    rerender(
+      <MemoryRouter>
+        <TripHistoryList trips={[done]} />
+        <ActiveTripCard trip={done} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText(/Porto Alegre, RS → Curitiba, PR/)).toBeInTheDocument();
+  });
+});
