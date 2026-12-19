@@ -13,6 +13,12 @@ App Store depois da Play, reaproveitando o mesmo Capacitor.
   o app (`app.html`), não a home pública do site.
 - `.github/workflows/android-apk.yml`: gera o APK debug instalável e
   publica como artefato `space-truck-apk-debug`.
+- Login Google no APK: abre o navegador do sistema e volta por deep
+  link `com.spacetruckapp.app://auth-callback`
+  (`src/features/auth/nativeOAuth.ts` + intent-filter no manifesto).
+  Esse endereço precisa estar nas **Redirect URLs** do Supabase
+  (Authentication → URL Configuration); sem isso o Supabase ignora o
+  retorno e joga o usuário na Site URL, fora do app.
 
 ## Gerar o APK de teste
 

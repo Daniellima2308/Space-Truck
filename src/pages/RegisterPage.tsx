@@ -7,6 +7,7 @@ import { useBrandAsset } from "@/hooks/use-brand-asset";
 import { GoogleButton } from "@/components/auth/GoogleButton";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
+import { signInWithGoogle } from "@/features/auth/nativeOAuth";
 import { buildLegalAcceptance, storePendingLegalAcceptance } from "@/features/auth/legalAcceptance";
 import { LEGAL_MICRO } from "@/lib/legalConfig";
 import {
@@ -51,10 +52,7 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
     storePendingLegalAcceptance(buildLegalAcceptance(new Date(), { origin: acceptanceOrigin || undefined, marketingConsent: novidades }));
     storePendingSignupMarks(signupMarks);
     setSubmitting(true);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${window.location.origin}/aguardando` },
-    });
+    const { error } = await signInWithGoogle();
     if (error) {
       toast({ title: "Erro ao entrar com Google", description: authErrorMessage(error), variant: "destructive" });
       setSubmitting(false);

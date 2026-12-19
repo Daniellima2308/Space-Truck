@@ -8,6 +8,7 @@ import { isDevPreviewEnabled, activateDevPreview } from "@/lib/devPreview";
 import { GoogleButton } from "@/components/auth/GoogleButton";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
+import { signInWithGoogle } from "@/features/auth/nativeOAuth";
 
 const LoginPage = () => {
   const { user, loading } = useAuth();
@@ -29,10 +30,7 @@ const LoginPage = () => {
 
   const handleGoogle = async () => {
     setSubmitting(true);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: { redirectTo: `${window.location.origin}/aguardando` },
-    });
+    const { error } = await signInWithGoogle();
     if (error) {
       toast({ title: "Erro ao entrar com Google", description: authErrorMessage(error), variant: "destructive" });
       setSubmitting(false);
