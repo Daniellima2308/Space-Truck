@@ -52,9 +52,12 @@ export function SupportModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
-      onClick={onClose}
+      onClick={() => { if (!submitting) onClose(); }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className="bg-card border border-border rounded-2xl p-6 w-full max-w-sm space-y-4"
         onClick={(e) => e.stopPropagation()}
       >

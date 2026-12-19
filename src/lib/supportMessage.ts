@@ -21,10 +21,14 @@ export async function sendSupportMessage(
     { body: { subject_type: subjectType, message: message.trim() } },
   );
   if (error) {
+    const status = (error as { context?: { status?: number } }).context
+      ?.status;
     return {
       status: "failed",
       message:
-        "Não consegui enviar agora. Teu texto continua aqui, tenta de novo.",
+        status === 429
+          ? "Limite diário de mensagens atingido. Teu texto continua aqui; tenta amanhã."
+          : "Não consegui confirmar o envio. Teu texto continua aqui; confere antes de reenviar pra não duplicar.",
     };
   }
   if (data?.notified === false) return { status: "stored_not_notified" };
@@ -39,14 +43,13 @@ export function supportResultToast(
     return { title: "Erro ao enviar", description: result.message, failed: true };
   }
   const noun = kind === "Dúvida" ? "Mensagem" : "Sugestão";
-  return {
-    title: `${noun} enviada!`,
-    description:
-      result.status === "notified"
-        ? kind === "Dúvida"
-          ? "Nossa equipe vai responder em breve."
-          : "Obrigado pelo feedback!"
-        : `${noun} guardada. O aviso por e-mail não saiu agora, mas ela ficou registrada.`,
-    failed: false,
-  };
+  let description =
+    `${noun} guardada. O aviso por e-mail não saiu agora, mas ela ficou registrada.`;
+  if (result.status === "notified") {
+    description =
+      kind === "Dúvida"
+        ? "Nossa equipe vai responder em breve."
+        : "Obrigado pelo feedback!";
+  }
+  return { title: `${noun} enviada!`, description, failed: false };
 }

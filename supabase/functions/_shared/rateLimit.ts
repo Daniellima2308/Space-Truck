@@ -1,5 +1,6 @@
 // Limite de uso (quota) provisório das Edge Functions que chamam APIs externas
-// pagas por chamada (TomTom em `calculate-route`, TollGuru em `calculate-toll`).
+// pagas por chamada (TomTom em `calculate-route`, TollGuru em `calculate-toll`,
+// Resend em `send-contact-email`).
 //
 // Por que existe: o `verify_jwt = true` do `supabase/config.toml` valida a
 // assinatura do JWT, mas a anon key pública TAMBÉM é um JWT válido (role
