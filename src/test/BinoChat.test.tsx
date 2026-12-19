@@ -1527,6 +1527,9 @@ describe("cobertura do chat do Bino", () => {
         configurable: true,
         value: originalFileReader,
       });
+      Object.defineProperty(navigator, "permissions", {
+        configurable: true, value: undefined,
+      });
       URL.createObjectURL = originalCreateObjectURL;
       URL.revokeObjectURL = originalRevokeObjectURL;
     });
@@ -1580,6 +1583,28 @@ describe("cobertura do chat do Bino", () => {
       // Mandou áudio, recebe áudio: player da minha voz + transcrição.
       expect(screen.getByText(/Minha voz/)).toBeInTheDocument();
       expect(screen.getAllByTestId("bino-chat-audio").length).toBeGreaterThan(1);
+    });
+
+    it("pré-aquece o microfone ao abrir o chat e apertar grava sem reabrir", async () => {
+      const track = { stop: vi.fn(), readyState: "live" };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia);
+      Object.defineProperty(navigator, "permissions", {
+        configurable: true,
+        value: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
+      });
+      openChat();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      // Pré-aquecido na abertura, antes de apertar.
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      // Apertar reusou a stream quente: nenhuma segunda abertura.
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      expect(FakeMediaRecorder.instances[0].state).toBe("recording");
     });
 
     const swipeSideToComposer = () => {
