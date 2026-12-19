@@ -4438,6 +4438,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       warmTimerRef.current = null;
       return warm;
     }
+    // Stream quente rejeitada (mutada/encerrada) encerra as
+    // trilhas: abandonar a referência deixava o mic aberto sem
+    // dono (Codex, PR #381).
+    warm?.getTracks().forEach((track) => track.stop());
     warmStreamRef.current = null;
     const pending = warmPromiseRef.current;
     if (pending !== null) {
@@ -4453,6 +4457,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         warmTimerRef.current = null;
         return stream;
       }
+      stream?.getTracks().forEach((track) => track.stop());
+      if (stream && warmStreamRef.current === stream) warmStreamRef.current = null;
     }
     return null;
   }, []);
@@ -5306,6 +5312,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // compacta, sem abrir a tela cheia. Primeira gravação abre uma
   // conversa nova; continuar grava na mesma miniatura.
   const startMiniRecording = () => {
+    // Autorização velha sem evento stop destrava aqui também,
+    // senão a miniatura nunca alcança a recuperação do
+    // startRecording (Codex, PR #381).
+    if (
+      authorizedRecorderRef.current !== null &&
+      Date.now() - authorizedAtRef.current > 5000 &&
+      !recording
+    ) {
+      authorizedRecorderRef.current = null;
+    }
     if (recording || recordingPendingRef.current || authorizedRecorderRef.current !== null) return;
     (document.getElementById("bino-composer") as HTMLInputElement | null)?.blur();
     clearError();
