@@ -11,7 +11,7 @@ describe("whatsappLink", () => {
   beforeEach(() => rpc.mockReset());
   it("status mascarado, código e revogação via RPC", async () => {
     rpc.mockResolvedValueOnce({ data: [{ linked: true, phone_masked: "+55 ** *****-1396", verified_at: "2026-12-19" }], error: null });
-    await expect(fetchWhatsAppLinkStatus()).resolves.toMatchObject({ linked: true });
+    await expect(fetchWhatsAppLinkStatus()).resolves.toEqual({ linked: true, phoneMasked: "+55 ** *****-1396", verifiedAt: "2026-12-19" });
     rpc.mockResolvedValueOnce({ data: [{ code: "123456", expires_at: "2026-12-19" }], error: null });
     await expect(createWhatsAppLinkCode()).resolves.toEqual({ code: "123456", expiresAt: "2026-12-19" });
     rpc.mockResolvedValueOnce({ data: null, error: null });

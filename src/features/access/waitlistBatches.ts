@@ -148,7 +148,18 @@ export type MyPlan = {
   canRedeemFreeMonth: boolean;
 };
 
-export async function fetchMyPlan(): Promise<MyPlan> {
+let myPlanInFlight: Promise<MyPlan> | null = null;
+
+export function fetchMyPlan(): Promise<MyPlan> {
+  if (!myPlanInFlight) {
+    myPlanInFlight = loadMyPlan().finally(() => {
+      myPlanInFlight = null;
+    });
+  }
+  return myPlanInFlight;
+}
+
+async function loadMyPlan(): Promise<MyPlan> {
   const { data, error } = await rpcClient.rpc("get_my_plan");
   if (error) throw error;
   const row = (Array.isArray(data) ? data[0] : data) as {

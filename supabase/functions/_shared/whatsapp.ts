@@ -32,6 +32,7 @@ const BUTTON_COMMANDS: Record<string, string> = {
   duvida: "DÚVIDA",
   atendimento: "ATENDIMENTO",
   bino: "BINO",
+  "lancar no bino": "BINO",
 };
 export function normalizePhone(value: string): string | null {
   const digits = value.replace(/\D/g, "");
@@ -80,7 +81,8 @@ export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
           ? m[type] as { id?: unknown; mime_type?: unknown; caption?: unknown } | undefined
           : undefined;
         const rawText = String(textObj?.body ?? media?.caption ?? button?.payload ?? button?.text ?? interactive?.button_reply?.id ?? interactive?.button_reply?.title ?? interactive?.list_reply?.id ?? interactive?.list_reply?.title ?? "").slice(0, 4000);
-        const text = BUTTON_COMMANDS[normalizeText(rawText)] ?? rawText;
+        const key = normalizeText(rawText);
+        const text = Object.prototype.hasOwnProperty.call(BUTTON_COMMANDS, key) ? BUTTON_COMMANDS[key] : rawText;
         out.push({
           id: m.id, from, type, text,
           mediaId: typeof media?.id === "string" ? media.id : undefined,
@@ -115,10 +117,8 @@ const IMAGE_MIMES = new Set(["image/jpeg","image/png","image/webp"]);
 export function validateMediaMeta(kind: "audio" | "image", mimeType: unknown, fileSize: unknown): string | null {
   const mime = String(mimeType ?? "").split(";")[0].trim().toLowerCase();
   if (!(kind === "audio" ? AUDIO_MIMES : IMAGE_MIMES).has(mime)) return null;
-  if (fileSize != null) {
-    const size = Number(fileSize);
-    if (!Number.isFinite(size) || size < 0 || size > MAX_WHATSAPP_MEDIA_BYTES) return null;
-  }
+  const size = Number(fileSize);
+  if (fileSize == null || fileSize === "" || !Number.isFinite(size) || size <= 0 || size > MAX_WHATSAPP_MEDIA_BYTES) return null;
   return mime;
 }
 export type MediaGate = "human" | "support" | "download";

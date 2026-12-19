@@ -24,7 +24,7 @@ async function sendButtons(to:string,body:string,buttons:WhatsAppButton[]):Promi
     headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
     body:JSON.stringify(buildButtonsPayload(to,body,buttons))}).catch(()=>null);
   if(r?.ok)return true;
-  return send(to,body+"\n\nResponde: "+buttons.map(b=>b.title.toUpperCase()).join(" ou ")+".");
+  return send(to,body+"\n\nResponde: "+buttons.map(b=>b.id.toUpperCase()).join(" ou ")+".");
 }
 const MAX_MEDIA_BYTES=MAX_WHATSAPP_MEDIA_BYTES;
 async function downloadMedia(mediaId:string,kind:"audio"|"image"):Promise<{data:string;mimeType:string}|null>{
@@ -40,9 +40,18 @@ async function downloadMedia(mediaId:string,kind:"audio"|"image"):Promise<{data:
   const fileRes=await fetch(mediaUrl,{headers:{Authorization:`Bearer ${token}`}}).catch(()=>null);
   if(!fileRes?.ok)return null;
   const declared=Number(fileRes.headers.get("content-length")??0);
-  if(declared>MAX_MEDIA_BYTES)return null;
-  const bytes=new Uint8Array(await fileRes.arrayBuffer());
-  if(!bytes.length||bytes.length>MAX_MEDIA_BYTES)return null;
+  if(declared>MAX_MEDIA_BYTES||!fileRes.body)return null;
+  const reader=fileRes.body.getReader(); const chunks:Uint8Array[]=[]; let total=0;
+  for(;;){
+    const {done,value}=await reader.read().catch(()=>({done:true,value:undefined}));
+    if(done)break;
+    total+=value.byteLength;
+    if(total>MAX_MEDIA_BYTES){await reader.cancel().catch(()=>undefined);return null;}
+    chunks.push(value);
+  }
+  if(!total)return null;
+  const bytes=new Uint8Array(total); let offset=0;
+  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
   let binary=""; for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
   return {data:btoa(binary),mimeType};
 }
@@ -147,6 +156,11 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
         }
         msg={...msg,type:"text",text:sanitizeText(heard.text).text.slice(0,4000)};
       }else{
+        const {error:clearErr}=await db.from("whatsapp_sessions").update({
+          pending_proposal:null,pending_expires_at:null,
+          pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
+          updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
+        if(clearErr)throw clearErr;
         const media=await downloadMedia(msg.mediaId,"image");
         const seen=media?await analyzeImage(media,{caption:sanitizeText(msg.text).text||undefined}):null;
         if(!seen?.ok){
@@ -154,7 +168,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
           return;
         }
         if(!seen.receipt){
-          await sendButtons(msg.from,(seen.text||"Olhei a foto, mas não achei notinha de despesa ou abastecimento.").slice(0,900),
+          await sendButtons(msg.from,sanitizeText(seen.text||"Olhei a foto, mas não achei notinha de despesa ou abastecimento.").text.slice(0,900),
             [{id:"atendimento",title:"Atendimento"},{id:"bino",title:"Lançar no Bino"}]);
           return;
         }
@@ -165,7 +179,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
         const proposal=proposalFromDraft(draft,{tripId:trip.id,tripLabel:"Viagem aberta"});
         if(!proposal){
           const question=collectionQuestion(draft)??"Confere os dados e manda o lançamento completo por texto.";
-          const seed=`WA_COLETA:${receiptSummary(draft)} ${question}`;
+          const seed=`WA_COLETA:${receiptSummary(draft)}\n\n${question}`;
           const {error:seedErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
             pending_proposal:null,pending_expires_at:null,
             pending_ambiguous_text:seed,
@@ -177,6 +191,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
         }
         const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
           pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
+          pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
           updated_at:new Date().toISOString()});
         if(upErr)throw upErr;
         await sendButtons(msg.from,`Confere a notinha: ${proposal.kind} de R$ ${proposal.value.toFixed(2).replace(".",",")} na viagem aberta. Só gravo se tu confirmar.`,
@@ -192,7 +207,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
         await send(msg.from,flow.reply); return;
       }
       if(flow.kind==="question"){
-        const seed=`WA_COLETA:${receiptSummary(flow.draft)} ${flow.reply}`;
+        const seed=`WA_COLETA:${receiptSummary(flow.draft)}\n\n${flow.reply}`;
         await db.from("whatsapp_sessions").update({pending_ambiguous_text:seed,
           pending_ambiguous_expires_at:new Date(Date.now()+10*60_000).toISOString()}).eq("phone_e164",msg.from);
         await send(msg.from,`${receiptSummary(flow.draft)} ${flow.reply} Nada foi gravado ainda.`); return;

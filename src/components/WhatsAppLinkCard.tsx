@@ -97,13 +97,29 @@ export function WhatsAppLinkCard() {
     }
   }
 
+  async function checkLink() {
+    setBusy(true);
+    try {
+      await refresh();
+    } catch {
+      toast({
+        title: "Não deu pra conferir agora",
+        description: "Tenta de novo em instantes.",
+        variant: "destructive",
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function revoke() {
     setBusy(true);
     try {
       await revokeWhatsAppLink();
       setCode(null);
       setConfirmRevoke(false);
-      await refresh();
+      setStatus({ linked: false, phoneMasked: null, verifiedAt: null });
+      await refresh().catch(() => undefined);
       toast({ title: "Telefone desvinculado" });
     } catch {
       toast({
@@ -221,7 +237,7 @@ export function WhatsAppLinkCard() {
           </div>
           <button
             disabled={busy}
-            onClick={() => refresh().catch(() => undefined)}
+            onClick={checkLink}
             className="w-full rounded-xl py-3 font-bold border border-border disabled:opacity-50"
           >
             Já mandei, conferir vínculo

@@ -15,8 +15,10 @@ Deno.test("payload Meta texto e botão",()=>{
   const msgs=parseMetaWebhook({entry:[{changes:[{value:{messages:[
     {id:"1",from:"5551980391396",type:"text",text:{body:"oi"}},
     {id:"2",from:"5551980391396",type:"interactive",interactive:{button_reply:{id:"confirmar",title:"Confirmar"}}},
+    {id:"3",from:"5551980391396",type:"text",text:{body:"constructor"}},
+    {id:"4",from:"5551980391396",type:"text",text:{body:"LANÇAR NO BINO"}},
   ]}}]}]});
-  assertEquals(msgs.map(m=>m.text),["oi","CONFIRMAR"]);
+  assertEquals(msgs.map(m=>m.text),["oi","CONFIRMAR","constructor","BINO"]);
 });
 Deno.test("assinatura HMAC",async()=>{
   const raw='{"x":1}', secret="segredo-teste";
@@ -46,7 +48,8 @@ Deno.test("mídia: tipo, tamanho string e portão por vínculo",()=>{
   assertEquals(validateMediaMeta("audio","audio/ogg; codecs=opus","1234"),"audio/ogg");
   assertEquals(validateMediaMeta("audio","audio/ogg","9999999"),null);
   assertEquals(validateMediaMeta("image","image/gif",10),null);
-  assertEquals(validateMediaMeta("image","image/jpeg",null),"image/jpeg");
+  assertEquals(validateMediaMeta("image","image/jpeg",null),null);
+  assertEquals(validateMediaMeta("image","image/jpeg",""),null);
   assertEquals(mediaGate(false,false,""),"support");
   assertEquals(mediaGate(true,false,""),"download");
   assertEquals(mediaGate(true,true,""),"human");

@@ -42,8 +42,9 @@ mesma transação. Nunca pedir senha, CPF, placa ou código de login.
    `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`,
    `WHATSAPP_PHONE_NUMBER_ID`, mais `RESEND_API_KEY`,
    `WAITLIST_EMAIL_FROM` e `SUPPORT_NOTIFY_EMAIL` já existentes. Nunca colar segredo no chat/repo.
-3. Aplicar as migrations, deploy da função pelo workflow
-   `Deploy Supabase Function` (opção `whatsapp-webhook`) e cadastrar
+3. Aplicar as migrations e deployar a função pelo dashboard/CLI do
+   Supabase até o workflow `Deploy Supabase Function` ganhar a opção
+   `whatsapp-webhook` (permissão de workflows pendente); cadastrar
    webhook `https://<projeto>.supabase.co/functions/v1/whatsapp-webhook`,
    campo `messages`.
 4. Testar com número de Daniel: dúvida, atendimento, vínculo,
