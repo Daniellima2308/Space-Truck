@@ -5276,10 +5276,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         holdMicRef.current = null;
         setHoldMicRecording(false);
       }
-      // O botão sai da tela quando a barra entra: soltar a captura
-      // implícita do toque evita o Android cancelar o gesto no
-      // meio do segurar.
-      try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* sem captura */ }
+      // O botão sai da tela quando a barra entra. Capturar o dedo
+      // num elemento estável (body) evita o Android cancelar o
+      // gesto quando o botão desmonta — segurar parado, sem mexer
+      // o dedo, cancelava e não gravava (Daniel, 2026-12-19).
+      try { document.body.setPointerCapture(event.pointerId); } catch {
+        try { event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* sem captura */ }
+      }
       const pointerId = event.pointerId;
       const pressedAt = Date.now();
       const startX = event.clientX;
@@ -5320,14 +5323,18 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         // em silêncio — vira barra de toque, ele fala e toca em
         // enviar. Deslizar pra cancelar continua descartando.
         if (recordingPendingRef.current && !slideArmed) return;
-        // Cancelamento sempre descarta, mesmo no toque rápido:
-        // gesto interrompido nunca captura nem envia sozinho.
-        if (!cancelled && heldMs < 400) return; // toque: barra decide
         const recorder = mediaRecorderRef.current;
         const recordedMs = recordingStartedAtRef.current
           ? Date.now() - recordingStartedAtRef.current
           : 0;
         const recorderActive = Boolean(recorder && recorder.state !== "inactive");
+        // Cancelamento tardio segurando parado (long-press do
+        // Android / botão que desmontou): não é escolha de
+        // cancelar — vira barra de toque e a gravação continua,
+        // sem precisar mexer o dedo pra gravar (Daniel,
+        // 2026-12-19). Cancelamento imediato continua descartando.
+        if (cancelled && heldMs >= 400 && recorderActive && !slideArmed) return;
+        if (!cancelled && heldMs < 400) return; // toque: barra decide
         // Soltar só envia com fala captada de verdade. Microfone
         // que abriu tarde (permissão/aparelho) fazia soltar enviar
         // áudio de 0:00 sem gravar nada (vídeo do Daniel,
@@ -5813,8 +5820,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               />
               <button type="button" data-testid="bino-mini-mic" aria-label="Gravar áudio pro Bino: segure para gravar e solte para enviar, deslize para a esquerda para cancelar, ou toque para gravar com parar e cancelar"
                 {...micHoldProps(startMiniRecording)}
-                className="flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-95">
-                <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
+                className="flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-full text-foreground transition [-webkit-touch-callout:none] hover:bg-foreground/[0.06] active:scale-95">
+                <FontAwesomeIcon icon={iconMic} className="pointer-events-none h-5 w-5" />
               </button>
               <button type="submit" aria-label="Enviar pro Bino"
                 className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition active:scale-90 ${composerText.trim() || (attachedImage && (attachedImage.conversationId === "mini" || attachedImage.conversationId === miniId)) ? "bino-send-ready" : "opacity-70"}`}>
@@ -7205,9 +7212,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       {...micHoldProps(() => void startRecording())}
                       disabled={!userId}
                       aria-label="Gravar áudio: segure para gravar e solte para enviar, deslize para a esquerda para cancelar, ou toque para gravar com parar e cancelar"
-                      className="flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      className="flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-full text-foreground transition [-webkit-touch-callout:none] hover:bg-foreground/[0.06] active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
-                      <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
+                      <FontAwesomeIcon icon={iconMic} className="pointer-events-none h-5 w-5" />
                     </button>
                     <button
                       type="submit"

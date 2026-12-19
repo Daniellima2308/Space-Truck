@@ -1920,6 +1920,40 @@ describe("cobertura do chat do Bino", () => {
       }
     });
 
+    it("segurar parado sem mexer o dedo grava: cancelamento tardio não descarta", async () => {
+      vi.useFakeTimers();
+      try {
+        const getUserMedia = vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        });
+        setupAudio(getUserMedia);
+        const capture = vi.fn();
+        document.body.setPointerCapture = capture;
+        render(<BinoChat />);
+        swipeSideToComposer();
+        fireEvent(screen.getByTestId("bino-mini-mic"), pointerEvent("pointerdown", 300, 8));
+        await act(async () => { await Promise.resolve(); });
+        // Dedo capturado num elemento estável: botão desmontar
+        // não cancela o gesto.
+        expect(capture).toHaveBeenCalledWith(8);
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(1500);
+        });
+        // Android cancela o toque parado (long-press): gravação
+        // continua na barra, sem precisar mexer o dedo.
+        fireEvent(window, pointerEvent("pointercancel", 300, 8));
+        expect(screen.getByTestId("bino-chat-recording")).toBeTruthy();
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("segurar com microfone demorando: barra aparece já e soltar vira barra de toque", async () => {
       vi.useFakeTimers();
       try {
