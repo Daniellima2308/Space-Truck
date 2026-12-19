@@ -6910,7 +6910,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                   <>
                   {renderAttachMenu("chat")}
                   {renderImagePreview(active ? [active.id] : [])}
-                  <div className="flex items-end gap-1 rounded-[1.75rem] bg-muted/70 px-2 py-1.5 transition focus-within:bg-muted focus-within:ring-2 focus-within:ring-primary/50">
+                  {/* Mesmo padrão da caixinha do gesto (Daniel,
+                      2026-12-18): cartão elevado com borda e sombra,
+                      campo interno em pílula, microfone à direita do
+                      campo e enviar limão de 48px. */}
+                  <div data-testid="bino-chat-composer" className="flex items-center gap-1 rounded-[1.75rem] border border-border/60 bg-card p-1.5 shadow-2xl transition focus-within:ring-2 focus-within:ring-primary/50">
                     <button
                       type="button"
                       data-testid="bino-chat-attach"
@@ -6922,16 +6926,6 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       className="flex h-11 min-w-11 items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-[0.97] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       <FontAwesomeIcon icon={imageProcessing ? iconLoader2 : iconPlus} className={`h-5 w-5 ${imageProcessing ? "animate-spin" : ""}`} />
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="bino-chat-mic"
-                      {...micHoldProps(() => void startRecording())}
-                      disabled={!userId}
-                      aria-label="Gravar áudio: segure para gravar e solte para enviar, ou toque para gravar com parar e cancelar"
-                      className="flex h-11 min-w-11 touch-none select-none items-center justify-center rounded-full text-foreground transition active:scale-[0.97] disabled:opacity-50"
-                    >
-                      <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
                     </button>
                     <textarea
                       ref={inputRef}
@@ -6948,15 +6942,25 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       placeholder={
                         attachedForActive
                           ? "Legenda (opcional)…"
-                          : "Fala ou digita pra mim…"
+                          : "Fala ou digita…"
                       }
                       rows={1}
                       // O campo nunca trava enquanto o Bino responde: dá
                       // para ir digitando a próxima pergunta. Só sem login
                       // ele fica bloqueado.
                       disabled={!userId}
-                      className="max-h-28 min-h-11 flex-1 resize-none bg-transparent px-1 py-2 text-base text-foreground outline-none placeholder:text-muted-foreground/70"
+                      className="max-h-28 min-h-11 min-w-0 flex-1 resize-none rounded-[1.375rem] bg-muted/70 px-4 py-2.5 text-base leading-6 text-foreground outline-none transition focus:bg-muted placeholder:text-muted-foreground"
                     />
+                    <button
+                      type="button"
+                      data-testid="bino-chat-mic"
+                      {...micHoldProps(() => void startRecording())}
+                      disabled={!userId}
+                      aria-label="Gravar áudio: segure para gravar e solte para enviar, ou toque para gravar com parar e cancelar"
+                      className="flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    >
+                      <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
+                    </button>
                     <button
                       type="submit"
                       data-testid="bino-chat-send"
@@ -6967,7 +6971,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                         (input.trim().length === 0 && !attachedForActive)
                       }
                       aria-label="Enviar pergunta pra mim"
-                      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition hover:bg-lime-300 active:scale-95 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60"
+                      className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition hover:bg-lime-300 active:scale-90 disabled:cursor-not-allowed ${input.trim().length > 0 || attachedForActive ? "bino-send-ready" : "opacity-70"}`}
                     >
                       <FontAwesomeIcon icon={iconSend} className="h-5 w-5" />
                     </button>
