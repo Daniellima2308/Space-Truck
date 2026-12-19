@@ -121,25 +121,29 @@ export function OperationQuickActions({ vehicles, activeTrips, onNewTrip, single
           <button
             key={action.label}
             onClick={action.onClick}
-            className={`flex min-h-[72px] flex-col items-start justify-center gap-1.5 rounded-[12px] border bg-card p-4 text-left transition-colors hover:bg-accent/50 ${
-              action.variant === "success" ? "border-profit/40" : "border-border"
+            className={`flex min-h-[72px] flex-col items-start justify-center gap-1.5 rounded-[12px] border p-4 text-left transition-colors ${
+              action.variant === "primary"
+                ? "border-transparent bg-primary text-primary-foreground hover:bg-primary/90"
+                : action.variant === "success"
+                  ? "border-profit/40 bg-card hover:bg-accent/50"
+                  : "border-border bg-card hover:bg-accent/50"
             }`}
           >
             <FontAwesomeIcon
               icon={action.icon}
               className={`h-5 w-5 ${
-                action.variant === "success" ? "text-profit" : "text-foreground"
+                action.variant === "primary" ? "text-primary-foreground" : action.variant === "success" ? "text-profit" : "text-foreground"
               }`}
             />
             <div>
               <p
                 className={`text-sm font-extrabold ${
-                  action.variant === "success" ? "text-profit" : "text-foreground"
+                  action.variant === "primary" ? "text-primary-foreground" : action.variant === "success" ? "text-profit" : "text-foreground"
                 }`}
               >
                 {action.label}
               </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">{action.description}</p>
+              <p className={`mt-0.5 text-xs ${action.variant === "primary" ? "text-primary-foreground/80" : "text-muted-foreground"}`}>{action.description}</p>
             </div>
           </button>
         ))}

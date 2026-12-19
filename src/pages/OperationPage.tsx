@@ -60,7 +60,7 @@ const OperationPage = () => {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-background px-4 pt-6" aria-busy="true" aria-label="Carregando">
+      <div className="min-h-screen bg-background px-4 pt-6" role="status" aria-busy="true" aria-label="Carregando">
         <div className="h-8 w-36 animate-pulse rounded-[12px] bg-muted" />
         <div className="mt-5 h-44 animate-pulse rounded-[12px] bg-muted" />
         <div className="mt-4 h-28 animate-pulse rounded-[12px] bg-muted" />

@@ -190,7 +190,7 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
             </div>
           )}
 
-          <div className="flex items-end justify-between pt-1 border-t border-border/40">
+          <div className="flex flex-col items-stretch gap-3 pt-1 border-t border-border/40 min-[420px]:flex-row min-[420px]:items-end min-[420px]:justify-between">
             <div className="space-y-0.5">
               <div>
                 <p className="text-[10px] uppercase tracking-widest font-semibold text-muted-foreground">
@@ -213,14 +213,14 @@ export function OperationHero({ vehicles, activeTrips, onNewTrip }: OperationHer
             {isReadyToFinish ? (
               <button
                 onClick={(e) => { e.stopPropagation(); setShowFinishModal(true); }}
-                className="flex h-12 items-center gap-1.5 rounded-[12px] border border-profit/40 px-5 text-sm font-bold text-profit transition-colors hover:bg-profit/10"
+                className="flex h-12 items-center justify-center gap-1.5 rounded-[12px] border border-profit/40 px-5 text-sm font-bold text-profit transition-colors hover:bg-profit/10"
               >
                 <FontAwesomeIcon icon={iconCheckCircle} className="w-3.5 h-3.5" /> Finalizar
               </button>
             ) : (
               <button
                 onClick={(e) => { e.stopPropagation(); navigate(`/trip/${trip.id}`); }}
-                className="flex h-12 items-center gap-1.5 rounded-[12px] bg-primary px-5 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
+                className="flex h-12 items-center justify-center gap-1.5 rounded-[12px] bg-primary px-5 text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
               >
                 Continuar <FontAwesomeIcon icon={iconChevronRight} className="w-3.5 h-3.5" />
               </button>
