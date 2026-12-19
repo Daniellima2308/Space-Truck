@@ -42,10 +42,9 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
 
   return (
     <>
-      <div className="cursor-pointer rounded-[12px] border border-border bg-card p-4 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        role="button" tabIndex={0} aria-label="Abrir viagem ativa"
-        onClick={() => navigate(`/trip/${trip.id}`)}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(`/trip/${trip.id}`); } }}>
+      <div className="rounded-[12px] border border-border bg-card p-4 transition-colors hover:bg-accent/40">
+        <button type="button" aria-label="Abrir viagem ativa" onClick={() => navigate(`/trip/${trip.id}`)}
+          className="block w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full bg-profit animate-pulse-glow" />
@@ -68,7 +67,9 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
             <span className="text-xs text-muted-foreground">Faturamento Parcial</span>
             <p className="tabular-nums text-[28px] font-black leading-tight tracking-tight text-profit">{gross > 0 ? `+ ${formatCurrency(gross)}` : formatCurrency(gross)}</p>
           </div>
-          <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
+        </div>
+        </button>
+          <div className="mt-3 flex gap-2">
             <button onClick={() => setShowFinishModal(true)}
               className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-profit/40 px-4 text-sm font-bold text-profit transition-colors hover:bg-profit/10">
               <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4" /> Finalizar
@@ -78,7 +79,6 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
               <FontAwesomeIcon icon={iconTrash2} className="w-4 h-4" /> Excluir
             </button>
           </div>
-        </div>
       </div>
       <FinishTripModal
         open={showFinishModal}
