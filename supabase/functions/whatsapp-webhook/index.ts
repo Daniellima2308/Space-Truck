@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { parseProposal } from "../bino/index.ts";
+import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { extractLinkCode,isCancel,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -25,6 +26,31 @@ async function notifyHuman(phone:string,message:string){
     body:JSON.stringify({from,to:[to],subject:"[Space Truck] atendimento WhatsApp",
       text:`Telefone: ${phone}\n\n${message}\n\nResponder pelo WhatsApp Business oficial.`})}).catch(()=>null);
 }
+async function reprocessFuel(db:any,userId:string,tripId:string){
+  const {data:trip}=await db.from("trips").select("vehicle_id").eq("id",tripId).eq("user_id",userId).maybeSingle();
+  if(!trip?.vehicle_id)return;
+  const {data:trips}=await db.from("trips").select("id").eq("vehicle_id",trip.vehicle_id).eq("user_id",userId).limit(10000);
+  const ids=(trips??[]).map((t:any)=>t.id); if(!ids.length)return;
+  const [{data:freights},{data:fuelings}]=await Promise.all([
+    db.from("freights").select("trip_id,km_initial,status").in("trip_id",ids).limit(10000),
+    db.from("fuelings").select("*").in("trip_id",ids).limit(10000)]);
+  const tripObjs=ids.map((id:string)=>({id,
+    fuelings:(fuelings??[]).filter((f:any)=>f.trip_id===id).map((f:any)=>({kmCurrent:f.km_current})),
+    freights:(freights??[]).filter((f:any)=>f.trip_id===id).map((f:any)=>({kmInitial:f.km_initial,status:f.status}))}));
+  const plan=buildFuelingFinancialPlan({tripStartKmMap:buildTripStartKmMap(tripObjs as any),
+    fuelings:(fuelings??[]).map((f:any)=>({id:f.id,tripId:f.trip_id,stationName:f.station,
+      totalValue:getFuelingOriginalTotalValue({totalValue:f.total_value,originalTotalValue:f.original_total_value}),
+      liters:f.liters,kmCurrent:f.km_current,fullTank:f.full_tank??false,date:f.date,
+      receiptUrl:f.receipt_url,originalTotalValue:f.original_total_value}))});
+  const fids=(fuelings??[]).map((f:any)=>f.id);
+  if(fids.length)await db.from("expenses").delete().in("source_fueling_id",fids);
+  for(const c of plan)await db.from("fuelings").update({total_value:c.effectiveTripValue,
+    price_per_liter:c.pricePerLiter,average:c.average,allocated_value:c.allocatedValue,
+    original_total_value:c.originalTotalValue}).eq("id",c.id).eq("user_id",userId);
+  const rateio=plan.flatMap(c=>c.rateioExpenses.map(e=>({trip_id:e.tripId,user_id:userId,
+    category:"combustivel_rateio",description:e.description,value:e.value,date:e.date,source_fueling_id:e.sourceFuelingId})));
+  if(rateio.length)await db.from("expenses").insert(rateio);
+}
 Deno.serve(async(req)=>{
   const url=new URL(req.url);
   if(req.method==="GET"){
@@ -43,30 +69,50 @@ Deno.serve(async(req)=>{
   for(const msg of parseMetaWebhook(payload)){
     const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(msg.from)))]
       .map(b=>b.toString(16).padStart(2,"0")).join("");
-    const {error:dup}=await db.from("whatsapp_events").insert({message_id:msg.id,phone_hash:hash});
-    if(dup)continue; // Meta reentrega: idempotente por message_id.
+    const {error:evErr}=await db.from("whatsapp_events").insert({message_id:msg.id,phone_hash:hash});
+    if(evErr?.code==="23505"){
+      const {data:ev}=await db.from("whatsapp_events").select("status,created_at").eq("message_id",msg.id).maybeSingle();
+      if(ev?.status==="done")return;
+      if(ev?.status==="processing"&&Date.now()-new Date(ev.created_at).getTime()<120000)return;
+      await db.from("whatsapp_events").update({status:"processing",created_at:new Date().toISOString()}).eq("message_id",msg.id);
+    } else if(evErr){ return new Response("event store failed",{status:500}); }
+    try{ await processMessage(db,msg); }
+    catch{ await db.from("whatsapp_events").update({status:"failed"}).eq("message_id",msg.id);
+      return new Response("processing failed",{status:500}); }
+    await db.from("whatsapp_events").update({status:"done",processed_at:new Date().toISOString()}).eq("message_id",msg.id);
+  }
+  return new Response("ok",{status:200});
+});
+async function processMessage(db:any,msg:any){
     const code=extractLinkCode(msg.text);
     if(code){
       const {data}=await db.rpc("claim_whatsapp_link",{p_phone:msg.from,p_code:code});
       await send(msg.from,data?"Telefone vinculado. Agora manda o lançamento, por exemplo: gastei 200 de pedágio. Eu confirmo contigo antes de gravar. Pra dúvida, manda AJUDA.":"Código inválido ou vencido. Gera outro no app e tenta de novo.");
-      continue;
+      return;
     }
     const {data:ctxRows}=await db.rpc("whatsapp_context",{p_phone:msg.from});
     const ctx=Array.isArray(ctxRows)?ctxRows[0]:ctxRows;
     const linkedCommand=Boolean(ctx?.user_id&&ctx?.plan==="command");
     if(ctx?.pending_proposal&&isConfirm(msg.text)){
+      const pendingTrip=ctx.pending_proposal?.tripId;
       const {data}=await db.rpc("whatsapp_confirm_launch",{p_phone:msg.from});
+      if(data?.outcome==="inserted"&&data?.table==="fuelings"&&pendingTrip)await reprocessFuel(db,ctx.user_id,pendingTrip);
       await send(msg.from,data?.outcome==="inserted"?"Lançado na viagem. Se foi erro, responde DESFAZER.":"Não lancei: a confirmação venceu ou a viagem fechou. Manda o lançamento de novo.");
-      continue;
+      return;
     }
     if(ctx?.pending_proposal&&isCancel(msg.text)){
       await db.from("whatsapp_sessions").update({pending_proposal:null,pending_expires_at:null,updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
-      await send(msg.from,"Cancelado. Nada foi lançado."); continue;
+      await send(msg.from,"Cancelado. Nada foi lançado."); return;
     }
     if(linkedCommand&&isUndo(msg.text)){
       const {data}=await db.rpc("whatsapp_undo_last",{p_phone:msg.from});
       await send(msg.from,data?.outcome==="undone"?"Desfeito. Apaguei o último lançamento do WhatsApp.":"Não achei lançamento recente pra desfazer.");
-      continue;
+      return;
+    }
+    if(msg.text.trim().toLowerCase()==="bino"){
+      await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx?.user_id??null,mode:linkedCommand?"bino":"support",human_until:null,pending_ambiguous_text:null,updated_at:new Date().toISOString()});
+      await send(msg.from,linkedCommand?"Modo Bino. Manda o lançamento da viagem.":"Modo dúvida. Lançamento no WhatsApp é do Command vinculado.");
+      return;
     }
     const humanActive=ctx?.human_until&&new Date(ctx.human_until)>new Date();
     const mode=humanActive?"human":routeIntent(msg.text,linkedCommand);
@@ -77,30 +123,33 @@ Deno.serve(async(req)=>{
       await db.from("whatsapp_support_tickets").insert({user_id:ctx?.user_id??null,phone_e164:msg.from,message:msg.text||`[${msg.type}]`});
       await notifyHuman(msg.from,msg.text||`[${msg.type}]`);
       await send(msg.from,"Chamei atendimento humano. Nada foi lançado. Pra voltar ao Bino depois, responde BINO.");
-      continue;
+      return;
     }
-    if(msg.text.trim().toLowerCase()==="bino"){
-      await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx?.user_id??null,mode:linkedCommand?"bino":"support",human_until:null,updated_at:new Date().toISOString()});
-      await send(msg.from,linkedCommand?"Modo Bino. Manda o lançamento da viagem.":"Modo dúvida. Lançamento no WhatsApp é do Command vinculado.");
-      continue;
-    }
-    if(mode==="ambiguous"){
+    const choice=msg.text.trim().toLowerCase();
+    if(ctx?.pending_ambiguous_text&&(choice==="lançamento"||choice==="lancamento")){
+      msg={...msg,text:ctx.pending_ambiguous_text.replace(/^(como|onde|quando|quanto|qual|quais|por que|porque)\s+/i,"")};
+      await db.from("whatsapp_sessions").update({pending_ambiguous_text:null}).eq("phone_e164",msg.from);
+      // cai no modo bino abaixo com a mensagem original
+    } else if(ctx?.pending_ambiguous_text&&(choice==="dúvida"||choice==="duvida")){
+      await db.from("whatsapp_sessions").update({pending_ambiguous_text:null}).eq("phone_e164",msg.from);
+      await send(msg.from,supportReply(ctx.pending_ambiguous_text)); return;
+    } else if(mode==="ambiguous"){
+      await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx?.user_id??null,mode:"ambiguous",pending_ambiguous_text:msg.text,updated_at:new Date().toISOString()});
       await send(msg.from,"Quer lançar na viagem ou tirar dúvida? Responde LANÇAMENTO ou DÚVIDA. Não gravei nada.");
-      continue;
+      return;
     }
-    if(mode==="bino"){
+    const effectiveMode=(ctx?.pending_ambiguous_text&&(choice==="lançamento"||choice==="lancamento"))?"bino":mode;
+    if(effectiveMode==="bino"){
       const {data:trip}=await db.from("trips").select("id").eq("user_id",ctx.user_id).eq("status","open")
         .order("created_at",{ascending:false}).limit(1).maybeSingle();
-      if(!trip){await send(msg.from,"Não achei viagem aberta. Abre a viagem no app e manda de novo.");continue;}
+      if(!trip){await send(msg.from,"Não achei viagem aberta. Abre a viagem no app e manda de novo.");return;}
       const proposal=parseProposal(msg.text,{tripId:trip.id,tripLabel:"Viagem aberta"});
-      if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Manda valor e tipo, por exemplo: gastei 200 de pedágio. Abastecimento precisa litros/km e tanque cheio ou parcial.");continue;}
+      if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Manda valor e tipo, por exemplo: gastei 200 de pedágio. Abastecimento precisa litros/km e tanque cheio ou parcial.");return;}
       await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
         pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
         updated_at:new Date().toISOString()});
       await send(msg.from,`Confere: ${proposal.kind} de R$ ${proposal.value.toFixed(2).replace(".",",")} na viagem aberta. Responde CONFIRMAR pra gravar ou CANCELAR.`);
-      continue;
+      return;
     }
     await send(msg.from,supportReply(msg.text));
-  }
-  return new Response("ok",{status:200});
-});
+}

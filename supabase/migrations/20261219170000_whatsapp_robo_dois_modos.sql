@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS public.whatsapp_links (
 );
 CREATE TABLE IF NOT EXISTS public.whatsapp_link_codes (
   user_id uuid PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-  code_hash text NOT NULL,
+  code_hash text NOT NULL UNIQUE,
   expires_at timestamptz NOT NULL,
   attempts integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   created_at timestamptz NOT NULL DEFAULT now()
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS public.whatsapp_sessions (
   user_id uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   mode text NOT NULL DEFAULT 'support' CHECK (mode IN ('support','bino','human','ambiguous')),
   pending_proposal jsonb,
+  pending_ambiguous_text text,
   pending_expires_at timestamptz,
   last_record_table text CHECK (last_record_table IN ('expenses','fuelings','freights')),
   last_record_id uuid,
@@ -30,7 +31,8 @@ CREATE TABLE IF NOT EXISTS public.whatsapp_sessions (
 CREATE TABLE IF NOT EXISTS public.whatsapp_events (
   message_id text PRIMARY KEY,
   phone_hash text NOT NULL,
-  status text NOT NULL DEFAULT 'received',
+  status text NOT NULL DEFAULT 'processing' CHECK (status IN ('processing','done','failed')),
+  processed_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS public.whatsapp_support_tickets (
@@ -53,13 +55,21 @@ REVOKE ALL ON public.whatsapp_links, public.whatsapp_link_codes,
 CREATE OR REPLACE FUNCTION public.create_whatsapp_link_code()
 RETURNS TABLE(code text, expires_at timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions AS $$
-DECLARE v_code text := lpad((floor(random()*1000000))::int::text,6,'0');
+DECLARE v_code text; v_try integer:=0;
 BEGIN
   IF auth.uid() IS NULL THEN RAISE EXCEPTION 'auth required'; END IF;
-  INSERT INTO public.whatsapp_link_codes(user_id,code_hash,expires_at,attempts)
-  VALUES(auth.uid(), encode(digest(v_code,'sha256'),'hex'), now()+interval '10 minutes',0)
-  ON CONFLICT(user_id) DO UPDATE SET code_hash=EXCLUDED.code_hash,
-    expires_at=EXCLUDED.expires_at, attempts=0, created_at=now();
+  LOOP
+    v_try:=v_try+1; v_code:=lpad((floor(random()*1000000))::int::text,6,'0');
+    BEGIN
+      INSERT INTO public.whatsapp_link_codes(user_id,code_hash,expires_at,attempts)
+      VALUES(auth.uid(), encode(digest(v_code,'sha256'),'hex'), now()+interval '10 minutes',0)
+      ON CONFLICT(user_id) DO UPDATE SET code_hash=EXCLUDED.code_hash,
+        expires_at=EXCLUDED.expires_at, attempts=0, created_at=now();
+      EXIT;
+    EXCEPTION WHEN unique_violation THEN
+      IF v_try>=20 THEN RAISE; END IF;
+    END;
+  END LOOP;
   RETURN QUERY SELECT v_code, now()+interval '10 minutes';
 END $$;
 REVOKE ALL ON FUNCTION public.create_whatsapp_link_code() FROM PUBLIC;
@@ -102,14 +112,14 @@ GRANT EXECUTE ON FUNCTION public.claim_whatsapp_link(text,text) TO service_role;
 
 CREATE OR REPLACE FUNCTION public.whatsapp_context(p_phone text)
 RETURNS TABLE(user_id uuid, plan text, mode text, pending_proposal jsonb,
-  pending_expires_at timestamptz, last_record_table text, last_record_id uuid,
+  pending_expires_at timestamptz, pending_ambiguous_text text, last_record_table text, last_record_id uuid,
   last_record_at timestamptz, human_until timestamptz)
 LANGUAGE sql SECURITY DEFINER SET search_path=public AS $$
   SELECT l.user_id,
     CASE WHEN EXISTS(SELECT 1 FROM public.user_plan_grants g
       WHERE g.user_id=l.user_id AND g.plan='command'
         AND g.starts_at<=now() AND g.ends_at>now()) THEN 'command' ELSE 'base' END,
-    COALESCE(s.mode,'support'), s.pending_proposal,s.pending_expires_at,
+    COALESCE(s.mode,'support'), s.pending_proposal,s.pending_expires_at,s.pending_ambiguous_text,
     s.last_record_table,s.last_record_id,s.last_record_at,s.human_until
   FROM (SELECT p_phone AS phone) p
   LEFT JOIN public.whatsapp_links l ON l.phone_e164=p.phone AND l.revoked_at IS NULL
