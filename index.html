@@ -360,6 +360,56 @@ html[data-tema=claro] .lancamento{background:#fff}
 .como .passo{padding-left:52px;position:relative}
 .como .passo .n{position:absolute;left:0;top:18px;background:var(--bg);z-index:1}
 
+/* planos */
+.planos-grid{margin-top:32px;display:grid;gap:14px}
+.plano{border:1px solid var(--border);border-radius:20px;padding:24px;background:var(--card);display:flex;flex-direction:column}
+html[data-tema=claro] .plano{background:#fff}
+.plano-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.plano .orbita{font-family:"Chakra Petch",sans-serif;font-size:12px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.plano .status{flex:none;border:1px solid var(--border);border-radius:99px;padding:5px 10px;font-size:11.5px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--fg);background:var(--card2)}
+.plano .status.gratis{border-color:var(--lime);color:var(--lime)}
+.plano h3{font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:14px}
+.plano .pra{margin-top:6px;color:var(--muted);font-size:15.5px;line-height:1.55}
+.plano ul{list-style:none;margin-top:18px;display:grid;gap:11px}
+.plano li{display:flex;gap:10px;color:var(--muted);font-size:15px;line-height:1.5}
+.plano li::before{content:"✓";color:var(--lime);font-weight:800;flex:none}
+.plano li b{color:var(--fg);font-weight:700}
+.plano.destaque{border:2px solid var(--lime);background:linear-gradient(165deg,#22301f,var(--card) 58%);box-shadow:0 18px 42px -24px rgba(142,232,111,.55),inset 0 1px 0 rgba(255,255,255,.08)}
+.plano.destaque .orbita,.plano.destaque .pra,.plano.destaque li{color:#d3dbd0}
+.plano.destaque .status{border-color:var(--lime);background:#141a10;color:var(--lime)}
+html[data-tema=claro] .plano li::before{color:#2e6313}
+html[data-tema=claro] .plano .status{background:#f4f5f1;color:#26303a;border-color:#8d9a84}
+html[data-tema=claro] .plano .status.gratis{color:#24550e;border-color:#356b16;background:#eef7e7}
+html[data-tema=claro] .plano.destaque{border-color:#356b16;background:linear-gradient(165deg,#eef7e7,#fff 58%);box-shadow:0 18px 38px -24px rgba(53,107,22,.5)}
+html[data-tema=claro] .plano.destaque .orbita{color:#24550e}
+html[data-tema=claro] .plano.destaque .pra,html[data-tema=claro] .plano.destaque li{color:#2f3a33}
+html[data-tema=claro] .plano.destaque li::before{color:#24550e}
+html[data-tema=claro] .plano.destaque .status{border-color:#356b16;background:#24550e;color:#fff}
+html[data-tema=claro] .selo-planos{color:#24550e;border-color:#7f9a6d;background:#eef7e7}
+.planos-cta{margin-top:26px;display:grid;gap:14px}
+.planos-cta .btn{width:100%;min-height:60px;padding:15px 18px;justify-content:space-between;gap:18px;text-align:left;font-size:15px;white-space:nowrap}
+.planos-cta .btn svg{flex:none;transition:transform .2s}
+.planos-cta .btn:hover svg{transform:translateX(3px)}
+.planos-cta p{color:var(--muted);font-size:14.5px;line-height:1.6;max-width:52ch}
+@media(min-width:900px){.planos-grid{grid-template-columns:repeat(3,1fr);align-items:stretch}.planos-cta{grid-template-columns:minmax(360px,460px) 1fr;align-items:center;gap:24px}}
+
+
+/* planos detalhado v6 */
+.plano .grupo{border-top:1px solid var(--hair);padding-top:14px}
+.plano .grupo:first-of-type{border-top:0;padding-top:0}
+.plano .fronteira{margin-top:20px;border-top:1px solid var(--hair);padding-top:14px;color:var(--muted);font-size:14px;line-height:1.55}
+.plano .fronteira b{color:var(--fg)}
+/* planos detalhado v4 */
+.plano .grupo{margin-top:20px;font-family:"Chakra Petch",sans-serif;font-size:11.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+.plano .grupo:first-of-type{margin-top:18px}
+.plano ul{margin-top:10px;gap:9px}
+.plano li{font-size:14.5px}
+.plano.destaque .grupo{color:#b9cdb2}
+html[data-tema=claro] .plano.destaque .grupo{color:#24550e}
+.plano .status.pago{border-color:#8d9a84;color:#d8ded2;background:transparent}
+html[data-tema=claro] .plano .status.pago{color:#26303a;border-color:#8d9a84;background:#f4f5f1}
+.planos-cta{margin-top:44px}
+
 /* transparência */
 .fila-passos{margin-top:30px;display:grid;gap:0}
 .fila-passo{display:grid;grid-template-columns:1fr;gap:7px;padding:22px 0;border-top:1px solid var(--hair)}
@@ -1133,6 +1183,107 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
  </div>
 </section>
 
+<section class="secao" id="planos">
+ <div class="wrap">
+  <div class="revela">
+   <p class="kicker">Planos</p>
+   <h2>Começa sem pagar. Sobe só se fizer sentido.</h2>
+   <p class="lead">O Base é grátis. Orbit e Command são pagos, mas ainda não abriram pra venda. <span class="selo-planos">Planos em breve</span></p>
+  </div>
+  <div class="planos-grid">
+   <article class="plano revela">
+    <div class="plano-top"><p class="orbita">Pra começar</p><span class="status gratis">Grátis</span></div>
+    <h3>Space Base</h3>
+    <p class="pra">Pra sair do caderno e saber quanto sobrou em cada viagem.</p>
+    <p class="grupo">Viagem e dinheiro</p>
+    <ul>
+     <li><span><b>Frete e gastos na mesma conta</b>: diesel, pedágio, alimentação, pernoite e manutenção</span></li>
+     <li><span><b>Quanto sobrou limpo</b>: margem da viagem e resumo do dia, da semana e do mês</span></li>
+     <li><span><b>Gasto pessoal separado</b>, sem sujar a conta da viagem</span></li>
+     <li><span><b>Perfil da tua operação</b>: dono, comissionado, CLT ou agregado, cada um com sua conta</span></li>
+    </ul>
+    <p class="grupo">Estrada e caminhão</p>
+    <ul>
+     <li><span><b>Sem sinal na BR</b>: lança offline e sincroniza quando o sinal voltar</span></li>
+     <li><span><b>Alerta de manutenção</b> vencendo por km rodado</span></li>
+     <li><span><b>Histórico das viagens fechadas</b> pra olhar antes da próxima carga</span></li>
+    </ul>
+    <p class="grupo">Space PX</p>
+    <ul>
+     <li><span><b>Aviso de estrada e grupos</b> pra conversar com quem roda</span></li>
+     <li><span><b>Mural de vendas</b>: até 2 anúncios por mês</span></li>
+    </ul>
+    <p class="grupo">Comprovantes</p>
+    <ul>
+     <li><span><b>Foto da notinha guardada</b> no lançamento manual, até 100 MB</span></li>
+    </ul>
+    <p class="fronteira">No Base tu lança no dedo. <b>O Bino entra a partir do Orbit.</b></p>
+   </article>
+   <article class="plano revela">
+    <div class="plano-top"><p class="orbita">Conta inteira</p><span class="status pago">Pago em breve</span></div>
+    <h3>Space Orbit</h3>
+    <p class="pra">Pra decidir antes de aceitar a carga, cuidar do recebimento e lançar com o Bino no app.</p>
+    <p class="grupo">Tudo do Base, e mais</p>
+    <ul>
+     <li><span><b>Análise do frete antes de aceitar</b>: pedágio pelos teus eixos, piso da ANTT, diesel e comissão. Sai lucro, margem e se compensa</span></li>
+     <li><span><b>Controle do recebimento</b>: adiantamento, saldo, canhoto e aviso do que tá vencendo ou atrasado</span></li>
+     <li><span><b>Lucro e custo por km</b>, com km vazio de cada viagem</span></li>
+     <li><span><b>Viagens antigas lado a lado</b> pra comparar trecho, cliente e carga</span></li>
+    </ul>
+    <p class="grupo">Conta do caminhão</p>
+    <ul>
+     <li><span><b>Parcela, seguro e custo fixo</b> divididos por km rodado</span></li>
+     <li><span><b>Média de consumo de verdade</b>, com tanque cheio ou parcial, e estimativa de quanto falta pra encher</span></li>
+     <li><span><b>PDF da viagem e do mês</b> pra guardar ou mandar pra quem paga</span></li>
+    </ul>
+    <p class="grupo">Bino pra lançar no app</p>
+    <ul>
+     <li><span><b>Texto ou foto da notinha</b> vira lançamento de gasto ou abastecimento</span></li>
+     <li><span>Ele monta valor, categoria e viagem aberta, <b>pergunta antes de gravar</b> e desfaz se tu mandar</span></li>
+     <li><span><b>Cota mensal de lançamentos</b> com o Bino no app</span></li>
+    </ul>
+    <p class="grupo">Space PX</p>
+    <ul>
+     <li><span><b>Selo verificado</b> no teu perfil</span></li>
+     <li><span><b>Mural de vendas</b>: até 10 anúncios por mês</span></li>
+    </ul>
+    <p class="grupo">Comprovantes</p>
+    <ul>
+     <li><span><b>1 GB</b> pra foto de notinha e comprovante</span></li>
+    </ul>
+    <p class="fronteira">No Orbit o Bino lança dentro do app. <b>WhatsApp, áudio e perguntas entram no Command.</b></p>
+   </article>
+   <article class="plano destaque revela">
+    <div class="plano-top"><p class="orbita">Bino contigo</p><span class="status pago">Pago em breve</span></div>
+    <h3>Space Command</h3>
+    <p class="pra">O Bino completo no app e no WhatsApp: lança falando, abre a viagem e responde teus números.</p>
+    <p class="grupo">Tudo do Orbit, com o Bino completo</p>
+    <ul>
+     <li><span><b>No WhatsApp, sem abrir o app</b>: tudo cai na mesma viagem aberta</span></li>
+     <li><span><b>Também por áudio</b>, pra gasto, abastecimento e frete</span></li>
+     <li><span>O Bino <b>abre a viagem</b> quando tu pedir</span></li>
+     <li><span><b>Resumo e perguntas</b> respondidos com os números das tuas viagens</span></li>
+     <li><span><b>Confirma, corrige ou desfaz</b> direto na conversa</span></li>
+     <li><span><b>Cota mensal ampliada</b> de lançamentos e perguntas, no app e no WhatsApp</span></li>
+     <li><span>Sem internet, a pergunta <b>fica guardada</b> e sai quando a conexão voltar</span></li>
+    </ul>
+    <p class="grupo">Space PX</p>
+    <ul>
+     <li><span><b>Mural de vendas</b>: até 30 anúncios por mês</span></li>
+    </ul>
+    <p class="grupo">Comprovantes</p>
+    <ul>
+     <li><span><b>5 GB</b> pra foto de notinha e comprovante</span></li>
+    </ul>
+   </article>
+  </div>
+  <div class="planos-cta revela">
+   <a class="btn cta-fila" href="/register"><span>Entrar na fila do acesso antecipado</span><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg></a>
+   <p>Entrar na fila não custa nada. Orbit e Command só serão vendidos quando preço e condições estiverem na tela, antes de qualquer cobrança.</p>
+  </div>
+ </div>
+</section>
+
 <section class="secao" id="transparencia">
  <div class="wrap">
   <div class="revela">
@@ -1142,7 +1293,7 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
   <div class="fila-passos">
    <article class="fila-passo revela"><span class="quando">Ao entrar</span><div><h3>Teu lugar fica guardado</h3><p>Tu entra na fila. Quando liberar, a gente te avisa e tu entra antes de todo mundo. <b>Sem pagar nada pra esperar</b> e nenhum plano é cobrado antes de o app abrir pra ti.</p></div></article>
    <article class="fila-passo revela"><span class="quando">Quando liberar</span><div><h3>Tu recebe o aviso</h3><p>A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro. O aviso vai no contato que tu deixar no cadastro, e quando tua vez chegar tu decide então, sem compromisso de pagar nada.</p></div></article>
-   <article class="fila-passo revela"><span class="quando">Na abertura</span><div><h3>Planos em breve</h3><p><span class="selo-planos">Planos em breve</span> O plano de entrada é o <b>Space Base, grátis</b>. Os planos pagos ainda não estão à venda: valores e condições só aparecem quando as vendas abrirem, <b>antes</b> de qualquer cobrança. Por enquanto, o caminho é a <a href="/register">fila do acesso antecipado</a>.</p></div></article>
+   <article class="fila-passo revela"><span class="quando">Na abertura</span><div><h3>Quando os planos abrirem</h3><p>O plano de entrada é o <b>Space Base, grátis</b>. Orbit e Command ainda não estão à venda: valores e condições só aparecem quando as vendas abrirem, <b>antes</b> de qualquer cobrança. Por enquanto, o caminho é a <a href="/register">fila do acesso antecipado</a>.</p></div></article>
   </div>
   <p class="caixa-nota">Fila 100% grátis, por ordem de chegada e sem fura-fila. Indicou 3 parceiros que confirmarem a conta pelo seu link? Você libera 1 mês grátis do plano Command quando seu acesso abrir, uma vez por conta, sem cartão e sem cobrança automática depois.</p>
   <div class="privacidade revela">
@@ -1167,7 +1318,7 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
    <details><summary>Dá pra lançar gasto pelo WhatsApp?<span class="mais" aria-hidden="true">+</span></summary>
     <p class="resp">Dá, e cai na mesma viagem aberta. O limite é claro: <b>nada entra sozinho</b>. O Bino monta o lançamento e espera o teu Confirmar na conversa; se ele não entender o valor, pergunta em vez de chutar.</p></details>
    <details><summary>Quanto vai custar?<span class="mais" aria-hidden="true">+</span></summary>
-    <p class="resp">Entrar na fila do acesso antecipado não custa nada. O plano de entrada é o <b>Space Base, grátis</b>. <b>Planos em breve:</b> os planos pagos ainda não estão à venda e nenhum valor está fechado. Quando as vendas abrirem, preço e condições aparecem antes de qualquer cobrança.</p></details>
+    <p class="resp">Entrar na fila do acesso antecipado não custa nada. O plano de entrada é o <b>Space Base, grátis</b>. Orbit e Command ainda não estão à venda e nenhum valor está fechado. Quando as vendas abrirem, preço e condições aparecem antes de qualquer cobrança.</p></details>
    <details><summary>Preciso de internet o tempo todo?<span class="mais" aria-hidden="true">+</span></summary>
     <p class="resp">Não pra lançar. Sem sinal na BR, tu registra o gasto ou o abastecimento e ele fica <b>guardado no teu celular, aguardando sinal</b>: quando o sinal voltar, sincroniza sozinho e o app mostra o que ainda tá pendente. A conversa com o Bino por IA, essa sim, espera a internet voltar. E a calculadora desta página roda <b>no teu aparelho</b>, sem enviar os números que tu colocar nela.</p></details>
    <details><summary>E se eu já anoto tudo no caderno?<span class="mais" aria-hidden="true">+</span></summary>
