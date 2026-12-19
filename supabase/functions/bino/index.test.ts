@@ -415,8 +415,26 @@ Deno.test("persona: jeito PX da roça no chat e no feed, fora do moderador e do 
 });
 
 Deno.test("voz: posi vira pózi só na fala, sem poluir o texto", () => {
-  assertEquals(voiceText("Posi, posi! Tá no QAP?"), "pózi, pózi! Tá no QAP?");
+  assertEquals(voiceText("Posi, posi! Tá no QAP?"), "pózi, pózi! Tá no quê-á-pê?");
   assertEquals(voiceText("Tua posição no mapa tá certa."), "Tua posição no mapa tá certa.");
+});
+
+Deno.test("voz: código Q soletra, nunca junta as letras", () => {
+  assertEquals(
+    voiceText("Tá no QAP aí? Teu QTH tá pertinho, QSL?"),
+    "Tá no quê-á-pê aí? Teu quê-tê-agá tá pertinho, quê-ésse-éle?",
+  );
+  assertEquals(voiceText("qap, qth de sossego"), "quê-á-pê, quê-tê-agá de sossego");
+  assertEquals(
+    voiceText("QRA QRG QRL QRM QRN QRT QRV QSY QTR"),
+    "quê-érre-á quê-érre-gê quê-érre-éle quê-érre-ême quê-érre-êne " +
+      "quê-érre-tê quê-érre-vê quê-ésse-ípsilon quê-tê-érre",
+  );
+  // Palavra comum que só parece código não vira soletração.
+  assertEquals(voiceText("Qualquer coisa me chama."), "Qualquer coisa me chama.");
+  // No teto de caracteres, a soletração nunca sai pela metade.
+  const longo = voiceText(`${"trecho ".repeat(84)}abcde QAP ${"segue ".repeat(30)}`);
+  assert(!longo.endsWith("quê-") && !longo.endsWith("quê-á"), longo.slice(-30));
 });
 
 Deno.test("persona: chat continua com respostas curtas", () => {
