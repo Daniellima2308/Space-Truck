@@ -7,7 +7,7 @@ import { useBrandAsset } from "@/hooks/use-brand-asset";
 import { GoogleButton } from "@/components/auth/GoogleButton";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
-import { signInWithGoogle } from "@/features/auth/nativeOAuth";
+import { isNativeApp, NATIVE_AUTH_REDIRECT_URL, signInWithGoogle } from "@/features/auth/nativeOAuth";
 import { buildLegalAcceptance, storePendingLegalAcceptance } from "@/features/auth/legalAcceptance";
 import { LEGAL_MICRO } from "@/lib/legalConfig";
 import {
@@ -68,7 +68,7 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
       password,
       options: {
         data: { full_name: name, legal_acceptance: buildLegalAcceptance(new Date(), { origin: acceptanceOrigin || undefined, marketingConsent: novidades }), ...signupMarksMetadata(signupMarks) },
-        emailRedirectTo: `${window.location.origin}/aguardando`,
+        emailRedirectTo: isNativeApp() ? NATIVE_AUTH_REDIRECT_URL : `${window.location.origin}/aguardando`,
       },
     });
     if (error) {
@@ -157,11 +157,11 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
             />
             <span className="text-sm leading-relaxed text-muted-foreground">
               Li e concordo com os{" "}
-              <a href="/termos" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">
+              <a href="https://spacetruckapp.com/termos" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">
                 Termos de Uso
               </a>{" "}
               e a{" "}
-              <a href="/privacidade" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">
+              <a href="https://spacetruckapp.com/privacidade" target="_blank" rel="noreferrer" className="font-semibold text-primary-text underline underline-offset-2">
                 Política de Privacidade
               </a>{" "}
               (v1.2). Entendo que a fila é gratuita, sem data fixa de liberação, e autorizo receber o aviso de abertura do meu lote no e-mail cadastrado (e WhatsApp, quando disponível).

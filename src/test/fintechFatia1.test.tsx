@@ -67,11 +67,11 @@ describe("Fintech fatia 1", () => {
     expect(screen.getByText(/Osório, RS → São Paulo, SP/)).toBeInTheDocument();
   });
 
-  it("NotificationPrompt aparece e dispensa", () => {
+  it("NotificationPrompt aparece e dispensa", async () => {
     vi.stubGlobal("Notification", { permission: "default", requestPermission: vi.fn(async () => "denied") });
     sessionStorage.removeItem("notif-dismissed");
     render(<NotificationPrompt />);
-    expect(screen.getByText("Alertas de manutenção")).toBeInTheDocument();
+    expect(await screen.findByText("Alertas de manutenção")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Não" }));
     expect(screen.queryByText("Alertas de manutenção")).not.toBeInTheDocument();
     vi.unstubAllGlobals();

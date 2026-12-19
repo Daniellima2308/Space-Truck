@@ -17,6 +17,7 @@ import { appPath, legacyToAppPath, nestedRoutePath } from "@/lib/routes";
 import { useAuth } from "@/context/auth-context";
 import { SimulacaoPonteCard } from "@/components/SimulacaoPonteCard";
 import { listenNativeAuthCallback } from "@/features/auth/nativeOAuth";
+import { listenNativeBackButton } from "@/lib/nativeBridge";
 import { authErrorMessage } from "@/features/auth/authErrors";
 import { toast } from "@/hooks/use-toast";
 const WaitingAccessPage = lazy(() => import("./pages/WaitingAccessPage"));
@@ -64,16 +65,19 @@ function NativeAuthCallbackListener() {
   useEffect(() => {
     let stop: (() => void) | undefined;
     let cancelled = false;
-    listenNativeAuthCallback((error) => {
+    listenNativeAuthCallback((error, destination) => {
       if (error) {
         toast({
-          title: "Erro ao entrar com Google",
+          title: "Erro ao entrar",
           description: authErrorMessage(error),
           variant: "destructive",
         });
         void navigate("/login", { replace: true });
       } else {
-        void navigate("/aguardando", { replace: true });
+        void navigate(destination, {
+          replace: true,
+          state: destination === "/reset-password" ? { passwordRecovery: true } : undefined,
+        });
       }
     })
       .then((stopListening) => {
@@ -86,6 +90,21 @@ function NativeAuthCallbackListener() {
       stop?.();
     };
   }, [navigate]);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    let cancelled = false;
+    listenNativeBackButton()
+      .then((stopListening) => {
+        if (cancelled) stopListening();
+        else stop = stopListening;
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, []);
 
   return null;
 }

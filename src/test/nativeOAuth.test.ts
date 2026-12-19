@@ -88,10 +88,12 @@ describe("handleNativeAuthCallback", () => {
     await expect(handleNativeAuthCallback(url)).resolves.toEqual({
       handled: true,
       error: null,
+      destination: "/aguardando",
     });
     await expect(handleNativeAuthCallback(url)).resolves.toEqual({
       handled: true,
       error: null,
+      destination: "/aguardando",
     });
     expect(mocks.exchangeCodeForSession).toHaveBeenCalledTimes(1);
     expect(mocks.exchangeCodeForSession).toHaveBeenCalledWith("abc123");
@@ -102,7 +104,7 @@ describe("handleNativeAuthCallback", () => {
       handleNativeAuthCallback(
         `${NATIVE_AUTH_REDIRECT_URL}#access_token=a1&refresh_token=r1`,
       ),
-    ).resolves.toEqual({ handled: true, error: null });
+    ).resolves.toEqual({ handled: true, error: null, destination: "/aguardando" });
     expect(mocks.setSession).toHaveBeenCalledWith({
       access_token: "a1",
       refresh_token: "r1",
@@ -110,7 +112,7 @@ describe("handleNativeAuthCallback", () => {
 
     await expect(
       handleNativeAuthCallback("https://exemplo.com/auth-callback?code=x"),
-    ).resolves.toEqual({ handled: false, error: null });
+    ).resolves.toEqual({ handled: false, error: null, destination: "/aguardando" });
     expect(mocks.exchangeCodeForSession).not.toHaveBeenCalled();
   });
 
@@ -126,6 +128,16 @@ describe("handleNativeAuthCallback", () => {
   });
 });
 
+describe("retorno de e-mail", () => {
+  it("recuperação de senha cai em /reset-password", async () => {
+    await expect(
+      handleNativeAuthCallback(
+        `${NATIVE_AUTH_REDIRECT_URL}#access_token=recovery-token&refresh_token=recovery-refresh&type=recovery`,
+      ),
+    ).resolves.toEqual({ handled: true, error: null, destination: "/reset-password" });
+  });
+});
+
 describe("listenNativeAuthCallback", () => {
   it("ouve o deep link, fecha o navegador e avisa o resultado", async () => {
     const onResult = vi.fn();
@@ -134,7 +146,7 @@ describe("listenNativeAuthCallback", () => {
     const listener = mocks.addListener.mock.calls[0][1];
     listener({ url: `${NATIVE_AUTH_REDIRECT_URL}?code=xyz789` });
 
-    await vi.waitFor(() => expect(onResult).toHaveBeenCalledWith(null));
+    await vi.waitFor(() => expect(onResult).toHaveBeenCalledWith(null, "/aguardando"));
     expect(mocks.exchangeCodeForSession).toHaveBeenCalledWith("xyz789");
     expect(mocks.browserClose).toHaveBeenCalled();
   });

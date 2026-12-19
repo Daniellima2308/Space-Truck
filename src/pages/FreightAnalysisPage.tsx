@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatCurrency, formatNumber } from "@/lib/calculations";
 import { toast } from "@/hooks/use-toast";
+import { copyText, openExternalUrl } from "@/lib/nativeBridge";
 import { buildCompleteFreightSummary, buildShortFreightSummary, calculateEta, getWhatsAppLink, type FreightQualityLabel } from "@/lib/freightAnalysis";
 import { FontAwesomeIcon, iconArrowLeft, iconCopy, iconMapPin, iconDollarSign, iconGauge, iconTruck, iconAlertTriangle, iconTrendingUp, iconCalculator, iconRoute, iconScale, iconShare2, iconMessageCircle } from "@/lib/icons";
 import type { IconDefinition } from "@/lib/icons";
@@ -359,7 +360,7 @@ const FreightAnalysisPage = () => {
   const handleCopySummary = useCallback(async () => {
     if (!selectedSummary) return;
     try {
-      await navigator.clipboard.writeText(selectedSummary);
+      await copyText(selectedSummary);
       toast({ title: "Resumo copiado", description: "A análise foi copiada para a área de transferência." });
     } catch {
       toast({ title: "Não foi possível copiar", description: "Tente novamente em alguns segundos.", variant: "destructive" });
@@ -368,7 +369,7 @@ const FreightAnalysisPage = () => {
 
   const handleOpenWhatsApp = useCallback(() => {
     if (!selectedSummary) return;
-    window.open(getWhatsAppLink(selectedSummary), "_blank", "noopener,noreferrer");
+    void openExternalUrl(getWhatsAppLink(selectedSummary));
   }, [selectedSummary]);
 
   return (

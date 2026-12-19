@@ -121,6 +121,7 @@ import {
   type BinoSituation,
 } from "@/lib/binoAnimations";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
+import { copyText } from "@/lib/nativeBridge";
 import { formatCurrency, formatNumber } from "@/lib/calculations";
 import {
   binoScreenContext,
@@ -3642,7 +3643,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
 
   const copyReply = async (message: BinoChatMessage) => {
     try {
-      await navigator.clipboard.writeText(stripBinoMarkdown(message.text));
+      await copyText(stripBinoMarkdown(message.text));
       setCopiedMessageId(message.id);
       react("sucesso");
       window.setTimeout(

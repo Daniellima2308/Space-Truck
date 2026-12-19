@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { PUBLIC_ORIGIN, isNativeApp } from "@/lib/nativeBridge";
 
 /**
  * Presente pós-cadastro da fila do acesso antecipado (Daniel, 18/12/2026):
@@ -166,7 +167,9 @@ export async function getMyWaitlistGift(): Promise<WaitlistGift | null> {
 export const REFERRAL_GOAL = 3;
 
 /** Link curto pessoal: /i/XXXXXX redireciona pro cadastro com a indicação. */
-export function referralLink(referralCode: string, origin = typeof window !== "undefined" ? window.location.origin : ""): string {
+export function referralLink(referralCode: string, origin?: string): string {
+  // No APK a origem é https://localhost: link compartilhado tem que ser o público.
+  origin ??= isNativeApp() || typeof window === "undefined" ? PUBLIC_ORIGIN : window.location.origin;
   const suffix = referralCode.replace(/^BINO-/, "");
   return `${origin}/i/${encodeURIComponent(suffix)}`;
 }

@@ -45,3 +45,27 @@ cd android && ./gradlew assembleDebug
 3. AAB assinado (`bundleRelease`), ficha da loja, screenshots,
    Data Safety (inclui áudio do Bino indo pro Google transcrever
    e caminho de exclusão de conta).
+
+## Auditoria do APK (19/12/2026)
+
+Varredura dos caminhos que quebram no nativo igual ao login Google
+(origem `https://localhost`, WebView sem download, APIs web ausentes):
+
+- Link de indicação e URLs públicas: nunca montar com
+  `window.location.origin` no APK (`src/lib/nativeBridge.ts`).
+- Confirmação de e-mail e recuperação de senha voltam pelo mesmo deep
+  link do Google; recuperação cai em `/reset-password`.
+- Termos/Privacidade/calculadora apontam pro site público.
+- PDF de relatório e card da fila: no APK vão pra folha de
+  compartilhar/salvar do Android (`@capacitor/filesystem` + `share`),
+  porque download por âncora/blob não faz nada no WebView.
+- Copiar usa `@capacitor/clipboard`; link externo programático abre no
+  navegador do sistema (`@capacitor/browser`).
+- Alertas de manutenção usam notificação local do Android
+  (`@capacitor/local-notifications`); a Notification API não existe no
+  WebView e o convite sumia.
+- Botão voltar fecha diálogo aberto, depois navega, e só na raiz sai.
+- Service worker não registra no APK (assets já vão dentro do app).
+- Microfone/câmera/foto: permissões declaradas no manifesto; seletor de
+  arquivo e `getUserMedia` são do WebView — validar no aparelho junto
+  com login, PDF e notificação a cada APK novo.

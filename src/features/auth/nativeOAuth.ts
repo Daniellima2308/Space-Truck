@@ -55,17 +55,29 @@ function isAuthCallbackUrl(url: URL): boolean {
  * (?code=) e, por segurança, tokens no fragmento (#access_token=).
  * Endereço que não é o nosso callback é ignorado sem erro.
  */
+export type NativeAuthResult = {
+  handled: boolean;
+  error: unknown;
+  /** Tela de destino: recuperação de senha cai em /reset-password. */
+  destination: string;
+};
+
 export async function handleNativeAuthCallback(
   rawUrl: string,
-): Promise<{ handled: boolean; error: unknown }> {
+): Promise<NativeAuthResult> {
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    return { handled: false, error: null };
+    return { handled: false, error: null, destination: "/aguardando" };
   }
-  if (!isAuthCallbackUrl(url)) return { handled: false, error: null };
-  if (handledCallbackUrls.has(rawUrl)) return { handled: true, error: null };
+  if (!isAuthCallbackUrl(url)) return { handled: false, error: null, destination: "/aguardando" };
+  const fragmentType = new URLSearchParams(url.hash.replace(/^#/, "")).get("type");
+  const destination =
+    url.searchParams.get("type") === "recovery" || fragmentType === "recovery"
+      ? "/reset-password"
+      : "/aguardando";
+  if (handledCallbackUrls.has(rawUrl)) return { handled: true, error: null, destination };
   handledCallbackUrls.add(rawUrl);
 
   const fragment = new URLSearchParams(url.hash.replace(/^#/, ""));
@@ -75,13 +87,13 @@ export async function handleNativeAuthCallback(
     fragment.get("error_description") ??
     fragment.get("error");
   if (providerError) {
-    return { handled: true, error: new Error(providerError) };
+    return { handled: true, error: new Error(providerError), destination };
   }
 
   const code = url.searchParams.get("code");
   if (code) {
     const { error } = await supabase.auth.exchangeCodeForSession(code);
-    return { handled: true, error };
+    return { handled: true, error, destination };
   }
 
   const accessToken = fragment.get("access_token");
@@ -91,12 +103,13 @@ export async function handleNativeAuthCallback(
       access_token: accessToken,
       refresh_token: refreshToken,
     });
-    return { handled: true, error };
+    return { handled: true, error, destination };
   }
 
   return {
     handled: true,
     error: new Error("O retorno do login veio sem código de acesso."),
+    destination,
   };
 }
 
@@ -106,19 +119,19 @@ export async function handleNativeAuthCallback(
  * Fora do APK não faz nada. Devolve a função de desligar o ouvinte.
  */
 export async function listenNativeAuthCallback(
-  onResult: (error: unknown) => void,
+  onResult: (error: unknown, destination: string) => void,
 ): Promise<() => void> {
   if (!isNativeApp()) return () => undefined;
 
   const processUrl = async (rawUrl: string) => {
-    const { handled, error } = await handleNativeAuthCallback(rawUrl);
+    const { handled, error, destination } = await handleNativeAuthCallback(rawUrl);
     if (!handled) return;
     try {
       await Browser.close();
     } catch {
       // No Android o deep link já traz o app pra frente; fechar é bônus.
     }
-    onResult(error);
+    onResult(error, destination);
   };
 
   const handle = await App.addListener("appUrlOpen", (event) => {
