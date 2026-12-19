@@ -42,8 +42,10 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
 
   return (
     <>
-      <div className="cursor-pointer rounded-[12px] border border-border bg-card p-4 transition-colors hover:bg-accent/40"
-        onClick={() => navigate(`/trip/${trip.id}`)}>
+      <div className="cursor-pointer rounded-[12px] border border-border bg-card p-4 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        role="button" tabIndex={0} aria-label="Abrir viagem ativa"
+        onClick={() => navigate(`/trip/${trip.id}`)}
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(`/trip/${trip.id}`); } }}>
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <div className="w-2 h-2 rounded-full bg-profit animate-pulse-glow" />

@@ -138,7 +138,7 @@
   }
 }
 
-@layer utilities {
+@layer components {
   /* Fintech de Estrada: sem gradiente decorativo. Os nomes ficam por
      compatibilidade com telas ainda nao redesenhadas; o visual e
      chapado: limao so no botao principal (e no Bino). */
@@ -156,9 +156,12 @@
   }
 
   .gradient-active-trip {
-    background: hsl(var(--card));
-    border: 1px solid hsl(var(--border));
+    background: hsl(var(--accent));
+    border: 2px solid hsl(var(--primary-text));
   }
+}
+
+@layer utilities {
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
@@ -193,7 +196,7 @@
   }
 
   .input-field {
-    @apply h-12 bg-card text-foreground rounded-[12px] border border-input px-3.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring w-full;
+    @apply min-h-12 bg-card text-foreground rounded-[12px] border border-input px-3.5 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring w-full;
   }
 
   .input-field::placeholder {
