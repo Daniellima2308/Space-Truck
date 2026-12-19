@@ -148,15 +148,22 @@ export type MyPlan = {
   canRedeemFreeMonth: boolean;
 };
 
-let myPlanInFlight: Promise<MyPlan> | null = null;
+const myPlanInFlight = new Map<string, Promise<MyPlan>>();
 
-export function fetchMyPlan(): Promise<MyPlan> {
-  if (!myPlanInFlight) {
-    myPlanInFlight = loadMyPlan().finally(() => {
-      myPlanInFlight = null;
+export async function fetchMyPlan(): Promise<MyPlan> {
+  const session = await supabase.auth?.getSession?.().catch(() => null);
+  const userId = session?.data?.session?.user?.id;
+  if (!userId) return loadMyPlan();
+  let pending = myPlanInFlight.get(userId);
+  if (!pending) {
+    pending = loadMyPlan().finally(() => {
+      if (myPlanInFlight.get(userId) === pending) {
+        myPlanInFlight.delete(userId);
+      }
     });
+    myPlanInFlight.set(userId, pending);
   }
-  return myPlanInFlight;
+  return pending;
 }
 
 async function loadMyPlan(): Promise<MyPlan> {

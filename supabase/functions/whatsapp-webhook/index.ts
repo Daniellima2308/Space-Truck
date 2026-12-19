@@ -43,7 +43,9 @@ async function downloadMedia(mediaId:string,kind:"audio"|"image"):Promise<{data:
   if(declared>MAX_MEDIA_BYTES||!fileRes.body)return null;
   const reader=fileRes.body.getReader(); const chunks:Uint8Array[]=[]; let total=0;
   for(;;){
-    const {done,value}=await reader.read().catch(()=>({done:true,value:undefined}));
+    let chunk:ReadableStreamReadResult<Uint8Array>;
+    try{chunk=await reader.read();}catch{return null;}
+    const {done,value}=chunk;
     if(done)break;
     total+=value.byteLength;
     if(total>MAX_MEDIA_BYTES){await reader.cancel().catch(()=>undefined);return null;}
@@ -156,11 +158,6 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
         }
         msg={...msg,type:"text",text:sanitizeText(heard.text).text.slice(0,4000)};
       }else{
-        const {error:clearErr}=await db.from("whatsapp_sessions").update({
-          pending_proposal:null,pending_expires_at:null,
-          pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
-          updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
-        if(clearErr)throw clearErr;
         const media=await downloadMedia(msg.mediaId,"image");
         const seen=media?await analyzeImage(media,{caption:sanitizeText(msg.text).text||undefined}):null;
         if(!seen?.ok){
@@ -168,13 +165,25 @@ async function processMessage(db:Db,msg:WhatsAppInbound){
           return;
         }
         if(!seen.receipt){
+          const {error:clearErr}=await db.from("whatsapp_sessions").update({
+            pending_proposal:null,pending_expires_at:null,
+            pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
+            updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
+          if(clearErr)throw clearErr;
           await sendButtons(msg.from,sanitizeText(seen.text||"Olhei a foto, mas não achei notinha de despesa ou abastecimento.").text.slice(0,900),
             [{id:"atendimento",title:"Atendimento"},{id:"bino",title:"Lançar no Bino"}]);
           return;
         }
         const {data:trip}=await db.from("trips").select("id").eq("user_id",ctx.user_id).eq("status","open")
           .order("created_at",{ascending:false}).limit(1).maybeSingle();
-        if(!trip){await send(msg.from,"Li a notinha, mas não achei viagem aberta. Abre a viagem no app e manda a foto de novo.");return;}
+        if(!trip){
+          const {error:clearErr}=await db.from("whatsapp_sessions").update({
+            pending_proposal:null,pending_expires_at:null,
+            pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
+            updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
+          if(clearErr)throw clearErr;
+          await send(msg.from,"Li a notinha, mas não achei viagem aberta. Abre a viagem no app e manda a foto de novo.");return;
+        }
         const draft=draftFromReceipt(seen.receipt);
         const proposal=proposalFromDraft(draft,{tripId:trip.id,tripLabel:"Viagem aberta"});
         if(!proposal){
