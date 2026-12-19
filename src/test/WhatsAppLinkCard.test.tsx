@@ -112,11 +112,17 @@ describe("WhatsAppLinkCard", () => {
         verifiedAt: "2026-12-19T12:00:00Z",
       })
       .mockRejectedValueOnce(new Error("offline"));
-    linkMock.revokeWhatsAppLink.mockResolvedValue(undefined);
+    let releaseRevoke!: () => void;
+    linkMock.revokeWhatsAppLink.mockImplementation(
+      () => new Promise<void>((resolve) => { releaseRevoke = resolve; }),
+    );
     render(<WhatsAppLinkCard />);
     expect(await screen.findByText("+55 ** *****-1396")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /desvincular telefone/i }));
     fireEvent.click(screen.getByRole("button", { name: /desvincular mesmo/i }));
+    expect(linkMock.revokeWhatsAppLink).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /desvincular mesmo/i })).toBeDisabled();
+    releaseRevoke();
     expect(
       await screen.findByRole("button", { name: /gerar código/i }),
     ).toBeInTheDocument();

@@ -170,6 +170,13 @@ describe("waitlistBatches", () => {
 });
 
 describe("fetchMyPlan dedupe por usuário", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+    getSessionMock.mockReset();
+    getSessionMock.mockResolvedValue({
+      data: { session: { user: { id: "user-1" } } },
+    });
+  });
   it("chamadas simultâneas do mesmo usuário compartilham uma RPC", async () => {
     rpcMock.mockResolvedValue({
       data: [{ plan: "command", plan_ends_at: null, free_month_earned: false, free_month_redeemed_at: null, can_redeem_free_month: false }],
