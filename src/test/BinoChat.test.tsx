@@ -147,9 +147,11 @@ describe("chat do Bino", () => {
     expect(composer.className).toContain("shadow-2xl");
     const input = screen.getByTestId("bino-chat-input");
     expect(input.className).toContain("bg-muted/70");
+    const attach = screen.getByTestId("bino-chat-attach");
     const mic = screen.getByTestId("bino-chat-mic");
     const send = screen.getByTestId("bino-chat-send");
     // Ordem igual à miniatura: anexar, campo, microfone, enviar.
+    expect(attach.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(input.compareDocumentPosition(mic) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(mic.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(send.className).toContain("h-12 w-12");
@@ -1652,7 +1654,8 @@ describe("cobertura do chat do Bino", () => {
         });
         setupAudio(getUserMedia);
         openChat();
-        const mic = screen.getByTestId("bino-chat-mic");
+        const attach = screen.getByTestId("bino-chat-attach");
+    const mic = screen.getByTestId("bino-chat-mic");
         fireEvent.pointerDown(mic, { pointerId: 2, button: 0 });
         await act(async () => { await Promise.resolve(); });
         expect(screen.getByTestId("bino-hold-record-hint")).toBeTruthy();

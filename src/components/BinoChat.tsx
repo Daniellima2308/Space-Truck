@@ -6949,7 +6949,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       // para ir digitando a próxima pergunta. Só sem login
                       // ele fica bloqueado.
                       disabled={!userId}
-                      className="max-h-28 min-h-11 min-w-0 flex-1 resize-none rounded-[1.375rem] bg-muted/70 px-4 py-2.5 text-[15px] leading-6 text-foreground outline-none transition focus:bg-muted placeholder:text-muted-foreground"
+                      className="max-h-28 min-h-11 min-w-0 flex-1 resize-none rounded-[1.375rem] bg-muted/70 px-4 py-2.5 text-base leading-6 text-foreground outline-none transition focus:bg-muted placeholder:text-muted-foreground"
                     />
                     <button
                       type="button"
