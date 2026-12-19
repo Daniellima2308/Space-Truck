@@ -452,6 +452,11 @@ function BinoRecordingBar({
             ? "Gravando áudio. Solta pra enviar, ou desliza pra esquerda pra cancelar."
             : "Gravando áudio. Ao atingir 1 minuto, envia sozinho."}
       </span>
+      {silent && (
+        <span role="status" aria-live="polite" className="sr-only">
+          Não tô ouvindo nada — chega mais perto do microfone.
+        </span>
+      )}
       {/* Padrão único claro/escuro (Daniel, 2026-12-19): a mesma
           pílula dos apps de conversa — ponto vermelho e tempo à
           esquerda, onda no meio, cancelar e enviar redondos à
