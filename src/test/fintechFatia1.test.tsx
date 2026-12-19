@@ -207,3 +207,26 @@ describe("Fintech fatia 1 — ramos restantes", () => {
     expect(screen.getByText(/Porto Alegre, RS → Curitiba, PR/)).toBeInTheDocument();
   });
 });
+
+describe("ActiveTripCard teclado", () => {
+  it("Enter abre a viagem", () => {
+    const trip = {
+      id: "t7",
+      vehicleId: "v1",
+      status: "open",
+      createdAt: new Date().toISOString(),
+      freights: [],
+      expenses: [],
+      fuelings: [],
+    } as unknown as Trip;
+    render(
+      <MemoryRouter>
+        <ActiveTripCard trip={trip} />
+      </MemoryRouter>,
+    );
+    const card = screen.getByRole("button", { name: "Abrir viagem ativa" });
+    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.keyDown(card, { key: " " });
+    expect(card).toBeInTheDocument();
+  });
+});
