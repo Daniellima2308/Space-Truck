@@ -1455,6 +1455,7 @@ describe("cobertura do chat do Bino", () => {
       static instances: FakeMediaRecorder[] = [];
       ondataavailable: ((event: { data: Blob }) => void) | null = null;
       onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
       state = "inactive";
       mimeType = "";
       constructor(public stream: MediaStream) {
@@ -3139,6 +3140,65 @@ describe("cobertura do chat do Bino", () => {
       ).toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
       expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("erro do gravador fecha a barra e avisa, sem travar gravando", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+        getAudioTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => { recorder.onerror?.(); });
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(await screen.findByText(/gravação parou sozinha/i)).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      // Dá pra gravar de novo: o erro não trava o microfone.
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+    });
+
+    it("trilha do microfone encerrada no meio fecha a barra e avisa", async () => {
+      const track: { stop: ReturnType<typeof vi.fn>; readyState: string; onended: (() => void) | null } = {
+        stop: vi.fn(), readyState: "live", onended: null,
+      };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      await startFakeRecording();
+      act(() => { track.readyState = "ended"; track.onended?.(); });
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(await screen.findByText(/gravação parou sozinha/i)).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("teto de 60s vale pelo relógio, mesmo com timer atrasado em segundo plano", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+        getAudioTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+      });
+      setupAudio(getUserMedia);
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        // Segundo plano: o relógio anda 61s mas o timer só acorda uma vez.
+        vi.setSystemTime(Date.now() + 61_000);
+        act(() => { vi.advanceTimersByTime(300); });
+        expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("erro terminal de áudio não deixa bolha pendente presa", async () => {
