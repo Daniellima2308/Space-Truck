@@ -4449,7 +4449,14 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       // prazo, quem chamou abre o microfone direto.
       const stream = await Promise.race([
         pending,
-        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+        new Promise<null>((resolve) => window.setTimeout(() => {
+          // Invalida o pré-aquecimento tardio: quando ele resolver,
+          // encerra as próprias trilhas em vez de guardar uma
+          // segunda captura aberta (cubic/PR-Agent, PR #381).
+          warmGenerationRef.current += 1;
+          if (warmPromiseRef.current === pending) warmPromiseRef.current = null;
+          resolve(null);
+        }, 1500)),
       ]);
       if ((stream?.getAudioTracks?.() ?? stream?.getTracks() ?? []).some((track) => track.readyState === "live" && !track.muted)) {
         if (warmStreamRef.current === stream) warmStreamRef.current = null;

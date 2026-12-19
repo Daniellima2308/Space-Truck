@@ -3143,9 +3143,10 @@ describe("cobertura do chat do Bino", () => {
     });
 
     it("erro do gravador fecha a barra e avisa, sem travar gravando", async () => {
+      const track = { stop: vi.fn(), readyState: "live" };
       const getUserMedia = vi.fn().mockResolvedValue({
-        getTracks: () => [{ stop: vi.fn(), readyState: "live" }],
-        getAudioTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
       });
       setupAudio(getUserMedia);
       openChat();
@@ -3154,6 +3155,7 @@ describe("cobertura do chat do Bino", () => {
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
       expect(await screen.findByText(/gravação parou sozinha/i)).toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(track.stop).toHaveBeenCalled();
       // Dá pra gravar de novo: o erro não trava o microfone.
       fireEvent.click(screen.getByTestId("bino-chat-mic"));
       await screen.findByTestId("bino-chat-recording");
@@ -3224,8 +3226,10 @@ describe("cobertura do chat do Bino", () => {
 
     it("pré-aquecimento travado não trava o apertar: abre direto após o prazo", async () => {
       const liveTrack = { stop: vi.fn(), readyState: "live", muted: false };
+      const lateTrack = { stop: vi.fn(), readyState: "live", muted: false };
+      let resolveLate: (value: unknown) => void = () => undefined;
       const getUserMedia = vi.fn()
-        .mockImplementationOnce(() => new Promise(() => undefined))
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }))
         .mockResolvedValue({ getTracks: () => [liveTrack], getAudioTracks: () => [liveTrack] });
       setupAudio(getUserMedia);
       Object.defineProperty(navigator, "permissions", {
@@ -3240,6 +3244,13 @@ describe("cobertura do chat do Bino", () => {
         await act(async () => { vi.advanceTimersByTime(1600); await Promise.resolve(); });
         expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
         expect(getUserMedia).toHaveBeenCalledTimes(2);
+        // Resolução tardia do pré-aquecimento encerra a própria
+        // captura: nunca duas abertas ao mesmo tempo.
+        await act(async () => {
+          resolveLate({ getTracks: () => [lateTrack], getAudioTracks: () => [lateTrack] });
+          await Promise.resolve(); await Promise.resolve();
+        });
+        expect(lateTrack.stop).toHaveBeenCalled();
       } finally {
         vi.useRealTimers();
       }
