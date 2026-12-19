@@ -19,6 +19,7 @@ App Store depois da Play, reaproveitando o mesmo Capacitor.
   Esse endereço precisa estar nas **Redirect URLs** do Supabase
   (Authentication → URL Configuration); sem isso o Supabase ignora o
   retorno e joga o usuário na Site URL, fora do app.
+  Liberado no projeto em 19/12/2026.
 
 ## Gerar o APK de teste
 
