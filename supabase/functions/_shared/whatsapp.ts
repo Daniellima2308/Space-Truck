@@ -1,0 +1,68 @@
+export type WhatsAppMode = "support" | "bino" | "human" | "ambiguous";
+export interface WhatsAppInbound { id: string; from: string; type: string; text: string; }
+export function normalizePhone(value: string): string | null {
+  const digits = value.replace(/\D/g, "");
+  const withCountry = digits.length === 11 ? `55${digits}` : digits;
+  return /^55\d{10,11}$/.test(withCountry) ? withCountry : null;
+}
+export function normalizeText(value: string): string {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+const HUMAN = /\b(atendimento|humano|pessoa|suporte|problema|cobranca|reembolso|cancelar assinatura|falar com alguem)\b/;
+const SUPPORT = /^(como|onde|quando|quanto|qual|quais|por que|porque|duvida|ajuda)\b|\b(como funciona|nao consigo|erro|nao abre|nao entra)\b/;
+const LAUNCH = /\b(lanca|lance|registra|anota|gastei|paguei|abasteci|despesa|gasto|frete|diesel|pedagio|alimentacao|hospedagem|estacionamento|multa|manutencao)\b/;
+export function routeIntent(text: string, linkedCommand: boolean): WhatsAppMode {
+  const n = normalizeText(text);
+  if (HUMAN.test(n)) return "human";
+  const support = SUPPORT.test(n);
+  const launch = LAUNCH.test(n) && /\d/.test(n);
+  if (support && launch) return "ambiguous";
+  if (launch) return linkedCommand ? "bino" : "support";
+  if (support) return "support";
+  return linkedCommand ? "ambiguous" : "support";
+}
+export function extractLinkCode(text: string): string | null {
+  const m = normalizeText(text).match(/\bvincular\s+(\d{6})\b/);
+  return m?.[1] ?? null;
+}
+export function isConfirm(text: string): boolean { return /^(confirmar|confirma|sim|isso|ok|pode lancar)$/.test(normalizeText(text)); }
+export function isCancel(text: string): boolean { return /^(cancelar|cancela|nao|deixa pra la|esquece)$/.test(normalizeText(text)); }
+export function isUndo(text: string): boolean { return /^(desfazer|desfaz|apaga o ultimo|remove o ultimo)$/.test(normalizeText(text)); }
+export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
+  const out: WhatsAppInbound[] = [];
+  const entries = (payload as {entry?: unknown[]})?.entry ?? [];
+  for (const entry of entries) {
+    const changes = (entry as {changes?: unknown[]})?.changes ?? [];
+    for (const change of changes) {
+      const messages = ((change as {value?: {messages?: unknown[]}})?.value?.messages) ?? [];
+      for (const raw of messages) {
+        const m = raw as Record<string, unknown>;
+        const from = normalizePhone(String(m.from ?? ""));
+        if (!from || typeof m.id !== "string") continue;
+        const textObj = m.text as {body?: unknown} | undefined;
+        const button = m.button as {text?: unknown; payload?: unknown} | undefined;
+        const interactive = m.interactive as {button_reply?: {title?: unknown; id?: unknown}; list_reply?: {title?: unknown; id?: unknown}} | undefined;
+        const text = String(textObj?.body ?? button?.payload ?? button?.text ?? interactive?.button_reply?.id ?? interactive?.button_reply?.title ?? interactive?.list_reply?.id ?? interactive?.list_reply?.title ?? "").slice(0, 4000);
+        out.push({ id: m.id, from, type: String(m.type ?? "unknown"), text });
+      }
+    }
+  }
+  return out;
+}
+export async function verifyMetaSignature(raw: string, header: string | null, secret: string): Promise<boolean> {
+  if (!header?.startsWith("sha256=") || !secret) return false;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), {name:"HMAC",hash:"SHA-256"}, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw));
+  const hex = [...new Uint8Array(sig)].map(b=>b.toString(16).padStart(2,"0")).join("");
+  const given = header.slice(7).toLowerCase();
+  if (given.length !== hex.length) return false;
+  let diff = 0; for (let i=0;i<hex.length;i++) diff |= hex.charCodeAt(i) ^ given.charCodeAt(i);
+  return diff === 0;
+}
+export function supportReply(text: string): string {
+  const n = normalizeText(text);
+  if (/\b(fila|acesso|entrar|liberacao|lote)\b/.test(n)) return "A fila do acesso antecipado libera em lotes, por ordem de chegada. Teu número não muda e ninguém fura a fila. Se quiser uma pessoa, responde ATENDIMENTO.";
+  if (/\b(plano|command|orbit|preco|valor)\b/.test(n)) return "Os planos ainda não estão à venda. O Bino no WhatsApp para lançamentos é recurso do Command quando ele abrir. Se quiser uma pessoa, responde ATENDIMENTO.";
+  if (/\b(vincular|telefone|whatsapp)\b/.test(n)) return "Pra vincular, gera o código no app e manda aqui: VINCULAR 123456. Nunca manda senha, CPF, placa ou código de login.";
+  return "Opa, e aí? Posso tirar dúvida do Space Truck. Se for lançamento da viagem, precisa conta Command vinculada. Pra falar com pessoa, responde ATENDIMENTO.";
+}
