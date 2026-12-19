@@ -1671,6 +1671,45 @@ describe("cobertura do chat do Bino", () => {
       }
     });
 
+    it("soltar com áudio curto demais descarta e avisa, sem enviar", async () => {
+      vi.useFakeTimers();
+      try {
+        const getUserMedia = vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        });
+        setupAudio(getUserMedia);
+        render(<BinoChat />);
+        swipeSideToComposer();
+        fireEvent.pointerDown(screen.getByTestId("bino-mini-mic"), { pointerId: 4, button: 0 });
+        await act(async () => { await Promise.resolve(); });
+        act(() => { vi.advanceTimersByTime(450); });
+        fireEvent.pointerUp(window, { pointerId: 4 });
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+        expect(screen.getByText(/Áudio muito curto/i)).toBeTruthy();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("cancelamento do toque descarta a gravação, sem capturar escondido", async () => {
+      vi.useFakeTimers();
+      try {
+        const getUserMedia = vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        });
+        setupAudio(getUserMedia);
+        render(<BinoChat />);
+        swipeSideToComposer();
+        fireEvent.pointerDown(screen.getByTestId("bino-mini-mic"), { pointerId: 5, button: 0 });
+        await act(async () => { await Promise.resolve(); });
+        fireEvent.pointerCancel(window, { pointerId: 5 });
+        expect(screen.queryByTestId("bino-chat-recording")).toBeNull();
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("resposta a áudio no limite da voz avisa o limite na conversa e na miniatura", async () => {
       callBinoAudioMock.mockResolvedValue({
         reply: "Ouvi sim, parceiro. Pode deixar.",

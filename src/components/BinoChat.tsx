@@ -5048,18 +5048,24 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         setHoldMicRecording(false);
         suppressMicClickRef.current = Date.now();
         const heldMs = Date.now() - pressedAt;
-        if (heldMs < 400) return; // toque rápido: barra decide
+        // Cancelamento sempre descarta, mesmo no toque rápido:
+        // gesto interrompido nunca captura nem envia sozinho.
+        if (!cancelled && heldMs < 400) return; // toque: barra decide
         const recorder = mediaRecorderRef.current;
         const recordedMs = recordingStartedAtRef.current
           ? Date.now() - recordingStartedAtRef.current
           : 0;
-        if (!cancelled && recorder && recorder.state !== "inactive" && recordedMs >= 600) {
+        const recorderActive = Boolean(recorder && recorder.state !== "inactive");
+        // Segurou de verdade: envia o que capturou, mesmo se a
+        // permissão demorou e o áudio ficou curto (PR-Agent).
+        if (!cancelled && recorderActive && (recordedMs >= 600 || heldMs >= 700)) {
           stopRecording();
         } else {
           // Permissão ainda pendente, cancelamento ou áudio curto
           // demais: descarta, sem gravar invisível nem enviar vazio.
+          const warnShort = !cancelled && recorderActive;
           cancelRecording();
-          if (!cancelled && recorder && recorder.state !== "inactive") {
+          if (warnShort) {
             showError("Áudio muito curto", "Segura o botão, fala e solta pra enviar.");
           }
         }
