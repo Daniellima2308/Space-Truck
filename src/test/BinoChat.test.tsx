@@ -1455,6 +1455,7 @@ describe("cobertura do chat do Bino", () => {
       static instances: FakeMediaRecorder[] = [];
       ondataavailable: ((event: { data: Blob }) => void) | null = null;
       onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
       state = "inactive";
       mimeType = "";
       constructor(public stream: MediaStream) {
@@ -3139,6 +3140,172 @@ describe("cobertura do chat do Bino", () => {
       ).toBeInTheDocument();
       expect(callBinoAudioMock).not.toHaveBeenCalled();
       expect(screen.queryByTestId("bino-chat-audio")).not.toBeInTheDocument();
+    });
+
+    it("erro do gravador fecha a barra e avisa, sem travar gravando", async () => {
+      const track = { stop: vi.fn(), readyState: "live" };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      const recorder = await startFakeRecording();
+      act(() => { recorder.onerror?.(); });
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(await screen.findByText(/gravação parou sozinha/i)).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+      expect(track.stop).toHaveBeenCalled();
+      // Dá pra gravar de novo: o erro não trava o microfone.
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+    });
+
+    it("trilha do microfone encerrada no meio fecha a barra e avisa", async () => {
+      const track: { stop: ReturnType<typeof vi.fn>; readyState: string; onended: (() => void) | null } = {
+        stop: vi.fn(), readyState: "live", onended: null,
+      };
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      setupAudio(getUserMedia);
+      openChat();
+      await startFakeRecording();
+      act(() => { track.readyState = "ended"; track.onended?.(); });
+      expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+      expect(await screen.findByText(/gravação parou sozinha/i)).toBeInTheDocument();
+      expect(callBinoAudioMock).not.toHaveBeenCalled();
+    });
+
+    it("teto de 60s vale pelo relógio, mesmo com timer atrasado em segundo plano", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+        getAudioTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+      });
+      setupAudio(getUserMedia);
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => {});
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        // Segundo plano: o relógio anda 61s mas o timer só acorda uma vez.
+        vi.setSystemTime(Date.now() + 61_000);
+        act(() => { vi.advanceTimersByTime(300); });
+        expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stream quente mutada é encerrada e abre outra, sem mic sem dono", async () => {
+      const mutedTrack = { stop: vi.fn(), readyState: "live", muted: false };
+      const liveTrack = { stop: vi.fn(), readyState: "live", muted: false };
+      const getUserMedia = vi.fn()
+        .mockResolvedValueOnce({ getTracks: () => [mutedTrack], getAudioTracks: () => [mutedTrack] })
+        .mockResolvedValue({ getTracks: () => [liveTrack], getAudioTracks: () => [liveTrack] });
+      setupAudio(getUserMedia);
+      Object.defineProperty(navigator, "permissions", {
+        configurable: true,
+        value: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
+      });
+      openChat();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      mutedTrack.muted = true;
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      expect(mutedTrack.stop).toHaveBeenCalled();
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+    });
+
+    it("pré-aquecimento travado não trava o apertar: abre direto após o prazo", async () => {
+      const liveTrack = { stop: vi.fn(), readyState: "live", muted: false };
+      const lateTrack = { stop: vi.fn(), readyState: "live", muted: false };
+      let resolveLate: (value: unknown) => void = () => undefined;
+      const getUserMedia = vi.fn()
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveLate = resolve; }))
+        .mockResolvedValue({ getTracks: () => [liveTrack], getAudioTracks: () => [liveTrack] });
+      setupAudio(getUserMedia);
+      Object.defineProperty(navigator, "permissions", {
+        configurable: true,
+        value: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
+      });
+      vi.useFakeTimers();
+      try {
+        openChat();
+        await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+        fireEvent.click(screen.getByTestId("bino-chat-mic"));
+        await act(async () => { vi.advanceTimersByTime(1600); await Promise.resolve(); });
+        expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
+        expect(getUserMedia).toHaveBeenCalledTimes(2);
+        // Resolução tardia do pré-aquecimento encerra a própria
+        // captura: nunca duas abertas ao mesmo tempo.
+        await act(async () => {
+          resolveLate({ getTracks: () => [lateTrack], getAudioTracks: () => [lateTrack] });
+          await Promise.resolve(); await Promise.resolve();
+        });
+        expect(lateTrack.stop).toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("captura do dedo perdida segurando vira barra de toque, sem prender", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+        getAudioTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+      });
+      setupAudio(getUserMedia);
+      vi.useFakeTimers();
+      try {
+        openChat();
+        fireEvent(screen.getByTestId("bino-chat-mic"), pointerEvent("pointerdown", 300, 7));
+        await act(async () => { await Promise.resolve(); });
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(1500);
+        });
+        fireEvent(window, pointerEvent("lostpointercapture", 300, 7));
+        // Barra continua como toque: enviar pelo botão funciona.
+        expect(screen.getByTestId("bino-chat-recording")).toBeInTheDocument();
+        expect(screen.queryByTestId("bino-hold-record-hint")).not.toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("autorização sem evento stop destrava a miniatura depois do prazo", async () => {
+      const getUserMedia = vi.fn().mockResolvedValue({
+        getTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+        getAudioTracks: () => [{ stop: vi.fn(), readyState: "live" }],
+      });
+      setupAudio(getUserMedia);
+      render(<BinoChat />);
+      swipeSideToComposer();
+      fireEvent.click(screen.getByTestId("bino-mini-mic"));
+      const bar = await screen.findByTestId("bino-chat-recording");
+      const recorder = FakeMediaRecorder.instances[0];
+      act(() => {
+        recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+      });
+      // Gravador morre sem emitir stop depois do "Parar e enviar".
+      recorder.stop = () => { recorder.state = "inactive"; };
+      fireEvent.click(within(bar).getByRole("button", { name: /Parar e enviar/i }));
+      const realNow = Date.now();
+      vi.spyOn(Date, "now").mockReturnValue(realNow + 6000);
+      fireEvent.click(screen.getByTestId("bino-mini-mic"));
+      await screen.findByTestId("bino-chat-recording");
+      expect(FakeMediaRecorder.instances.length).toBe(2);
     });
 
     it("erro terminal de áudio não deixa bolha pendente presa", async () => {

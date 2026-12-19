@@ -2080,6 +2080,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   const recordingStartedAtRef = useRef(0);
   const recordingPeakRef = useRef(0);
   const analyserActiveRef = useRef(false);
+  // Analisador só prova silêncio se amostrou de verdade: RAF
+  // estrangulado em segundo plano não pode descartar fala real.
+  const analyserSampledRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const levelRafRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -4392,7 +4395,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     warmPromiseRef.current = null;
   }, []);
   const keepWarmStream = useCallback((stream: MediaStream) => {
-    if (!(stream.getAudioTracks?.() ?? stream.getTracks()).some((track) => track.readyState === "live")) {
+    if (!(stream.getAudioTracks?.() ?? stream.getTracks()).some((track) => track.readyState === "live" && !track.muted)) {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -4429,22 +4432,40 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   }, [keepWarmStream, userId]);
   const takeWarmStream = useCallback(async (): Promise<MediaStream | null> => {
     const warm = warmStreamRef.current;
-    if ((warm?.getAudioTracks?.() ?? warm?.getTracks() ?? []).some((track) => track.readyState === "live")) {
+    if ((warm?.getAudioTracks?.() ?? warm?.getTracks() ?? []).some((track) => track.readyState === "live" && !track.muted)) {
       warmStreamRef.current = null;
       if (warmTimerRef.current !== null) window.clearTimeout(warmTimerRef.current);
       warmTimerRef.current = null;
       return warm;
     }
+    // Stream quente rejeitada (mutada/encerrada) encerra as
+    // trilhas: abandonar a referência deixava o mic aberto sem
+    // dono (Codex, PR #381).
+    warm?.getTracks().forEach((track) => track.stop());
     warmStreamRef.current = null;
     const pending = warmPromiseRef.current;
     if (pending !== null) {
-      const stream = await pending;
-      if ((stream?.getAudioTracks?.() ?? stream?.getTracks() ?? []).some((track) => track.readyState === "live")) {
+      // Pré-aquecimento travado não trava o apertar: passado o
+      // prazo, quem chamou abre o microfone direto.
+      const stream = await Promise.race([
+        pending,
+        new Promise<null>((resolve) => window.setTimeout(() => {
+          // Invalida o pré-aquecimento tardio: quando ele resolver,
+          // encerra as próprias trilhas em vez de guardar uma
+          // segunda captura aberta (cubic/PR-Agent, PR #381).
+          warmGenerationRef.current += 1;
+          if (warmPromiseRef.current === pending) warmPromiseRef.current = null;
+          resolve(null);
+        }, 1500)),
+      ]);
+      if ((stream?.getAudioTracks?.() ?? stream?.getTracks() ?? []).some((track) => track.readyState === "live" && !track.muted)) {
         if (warmStreamRef.current === stream) warmStreamRef.current = null;
         if (warmTimerRef.current !== null) window.clearTimeout(warmTimerRef.current);
         warmTimerRef.current = null;
         return stream;
       }
+      stream?.getTracks().forEach((track) => track.stop());
+      if (stream && warmStreamRef.current === stream) warmStreamRef.current = null;
     }
     return null;
   }, []);
@@ -4695,7 +4716,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           ? Math.round((Date.now() - recordingStartedAtRef.current) / 1000)
           : 0,
       );
-      if (seconds >= 2 && analyserActiveRef.current && recordingPeakRef.current === 0) {
+      if (seconds >= 2 && analyserActiveRef.current && analyserSampledRef.current && recordingPeakRef.current === 0) {
         if (
           userIdRef.current === ownerId &&
           !deletedConversationIdsRef.current.has(conversationId)
@@ -4931,6 +4952,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     }
     const conversationId = targetConversationId ?? (active as BinoConversation).id;
     const ownerId = userId;
+    // Gravando, minha voz tocando cala: senão o microfone capta
+    // o próprio Bino e a transcrição vem com eco da resposta.
+    stopActiveBinoVoice?.();
+    clearError();
     // Barra já no apertar: microfone abrindo não é tela vazia.
     setPending(true);
     const requestId = recordingRequestRef.current + 1;
@@ -4987,6 +5012,37 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           );
         }
       };
+      // Erro do gravador ou trilha encerrada pelo sistema (ligação,
+      // mic desconectado): sem handler a barra ficava "gravando"
+      // até o teto, sem captar nada (auditoria 2026-12-19).
+      const failRecording = () => {
+        if (mediaRecorderRef.current !== recorder && authorizedRecorderRef.current !== recorder) return;
+        if (authorizedRecorderRef.current === recorder) authorizedRecorderRef.current = null;
+        recordingCancelledRef.current = true;
+        holdMicRef.current?.cleanup();
+        holdMicRef.current = null;
+        setHoldMicRecording(false);
+        holdSlideArmedRef.current = false;
+        setHoldSlideCancel({ progress: 0, armed: false });
+        stopRecordingTracks();
+        setRecording(false);
+        setPending(false);
+        showError(
+          "Não consegui gravar o áudio",
+          "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve tua pergunta.",
+        );
+      };
+      recorder.onerror = failRecording;
+      (stream.getAudioTracks?.() ?? stream.getTracks()).forEach((track) => {
+        track.onended = () => {
+          // Trilha quente encerrada fora de gravação: só solta.
+          if (mediaRecorderRef.current !== recorder && authorizedRecorderRef.current !== recorder) {
+            if (warmStreamRef.current === stream) stopWarmStream();
+            return;
+          }
+          failRecording();
+        };
+      });
       mediaRecorderRef.current = recorder;
       mediaStreamRef.current = stream;
       recordingCancelledRef.current = false;
@@ -4996,6 +5052,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       recordingStartedAtRef.current = Date.now();
       recordingPeakRef.current = 0;
       analyserActiveRef.current = false;
+      analyserSampledRef.current = false;
       setRecordingSilent(false);
       // Captura PRIMEIRO, onda depois: montar o analisador antes
       // atrasava o começo da fala (Daniel, 2026-12-19).
@@ -5037,6 +5094,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           const data = new Uint8Array(analyser.frequencyBinCount);
           let lastPaint = 0;
           const paint = (now: number) => {
+            // Loop de gravação anterior não pinta na nova nem
+            // segue rodando depois do parar.
+            if (audioContextRef.current !== context) return;
+            analyserSampledRef.current = true;
             analyser.getByteTimeDomainData(data);
             let sum = 0;
             for (const value of data) {
@@ -5064,16 +5125,21 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         // Sem analisador a gravação continua; a onda vira decorativa.
         analyserActiveRef.current = false;
       }
+      // Pelo relógio, não contando ticks: timer estrangulado em
+      // segundo plano atrasava o teto e a gravação passava de 1 min.
       recordingTimerRef.current = window.setInterval(() => {
-        recordingSecondsRef.current += 1;
-        setRecordingSeconds(recordingSecondsRef.current);
-        if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) {
+        const elapsed = Math.floor((Date.now() - recordingStartedAtRef.current) / 1000);
+        if (elapsed !== recordingSecondsRef.current) {
+          recordingSecondsRef.current = elapsed;
+          setRecordingSeconds(elapsed);
+        }
+        if (elapsed >= MAX_AUDIO_SECONDS) {
           // Teto de 1 minuto respeita o cancelar armado: segurando
           // deslizado, descarta em vez de enviar (Codex, PR #373).
           if (holdSlideArmedRef.current) cancelRecording();
           else stopRecording();
         }
-      }, 1000);
+      }, 250);
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
       if (recordingRequestRef.current !== requestId) return;
@@ -5086,6 +5152,15 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       void audioContextRef.current?.close().catch(() => undefined);
       audioContextRef.current = null;
       analyserActiveRef.current = false;
+      // Gravador que nem começou não deixa ref morta travando o
+      // pré-aquecimento nem a próxima gravação.
+      mediaRecorderRef.current = null;
+      mediaStreamRef.current = null;
+      if (recordingTimerRef.current !== null) {
+        window.clearInterval(recordingTimerRef.current);
+        recordingTimerRef.current = null;
+      }
+      setRecording(false);
       showError("Não consegui gravar o áudio", "Não consegui acessar o microfone. Libera o microfone para o app e tenta de novo.");
     }
   };
@@ -5244,7 +5319,17 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // compacta, sem abrir a tela cheia. Primeira gravação abre uma
   // conversa nova; continuar grava na mesma miniatura.
   const startMiniRecording = () => {
-    if (recording) return;
+    // Autorização velha sem evento stop destrava aqui também,
+    // senão a miniatura nunca alcança a recuperação do
+    // startRecording (Codex, PR #381).
+    if (
+      authorizedRecorderRef.current !== null &&
+      Date.now() - authorizedAtRef.current > 5000 &&
+      !recording
+    ) {
+      authorizedRecorderRef.current = null;
+    }
+    if (recording || recordingPendingRef.current || authorizedRecorderRef.current !== null) return;
     (document.getElementById("bino-composer") as HTMLInputElement | null)?.blur();
     clearError();
     let targetId = miniId;
@@ -5353,11 +5438,14 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       const cleanup = () => {
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("lostpointercapture", onCancel);
         window.removeEventListener("pointermove", onMove);
       };
       holdMicRef.current = { pointerId, pressedAt, cleanup };
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
+      // Captura perdida sem up/cancel não deixa o segurar preso.
+      window.addEventListener("lostpointercapture", onCancel);
       window.addEventListener("pointermove", onMove);
       try { navigator.vibrate?.(10); } catch { /* sem vibração */ }
       micPressAtRef.current = performance.now();
