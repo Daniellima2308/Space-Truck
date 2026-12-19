@@ -71,9 +71,9 @@ function NativeAuthCallbackListener() {
           description: authErrorMessage(error),
           variant: "destructive",
         });
-        navigate("/login", { replace: true });
+        void navigate("/login", { replace: true });
       } else {
-        navigate("/aguardando", { replace: true });
+        void navigate("/aguardando", { replace: true });
       }
     })
       .then((stopListening) => {
