@@ -4913,7 +4913,12 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       recordingTimerRef.current = window.setInterval(() => {
         recordingSecondsRef.current += 1;
         setRecordingSeconds(recordingSecondsRef.current);
-        if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) stopRecording();
+        if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) {
+          // Teto de 1 minuto respeita o cancelar armado: segurando
+          // deslizado, descarta em vez de enviar (Codex, PR #373).
+          if (holdSlideArmedRef.current) cancelRecording();
+          else stopRecording();
+        }
       }, 1000);
     } catch {
       stream?.getTracks().forEach((track) => track.stop());

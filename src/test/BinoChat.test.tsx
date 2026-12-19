@@ -1730,6 +1730,35 @@ describe("cobertura do chat do Bino", () => {
       }
     });
 
+    it("cancelar armado vence o teto de 60 segundos: descarta, não envia", async () => {
+      vi.useFakeTimers();
+      try {
+        const getUserMedia = vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: vi.fn() }],
+        });
+        setupAudio(getUserMedia);
+        openChat();
+        const mic = screen.getByTestId("bino-chat-mic");
+        fireEvent(mic, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+        await act(async () => { await Promise.resolve(); });
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        fireEvent(window, new MouseEvent("pointermove", { bubbles: true, clientX: 200, clientY: 600 }));
+        expect(screen.getByTestId("bino-hold-record-hint")).toHaveTextContent(/Solta pra cancelar/i);
+        act(() => { vi.advanceTimersByTime(61_000); });
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+        expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
+        fireEvent(window, new MouseEvent("pointerup", { bubbles: true, clientX: 200, clientY: 600 }));
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("toque rápido no microfone mantém a barra com parar e cancelar", async () => {
       vi.useFakeTimers();
       try {
