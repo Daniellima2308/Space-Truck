@@ -1796,7 +1796,7 @@ describe("cobertura do chat do Bino", () => {
       }
     });
 
-    it("soltar com áudio curto demais descarta e avisa, sem enviar", async () => {
+    it("soltar com pouco captado não envia 0:00: vira barra de toque", async () => {
       vi.useFakeTimers();
       try {
         const getUserMedia = vi.fn().mockResolvedValue({
@@ -1809,8 +1809,17 @@ describe("cobertura do chat do Bino", () => {
         await act(async () => { await Promise.resolve(); });
         act(() => { vi.advanceTimersByTime(450); });
         fireEvent.pointerUp(window, { pointerId: 4 });
+        // Nada enviado vazio e a barra continua pra ele falar.
         expect(callBinoAudioMock).not.toHaveBeenCalled();
-        expect(screen.getByText(/Áudio muito curto/i)).toBeTruthy();
+        expect(screen.getByTestId("bino-chat-recording")).toBeTruthy();
+        const recorder = FakeMediaRecorder.instances[0];
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+          vi.advanceTimersByTime(1500);
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
       } finally {
         vi.useRealTimers();
       }
@@ -1828,6 +1837,68 @@ describe("cobertura do chat do Bino", () => {
         fireEvent.pointerDown(screen.getByTestId("bino-mini-mic"), { pointerId: 5, button: 0 });
         await act(async () => { await Promise.resolve(); });
         fireEvent.pointerCancel(window, { pointerId: 5 });
+        expect(screen.queryByTestId("bino-chat-recording")).toBeNull();
+        expect(callBinoAudioMock).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("segurar com microfone demorando: barra aparece já e soltar vira barra de toque", async () => {
+      vi.useFakeTimers();
+      try {
+        let liberarMicrofone: (stream: { getTracks: () => Array<{ stop: () => void }> }) => void = () => undefined;
+        const getUserMedia = vi.fn().mockImplementation(
+          () => new Promise((resolve) => { liberarMicrofone = resolve; }),
+        );
+        setupAudio(getUserMedia);
+        render(<BinoChat />);
+        swipeSideToComposer();
+        fireEvent.pointerDown(screen.getByTestId("bino-mini-mic"), { pointerId: 6, button: 0 });
+        // Barra na hora, mesmo sem o microfone ter aberto.
+        expect(screen.getByTestId("bino-chat-recording")).toBeTruthy();
+        expect(screen.getByTestId("bino-rec-pending")).toHaveTextContent(/Preparando o microfone/i);
+        act(() => { vi.advanceTimersByTime(1500); });
+        fireEvent.pointerUp(window, { pointerId: 6 });
+        // Soltar antes de abrir não descarta em silêncio.
+        expect(screen.getByTestId("bino-chat-recording")).toBeTruthy();
+        await act(async () => {
+          liberarMicrofone({ getTracks: () => [{ stop: vi.fn() }] });
+          await Promise.resolve();
+        });
+        const recorder = FakeMediaRecorder.instances[0];
+        expect(recorder).toBeTruthy();
+        act(() => {
+          recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
+        await act(async () => { await Promise.resolve(); });
+        expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("diálogo de permissão interrompe o toque com microfone abrindo: gravação não some", async () => {
+      vi.useFakeTimers();
+      try {
+        let liberarMicrofone: (stream: { getTracks: () => Array<{ stop: () => void }> }) => void = () => undefined;
+        const getUserMedia = vi.fn().mockImplementation(
+          () => new Promise((resolve) => { liberarMicrofone = resolve; }),
+        );
+        setupAudio(getUserMedia);
+        render(<BinoChat />);
+        swipeSideToComposer();
+        fireEvent.pointerDown(screen.getByTestId("bino-mini-mic"), { pointerId: 7, button: 0 });
+        expect(screen.getByTestId("bino-rec-pending")).toBeTruthy();
+        fireEvent.pointerCancel(window, { pointerId: 7 });
+        await act(async () => {
+          liberarMicrofone({ getTracks: () => [{ stop: vi.fn() }] });
+          await Promise.resolve();
+        });
+        expect(screen.getByTestId("bino-chat-recording")).toBeTruthy();
+        expect(FakeMediaRecorder.instances).toHaveLength(1);
+        fireEvent.click(screen.getByRole("button", { name: /Cancelar gravação/i }));
         expect(screen.queryByTestId("bino-chat-recording")).toBeNull();
         expect(callBinoAudioMock).not.toHaveBeenCalled();
       } finally {
