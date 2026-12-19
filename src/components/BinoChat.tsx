@@ -446,31 +446,32 @@ function BinoRecordingBar({
           Gravando… solta pra enviar
         </p>
       )}
-      <div className="bino-rec-in relative overflow-hidden rounded-[1.75rem] bg-muted/70 px-3 py-2.5">
+      <div className="bino-rec-in relative overflow-hidden rounded-[1.75rem] border border-border/60 bg-card px-3 py-3 shadow-2xl">
         <div className="flex items-center gap-3">
-          <span className="relative flex h-11 w-11 shrink-0 items-center justify-center">
-            <span aria-hidden="true" className="bino-rec-ring absolute inset-0 rounded-full border-2 border-lime-400/70" />
+          <span className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+            <span aria-hidden="true" className="bino-rec-ring absolute inset-0 rounded-full border-2 border-red-500/60" />
+            <span aria-hidden="true" className="bino-rec-ring bino-rec-ring-delay absolute inset-0 rounded-full border border-lime-400/50" />
             {showAvatar ? (
               <BinoAvatar size="sm" situation="ouvindo" />
             ) : (
-              <span aria-hidden="true" className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/15">
-                <span className="h-3 w-3 animate-pulse rounded-full bg-red-500" />
+              <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/15 ring-1 ring-red-500/25">
+                <span className="bino-rec-dot h-3.5 w-3.5 rounded-full bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.65)]" />
               </span>
             )}
             {showAvatar && (
-              <span aria-hidden="true" className="absolute right-0 top-0 h-2.5 w-2.5 animate-pulse rounded-full bg-red-500 ring-2 ring-background" />
+              <span aria-hidden="true" className="bino-rec-dot absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-background" />
             )}
           </span>
           <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2">
-              <span className="text-lg font-bold tabular-nums leading-none text-foreground">
+            <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+              <span className="text-xl font-black tabular-nums leading-none text-foreground">
                 {formatAudioTime(seconds)}
               </span>
               <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
                 de {formatAudioTime(MAX_AUDIO_SECONDS)}
               </span>
             </div>
-            <div aria-hidden="true" className="mt-1.5 flex h-4 items-center gap-[3px] overflow-hidden">
+            <div aria-hidden="true" className="mt-2 flex h-7 w-full items-center justify-between overflow-hidden">
               {(levels && levels.length > 0
                 ? levels
                 : [0.5, 0.9, 0.35, 1, 0.65, 0.85, 0.4, 0.95, 0.55, 0.75, 0.3, 0.9, 0.6, 1, 0.45, 0.8]
@@ -478,8 +479,8 @@ function BinoRecordingBar({
                 <span
                   key={index}
                   data-testid="bino-rec-level"
-                  className={`w-[3px] shrink-0 rounded-full transition-[height] duration-100 ${silent ? "bg-amber-500" : "bg-lime-500 dark:bg-lime-400"}`}
-                  style={{ height: `${Math.max(12, Math.round(height * 100))}%` }}
+                  className={`bino-rec-level w-[3.5px] shrink-0 rounded-full ${silent ? "bg-amber-500" : "bg-gradient-to-t from-lime-600 via-lime-400 to-lime-300 dark:from-lime-500 dark:via-lime-400 dark:to-lime-200"}`}
+                  style={{ height: "100%", transform: `scaleY(${Math.max(0.14, Math.min(1, height))})`, opacity: 0.55 + Math.min(0.45, height * 0.45) }}
                 />
               ))}
             </div>
@@ -493,7 +494,7 @@ function BinoRecordingBar({
             type="button"
             onClick={onCancel}
             aria-label="Cancelar gravação"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-90"
+            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
           </button>
@@ -502,10 +503,10 @@ function BinoRecordingBar({
             type="button"
             onClick={onSend}
             aria-label="Parar e enviar o áudio"
-            className="flex h-11 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 text-sm font-bold text-black transition hover:bg-lime-300 active:scale-95 sm:px-4"
+            className="flex h-12 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 text-sm font-black text-black shadow-[0_6px_18px_rgba(163,230,53,0.35)] transition hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-4"
           >
             <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
-            {compact ? "Enviar" : "Parar e enviar"}
+            <span className="max-[380px]:sr-only">{compact ? "Enviar" : "Parar e enviar"}</span>
           </button>
         </div>
         <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-foreground/10">
