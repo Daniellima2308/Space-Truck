@@ -5855,12 +5855,36 @@ export function voiceDailyLimit(plan: VoicePlan): number {
   return envPositiveInt("BINO_VOICE_FREE_DAILY_LIMIT", 10);
 }
 
+/**
+ * Código Q do PX soletrado do jeito que se fala no rádio. Sem isso a
+ * voz junta as letras e sai "capei"/"queteaga" (Daniel ouviu na
+ * amostra Qwen, 18/12); na tela continua QAP/QTH.
+ */
+const CODIGOS_Q_FALADOS: Record<string, string> = {
+  QAP: "quê-á-pê",
+  QRA: "quê-érre-á",
+  QRG: "quê-érre-gê",
+  QRL: "quê-érre-éle",
+  QRM: "quê-érre-ême",
+  QRN: "quê-érre-êne",
+  QRT: "quê-érre-tê",
+  QRV: "quê-érre-vê",
+  QSL: "quê-ésse-éle",
+  QSY: "quê-ésse-ípsilon",
+  QTH: "quê-tê-agá",
+  QTR: "quê-tê-érre",
+};
+
 /** Texto pronto pra falar: sem markdown, sem dado pessoal, curto. */
 export function voiceText(text: string): string {
   const clean = sanitizeText(text).text
     // "posi" escrito do jeito da estrada a voz lê errado; a grafia
     // fonética vai só pra fala, o texto na tela continua "posi".
     .replace(/(?<![\p{L}\p{N}])posi(?![\p{L}\p{N}])/giu, "pózi")
+    .replace(
+      /(?<![\p{L}\p{N}])(QAP|QRA|QRG|QRL|QRM|QRN|QRT|QRV|QSL|QSY|QTH|QTR)(?![\p{L}\p{N}])/giu,
+      (codigo) => CODIGOS_Q_FALADOS[codigo.toUpperCase()] ?? codigo,
+    )
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/[*_#>`~]/g, "")
