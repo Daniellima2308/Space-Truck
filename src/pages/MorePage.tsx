@@ -7,6 +7,7 @@ import { SupportModal } from "@/components/SupportModals";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { CommandFreeMonthCard } from "@/components/CommandFreeMonthCard";
+import { WhatsAppLinkCard } from "@/components/WhatsAppLinkCard";
 import { FontAwesomeIcon, IconDefinition, iconUser, iconLock, iconBell, iconMessageCircle, iconLightbulb, iconLogOut, iconSun, iconMoon, iconMonitor, iconChevronRight, iconShield, iconHelpCircle, iconFileText, iconInfo, iconBug } from "@/lib/icons";
 
 export default function MorePage() {
@@ -95,6 +96,8 @@ export default function MorePage() {
         </button>
 
         <CommandFreeMonthCard />
+
+        <WhatsAppLinkCard />
 
         {profile.role === "admin" && (
           <SectionBlock title="Fila do acesso antecipado">

@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const rpcMock = vi.hoisted(() => vi.fn());
 const invokeMock = vi.hoisted(() => vi.fn());
+const getSessionMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
     rpc: rpcMock,
     functions: { invoke: invokeMock },
+    auth: { getSession: getSessionMock },
   },
 }));
 
@@ -24,6 +26,10 @@ describe("waitlistBatches", () => {
   beforeEach(() => {
     rpcMock.mockReset();
     invokeMock.mockReset();
+    getSessionMock.mockReset();
+    getSessionMock.mockResolvedValue({
+      data: { session: { user: { id: "user-1" } } },
+    });
   });
 
   it("lê a visão do admin com prévia mascarada da fila", async () => {
@@ -160,5 +166,37 @@ describe("waitlistBatches", () => {
   it("propaga erro do banco sem fingir sucesso", async () => {
     rpcMock.mockResolvedValue({ data: null, error: new Error("Admin only") });
     await expect(fetchWaitlistOverview()).rejects.toThrow("Admin only");
+  });
+});
+
+describe("fetchMyPlan dedupe por usuário", () => {
+  beforeEach(() => {
+    rpcMock.mockReset();
+    getSessionMock.mockReset();
+    getSessionMock.mockResolvedValue({
+      data: { session: { user: { id: "user-1" } } },
+    });
+  });
+  it("chamadas simultâneas do mesmo usuário compartilham uma RPC", async () => {
+    rpcMock.mockResolvedValue({
+      data: [{ plan: "command", plan_ends_at: null, free_month_earned: false, free_month_redeemed_at: null, can_redeem_free_month: false }],
+      error: null,
+    });
+    const [a, b] = await Promise.all([fetchMyPlan(), fetchMyPlan()]);
+    expect(a.plan).toBe("command");
+    expect(b).toBe(a);
+    expect(rpcMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("usuário diferente não recebe o plano em voo do anterior", async () => {
+    rpcMock
+      .mockResolvedValueOnce({ data: [{ plan: "command", plan_ends_at: null, free_month_earned: false, free_month_redeemed_at: null, can_redeem_free_month: false }], error: null })
+      .mockResolvedValueOnce({ data: [{ plan: "base", plan_ends_at: null, free_month_earned: false, free_month_redeemed_at: null, can_redeem_free_month: false }], error: null });
+    const first = fetchMyPlan();
+    getSessionMock.mockResolvedValue({ data: { session: { user: { id: "user-2" } } } });
+    const second = fetchMyPlan();
+    await expect(first).resolves.toMatchObject({ plan: "command" });
+    await expect(second).resolves.toMatchObject({ plan: "base" });
+    expect(rpcMock).toHaveBeenCalledTimes(2);
   });
 });
