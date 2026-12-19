@@ -1565,7 +1565,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
       expect(screen.queryByTestId("bino-chat-recording")).not.toBeInTheDocument();
       // O áudio foi para a função e a transcrição apareceu na conversa.
@@ -1601,7 +1601,7 @@ describe("cobertura do chat do Bino", () => {
       // Barra premium: onda animada, tempo e teto, sem texto cortado.
       expect(bar.querySelectorAll("[data-testid=bino-rec-level]").length).toBeGreaterThan(8);
       expect(within(bar).getByText("0:00")).toBeInTheDocument();
-      expect(within(bar).getByText("de 1:00")).toBeInTheDocument();
+      expect(within(bar).getByText("/1:00")).toBeInTheDocument();
       expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
       const recorder = FakeMediaRecorder.instances[0];
       act(() => {
@@ -1851,7 +1851,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(
         await screen.findByText(/bateu no limite de uso/i),
       ).toBeInTheDocument();
@@ -1986,7 +1986,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
         /Não ouvi fala nesse áudio/i,
       );
@@ -2011,7 +2011,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
         /problema meu aqui/i,
       );
@@ -2189,7 +2189,7 @@ describe("cobertura do chat do Bino", () => {
         act(() => {
           recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
         });
-        fireEvent.click(screen.getByText("Parar e enviar"));
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
         expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
           /Sem espaço neste celular/i,
         );
@@ -2327,7 +2327,7 @@ describe("cobertura do chat do Bino", () => {
           data: new Blob([new Uint8Array(900_000)], { type: "audio/webm" }),
         });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
       expect(createObjectURL).toHaveBeenCalled();
     });
@@ -2346,7 +2346,7 @@ describe("cobertura do chat do Bino", () => {
           data: new Blob([new Uint8Array(150_000)], { type: "audio/webm" }),
         });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
       expect(createObjectURL).toHaveBeenCalled();
     });
@@ -2413,7 +2413,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/mp4" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       await waitFor(() =>
         expect(callBinoAudioMock).toHaveBeenCalledWith(
           { data: "AAAA", mimeType: "audio/mp4" },
@@ -2517,7 +2517,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       // Retry por mensagem: o áudio espera atrás do texto e o
       // botão antigo continua — nada é apagado pelo envio novo.
       expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
@@ -2571,7 +2571,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(DeferredFileReader.instance).not.toBeNull();
       // Outra conta entra antes de a leitura terminar.
       authMock.user = { id: "conta-b" };
@@ -2667,7 +2667,7 @@ describe("cobertura do chat do Bino", () => {
         act(() => {
           recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
         });
-        fireEvent.click(screen.getByText("Parar e enviar"));
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
         expect(await screen.findByTestId("bino-chat-error")).toHaveTextContent(
           /Sem espaço neste celular/i,
         );
@@ -2760,7 +2760,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(DeferredFileReader.instance).not.toBeNull();
       // Apaga a conversa antes de a leitura terminar.
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
@@ -2797,7 +2797,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(DeferredFileReader.instance).not.toBeNull();
       // Apaga tudo nas configurações antes de a leitura terminar.
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
@@ -2831,7 +2831,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       // O áudio entra atrás do retry aguardando, em ordem: não
       // fura, não apaga o botão e não responde antes da anterior.
       expect(await screen.findByText(/^(Aguardando envio|Aguardando sinal)$/)).toBeInTheDocument();
@@ -2879,7 +2879,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         first.ondataavailable?.({ data: new Blob(["um"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       // Grava o segundo enquanto o primeiro ainda transcreve.
       fireEvent.click(screen.getByTestId("bino-chat-mic"));
@@ -2888,7 +2888,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         second.ondataavailable?.({ data: new Blob(["dois"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       // Serializado: nenhuma chamada nova antes de o primeiro voltar.
       expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
       await act(async () => {
@@ -2923,7 +2923,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       await waitFor(() => expect(callBinoAudioMock).toHaveBeenCalledTimes(1));
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
@@ -2952,7 +2952,7 @@ describe("cobertura do chat do Bino", () => {
       setupAudio(getUserMedia);
       openChat();
       await startFakeRecording();
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(
         await screen.findByText(/gravação veio vazia/i),
       ).toBeInTheDocument();
@@ -2973,7 +2973,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(await screen.findByTestId("bino-chat-error")).toBeInTheDocument();
       expect(screen.queryByText(/^(Aguardando envio|Aguardando sinal)$/)).not.toBeInTheDocument();
     });
@@ -3024,7 +3024,7 @@ describe("cobertura do chat do Bino", () => {
           return realSetItem.call(this, key, value);
         });
       try {
-        fireEvent.click(screen.getByText("Parar e enviar"));
+        fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
         expect(await screen.findByTestId("bino-chat-retry")).toBeInTheDocument();
         // A pergunta antiga entrega: o retry da gravação nova fica.
         await act(async () => {
@@ -3053,7 +3053,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
     };
 
     it("sinal volta durante a transcrição: o áudio de trás espera o da frente", async () => {
@@ -3414,7 +3414,7 @@ describe("cobertura do chat do Bino", () => {
           data: new Blob(["x".repeat(100_001)], { type: "audio/webm" }),
         });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       expect(await screen.findByTestId("bino-chat-audio")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: /Voltar para as conversas/i }));
       fireEvent.click(
@@ -3479,7 +3479,7 @@ describe("cobertura do chat do Bino", () => {
       act(() => {
         recorder.ondataavailable?.({ data: new Blob(["oi"], { type: "audio/webm" }) });
       });
-      fireEvent.click(screen.getByText("Parar e enviar"));
+      fireEvent.click(screen.getByRole("button", { name: /Parar e enviar/i }));
       const transcript = await screen.findByText("Pergunta em áudio", {
         selector: "span",
       });

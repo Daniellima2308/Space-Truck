@@ -368,7 +368,7 @@ export function BinoAudioBubble({
               style={{ width: `${Math.round(progress * 100)}%` }}
             />
           </span>
-          <span className="mt-1 block text-[11px] font-medium tabular-nums text-muted-foreground">
+          <span className="mt-1 block text-[11px] font-semibold tabular-nums text-muted-foreground">
             {voiceLabel ? `${voiceLabel} • ` : "Áudio • "}
             {formatAudioTime(shownDuration)}
           </span>
@@ -389,10 +389,11 @@ export function BinoAudioBubble({
 }
 
 /**
- * Barra de gravação premium (Daniel, 2026-12-14): grafite profundo,
- * anel verde-limão pulsando, onda de voz animada, tempo tabular e
- * progresso até o teto de 1 minuto — sem texto cortado. A mesma
- * barra serve o chat cheio e a miniatura; só muda a largura.
+ * Barra de gravação (Daniel, 2026-12-19): padrão dos apps de
+ * conversa, bater o olho e saber — ponto vermelho, tempo, onda
+ * real, cancelar e enviar redondos, dica do deslizar dentro da
+ * barra. Mesmo desenho no claro e no escuro, no chat cheio e na
+ * miniatura; só muda a largura e os tokens de cor do tema.
  */
 function BinoRecordingBar({
   seconds,
@@ -451,69 +452,52 @@ function BinoRecordingBar({
             ? "Gravando áudio. Solta pra enviar, ou desliza pra esquerda pra cancelar."
             : "Gravando áudio. Ao atingir 1 minuto, envia sozinho."}
       </span>
-      {holdToSend && (
-        <p
-          data-testid="bino-hold-record-hint"
-          aria-hidden="true"
-          className={`mb-1.5 flex items-center justify-center gap-1 px-1 text-[11px] font-bold transition-colors duration-150 ${slideCancelArmed ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}`}
-          style={{ transform: `translateX(${-Math.round(slideCancelProgress * 10)}px)` }}
-        >
-          <FontAwesomeIcon icon={iconChevronLeft} className={`h-3 w-3 ${slideCancelArmed ? "" : "bino-slide-cancel-nudge"}`} />
-          {slideCancelArmed ? "Solta pra cancelar" : "Desliza pra cancelar · solta pra enviar"}
-        </p>
-      )}
+      {/* Padrão único claro/escuro (Daniel, 2026-12-19): a mesma
+          pílula dos apps de conversa — ponto vermelho e tempo à
+          esquerda, onda no meio, cancelar e enviar redondos à
+          direita, dica do deslizar dentro da barra. Só os tokens
+          de cor trocam com o tema; desenho e tamanhos não. */}
       <div
-        className={`bino-rec-in relative overflow-hidden rounded-[1.75rem] border bg-card px-3 py-3 shadow-2xl transition-[border-color] duration-150 ${slideCancelArmed ? "border-red-500/70" : "border-border/60"}`}
+        className={`bino-rec-in relative overflow-hidden rounded-[1.75rem] border bg-card shadow-xl transition-colors duration-150 ${slideCancelArmed ? "border-red-500/60 bg-red-500/[0.04]" : "border-border/60"}`}
       >
-        <div className="flex items-center gap-3">
-          <span className="relative flex h-12 w-12 shrink-0 items-center justify-center">
-            <span aria-hidden="true" className="bino-rec-ring absolute inset-0 rounded-full border-2 border-red-500/60" />
-            <span aria-hidden="true" className="bino-rec-ring bino-rec-ring-delay absolute inset-0 rounded-full border border-lime-400/50" />
-            {showAvatar ? (
+        <div className="flex items-center gap-2 px-2.5 py-2">
+          {showAvatar ? (
+            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center">
               <BinoAvatar size="sm" situation="ouvindo" />
-            ) : (
-              <span aria-hidden="true" className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/15 ring-1 ring-red-500/25">
-                <span className="bino-rec-dot h-3.5 w-3.5 rounded-full bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.65)]" />
-              </span>
-            )}
-            {showAvatar && (
-              <span aria-hidden="true" className="bino-rec-dot absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-background" />
-            )}
+              <span aria-hidden="true" className="bino-rec-dot absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-card" />
+            </span>
+          ) : (
+            <span aria-hidden="true" className="flex h-9 w-6 shrink-0 items-center justify-center">
+              <span className="bino-rec-dot h-2.5 w-2.5 rounded-full bg-red-500" />
+            </span>
+          )}
+          <span className="flex shrink-0 items-baseline gap-1 whitespace-nowrap">
+            <span className="text-[17px] font-extrabold tabular-nums leading-none text-foreground">
+              {formatAudioTime(seconds)}
+            </span>
+            <span className="text-[11px] font-semibold tabular-nums text-muted-foreground">
+              /{formatAudioTime(MAX_AUDIO_SECONDS)}
+            </span>
           </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-1.5 whitespace-nowrap">
-              <span className="text-xl font-black tabular-nums leading-none text-foreground">
-                {formatAudioTime(seconds)}
-              </span>
-              <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-                de {formatAudioTime(MAX_AUDIO_SECONDS)}
-              </span>
-            </div>
-            <div aria-hidden="true" className="mt-2 flex h-7 w-full items-center justify-between overflow-hidden">
-              {(levels && levels.length > 0
-                ? levels
-                : [0.5, 0.9, 0.35, 1, 0.65, 0.85, 0.4, 0.95, 0.55, 0.75, 0.3, 0.9, 0.6, 1, 0.45, 0.8]
-              ).map((height, index) => (
-                <span
-                  key={index}
-                  data-testid="bino-rec-level"
-                  className={`bino-rec-level w-[3.5px] shrink-0 rounded-full ${silent ? "bg-amber-500" : "bg-gradient-to-t from-lime-600 via-lime-400 to-lime-300 dark:from-lime-500 dark:via-lime-400 dark:to-lime-200"}`}
-                  style={{ height: "100%", transform: `scaleY(${Math.max(0.14, Math.min(1, height))})`, opacity: 0.55 + Math.min(0.45, height * 0.45) }}
-                />
-              ))}
-            </div>
-            {silent && (
-              <p role="status" className="mt-1 text-[11px] font-bold text-amber-600 dark:text-amber-400">
-                Não tô ouvindo nada — chega mais perto do microfone.
-              </p>
-            )}
+          <div aria-hidden="true" className="mx-1 flex h-6 min-w-0 flex-1 items-center justify-between overflow-hidden">
+            {(levels && levels.length > 0
+              ? levels
+              : [0.5, 0.9, 0.35, 1, 0.65, 0.85, 0.4, 0.95, 0.55, 0.75, 0.3, 0.9, 0.6, 1, 0.45, 0.8]
+            ).map((height, index) => (
+              <span
+                key={index}
+                data-testid="bino-rec-level"
+                className={`bino-rec-level w-[3px] shrink-0 rounded-full ${silent ? "bg-amber-500" : "bg-lime-500"}`}
+                style={{ height: "100%", transform: `scaleY(${Math.max(0.14, Math.min(1, height))})`, opacity: 0.55 + Math.min(0.45, height * 0.45) }}
+              />
+            ))}
           </div>
           <button
             type="button"
             onClick={onCancel}
             aria-label="Cancelar gravação"
             data-armed={slideCancelArmed || undefined}
-            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${slideCancelArmed ? "scale-110 bg-red-500 text-white shadow-[0_6px_18px_rgba(239,68,68,0.45)]" : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"}`}
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${slideCancelArmed ? "scale-110 bg-red-500 text-white" : "bg-muted text-muted-foreground hover:text-foreground"}`}
           >
             <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
           </button>
@@ -522,20 +506,38 @@ function BinoRecordingBar({
             type="button"
             onClick={onSend}
             aria-label="Parar e enviar o áudio"
-            className={`flex h-12 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 text-sm font-black text-black shadow-[0_6px_18px_rgba(163,230,53,0.35)] transition duration-150 hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-4 ${slideCancelArmed ? "opacity-40 saturate-50" : ""}`}
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-lime-400 text-black transition duration-150 hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${slideCancelArmed ? "opacity-35 saturate-50" : ""}`}
           >
             <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
-            <span className="max-[380px]:sr-only">{compact ? "Enviar" : "Parar e enviar"}</span>
+            <span className="sr-only">{compact ? "Enviar" : "Parar e enviar"}</span>
           </button>
         </div>
-        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[3px] bg-foreground/10">
+        {(holdToSend || silent) && (
+          <p
+            data-testid={holdToSend ? "bino-hold-record-hint" : undefined}
+            role={silent && !holdToSend ? "status" : undefined}
+            aria-hidden={holdToSend || undefined}
+            className={`flex items-center justify-center gap-1 border-t border-border/50 px-3 py-1.5 text-[11px] font-semibold transition-colors duration-150 ${slideCancelArmed ? "text-red-500" : silent ? "text-amber-600" : "text-muted-foreground"}`}
+            style={holdToSend ? { transform: `translateX(${-Math.round(slideCancelProgress * 10)}px)` } : undefined}
+          >
+            {silent && !slideCancelArmed ? (
+              "Não tô ouvindo nada — chega mais perto do microfone."
+            ) : (
+              <>
+                <FontAwesomeIcon icon={iconChevronLeft} className={`h-3 w-3 ${slideCancelArmed ? "" : "bino-slide-cancel-nudge"}`} />
+                {slideCancelArmed ? "Solta pra cancelar" : "Desliza pra cancelar · solta pra enviar"}
+              </>
+            )}
+          </p>
+        )}
+        <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-[2px] bg-foreground/10">
           <div
-            className="h-full bg-lime-500 transition-[width] duration-1000 ease-linear dark:bg-lime-400"
+            className="h-full bg-lime-500 transition-[width] duration-1000 ease-linear"
             style={{ width: `${progress}%` }}
           />
         </div>
       </div>
-      <p className="mt-1.5 px-2 text-center text-[10px] font-normal leading-snug text-muted-foreground/80">
+      <p className="mt-1.5 px-2 text-center text-[10px] font-normal leading-snug text-muted-foreground">
         Evite falar dados pessoais, o seu áudio vai pro Google transcrever.
       </p>
     </div>

@@ -273,16 +273,12 @@
   .bino-avatar-bob {
     animation: bino-avatar-bob 2.6s ease-in-out infinite;
   }
-  /* Gravação premium: barra entra com física suave, anel do
-     microfone respira e a onda de voz dança em loop curto. */
+  /* Gravação: barra entra com física suave, ponto vermelho
+     pulsa e a onda de voz acompanha o microfone. */
   .bino-rec-in {
     animation: bino-pop-in 0.34s cubic-bezier(0.34, 1.4, 0.64, 1) both;
     transform-origin: bottom center;
   }
-  .bino-rec-ring {
-    animation: bino-rec-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-  }
-  .bino-rec-ring-delay { animation-delay: 0.9s; }
   .bino-rec-dot { animation: bino-rec-dot 1.8s ease-in-out infinite; }
   .bino-rec-level {
     transform-origin: center;
@@ -300,11 +296,6 @@
   }
 }
 
-@keyframes bino-rec-ring {
-  0% { transform: scale(0.78); opacity: 0.85; }
-  70% { transform: scale(1.22); opacity: 0; }
-  100% { transform: scale(1.22); opacity: 0; }
-}
 @keyframes bino-rec-dot {
   0%, 100% { transform: scale(1); opacity: 1; }
   50% { transform: scale(0.78); opacity: 0.72; }
@@ -436,7 +427,6 @@
   .bino-hint-pill-in,
   .bino-avatar-bob,
   .bino-rec-in,
-  .bino-rec-ring,
   .bino-rec-dot,
   .bino-rec-bar,
   .bino-slide-cancel-nudge,
