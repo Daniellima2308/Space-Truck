@@ -403,6 +403,8 @@ function BinoRecordingBar({
   compact = false,
   showAvatar = false,
   holdToSend = false,
+  slideCancelProgress = 0,
+  slideCancelArmed = false,
 }: {
   seconds: number;
   /** Níveis reais do microfone (0..1), um por barrinha. */
@@ -418,6 +420,10 @@ function BinoRecordingBar({
   showAvatar?: boolean;
   /** Segurando o botão de gravar: soltar envia (Daniel, 2026-12-18). */
   holdToSend?: boolean;
+  /** Deslizar pra esquerda segurando: 0..1 até armar o cancelar. */
+  slideCancelProgress?: number;
+  /** Passou do ponto: soltar cancela em vez de enviar. */
+  slideCancelArmed?: boolean;
 }) {
   const progress = Math.min(100, (seconds / MAX_AUDIO_SECONDS) * 100);
   const sendRef = useRef<HTMLButtonElement | null>(null);
@@ -434,19 +440,31 @@ function BinoRecordingBar({
     };
   }, []);
   return (
-    <div data-testid="bino-chat-recording">
-      <p className="mb-1.5 px-1 text-[11px] font-normal leading-snug text-muted-foreground">
-        Evita falar CPF, placa ou banco. Mando o áudio pro Google transcrever.
-      </p>
+    <div
+      data-testid="bino-chat-recording"
+      style={holdToSend ? { transform: `translateX(${-Math.round(slideCancelProgress * 14)}px)` } : undefined}
+    >
       <span role="status" aria-live="polite" className="sr-only">
-        {holdToSend ? "Gravando áudio. Solta pra enviar." : "Gravando áudio. Ao atingir 1 minuto, envia sozinho."}
+        {slideCancelArmed
+          ? "Solta pra cancelar a gravação."
+          : holdToSend
+            ? "Gravando áudio. Solta pra enviar, ou desliza pra esquerda pra cancelar."
+            : "Gravando áudio. Ao atingir 1 minuto, envia sozinho."}
       </span>
       {holdToSend && (
-        <p data-testid="bino-hold-record-hint" className="mb-1.5 px-1 text-[11px] font-black text-red-600 dark:text-red-400">
-          Gravando… solta pra enviar
+        <p
+          data-testid="bino-hold-record-hint"
+          aria-hidden="true"
+          className={`mb-1.5 flex items-center justify-center gap-1 px-1 text-[11px] font-bold transition-colors duration-150 ${slideCancelArmed ? "text-red-600 dark:text-red-400" : "text-muted-foreground"}`}
+          style={{ transform: `translateX(${-Math.round(slideCancelProgress * 10)}px)` }}
+        >
+          <FontAwesomeIcon icon={iconChevronLeft} className={`h-3 w-3 ${slideCancelArmed ? "" : "bino-slide-cancel-nudge"}`} />
+          {slideCancelArmed ? "Solta pra cancelar" : "Desliza pra cancelar · solta pra enviar"}
         </p>
       )}
-      <div className="bino-rec-in relative overflow-hidden rounded-[1.75rem] border border-border/60 bg-card px-3 py-3 shadow-2xl">
+      <div
+        className={`bino-rec-in relative overflow-hidden rounded-[1.75rem] border bg-card px-3 py-3 shadow-2xl transition-[border-color] duration-150 ${slideCancelArmed ? "border-red-500/70" : "border-border/60"}`}
+      >
         <div className="flex items-center gap-3">
           <span className="relative flex h-12 w-12 shrink-0 items-center justify-center">
             <span aria-hidden="true" className="bino-rec-ring absolute inset-0 rounded-full border-2 border-red-500/60" />
@@ -494,7 +512,8 @@ function BinoRecordingBar({
             type="button"
             onClick={onCancel}
             aria-label="Cancelar gravação"
-            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-muted/70 text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            data-armed={slideCancelArmed || undefined}
+            className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full transition duration-150 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${slideCancelArmed ? "scale-110 bg-red-500 text-white shadow-[0_6px_18px_rgba(239,68,68,0.45)]" : "bg-muted/70 text-muted-foreground hover:bg-muted hover:text-foreground"}`}
           >
             <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
           </button>
@@ -503,7 +522,7 @@ function BinoRecordingBar({
             type="button"
             onClick={onSend}
             aria-label="Parar e enviar o áudio"
-            className="flex h-12 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 text-sm font-black text-black shadow-[0_6px_18px_rgba(163,230,53,0.35)] transition hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-4"
+            className={`flex h-12 shrink-0 items-center gap-2 rounded-full bg-lime-400 px-3 text-sm font-black text-black shadow-[0_6px_18px_rgba(163,230,53,0.35)] transition duration-150 hover:bg-lime-300 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary sm:px-4 ${slideCancelArmed ? "opacity-40 saturate-50" : ""}`}
           >
             <FontAwesomeIcon icon={iconSend} className="h-4 w-4" />
             <span className="max-[380px]:sr-only">{compact ? "Enviar" : "Parar e enviar"}</span>
@@ -516,6 +535,9 @@ function BinoRecordingBar({
           />
         </div>
       </div>
+      <p className="mt-1.5 px-2 text-center text-[10px] font-normal leading-snug text-muted-foreground/80">
+        Evite falar dados pessoais, o seu áudio vai pro Google transcrever.
+      </p>
     </div>
   );
 }
@@ -2017,6 +2039,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // enquanto segura, soltar envia. Toque rápido segue o fluxo de
   // sempre (barra com parar/cancelar).
   const [holdMicRecording, setHoldMicRecording] = useState(false);
+  // Deslizar pra esquerda segurando arma o cancelar (Daniel,
+  // 2026-12-19): progresso pra barra acompanhar o dedo e o armado
+  // em ref, porque quem decide no soltar é o handler da janela.
+  const [holdSlideCancel, setHoldSlideCancel] = useState({ progress: 0, armed: false });
+  const holdSlideArmedRef = useRef(false);
   const holdMicRef = useRef<{ pointerId: number; pressedAt: number; cleanup: () => void } | null>(null);
   const suppressMicClickRef = useRef(0);
   const [recordingLevels, setRecordingLevels] = useState<number[]>([]);
@@ -4735,6 +4762,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       holdMicRef.current?.cleanup();
       holdMicRef.current = null;
       setHoldMicRecording(false);
+      holdSlideArmedRef.current = false;
+      setHoldSlideCancel({ progress: 0, armed: false });
       cancelRecording();
     };
   }, [userId, cancelRecording]);
@@ -4886,7 +4915,12 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       recordingTimerRef.current = window.setInterval(() => {
         recordingSecondsRef.current += 1;
         setRecordingSeconds(recordingSecondsRef.current);
-        if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) stopRecording();
+        if (recordingSecondsRef.current >= MAX_AUDIO_SECONDS) {
+          // Teto de 1 minuto respeita o cancelar armado: segurando
+          // deslizado, descarta em vez de enviar (Codex, PR #373).
+          if (holdSlideArmedRef.current) cancelRecording();
+          else stopRecording();
+        }
       }, 1000);
     } catch {
       stream?.getTracks().forEach((track) => track.stop());
@@ -5072,21 +5106,49 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // Segurar pra gravar nos dois botões de microfone (caixinha da
   // miniatura e chat expandido — Daniel, 2026-12-18): apertar já
   // começa a gravar; segurar >= 400 ms e soltar envia; toque
-  // rápido mantém a barra com parar/cancelar. O botão some quando
-  // a barra entra, então o soltar é ouvido na janela.
+  // rápido mantém a barra com parar/cancelar. Deslizar pra
+  // esquerda segurando arma o cancelar: soltar descarta, voltar
+  // com o dedo desarma (Daniel, 2026-12-19). O botão some quando
+  // a barra entra, então o dedo é ouvido na janela.
   const micHoldProps = (start: () => void) => ({
     onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => {
       if (event.button !== undefined && event.button !== 0) return;
       if (recording || holdMicRef.current) return;
       const pointerId = event.pointerId;
       const pressedAt = Date.now();
+      const startX = event.clientX;
+      const SLIDE_CANCEL_PX = 72;
+      const onMove = (moveEvent: PointerEvent) => {
+        if (moveEvent.pointerId !== pointerId) return;
+        const slidLeft = startX - moveEvent.clientX;
+        const progress = Math.max(0, Math.min(1, (slidLeft - 8) / (SLIDE_CANCEL_PX - 8)));
+        const armed = slidLeft >= SLIDE_CANCEL_PX;
+        if (armed && !holdSlideArmedRef.current) {
+          try { navigator.vibrate?.(15); } catch { /* sem vibração */ }
+        }
+        holdSlideArmedRef.current = armed;
+        setHoldSlideCancel((current) =>
+          current.armed === armed && Math.abs(current.progress - progress) < 0.02
+            ? current
+            : { progress, armed },
+        );
+      };
       const finish = (cancelled: boolean) => (upEvent: PointerEvent) => {
         if (upEvent.pointerId !== pointerId) return;
+        const slideArmed = holdSlideArmedRef.current;
         cleanup();
         holdMicRef.current = null;
         setHoldMicRecording(false);
+        holdSlideArmedRef.current = false;
+        setHoldSlideCancel({ progress: 0, armed: false });
         suppressMicClickRef.current = Date.now();
         const heldMs = Date.now() - pressedAt;
+        // Deslizou até armar e soltou: cancela na hora, sem aviso
+        // de áudio curto — foi escolha, não erro.
+        if (slideArmed && !cancelled) {
+          cancelRecording();
+          return;
+        }
         // Cancelamento sempre descarta, mesmo no toque rápido:
         // gesto interrompido nunca captura nem envia sozinho.
         if (!cancelled && heldMs < 400) return; // toque: barra decide
@@ -5114,10 +5176,12 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       const cleanup = () => {
         window.removeEventListener("pointerup", onUp);
         window.removeEventListener("pointercancel", onCancel);
+        window.removeEventListener("pointermove", onMove);
       };
       holdMicRef.current = { pointerId, pressedAt, cleanup };
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
+      window.addEventListener("pointermove", onMove);
       try { navigator.vibrate?.(10); } catch { /* sem vibração */ }
       setHoldMicRecording(true);
       start();
@@ -5490,6 +5554,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 onSend={stopRecording}
                 onCancel={cancelRecording}
                 holdToSend={holdMicRecording}
+                slideCancelProgress={holdSlideCancel.progress}
+                slideCancelArmed={holdSlideCancel.armed}
                 compact
                 showAvatar={!miniOpen}
               />
@@ -5567,7 +5633,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 }
                 className="h-11 min-w-0 flex-1 rounded-full bg-muted/70 px-4 text-[15px] text-foreground outline-none transition focus:bg-muted placeholder:text-muted-foreground"
               />
-              <button type="button" data-testid="bino-mini-mic" aria-label="Gravar áudio pro Bino: segure para gravar e solte para enviar, ou toque para gravar com parar e cancelar"
+              <button type="button" data-testid="bino-mini-mic" aria-label="Gravar áudio pro Bino: segure para gravar e solte para enviar, deslize para a esquerda para cancelar, ou toque para gravar com parar e cancelar"
                 {...micHoldProps(startMiniRecording)}
                 className="flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-95">
                 <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />
@@ -6906,6 +6972,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       onSend={stopRecording}
                       onCancel={cancelRecording}
                       holdToSend={holdMicRecording}
+                slideCancelProgress={holdSlideCancel.progress}
+                slideCancelArmed={holdSlideCancel.armed}
                     />
                   ) : (
                   <>
@@ -6957,7 +7025,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       data-testid="bino-chat-mic"
                       {...micHoldProps(() => void startRecording())}
                       disabled={!userId}
-                      aria-label="Gravar áudio: segure para gravar e solte para enviar, ou toque para gravar com parar e cancelar"
+                      aria-label="Gravar áudio: segure para gravar e solte para enviar, deslize para a esquerda para cancelar, ou toque para gravar com parar e cancelar"
                       className="flex h-11 w-11 shrink-0 touch-none select-none items-center justify-center rounded-full text-foreground transition hover:bg-foreground/[0.06] active:scale-95 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       <FontAwesomeIcon icon={iconMic} className="h-5 w-5" />

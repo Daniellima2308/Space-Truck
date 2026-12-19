@@ -293,6 +293,11 @@
     transform-origin: center;
     animation: bino-rec-bar 0.9s ease-in-out infinite alternate;
   }
+  /* Dica do deslizar pra cancelar: a setinha chama pra esquerda
+     devagar, sem piscar nem roubar a cena da onda. */
+  .bino-slide-cancel-nudge {
+    animation: bino-slide-cancel-nudge 1.6s ease-in-out infinite;
+  }
 }
 
 @keyframes bino-rec-ring {
@@ -307,6 +312,10 @@
 @keyframes bino-rec-bar {
   from { transform: scaleY(0.35); }
   to { transform: scaleY(1); }
+}
+@keyframes bino-slide-cancel-nudge {
+  0%, 100% { transform: translateX(0); opacity: 0.55; }
+  50% { transform: translateX(-4px); opacity: 1; }
 }
 
 /* Onda do líquido do tanque: superfície viva, desliza devagar em duas
@@ -430,6 +439,7 @@
   .bino-rec-ring,
   .bino-rec-dot,
   .bino-rec-bar,
+  .bino-slide-cancel-nudge,
   .bino-motion-scope .animate-ping,
   .bino-motion-scope .animate-bounce,
   .bino-motion-scope .animate-pulse {
