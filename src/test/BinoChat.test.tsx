@@ -1635,6 +1635,29 @@ describe("cobertura do chat do Bino", () => {
       expect(getUserMedia).toHaveBeenCalledTimes(1);
     });
 
+    it("apertar durante o pré-aquecimento espera a mesma stream, sem abrir outra", async () => {
+      const track = { stop: vi.fn(), readyState: "live" };
+      let resolveStream: (value: unknown) => void = () => undefined;
+      const getUserMedia = vi.fn().mockImplementation(
+        () => new Promise((resolve) => { resolveStream = resolve; }),
+      );
+      setupAudio(getUserMedia);
+      Object.defineProperty(navigator, "permissions", {
+        configurable: true,
+        value: { query: vi.fn().mockResolvedValue({ state: "granted" }) },
+      });
+      openChat();
+      await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+      fireEvent.click(screen.getByTestId("bino-chat-mic"));
+      await act(async () => {
+        resolveStream({ getTracks: () => [track], getAudioTracks: () => [track] });
+        await Promise.resolve(); await Promise.resolve();
+      });
+      await screen.findByTestId("bino-chat-recording");
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    });
+
     const swipeSideToComposer = () => {
       const btn = screen.getByTestId("bino-chat-button");
       fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
