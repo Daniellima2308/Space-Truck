@@ -2140,9 +2140,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   const recordingStartedAtRef = useRef(0);
   const recordingPeakRef = useRef(0);
   const analyserActiveRef = useRef(false);
-  // Analisador só prova silêncio se amostrou de verdade: RAF
-  // estrangulado em segundo plano não pode descartar fala real.
+  // Analisador só prova silêncio se amostrou de verdade, sem buraco:
+  // RAF estrangulado, contexto suspenso/interrompido ou trilha mutada
+  // não podem descartar fala que o MediaRecorder captou.
   const analyserSampledRef = useRef(false);
+  const analyserGapRef = useRef(false);
   const audioContextRef = useRef<AudioContext | null>(null);
   const levelRafRef = useRef<number | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
@@ -4776,7 +4778,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           ? Math.round((Date.now() - recordingStartedAtRef.current) / 1000)
           : 0,
       );
-      if (seconds >= 2 && analyserActiveRef.current && analyserSampledRef.current && recordingPeakRef.current === 0) {
+      if (seconds >= 2 && analyserActiveRef.current && analyserSampledRef.current && !analyserGapRef.current && recordingPeakRef.current === 0) {
         if (
           userIdRef.current === ownerId &&
           !deletedConversationIdsRef.current.has(conversationId)
@@ -5079,8 +5081,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       // Erro do gravador ou trilha encerrada pelo sistema (ligação,
       // mic desconectado): sem handler a barra ficava "gravando"
       // até o teto, sem captar nada (auditoria 2026-12-19).
-      const failRecording = () => {
+      let mutedTimer: number | null = null;
+      const failRecording = (
+        message = "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve tua pergunta.",
+      ) => {
         if (mediaRecorderRef.current !== recorder && authorizedRecorderRef.current !== recorder) return;
+        if (mutedTimer !== null) window.clearTimeout(mutedTimer);
+        mutedTimer = null;
         if (authorizedRecorderRef.current === recorder) authorizedRecorderRef.current = null;
         recordingCancelledRef.current = true;
         holdMicRef.current?.cleanup();
@@ -5088,18 +5095,37 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         setHoldMicRecording(false);
         holdSlideArmedRef.current = false;
         setHoldSlide({ dx: 0, dy: 0, cancelArmed: false, lockArmed: false });
-      holdLockArmedRef.current = false;
+        holdLockArmedRef.current = false;
         stopRecordingTracks();
         setRecording(false);
         setPending(false);
         setRecordingLocked(false);
-        showError(
-          "Não consegui gravar o áudio",
-          "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve tua pergunta.",
-        );
+        showError("Não consegui gravar o áudio", message);
       };
-      recorder.onerror = failRecording;
-      (stream.getAudioTracks?.() ?? stream.getTracks()).forEach((track) => {
+      recorder.onerror = () => failRecording();
+      const audioTracks = stream.getAudioTracks?.() ?? stream.getTracks();
+      const hasLiveUnmutedTrack = () =>
+        audioTracks.some((track) => track.readyState !== "ended" && !track.muted);
+      // Trilha mutada pelo sistema grava silêncio de verdade, mesmo
+      // com a barra andando (Daniel, 2026-12-19). Uma folga curta
+      // cobre troca de rota/Bluetooth; se não voltar, fecha e avisa
+      // em vez de fingir que está captando a voz.
+      const scheduleMutedFailure = () => {
+        if (mutedTimer !== null || hasLiveUnmutedTrack()) return;
+        mutedTimer = window.setTimeout(() => {
+          mutedTimer = null;
+          if (
+            mediaRecorderRef.current === recorder &&
+            authorizedRecorderRef.current !== recorder &&
+            !hasLiveUnmutedTrack()
+          ) {
+            failRecording(
+              "O microfone foi silenciado pelo aparelho e eu não enviei. Fecha o app que estiver usando o microfone e grava de novo.",
+            );
+          }
+        }, 1500);
+      };
+      audioTracks.forEach((track) => {
         track.onended = () => {
           // Trilha quente encerrada fora de gravação: só solta.
           if (mediaRecorderRef.current !== recorder && authorizedRecorderRef.current !== recorder) {
@@ -5108,7 +5134,26 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           }
           failRecording();
         };
+        track.onmute = () => {
+          if (mediaRecorderRef.current !== recorder) return;
+          // Invalida já no evento: parar antes do próximo RAF não
+          // pode descartar a fala com prova de silêncio velha.
+          if (!hasLiveUnmutedTrack()) {
+            analyserActiveRef.current = false;
+            analyserSampledRef.current = false;
+            analyserGapRef.current = true;
+            setRecordingSilent(false);
+          }
+          scheduleMutedFailure();
+        };
+        track.onunmute = () => {
+          if (hasLiveUnmutedTrack() && mutedTimer !== null) {
+            window.clearTimeout(mutedTimer);
+            mutedTimer = null;
+          }
+        };
       });
+      scheduleMutedFailure();
       mediaRecorderRef.current = recorder;
       mediaStreamRef.current = stream;
       recordingCancelledRef.current = false;
@@ -5119,6 +5164,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       recordingPeakRef.current = 0;
       analyserActiveRef.current = false;
       analyserSampledRef.current = false;
+      analyserGapRef.current = false;
       setRecordingSilent(false);
       setRecordingLocked(false);
       // Captura PRIMEIRO, onda depois: montar o analisador antes
@@ -5145,34 +5191,87 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           const analyser = context.createAnalyser();
           analyser.fftSize = 256;
           source.connect(analyser);
-          // Só marca ativo com o contexto rodando de verdade: se a
-          // fiação ou o resume falharem, a gravação não pode ser
-          // descartada como silêncio.
+          // O analisador só prova silêncio com o contexto rodando e
+          // uma trilha viva sem mute. Contexto suspenso/interrompido
+          // devolve zeros mesmo com o MediaRecorder captando a fala:
+          // acusar silêncio ou descartar por isso era o bug do print
+          // de 2026-12-19 (barra em 0:07, aviso ligado, áudio perdido).
+          let reliableSince = 0;
+          const invalidateAnalyser = () => {
+            analyserActiveRef.current = false;
+            analyserSampledRef.current = false;
+            analyserGapRef.current = true;
+            reliableSince = 0;
+            setRecordingSilent(false);
+          };
+          context.onstatechange = () => {
+            if (audioContextRef.current !== context) return;
+            if (context.state === "running") {
+              analyserActiveRef.current = hasLiveUnmutedTrack();
+            } else {
+              invalidateAnalyser();
+            }
+          };
           void context
             .resume()
             .then(() => {
-              if (audioContextRef.current === context) {
-                analyserActiveRef.current = context.state === "running";
+              if (audioContextRef.current !== context) return;
+              if (context.state === "running" && hasLiveUnmutedTrack()) {
+                analyserActiveRef.current = true;
+              } else {
+                invalidateAnalyser();
               }
             })
             .catch(() => {
-              analyserActiveRef.current = false;
+              if (audioContextRef.current === context) invalidateAnalyser();
             });
-          const data = new Uint8Array(analyser.frequencyBinCount);
+          // Time-domain usa fftSize amostras; frequencyBinCount é
+          // metade disso e lia só parte da janela.
+          const data = new Uint8Array(analyser.fftSize);
           let lastPaint = 0;
+          let lastResumeAttempt = 0;
+          let lastSampleAt = 0;
           const paint = (now: number) => {
             // Loop de gravação anterior não pinta na nova nem
             // segue rodando depois do parar.
             if (audioContextRef.current !== context) return;
-            analyserSampledRef.current = true;
+            if (context.state !== "running" || !hasLiveUnmutedTrack()) {
+              invalidateAnalyser();
+              // Tenta religar o analisador sem travar a captura: se
+              // o sistema liberar, a onda volta; se não, o áudio do
+              // MediaRecorder continua valendo e é enviado.
+              if (context.state !== "running" && now - lastResumeAttempt > 500) {
+                lastResumeAttempt = now;
+                void context.resume().catch(() => undefined);
+              }
+              levelRafRef.current = window.requestAnimationFrame(paint);
+              return;
+            }
+            // Lacuna entre amostras: fala pode ter passado sem o
+            // analisador ver, mesmo com o contexto ainda running.
+            // Qualquer buraco invalida a prova desta gravação —
+            // enviar silêncio é recuperável, perder fala não.
+            if (lastSampleAt && now - lastSampleAt > 250) {
+              analyserGapRef.current = true;
+              reliableSince = 0;
+              setRecordingSilent(false);
+            }
+            lastSampleAt = now;
+            analyserActiveRef.current = true;
+            analyserSampledRef.current = !analyserGapRef.current;
+            if (!reliableSince) reliableSince = Date.now();
             analyser.getByteTimeDomainData(data);
             let sum = 0;
+            let framePeak = 0;
             for (const value of data) {
               const centered = (value - 128) / 128;
               sum += centered * centered;
+              framePeak = Math.max(framePeak, Math.abs(centered));
             }
             const rms = Math.sqrt(sum / data.length);
-            recordingPeakRef.current = Math.max(recordingPeakRef.current, rms);
+            // Pico da amostra, não só RMS da janela: fala baixa tem
+            // RMS pequeno, mas o pico passa do ruído digital.
+            recordingPeakRef.current = Math.max(recordingPeakRef.current, framePeak);
             if (now - lastPaint > 90) {
               lastPaint = now;
               const level = Math.min(1, rms * 4);
@@ -5180,8 +5279,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 [...current.slice(-15), Math.max(0.08, level)],
               );
               setRecordingSilent(
-                Date.now() - recordingStartedAtRef.current > 2500 &&
-                  recordingPeakRef.current < 0.02,
+                !analyserGapRef.current &&
+                  Date.now() - reliableSince > 2500 &&
+                  recordingPeakRef.current < 0.012,
               );
             }
             levelRafRef.current = window.requestAnimationFrame(paint);
@@ -5189,8 +5289,12 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           levelRafRef.current = window.requestAnimationFrame(paint);
         }
       } catch {
-        // Sem analisador a gravação continua; a onda vira decorativa.
+        // Sem analisador a gravação continua; a onda vira decorativa
+        // e nada é descartado como silêncio.
         analyserActiveRef.current = false;
+        analyserSampledRef.current = false;
+        analyserGapRef.current = true;
+        setRecordingSilent(false);
       }
       // Pelo relógio, não contando ticks: timer estrangulado em
       // segundo plano atrasava o teto e a gravação passava de 1 min.
