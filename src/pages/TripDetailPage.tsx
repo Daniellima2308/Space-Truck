@@ -191,7 +191,6 @@ const TripDetailPage = () => {
   const [isFinishingTrip, setIsFinishingTrip] = useState(false);
   const [isDeletingTrip, setIsDeletingTrip] = useState(false);
   const [showDeleteTripDialog, setShowDeleteTripDialog] = useState(false);
-  const [showTechnical, setShowTechnical] = useState(false);
 
   const commissionsByFreight = useMemo(
     () =>
@@ -446,8 +445,8 @@ const TripDetailPage = () => {
     <div className="min-h-screen bg-background pb-44">
       <header className="px-4 pt-5 pb-1">
         <div>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="flex min-w-0 items-start gap-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 items-start gap-3">
               <button
                 onClick={() => navigate("/")}
                 className="mt-0.5 rounded-[12px] p-2 transition-colors hover:bg-accent min-h-[48px] min-w-[48px]" aria-label="Voltar"
@@ -455,18 +454,25 @@ const TripDetailPage = () => {
                 <FontAwesomeIcon icon={iconArrowLeft} className="h-5 w-5" />
               </button>
               <div className="min-w-0 space-y-1">
+                <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-muted-foreground">
+                  Viagem
+                </p>
                 <h1 className="truncate text-xl font-black tracking-tight text-foreground sm:max-w-[28ch]">
                   {tripLabel}
                 </h1>
-                <div className="min-w-0 space-y-1">
+                <div className="min-w-0 space-y-1.5">
                   {vehicle?.plate && (
                     <p className="truncate text-xs font-medium text-muted-foreground">
-                      {vehicle.plate} · {isOpen ? "rodando" : "finalizada"}
+                      Placa {vehicle.plate}
                     </p>
                   )}
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                    <span className="inline-flex min-h-[28px] items-center gap-1.5 rounded-[12px] border border-border bg-secondary px-2.5 py-1 font-bold text-secondary-foreground">
+                      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${isOpen ? "bg-profit" : "bg-muted-foreground"}`} />
+                      {isOpen ? "Viagem em andamento" : "Viagem finalizada"}
+                    </span>
                     {trip.createdAt && (
-                      <span className="truncate">
+                      <span className="tabular-nums truncate">
                         {new Date(trip.createdAt).toLocaleDateString("pt-BR")}
                       </span>
                     )}
@@ -523,6 +529,30 @@ const TripDetailPage = () => {
                   </DropdownMenu>
             </div>
           </div>
+          <div className="mt-3 flex gap-2">
+            <button
+              type="button"
+              onClick={() => exportSingleTripPdf(trip, data.vehicles)}
+              className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-[12px] border border-border bg-card px-4 text-sm font-black text-foreground transition-colors hover:bg-secondary"
+            >
+              <FontAwesomeIcon icon={iconFileDown} className="h-4 w-4" /> PDF
+            </button>
+            {isOpen && (
+              <button
+                type="button"
+                onClick={() => setShowFinishModal(true)}
+                disabled={isFinishingTrip || isDeletingTrip}
+                className="inline-flex min-h-[48px] flex-[1.4] items-center justify-center gap-2 rounded-[12px] bg-foreground px-4 text-sm font-black text-background transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isFinishingTrip ? (
+                  <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FontAwesomeIcon icon={iconCheckCircle} className="h-4 w-4" />
+                )}
+                Finalizar viagem
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
@@ -575,18 +605,24 @@ const TripDetailPage = () => {
           )}
         </section>
 
-        {isOpen && (
         <section className="space-y-2">
           <div>
-            <h2 className="text-base font-black tracking-tight text-foreground">Frete atual</h2>
+            <h2 className="text-base font-black tracking-tight text-foreground">{isOpen ? "Frete atual" : "Último frete"}</h2>
+            <p className="text-xs text-muted-foreground">
+              {isOpen
+                ? "Acompanhe o trecho que está rodando agora e o que falta para chegar."
+                : "Viagem finalizada: rota e odômetro do fechamento desta viagem."}
+            </p>
           </div>
-          <TripHeroCard trip={trip} vehicle={vehicle} />
+          <TripHeroCard trip={trip} vehicle={isOpen || !vehicle ? vehicle : { ...vehicle, currentKm: 0 }} />
         </section>
-        )}
 
         <div id="lancamentos" className="space-y-2">
           <div>
-            <h2 className="text-base font-black tracking-tight text-foreground">Lançamentos</h2>
+            <h2 className="text-base font-black tracking-tight text-foreground">Lançamentos da viagem</h2>
+            <p className="text-xs text-muted-foreground">
+              Alterne entre fretes, abastecimentos e despesas para revisar o que já entrou e o que ainda falta lançar.
+            </p>
           </div>
           <div className="flex gap-1 border-b border-border">
           {(
@@ -656,48 +692,47 @@ const TripDetailPage = () => {
           />
         )}
       </div>
-        <section aria-label="Resumo técnico" className="space-y-3 px-4 pt-4">
-          <button type="button" onClick={() => setShowTechnical((v) => !v)} aria-expanded={showTechnical} className="flex min-h-[48px] w-full items-center justify-between rounded-[12px] border border-border px-4 text-left text-sm font-black">
+        <section aria-label="Resumo técnico" className="space-y-5 px-4 pt-6">
+          <h2 className="text-base font-black tracking-tight text-foreground">
             Resumo técnico
-            <span aria-hidden="true">{showTechnical ? "−" : "+"}</span>
-          </button>
-          {showTechnical && (<>
+          </h2>
 
         {isOpen && (
-          <section className="rounded-xl bg-card p-3.5 space-y-3 border border-border">
+          <section className="space-y-3 border-t border-border pt-4">
             <div className="space-y-1">
-              <h3 className="text-sm font-bold">{smartBanner.title}</h3>
+              <h3 className="text-sm font-black tracking-tight text-foreground">{smartBanner.title}</h3>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {smartBanner.message}
               </p>
             </div>
-            <div className="pt-1 border-t border-border/50">
+            <div className="pt-1">
               <div className="flex flex-wrap gap-2">
                 {(["LANÇADO", "ATUAL", "PREVISTO"] as const).map((state) => (
                   <StatusInfoPill key={state} state={state} />
                 ))}
               </div>
-              <p className="text-[11px] text-muted-foreground mt-2">
+              <p className="text-xs text-muted-foreground mt-2">
                 Toque em um status para ver quando cada leitura aparece.
               </p>
             </div>
           </section>
         )}
 
-        <section className="space-y-2">
+        <section className="space-y-2 border-t border-border pt-4">
           <div>
-            <h2 className="text-sm font-bold text-foreground">
+            <h3 className="text-sm font-black tracking-tight text-foreground">
               Viagem até agora
-            </h2>
+            </h3>
             <p className="text-xs text-muted-foreground">
               Aqui entram só os valores que já estão valendo na viagem, sem misturar o que ainda está planejado.
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="divide-y divide-border">
             <MetricCard
               label={isOpen ? "Bruto lançado" : "Bruto"}
               state="LANÇADO"
-              value={formatCurrency(isOpen ? grossToDate : grossTotal)}
+              value={`+ ${formatCurrency(isOpen ? grossToDate : grossTotal)}`}
+              valueClass="text-profit"
               icon={<FontAwesomeIcon icon={iconDollarSign} className="w-4 h-4" />}
               helperText={
                 isOpen
@@ -735,9 +770,10 @@ const TripDetailPage = () => {
             <MetricCard
               label={isOpen ? "Comissão lançada" : "Comissão"}
               state="LANÇADO"
-              value={formatCurrency(
+              value={`− ${formatCurrency(
                 isOpen ? commissionsToDate : commissionsTotal,
-              )}
+              )}`}
+              valueClass="text-expense"
               icon={<FontAwesomeIcon icon={iconWallet} className="w-4 h-4" />}
               helperText={
                 isOpen
@@ -779,7 +815,7 @@ const TripDetailPage = () => {
             <MetricCard
               label={isOpen ? "Líquido até agora" : "Líquido"}
               state={isOpen ? "ATUAL" : "LANÇADO"}
-              value={formatCurrency(isOpen ? netToDate : netTotal)}
+              value={`${(isOpen ? netToDate : netTotal) >= 0 ? "+" : "−"} ${formatCurrency(Math.abs(isOpen ? netToDate : netTotal))}`}
               icon={<FontAwesomeIcon icon={iconTrendingUp} className="w-4 h-4" />}
               valueClass={
                 (isOpen ? netToDate : netTotal) >= 0
@@ -833,7 +869,7 @@ const TripDetailPage = () => {
             <MetricCard
               label="Gastos da viagem"
               state="ATUAL"
-              value={formatCurrency(totalOperationalCosts)}
+              value={`− ${formatCurrency(totalOperationalCosts)}`}
               icon={<FontAwesomeIcon icon={iconReceipt} className="w-4 h-4" />}
               valueClass="text-expense"
               helperText="Soma dos gastos já lançados."
@@ -967,12 +1003,16 @@ const TripDetailPage = () => {
               }
               value={
                 (isOpen ? kmBasisToDate.km : kmBasisTotal.km) > 0
-                  ? `R$ ${formatNumber(isOpen ? profitKmToDate : profitKmTotal)}`
+                  ? `${(isOpen ? profitKmToDate : profitKmTotal) >= 0 ? "+" : "−"} R$ ${formatNumber(Math.abs(isOpen ? profitKmToDate : profitKmTotal))}`
                   : "—"
               }
               icon={<FontAwesomeIcon icon={iconTrendingUp} className="w-4 h-4" />}
               valueClass={
-                (isOpen ? kmBasisToDate.km : kmBasisTotal.km) > 0 ? "text-profit" : "text-muted-foreground"
+                (isOpen ? kmBasisToDate.km : kmBasisTotal.km) > 0
+                  ? (isOpen ? profitKmToDate : profitKmTotal) >= 0
+                    ? "text-profit"
+                    : "text-expense"
+                  : "text-muted-foreground"
               }
               helperText={
                 hasRealKm
@@ -1032,7 +1072,7 @@ const TripDetailPage = () => {
               }
               value={
                 (isOpen ? kmBasisToDate.km : kmBasisTotal.km) > 0
-                  ? `R$ ${formatNumber(isOpen ? costKmToDate : costKmTotal)}`
+                  ? `− R$ ${formatNumber(isOpen ? costKmToDate : costKmTotal)}`
                   : "—"
               }
               icon={<FontAwesomeIcon icon={iconTrendingDown} className="w-4 h-4" />}
@@ -1096,24 +1136,24 @@ const TripDetailPage = () => {
           </div>
         </section>
 
-        <section className="space-y-2">
+        <section className="space-y-3 border-t border-border pt-4">
           <div>
-            <h2 className="text-sm font-bold text-foreground">
+            <h3 className="text-sm font-black tracking-tight text-foreground">
               {tripSituation.title}
-            </h2>
+            </h3>
             <p className="text-xs text-muted-foreground">
               Resumo rápido para entender o momento da viagem sem garimpar os cards.
             </p>
           </div>
-          <div className="rounded-xl border border-border bg-card p-3.5">
+          <div>
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
                   Agora
                 </p>
-                <h3 className="text-sm font-bold text-foreground">
+                <h4 className="text-base font-black tracking-tight text-foreground">
                   {tripSituation.headline}
-                </h3>
+                </h4>
                 <p className="text-xs leading-relaxed text-muted-foreground">
                   {tripSituation.summary}
                 </p>
@@ -1121,30 +1161,29 @@ const TripDetailPage = () => {
               <button
                 type="button"
                 onClick={() => setShowTripReadingSheet(true)}
-                className="min-h-[44px] shrink-0 rounded-xl border border-border/70 px-3 py-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                className="min-h-[48px] shrink-0 rounded-[12px] border border-border px-3 py-2 text-xs font-black text-foreground transition-colors hover:bg-secondary"
               >
                 Entender esta leitura
               </button>
             </div>
-            <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <dl className="mt-3 divide-y divide-border border-y border-border">
               {tripSituation.chips.map((chip) => (
                 <div
                   key={chip.label}
-                  className="rounded-lg bg-secondary/45 px-3 py-2"
+                  className="flex min-h-[48px] items-center justify-between gap-3 py-2.5"
                 >
-                  <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  <dt className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">
                     {chip.label}
-                  </p>
-                  <p className="mt-1 text-sm font-semibold text-foreground">
+                  </dt>
+                  <dd className="tabular-nums text-right text-sm font-black text-foreground">
                     {chip.value}
-                  </p>
+                  </dd>
                 </div>
               ))}
-            </div>
+            </dl>
           </div>
         </section>
 
-          </>)}
         </section>
 
       <MetricDetailDialog
@@ -1201,7 +1240,7 @@ function StatusInfoPill({ state }: { state: InfoState }) {
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${STATUS_STYLES[state]} hover:opacity-90`}
+          className={`inline-flex min-h-[48px] items-center gap-1.5 rounded-[12px] border px-3.5 py-2 text-xs font-black transition-colors ${STATUS_STYLES[state]} hover:opacity-90`}
         >
           <FontAwesomeIcon icon={meta.icon} className="w-3.5 h-3.5" />
           {meta.label}
@@ -1209,7 +1248,7 @@ function StatusInfoPill({ state }: { state: InfoState }) {
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        className="max-w-[260px] rounded-xl border-border/70 p-3"
+        className="max-w-[260px] rounded-[12px] border-border p-3"
       >
         <div className="flex items-start gap-2">
           <span
@@ -1250,22 +1289,27 @@ function MetricCard({
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="min-h-[128px] rounded-xl border border-border bg-card p-3 text-left transition-colors hover:bg-secondary/60"
+      className="flex min-h-[64px] w-full items-start gap-3 px-1 py-3 text-left transition-colors hover:bg-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
     >
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-1 text-muted-foreground">
-          {icon}
-          <span className="text-[10px] uppercase tracking-wider font-semibold">
+      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-secondary text-muted-foreground">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="text-[11px] font-black uppercase tracking-wider text-foreground">
             {label}
           </span>
-        </div>
-        <MetricStateDot state={state} />
-      </div>
-      <p className={`tabular-nums text-lg font-bold ${valueClass}`}>{value}</p>
-      <p className="text-[11px] text-muted-foreground mt-1 leading-snug">
-        {helperText}
-      </p>
+          <MetricStateDot state={state} />
+        </span>
+        <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
+          {helperText}
+        </span>
+      </span>
+      <span className={`tabular-nums shrink-0 text-base font-black tracking-tight ${valueClass}`}>
+        {value}
+      </span>
     </button>
   );
 }
@@ -1291,12 +1335,12 @@ function MetricDetailDialog({
 }) {
   return (
     <Dialog open={!!detail} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-w-sm rounded-2xl border-border/70">
+      <DialogContent className="max-w-sm rounded-[12px] border-border">
         {detail && (
           <>
             <DialogHeader>
               <DialogTitle>{detail.title}</DialogTitle>
-              <DialogDescription className="text-2xl font-mono font-black text-foreground pt-1">
+              <DialogDescription className="tabular-nums text-2xl font-black tracking-tight text-foreground pt-1">
                 {detail.value}
               </DialogDescription>
             </DialogHeader>
@@ -1305,16 +1349,16 @@ function MetricDetailDialog({
                 {detail.description}
               </p>
               {detail.lines && detail.lines.length > 0 && (
-                <div className="space-y-2 bg-secondary/60 rounded-lg p-3">
+                <div className="divide-y divide-border border-y border-border">
                   {detail.lines.map((line) => (
                     <div
                       key={line.label}
-                      className="flex items-center justify-between gap-2 text-xs"
+                      className="flex min-h-[48px] items-center justify-between gap-3 py-2 text-xs"
                     >
                       <span className="text-muted-foreground">
                         {line.label}
                       </span>
-                      <span className="font-semibold font-mono">
+                      <span className="tabular-nums font-black">
                         {line.value}
                       </span>
                     </div>
@@ -1340,18 +1384,18 @@ function TripReadingDrawer({
 }) {
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent className="mx-auto w-full max-w-md rounded-t-3xl">
+      <DrawerContent className="mx-auto w-full max-w-md rounded-t-[12px]">
         <DrawerHeader className="text-left">
           <DrawerTitle>Como o app está lendo a viagem</DrawerTitle>
           <DrawerDescription>
             Aqui você compara o frete que está rodando agora, o parcial já lançado e a projeção da viagem inteira.
           </DrawerDescription>
         </DrawerHeader>
-        <div className="space-y-2 px-4 pb-6">
+        <div className="divide-y divide-border px-4 pb-6">
           {items.map((item) => (
             <div
               key={item.label}
-              className="rounded-xl border border-border/70 bg-secondary/35 p-3"
+              className="py-3"
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
@@ -1362,7 +1406,7 @@ function TripReadingDrawer({
                     {item.description}
                   </p>
                 </div>
-                <span className="text-xs font-semibold text-foreground">
+                <span className="tabular-nums shrink-0 text-sm font-black text-foreground">
                   {item.value}
                 </span>
               </div>

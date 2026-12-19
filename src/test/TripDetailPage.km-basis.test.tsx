@@ -30,7 +30,11 @@ vi.mock("@/components/FinishTripModal", () => ({
 }));
 
 vi.mock("@/components/TripHeroCard", () => ({
-  TripHeroCard: () => <div>Hero mock</div>,
+  TripHeroCard: ({ trip, vehicle }: { trip: { freights: Array<{ origin: string; destination: string; status: string }> }; vehicle?: { currentKm: number } }) => (
+    <div>
+      Hero mock {trip.freights.map((f) => `${f.origin} → ${f.destination} (${f.status})`).join(" · ")} odômetro {vehicle?.currentKm ?? 0}
+    </div>
+  ),
 }));
 
 vi.mock("@/components/trip/FreightTab", () => ({
@@ -169,14 +173,32 @@ describe("TripDetailPage KM basis", () => {
     // Barra fecha com o saldo: receita 2.000 − custo 400 (200 pedágio + 200 comissão); pessoal 100 fora.
     expect(screen.getByRole("img", { name: /Bruto de frete R\$\s*2\.000,00, custo R\$\s*400,00/ })).toBeInTheDocument();
     expect(screen.getByText("Bruto de frete")).toBeInTheDocument();
-    // Frete atual visível sem abrir o resumo técnico
-    expect(screen.getByText("Hero mock")).toBeInTheDocument();
+    // Frete atual e cabeçalho antigo visíveis sem toque
+    expect(screen.getByText(/Hero mock .*odômetro/)).toBeInTheDocument();
+    expect(screen.getByText("Viagem")).toBeInTheDocument();
+    expect(screen.getByText("Placa ABC1D23")).toBeInTheDocument();
+    expect(screen.getByText("Viagem em andamento")).toBeInTheDocument();
+    expect(screen.getByText(/Acompanhe o trecho que está rodando agora/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /PDF/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Finalizar viagem/ })).toBeInTheDocument();
+    expect(screen.getByText("Lançamentos da viagem")).toBeInTheDocument();
+    expect(screen.getByText(/Alterne entre fretes, abastecimentos e despesas/)).toBeInTheDocument();
+    // Resumo técnico não é mais recolhível: título é heading e o conteúdo já está na tela
+    expect(screen.getByRole("heading", { name: "Resumo técnico" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /resumo técnico/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Viagem até agora")).toBeInTheDocument();
+    expect(screen.getByText("Bruto lançado")).toBeInTheDocument();
+    expect(screen.getByText("Comissão lançada")).toBeInTheDocument();
+    expect(screen.getAllByText("Líquido até agora").length).toBeGreaterThan(0);
+    expect(screen.getByText("Gastos da viagem")).toBeInTheDocument();
+    expect(screen.getByText("Média")).toBeInTheDocument();
+    expect(screen.getByText("Km vazio")).toBeInTheDocument();
+    expect(screen.getByText("Situação da viagem")).toBeInTheDocument();
     expect(screen.getByText(/Freight tab mock form fechado/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+ Lançar frete" }));
     expect(screen.getByText(/Freight tab mock form aberto/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "+ Lançar gasto" }));
     expect(screen.getByText(/Expense tab mock form aberto/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /resumo técnico/i }));
     expect(screen.getByText("KM considerado até agora")).toBeInTheDocument();
     expect(screen.getByText("1.138 km")).toBeInTheDocument();
     expect(
@@ -246,12 +268,17 @@ describe("TripDetailPage KM basis", () => {
     expect(screen.getByText("Quanto sobrou da viagem")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Lançar gasto" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "+ Lançar frete" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Hero mock")).not.toBeInTheDocument();
-    expect(screen.getByText(/− R\$\s*700,00/)).toBeInTheDocument();
-    const toggle = screen.getByRole("button", { name: /resumo técnico/i });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    // Viagem finalizada também mostra o último frete e o resumo inteiro, sem toque,
+    // com odômetro do fechamento (0 = sem km global posterior do veículo)
+    expect(screen.getByText(/Hero mock .*odômetro 0/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Último frete" })).toBeInTheDocument();
+    expect(screen.getByText("Viagem finalizada")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /PDF/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Finalizar viagem/ })).not.toBeInTheDocument();
+    expect(screen.getAllByText(/− R\$\s*700,00/).length).toBeGreaterThan(0);
+    expect(screen.getByRole("heading", { name: "Resumo técnico" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /resumo técnico/i })).not.toBeInTheDocument();
+    expect(screen.getByText("Viagem até agora")).toBeInTheDocument();
+    expect(screen.getByText("Situação da viagem")).toBeInTheDocument();
   });
 });
