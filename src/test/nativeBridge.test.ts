@@ -102,3 +102,39 @@ describe("nativeBridge no APK", () => {
     back.mockRestore();
   });
 });
+
+describe("nativeBridge na web", () => {
+  it("mantém origem, window.open, clipboard e download de sempre", async () => {
+    mocks.isNativePlatform.mockReturnValue(false);
+    expect(publicUrl("/termos")).toBe(`${window.location.origin}/termos`);
+    expect(referralLink("BINO-7K2QX9")).toBe(`${window.location.origin}/i/7K2QX9`);
+
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    await openExternalUrl("https://wa.me/?text=oi");
+    expect(open).toHaveBeenCalledWith("https://wa.me/?text=oi", "_blank", "noopener,noreferrer");
+    open.mockRestore();
+
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    await copyText("oi");
+    expect(writeText).toHaveBeenCalledWith("oi");
+
+    const createObjectURL = vi.fn(() => "blob:relatorio");
+    const revokeObjectURL = vi.fn();
+    Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
+    Object.defineProperty(URL, "revokeObjectURL", { value: revokeObjectURL, configurable: true });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    await saveOrShareFile(new Blob(["pdf"]), "relatorio.pdf", "Relatório");
+    expect(click).toHaveBeenCalled();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:relatorio");
+    click.mockRestore();
+
+    await expect(listenNativeBackButton()).resolves.toBeTypeOf("function");
+    expect(mocks.addListener).not.toHaveBeenCalled();
+  });
+});
