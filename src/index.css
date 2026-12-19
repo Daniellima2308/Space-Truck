@@ -280,7 +280,14 @@
     transform-origin: bottom center;
   }
   .bino-rec-ring {
-    animation: bino-rec-ring 1.6s ease-out infinite;
+    animation: bino-rec-ring 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .bino-rec-ring-delay { animation-delay: 0.9s; }
+  .bino-rec-dot { animation: bino-rec-dot 1.8s ease-in-out infinite; }
+  .bino-rec-level {
+    transform-origin: center;
+    transition: transform 90ms cubic-bezier(0.22, 1, 0.36, 1), opacity 90ms linear;
+    will-change: transform;
   }
   .bino-rec-bar {
     transform-origin: center;
@@ -289,9 +296,13 @@
 }
 
 @keyframes bino-rec-ring {
-  0% { transform: scale(0.82); opacity: 0.9; }
-  70% { transform: scale(1.18); opacity: 0; }
-  100% { transform: scale(1.18); opacity: 0; }
+  0% { transform: scale(0.78); opacity: 0.85; }
+  70% { transform: scale(1.22); opacity: 0; }
+  100% { transform: scale(1.22); opacity: 0; }
+}
+@keyframes bino-rec-dot {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.78); opacity: 0.72; }
 }
 @keyframes bino-rec-bar {
   from { transform: scaleY(0.35); }
@@ -417,6 +428,7 @@
   .bino-avatar-bob,
   .bino-rec-in,
   .bino-rec-ring,
+  .bino-rec-dot,
   .bino-rec-bar,
   .bino-motion-scope .animate-ping,
   .bino-motion-scope .animate-bounce,
