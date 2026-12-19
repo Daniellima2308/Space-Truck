@@ -108,3 +108,21 @@ export function supportReply(text: string): string {
   if (/\b(vincular|telefone|whatsapp)\b/.test(n)) return "Pra vincular, gera o código no app e manda aqui: VINCULAR 123456. Nunca manda senha, CPF, placa ou código de login.";
   return "Opa, e aí? Posso tirar dúvida do Space Truck. Se for lançamento da viagem, precisa conta Command vinculada. Pra falar com pessoa, responde ATENDIMENTO.";
 }
+
+export const MAX_WHATSAPP_MEDIA_BYTES = 2_000_000;
+const AUDIO_MIMES = new Set(["audio/ogg","audio/opus","audio/mp4","audio/mpeg","audio/aac","audio/wav","audio/flac","audio/webm","audio/m4a"]);
+const IMAGE_MIMES = new Set(["image/jpeg","image/png","image/webp"]);
+export function validateMediaMeta(kind: "audio" | "image", mimeType: unknown, fileSize: unknown): string | null {
+  const mime = String(mimeType ?? "").split(";")[0].trim().toLowerCase();
+  if (!(kind === "audio" ? AUDIO_MIMES : IMAGE_MIMES).has(mime)) return null;
+  if (fileSize != null) {
+    const size = Number(fileSize);
+    if (!Number.isFinite(size) || size < 0 || size > MAX_WHATSAPP_MEDIA_BYTES) return null;
+  }
+  return mime;
+}
+export type MediaGate = "human" | "support" | "download";
+export function mediaGate(linkedCommand: boolean, humanActive: boolean, caption: string): MediaGate {
+  if (humanActive || routeIntent(caption, linkedCommand) === "human") return "human";
+  return linkedCommand ? "download" : "support";
+}

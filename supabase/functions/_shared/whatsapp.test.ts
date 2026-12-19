@@ -41,3 +41,14 @@ Deno.test("botões viram comando e mídia traz id/mime",()=>{
   assertEquals(payload.interactive.action.buttons.length,2);
   assertEquals(payload.interactive.action.buttons[0].reply.id,"confirmar");
 });
+import { mediaGate, validateMediaMeta } from "./whatsapp.ts";
+Deno.test("mídia: tipo, tamanho string e portão por vínculo",()=>{
+  assertEquals(validateMediaMeta("audio","audio/ogg; codecs=opus","1234"),"audio/ogg");
+  assertEquals(validateMediaMeta("audio","audio/ogg","9999999"),null);
+  assertEquals(validateMediaMeta("image","image/gif",10),null);
+  assertEquals(validateMediaMeta("image","image/jpeg",null),"image/jpeg");
+  assertEquals(mediaGate(false,false,""),"support");
+  assertEquals(mediaGate(true,false,""),"download");
+  assertEquals(mediaGate(true,true,""),"human");
+  assertEquals(mediaGate(false,false,"preciso atendimento"),"human");
+});

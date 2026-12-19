@@ -134,12 +134,11 @@ export function WhatsAppLinkCard() {
 
       {!isCommand && (
         <p className="mt-4 rounded-xl border border-border px-4 py-3 text-sm font-semibold">
-          Teu plano atual não libera lançamento no WhatsApp. O vínculo abre
-          quando o Command estiver ativo.
+          Teu plano atual não libera lançamento no WhatsApp. Gerar código novo abre quando o Command estiver ativo; desvincular continua liberado.
         </p>
       )}
 
-      {isCommand && status.linked && (
+      {status.linked && (
         <div className="mt-4 space-y-3">
           <p className="rounded-xl border border-border px-4 py-3 text-sm">
             Telefone vinculado:{" "}
