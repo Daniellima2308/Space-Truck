@@ -64,7 +64,7 @@ function NativeAuthCallbackListener() {
   useEffect(() => {
     let stop: (() => void) | undefined;
     let cancelled = false;
-    void listenNativeAuthCallback((error) => {
+    listenNativeAuthCallback((error) => {
       if (error) {
         toast({
           title: "Erro ao entrar com Google",
@@ -75,10 +75,12 @@ function NativeAuthCallbackListener() {
       } else {
         navigate("/aguardando", { replace: true });
       }
-    }).then((stopListening) => {
-      if (cancelled) stopListening();
-      else stop = stopListening;
-    });
+    })
+      .then((stopListening) => {
+        if (cancelled) stopListening();
+        else stop = stopListening;
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
       stop?.();
