@@ -12,7 +12,7 @@ const SUBJECT_OPTIONS = ["Dúvida", "Problema", "Sugestão", "Outros"] as const;
 export function HamburgerMenu() {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { user, signOut } = useAuth();
+  const { signOut } = useAuth();
 
   // Modal states
   const [showPassword, setShowPassword] = useState(false);

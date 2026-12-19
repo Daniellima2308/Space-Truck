@@ -13,14 +13,14 @@ export function SupportModal({
   buttonLabel,
   buttonClassName,
   onClose,
-}: {
+}: Readonly<{
   kind: "Dúvida" | "Sugestão";
   title: string;
   placeholder: string;
   buttonLabel: string;
   buttonClassName: string;
   onClose: () => void;
-}) {
+}>) {
   const [message, setMessage] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -50,16 +50,17 @@ export function SupportModal({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4"
-      onClick={() => { if (!submitting) onClose(); }}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4">
+      <button
+        type="button"
+        aria-label="Fechar"
+        className="absolute inset-0 cursor-default"
+        onClick={() => { if (!submitting) onClose(); }}
+      />
+      <dialog
+        open
         aria-label={title}
-        className="bg-card border border-border rounded-2xl p-6 w-full max-w-sm space-y-4"
-        onClick={(e) => e.stopPropagation()}
+        className="relative bg-card border border-border rounded-2xl p-6 w-full max-w-sm space-y-4 text-foreground"
       >
         <h3 className="text-lg font-bold">{title}</h3>
         <textarea
@@ -76,7 +77,7 @@ export function SupportModal({
         >
           {submitting ? "Enviando..." : buttonLabel}
         </button>
-      </div>
+      </dialog>
     </div>
   );
 }
