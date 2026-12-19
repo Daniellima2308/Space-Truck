@@ -5465,6 +5465,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           dx: Math.max(0, startX - moveEvent.clientX),
           dy: Math.max(0, startY - moveEvent.clientY),
         };
+        // Armado atualiza na hora, não só no frame: o teto de 60s
+        // lê o ref e não pode enviar com cancelar já armado
+        // (cubic, PR #383). O frame só cuida do desenho.
+        holdSlideArmedRef.current =
+          latest.dx >= SLIDE_CANCEL_PX && latest.dx >= latest.dy;
+        holdLockArmedRef.current =
+          latest.dy >= SLIDE_LOCK_PX && latest.dy > latest.dx;
         if (moveFrame === null) moveFrame = window.requestAnimationFrame(applyMove);
       };
       const finish = (cancelled: boolean) => (upEvent: PointerEvent) => {
