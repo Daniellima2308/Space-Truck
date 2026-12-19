@@ -1,5 +1,38 @@
 export type WhatsAppMode = "support" | "bino" | "human" | "ambiguous";
-export interface WhatsAppInbound { id: string; from: string; type: string; text: string; }
+export interface WhatsAppInbound {
+  id: string; from: string; type: string; text: string;
+  mediaId?: string; mediaMimeType?: string;
+}
+export interface WhatsAppButton { id: string; title: string; }
+
+/** Payload interativo oficial da Meta (reply buttons, máx. 3). */
+export function buildButtonsPayload(to: string, body: string, buttons: WhatsAppButton[]) {
+  return {
+    messaging_product: "whatsapp",
+    to,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: body.slice(0, 1024) },
+      action: {
+        buttons: buttons.slice(0, 3).map((b) => ({
+          type: "reply",
+          reply: { id: b.id.slice(0, 256), title: b.title.slice(0, 20) },
+        })),
+      },
+    },
+  };
+}
+
+const BUTTON_COMMANDS: Record<string, string> = {
+  confirmar: "CONFIRMAR",
+  cancelar: "CANCELAR",
+  desfazer: "DESFAZER",
+  lancamento: "LANÇAMENTO",
+  duvida: "DÚVIDA",
+  atendimento: "ATENDIMENTO",
+  bino: "BINO",
+};
 export function normalizePhone(value: string): string | null {
   const digits = value.replace(/\D/g, "");
   const withCountry = digits.length === 11 ? `55${digits}` : digits;
@@ -42,8 +75,17 @@ export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
         const textObj = m.text as {body?: unknown} | undefined;
         const button = m.button as {text?: unknown; payload?: unknown} | undefined;
         const interactive = m.interactive as {button_reply?: {title?: unknown; id?: unknown}; list_reply?: {title?: unknown; id?: unknown}} | undefined;
-        const text = String(textObj?.body ?? button?.payload ?? button?.text ?? interactive?.button_reply?.id ?? interactive?.button_reply?.title ?? interactive?.list_reply?.id ?? interactive?.list_reply?.title ?? "").slice(0, 4000);
-        out.push({ id: m.id, from, type: String(m.type ?? "unknown"), text });
+        const type = String(m.type ?? "unknown");
+        const media = (type === "audio" || type === "image")
+          ? m[type] as { id?: unknown; mime_type?: unknown; caption?: unknown } | undefined
+          : undefined;
+        const rawText = String(textObj?.body ?? media?.caption ?? button?.payload ?? button?.text ?? interactive?.button_reply?.id ?? interactive?.button_reply?.title ?? interactive?.list_reply?.id ?? interactive?.list_reply?.title ?? "").slice(0, 4000);
+        const text = BUTTON_COMMANDS[normalizeText(rawText)] ?? rawText;
+        out.push({
+          id: m.id, from, type, text,
+          mediaId: typeof media?.id === "string" ? media.id : undefined,
+          mediaMimeType: typeof media?.mime_type === "string" ? media.mime_type : undefined,
+        });
       }
     }
   }

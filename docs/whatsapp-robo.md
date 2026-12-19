@@ -12,9 +12,18 @@ Um número oficial, dois modos. Número dedicado informado por Daniel:
   avisa Daniel por e-mail, pausa lançamentos por 24 horas e não grava.
 - Ambíguo: pergunta lançamento ou dúvida, sem gravar.
 - Sem vínculo ou sem Command: só dúvida/atendimento.
-- Vínculo: RPC autenticada gera código (tela do app pendente) de 6 dígitos válido por 10 minutos com
-  `create_whatsapp_link_code`; usuário manda `VINCULAR 123456`.
-  Telefone único por conta, revogável com `revoke_whatsapp_link`.
+- Vínculo: Configurações → Bino no WhatsApp gera código de 6 dígitos
+  válido por 10 minutos (uso único, um por minuto), com botão que abre
+  o WhatsApp já com `VINCULAR 123456`. Telefone único por conta;
+  status sai mascarado e revogar limpa vínculo, código e proposta
+  pendente na mesma transação.
+- Botões: confirmar/cancelar lançamento, lançamento/dúvida/atendimento
+  no ambíguo e desfazer depois de lançar. Texto continua valendo.
+- Áudio/foto: só Command vinculado baixa mídia da Meta (tipo conferido,
+  máx. 2 MB). Áudio é transcrito e cai no mesmo roteador/confirmação;
+  foto de notinha é lida e vira proposta, nunca grava sem confirmar.
+  Sem vínculo, mídia não é baixada nem lida. Áudio/foto vão pra IA;
+  aviso de não mandar CPF, placa, senha ou banco fica na tela.
 
 ## Segurança
 
@@ -33,7 +42,8 @@ mesma transação. Nunca pedir senha, CPF, placa ou código de login.
    `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`,
    `WHATSAPP_PHONE_NUMBER_ID`, mais `RESEND_API_KEY`,
    `WAITLIST_EMAIL_FROM` e `SUPPORT_NOTIFY_EMAIL` já existentes. Nunca colar segredo no chat/repo.
-3. Aplicar migration, deploy da função pelo dashboard/CLI (workflow ainda sem opção por falta de permissão) e cadastrar
+3. Aplicar as migrations, deploy da função pelo workflow
+   `Deploy Supabase Function` (opção `whatsapp-webhook`) e cadastrar
    webhook `https://<projeto>.supabase.co/functions/v1/whatsapp-webhook`,
    campo `messages`.
 4. Testar com número de Daniel: dúvida, atendimento, vínculo,
@@ -51,7 +61,7 @@ determinístico. Conferir tabela vigente antes de orçar.
 
 ## Limites desta entrega
 
-Texto; botões interativos de saída ainda não. Áudio/foto ainda não lançam; caem em dúvida ou
-atendimento. Tela de gerar código no app é passo seguinte. Resposta
+Texto, botões, áudio e foto da notinha implementados, ainda desligados
+até setup/teste Meta. Resposta
 humana sai pelo WhatsApp Business oficial; ticket e aviso por e-mail
 já ficam registrados.

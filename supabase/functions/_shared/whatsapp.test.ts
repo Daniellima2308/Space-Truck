@@ -16,7 +16,7 @@ Deno.test("payload Meta texto e botão",()=>{
     {id:"1",from:"5551980391396",type:"text",text:{body:"oi"}},
     {id:"2",from:"5551980391396",type:"interactive",interactive:{button_reply:{id:"confirmar",title:"Confirmar"}}},
   ]}}]}]});
-  assertEquals(msgs.map(m=>m.text),["oi","confirmar"]);
+  assertEquals(msgs.map(m=>m.text),["oi","CONFIRMAR"]);
 });
 Deno.test("assinatura HMAC",async()=>{
   const raw='{"x":1}', secret="segredo-teste";
@@ -25,4 +25,19 @@ Deno.test("assinatura HMAC",async()=>{
     .map(b=>b.toString(16).padStart(2,"0")).join("");
   assert(await verifyMetaSignature(raw,`sha256=${sig}`,secret));
   assertEquals(await verifyMetaSignature(raw,"sha256="+"0".repeat(64),secret),false);
+});
+import { buildButtonsPayload } from "./whatsapp.ts";
+Deno.test("botões viram comando e mídia traz id/mime",()=>{
+  const msgs=parseMetaWebhook({entry:[{changes:[{value:{messages:[
+    {id:"3",from:"5551980391396",type:"interactive",interactive:{button_reply:{id:"confirmar",title:"Confirmar"}}},
+    {id:"4",from:"5551980391396",type:"audio",audio:{id:"media1",mime_type:"audio/ogg; codecs=opus"}},
+    {id:"5",from:"5551980391396",type:"image",image:{id:"media2",mime_type:"image/jpeg",caption:"notinha"}},
+  ]}}]}]});
+  assertEquals(msgs[0].text,"CONFIRMAR");
+  assertEquals([msgs[1].mediaId,msgs[1].mediaMimeType],["media1","audio/ogg; codecs=opus"]);
+  assertEquals([msgs[2].text,msgs[2].mediaId],["notinha","media2"]);
+  const payload=buildButtonsPayload("5551980391396","Confere?",[
+    {id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}]);
+  assertEquals(payload.interactive.action.buttons.length,2);
+  assertEquals(payload.interactive.action.buttons[0].reply.id,"confirmar");
 });
