@@ -1,5 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import {
+  DAILY_LIMIT_SUPPORT_PER_USER,
+  enforceEdgeFunctionRateLimit,
+  type RateLimitAuthClient,
+} from "../_shared/rateLimit.ts";
 
 /**
  * Atendimento do app (Daniel, 19/12/2026).
@@ -28,6 +33,26 @@ const corsHeaders = {
     "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+
+function makeRateLimitClient(
+  url: string,
+  key: string,
+  authHeader: string | null,
+): RateLimitAuthClient {
+  const client = createClient(url, key, {
+    global: { headers: authHeader ? { Authorization: authHeader } : {} },
+  });
+  return {
+    getUserId: async () => {
+      const { data: { user } } = await client.auth.getUser();
+      return user?.id ?? null;
+    },
+    rpc: async (fn, args) => {
+      const { data, error } = await client.rpc(fn, args);
+      return { data, error };
+    },
+  };
+}
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -90,6 +115,20 @@ Deno.serve(async (req) => {
       return json({ error: "Message too long" }, 400);
     }
 
+    // Cada chamada vira e-mail: teto diário por usuário protege a caixa
+    // do Daniel e a cota Resend compartilhada com o aviso de lote.
+    const rateLimitResponse = await enforceEdgeFunctionRateLimit({
+      request: req,
+      functionName: "send-contact-email",
+      supabaseUrl: Deno.env.get("SUPABASE_URL"),
+      supabaseAnonKey: Deno.env.get("SUPABASE_ANON_KEY"),
+      createClient: makeRateLimitClient,
+      dailyLimit: DAILY_LIMIT_SUPPORT_PER_USER,
+      buildExceededResponse: (message) =>
+        json({ error: message, reasonCode: "rate_limit_exceeded" }, 429),
+    });
+    if (rateLimitResponse) return rateLimitResponse;
+
     // Grava primeiro e confere o erro: sem gravar, nada de sucesso.
     const { error: insertError } = subjectType === "Sugestão"
       ? await supabase.from("suggestions").insert({
@@ -106,8 +145,8 @@ Deno.serve(async (req) => {
 
     // Avisa Daniel pelo Resend, mesma chave/remetente do aviso de lote.
     const resendKey = Deno.env.get("RESEND_API_KEY");
-    const from = Deno.env.get("WAITLIST_EMAIL_FROM");
-    const to = Deno.env.get("SUPPORT_NOTIFY_EMAIL") ??
+    const from = Deno.env.get("WAITLIST_EMAIL_FROM")?.trim();
+    const to = Deno.env.get("SUPPORT_NOTIFY_EMAIL")?.trim() ||
       "contato@spacetruckapp.com";
     if (!resendKey || !from) {
       return json({

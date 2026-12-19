@@ -2,6 +2,10 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  sendSupportMessage,
+  SUPPORT_MESSAGE_MAX_LENGTH,
+} from "@/lib/supportMessage";
 import { toast } from "@/hooks/use-toast";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { FontAwesomeIcon, IconDefinition, iconMenu, iconUser, iconLock, iconWrench, iconMessageCircle, iconLightbulb, iconLogOut, iconWallet } from "@/lib/icons";
@@ -46,10 +50,19 @@ export function HamburgerMenu() {
     if (!supportMsg.trim() || !user) return;
     setSubmitting(true);
     try {
-      await supabase.functions.invoke("send-contact-email", {
-        body: { subject_type: "Dúvida", message: supportMsg.trim() },
+      const result = await sendSupportMessage("Dúvida", supportMsg);
+      if (result.status === "failed") {
+        toast({ title: "Erro ao enviar", description: result.message, variant: "destructive" });
+        setSubmitting(false);
+        return;
+      }
+      toast({
+        title: "Mensagem enviada!",
+        description:
+          result.status === "notified"
+            ? "Nossa equipe vai responder em breve."
+            : "Mensagem guardada. O aviso por e-mail não saiu agora, mas ela ficou registrada.",
       });
-      toast({ title: "Mensagem enviada!", description: "Nossa equipe vai responder em breve." });
       setSupportMsg("");
       setShowSupport(false);
     } catch {
@@ -62,10 +75,19 @@ export function HamburgerMenu() {
     if (!suggestionMsg.trim() || !user) return;
     setSubmitting(true);
     try {
-      await supabase.functions.invoke("send-contact-email", {
-        body: { subject_type: "Sugestão", message: suggestionMsg.trim() },
+      const result = await sendSupportMessage("Sugestão", suggestionMsg);
+      if (result.status === "failed") {
+        toast({ title: "Erro ao enviar", description: result.message, variant: "destructive" });
+        setSubmitting(false);
+        return;
+      }
+      toast({
+        title: "Sugestão enviada!",
+        description:
+          result.status === "notified"
+            ? "Obrigado pelo feedback!"
+            : "Sugestão guardada. O aviso por e-mail não saiu agora, mas ela ficou registrada.",
       });
-      toast({ title: "Sugestão enviada!", description: "Obrigado pelo feedback!" });
       setSuggestionMsg("");
       setShowSuggestion(false);
     } catch {
@@ -133,6 +155,7 @@ export function HamburgerMenu() {
             placeholder="Descreva sua dúvida ou problema..."
             value={supportMsg}
             onChange={(e) => setSupportMsg(e.target.value)}
+            maxLength={SUPPORT_MESSAGE_MAX_LENGTH}
             className="input-field w-full min-h-[120px] text-base"
           />
           <button
@@ -152,6 +175,7 @@ export function HamburgerMenu() {
             placeholder="Compartilhe sua ideia para melhorar o app..."
             value={suggestionMsg}
             onChange={(e) => setSuggestionMsg(e.target.value)}
+            maxLength={SUPPORT_MESSAGE_MAX_LENGTH}
             className="input-field w-full min-h-[120px] text-base"
           />
           <button

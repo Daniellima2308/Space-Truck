@@ -45,6 +45,9 @@ export const DAILY_LIMIT_PER_USER_PER_FUNCTION = 100;
  */
 export const DAILY_LIMIT_ANONYMOUS_PER_FUNCTION = 20;
 
+/** Atendimento: cada chamada vira e-mail; teto menor protege a cota Resend. */
+export const DAILY_LIMIT_SUPPORT_PER_USER = 10;
+
 /** Chave do balde compartilhado anônimo (não é um usuário real). */
 export const ANONYMOUS_BUCKET_USER_ID =
   "00000000-0000-0000-0000-000000000000";
@@ -75,11 +78,12 @@ export interface RateLimitBucket {
 
 export function resolveRateLimitBucket(
   userId: string | null | undefined,
+  dailyLimit?: number,
 ): RateLimitBucket {
   if (userId) {
     return {
       bucketUserId: userId,
-      limit: DAILY_LIMIT_PER_USER_PER_FUNCTION,
+      limit: dailyLimit ?? DAILY_LIMIT_PER_USER_PER_FUNCTION,
     };
   }
 
@@ -96,6 +100,8 @@ export function buildRateLimitMessage(
   const label =
     functionName === "calculate-toll"
       ? "cálculo de pedágio"
+      : functionName === "send-contact-email"
+      ? "mensagens de atendimento"
       : "cálculo de rota";
   // O contador usa CURRENT_DATE do banco (UTC): o dia vira à meia-noite
   // UTC, ou seja, 21h no horário de Brasília — não "amanhã à meia-noite"
@@ -139,8 +145,9 @@ export async function checkEdgeFunctionRateLimit(
   rpcClient: RateLimitRpcClient,
   functionName: string,
   userId: string | null | undefined,
+  dailyLimit?: number,
 ): Promise<RateLimitCheck> {
-  const bucket = resolveRateLimitBucket(userId);
+  const bucket = resolveRateLimitBucket(userId, dailyLimit);
 
   try {
     const { data, error } = await rpcClient.rpc(
@@ -211,6 +218,7 @@ export interface EnforceRateLimitOptions {
   supabaseAnonKey: string | undefined;
   createClient: RateLimitClientFactory;
   buildExceededResponse: (message: string) => Response;
+  dailyLimit?: number;
 }
 
 /**
@@ -249,7 +257,12 @@ export async function enforceEdgeFunctionRateLimit(
     console.error(`[${functionName}] rate_limit_get_user_failed`, { error });
   }
 
-  const check = await checkEdgeFunctionRateLimit(client, functionName, userId);
+  const check = await checkEdgeFunctionRateLimit(
+    client,
+    functionName,
+    userId,
+    options.dailyLimit,
+  );
   if (check.allowed) return null;
 
   return options.buildExceededResponse(
