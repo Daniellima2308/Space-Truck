@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { BINO_VOZ_ESPERA_TOTAL, nextBinoVozEspera } from "@/lib/binoVozEspera";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  aquecerVozBino,
+  BINO_VOZ_ESPERA_TOTAL,
+  nextBinoVozEspera,
+} from "@/lib/binoVozEspera";
 
 describe("áudios de espera do Bino", () => {
   it("tem várias frases e nunca repete em sequência", () => {
@@ -14,5 +18,25 @@ describe("áudios de espera do Bino", () => {
       anterior = atual;
     }
     expect(vistas.size).toBe(BINO_VOZ_ESPERA_TOTAL);
+  });
+  it("aquece a voz no máximo uma vez por minuto", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-19T22:00:00Z"));
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    aquecerVozBino();
+    aquecerVozBino();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toContain("/health");
+    vi.advanceTimersByTime(61_000);
+    aquecerVozBino();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 });
