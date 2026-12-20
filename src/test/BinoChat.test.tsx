@@ -6474,29 +6474,39 @@ describe("voz do Bino: botão Ouvir", () => {
             resolveVoice = resolve;
           }),
       );
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 200 }));
+      vi.stubGlobal("fetch", fetchMock);
       renderActions();
       const listen = screen.getByTestId("bino-action-listen");
+      // Encostar/focar aquece a voz uma vez só (trava de 1 min).
+      fireEvent.pointerDown(listen);
+      fireEvent.focus(listen);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       fireEvent.click(listen);
-      // Antes do limiar: nenhum áudio, espera ainda não entrou.
+      // Texto de espera é imediato, antes de qualquer áudio.
+      expect(screen.getByText("Tô carregando minha voz…")).toBeInTheDocument();
+      // Antes de ~1s: nenhum áudio, espera falada ainda não entrou.
       await act(async () => {
-        vi.advanceTimersByTime(600);
+        vi.advanceTimersByTime(900);
       });
       expect(audioInstances).toHaveLength(0);
-      // Passou do limiar com a voz ainda carregando: espera entra.
+      // Passou de ~1s com a voz ainda carregando: espera entra.
       await act(async () => {
         vi.advanceTimersByTime(200);
       });
       expect(audioInstances).toHaveLength(1);
       expect(audioInstances[0].play).toHaveBeenCalled();
-      // Voz chegou: espera sai com fade e só depois o principal toca.
+      // Voz chegou: corta a espera na hora e o principal toca já,
+      // sem esperar frase/fade.
       await act(async () => {
         resolveVoice({ dataUrl: "data:audio/wav;base64,AAAA", durationSeconds: 2 });
       });
-      expect(audioInstances).toHaveLength(1);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(500);
-      });
       expect(audioInstances[0].pause).toHaveBeenCalled();
+      expect(
+        screen.queryByText("Tô carregando minha voz…"),
+      ).not.toBeInTheDocument();
       expect(audioInstances).toHaveLength(2);
       expect(audioInstances[1].play).toHaveBeenCalled();
       // Parar mata o principal também.

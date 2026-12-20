@@ -131,7 +131,7 @@ import {
   HOLD_TO_DRAG_MS,
 } from "@/lib/binoGestures";
 import { BinoMessage } from "@/components/BinoMessage";
-import { nextBinoVozEspera } from "@/lib/binoVozEspera";
+import { aquecerVozBino, nextBinoVozEspera } from "@/lib/binoVozEspera";
 import {
   reduceBinoSurface,
   swipeFollow,
@@ -919,15 +919,12 @@ export function BinoReplyActions({
     );
   };
   // Fila de reprodução com dono único: um áudio por vez, nunca
-  // sobreposição. A espera só entra se a voz demorar além de um
-  // limiar curto — voz rápida não precisa de "peraí". Quando a voz
-  // de verdade chega, a espera sai com fade rápido (cortar seco no
-  // meio da palavra soa quebrado; esperar a frase inteira atrasa a
-  // resposta), pausa curta de respiro e aí o principal, que já traz
-  // o beep de abertura emendado pelo servidor. Se faltar só um
-  // restinho da espera, ela termina a frase: fade em cima do beep
-  // de fechamento soaria pior que esperar 300ms.
-  const WAITING_VOICE_DELAY_MS = 700;
+  // sobreposição. O texto de espera aparece na hora do clique; a
+  // frase falada de espera só entra se a voz demorar ~1s — voz
+  // rápida não precisa de "peraí" falado. Quando a voz de verdade
+  // chega, ela corta a espera na hora e toca: esperar a frase
+  // inteira (ou fade) atrasaria a resposta que ele pediu.
+  const WAITING_VOICE_DELAY_MS = 1000;
   const playWaitingVoice = () => {
     primeBinoPxBeep();
     waitingTimerRef.current = window.setTimeout(() => {
@@ -941,39 +938,14 @@ export function BinoReplyActions({
       }
     }, WAITING_VOICE_DELAY_MS);
   };
-  const stopWaitingVoice = async (): Promise<void> => {
+  const stopWaitingVoice = (): void => {
     if (waitingTimerRef.current !== null) {
       window.clearTimeout(waitingTimerRef.current);
       waitingTimerRef.current = null;
     }
     const waiting = waitingAudioRef.current;
     waitingAudioRef.current = null;
-    if (!waiting) return;
-    const remaining =
-      typeof waiting.duration === "number" &&
-      Number.isFinite(waiting.duration) &&
-      typeof waiting.currentTime === "number"
-        ? waiting.duration - waiting.currentTime
-        : Number.POSITIVE_INFINITY;
-    if (remaining > 0 && remaining <= 0.4) {
-      await new Promise((resolve) =>
-        window.setTimeout(resolve, remaining * 1000),
-      );
-      waiting.pause();
-      return;
-    }
-    // Fade de ~150ms em degraus, depois pausa curta de respiro.
-    const steps = 5;
-    for (let step = 1; step <= steps; step += 1) {
-      try {
-        waiting.volume = Math.max(0, 1 - step / steps);
-      } catch {
-        break;
-      }
-      await new Promise((resolve) => window.setTimeout(resolve, 30));
-    }
-    waiting.pause();
-    await new Promise((resolve) => window.setTimeout(resolve, 120));
+    waiting?.pause();
   };
   // Ouvir: minha voz de verdade (Gemini). Já tenho o áudio guardado
   // nesta sessão? Toca ele. Carregando: espera na minha voz. Sem
@@ -1021,7 +993,7 @@ export function BinoReplyActions({
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      await stopWaitingVoice();
+      stopWaitingVoice();
       if (controller.signal.aborted) return;
       audio = new Audio(voice.dataUrl);
       voiceAudioRef.current = audio;
@@ -1040,7 +1012,7 @@ export function BinoReplyActions({
       // que ele mandou parar (mesma guarda do áudio já guardado).
       if (audio && voiceAudioRef.current !== audio) return;
       if (!controller.signal.aborted) {
-        void stopWaitingVoice();
+        stopWaitingVoice();
         voiceFailed(error_);
       }
     } finally {
@@ -1108,6 +1080,8 @@ export function BinoReplyActions({
           }
           aria-pressed={speaking || voiceLoading}
           title={speaking || voiceLoading ? "Parar" : "Ouvir"}
+          onPointerDown={aquecerVozBino}
+          onFocus={aquecerVozBino}
           onClick={() => void toggleSpeak()}
           className={`${base} ${speaking ? "text-primary-text hover:text-primary-text" : ""}`}
         >
@@ -1122,6 +1096,11 @@ export function BinoReplyActions({
             <FontAwesomeIcon icon={iconVolume2} className="h-[18px] w-[18px]" />
           )}
         </button>
+      )}
+      {voiceLoading && (
+        <output className="max-w-44 text-[11px] leading-tight text-muted-foreground">
+          Tô carregando minha voz…
+        </output>
       )}
       {voiceNotice && (
         <span role="status" className="max-w-44 text-[11px] leading-tight text-muted-foreground">
