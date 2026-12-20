@@ -29,7 +29,10 @@ describe("áudios de espera do Bino", () => {
     aquecerVozBino();
     aquecerVozBino();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toContain("/health");
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/health"),
+      expect.anything(),
+    );
     vi.advanceTimersByTime(61_000);
     aquecerVozBino();
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -48,11 +51,11 @@ describe("áudios de espera do Bino", () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
     offline.aquecerVozBino();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    await Promise.resolve();
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     vi.useRealTimers();
   });
 });
