@@ -35,6 +35,22 @@ describe("áudios de espera do Bino", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("aquecimento offline ou falhando não quebra nem chama à toa", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-19T23:00:00Z"));
+    const fetchMock = vi.fn().mockRejectedValue(new Error("sem sinal"));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.resetModules();
+    const offline = await import("@/lib/binoVozEspera");
+    offline.aquecerVozBino();
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    offline.aquecerVozBino();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.useRealTimers();

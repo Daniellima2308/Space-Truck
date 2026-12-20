@@ -6474,8 +6474,16 @@ describe("voz do Bino: botão Ouvir", () => {
             resolveVoice = resolve;
           }),
       );
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue(new Response(null, { status: 200 }));
+      vi.stubGlobal("fetch", fetchMock);
       renderActions();
       const listen = screen.getByTestId("bino-action-listen");
+      // Encostar/focar aquece a voz uma vez só (trava de 1 min).
+      fireEvent.pointerDown(listen);
+      fireEvent.focus(listen);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       fireEvent.click(listen);
       // Texto de espera é imediato, antes de qualquer áudio.
       expect(screen.getByText("Tô carregando minha voz…")).toBeInTheDocument();
