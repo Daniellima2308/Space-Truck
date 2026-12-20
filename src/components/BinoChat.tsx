@@ -1098,12 +1098,9 @@ export function BinoReplyActions({
         </button>
       )}
       {voiceLoading && (
-        <span
-          role="status"
-          className="max-w-44 text-[11px] leading-tight text-muted-foreground"
-        >
+        <output className="max-w-44 text-[11px] leading-tight text-muted-foreground">
           Tô carregando minha voz…
-        </span>
+        </output>
       )}
       {voiceNotice && (
         <span role="status" className="max-w-44 text-[11px] leading-tight text-muted-foreground">

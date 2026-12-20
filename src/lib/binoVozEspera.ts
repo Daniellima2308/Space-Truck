@@ -51,13 +51,10 @@ let ultimoAquecimento = 0;
 export function aquecerVozBino(): void {
   const agora = Date.now();
   if (agora - ultimoAquecimento < AQUECIMENTO_INTERVALO_MS) return;
-  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  if (!navigator.onLine) return;
   ultimoAquecimento = agora;
-  try {
-    void fetch(VOZ_HEALTH_URL, { mode: "no-cors", cache: "no-store" }).catch(
-      () => undefined,
-    );
-  } catch {
-    // Aquecimento é enfeite: falhar aqui não muda nada pro usuário.
-  }
+  // Aquecimento é enfeite: falhar aqui não muda nada pro usuário.
+  void fetch(VOZ_HEALTH_URL, { mode: "no-cors", cache: "no-store" }).catch(
+    () => undefined,
+  );
 }
