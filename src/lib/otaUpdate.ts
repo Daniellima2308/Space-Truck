@@ -78,8 +78,13 @@ export interface OtaDeviceState {
 /** Baixa só se for versão nova de verdade e o APK suportar o pacote. */
 export function shouldDownloadOta(manifest: OtaManifest, device: OtaDeviceState): boolean {
   if (device.nativeVersionCode < manifest.minNativeVersionCode) return false;
-  if (manifest.version === device.embeddedVersion) return false;
   if (manifest.version === device.currentVersion) return false;
+  // Já embutido no APK e nenhum OTA ativo: nada a baixar. Se um OTA
+  // mais novo está ativo e o manifesto voltou pra versão embutida
+  // (redeploy de commit antigo), baixar é o caminho de volta.
+  if (manifest.version === device.embeddedVersion && device.currentVersion === "builtin") {
+    return false;
+  }
   return true;
 }
 
@@ -143,12 +148,14 @@ async function checkForOtaUpdate(): Promise<void> {
   const now = Date.now();
   if (checking || now - lastCheckAt < CHECK_THROTTLE_MS) return;
   checking = true;
-  lastCheckAt = now;
   try {
     const response = await fetch(OTA_MANIFEST_URL, { cache: "no-store" });
     if (!response.ok) return;
     const manifest = parseOtaManifest(await response.json());
     if (!manifest) return;
+    // Só consome o intervalo depois de ler um manifesto válido:
+    // falha de rede pode tentar de novo na próxima volta ao app.
+    lastCheckAt = now;
 
     const [{ CapacitorUpdater }, { App }] = await Promise.all([
       import("@capgo/capacitor-updater"),

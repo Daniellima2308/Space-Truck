@@ -79,6 +79,16 @@ describe("shouldDownloadOta", () => {
     expect(shouldDownloadOta(validManifest, { ...device, embeddedVersion: "abc123" })).toBe(false);
   });
 
+  it("volta pra versão embutida se um OTA mais novo está ativo (redeploy antigo)", () => {
+    expect(
+      shouldDownloadOta(validManifest, {
+        embeddedVersion: "abc123",
+        currentVersion: "mais-nova",
+        nativeVersionCode: 2,
+      }),
+    ).toBe(true);
+  });
+
   it("ignora a versão já ativa via OTA", () => {
     expect(shouldDownloadOta(validManifest, { ...device, currentVersion: "abc123" })).toBe(false);
   });

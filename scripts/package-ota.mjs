@@ -20,7 +20,8 @@ import path from "node:path";
 import { zipSync } from "fflate";
 
 const PUBLIC_ORIGIN = "https://spacetruckapp.com";
-const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
+// Versão é o commit: URL do pacote é única e pode ser imutável.
+const VERSION_PATTERN = /^[a-f0-9]{40}$/;
 
 function shouldPackage() {
   return process.env.OTA_PACKAGE === "1" || process.env.VERCEL_ENV === "production";
@@ -56,7 +57,17 @@ function collectBundleFiles(dist) {
     const full = path.join(dist, dir);
     if (existsSync(full)) for (const file of walk(full, dist, [])) files.add(file);
   }
-  for (const file of ["favicon.ico", "logo.png", "manifest.webmanifest", "placeholder.svg"]) {
+  // Logos montados dinamicamente (useBrandAsset) que o scanner de
+  // referências não enxerga: sem eles, login/dashboard ficam sem logo.
+  for (const file of [
+    "favicon.ico",
+    "logo.png",
+    "manifest.webmanifest",
+    "placeholder.svg",
+    "branding/space-truck/logo/space-truck-logo-principal-com-slogan-branco.png",
+    "branding/space-truck/logo/space-truck-logo-principal-com-slogan-preto.png",
+    "branding/space-truck/wordmark/space-truck-wordmark-horizontal-preto.png",
+  ]) {
     if (existsSync(path.join(dist, file))) files.add(file);
   }
   const textFiles = [...files].filter((file) => /\.(js|css|html|json|webmanifest)$/.test(file));
@@ -70,12 +81,13 @@ function main() {
     console.log("OTA: fora de produção, pacote não gerado.");
     return;
   }
-  const version = process.env.OTA_VERSION || process.env.VERCEL_GIT_COMMIT_SHA || "";
+  const version =
+    process.env.OTA_VERSION || process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || "";
   if (!VERSION_PATTERN.test(version)) {
     console.error("OTA: versão ausente ou inválida (defina OTA_VERSION).");
     process.exit(1);
   }
-  const minNativeVersionCode = Number.parseInt(process.env.OTA_MIN_NATIVE_VERSION_CODE || "2", 10);
+  const minNativeVersionCode = Number(process.env.OTA_MIN_NATIVE_VERSION_CODE || "2");
   if (!Number.isInteger(minNativeVersionCode) || minNativeVersionCode < 1) {
     console.error("OTA: OTA_MIN_NATIVE_VERSION_CODE inválido.");
     process.exit(1);

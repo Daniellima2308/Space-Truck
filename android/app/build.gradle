@@ -7,10 +7,11 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
-// Assinatura fixa: com a chave presente (variáveis de ambiente ou
-// android/keystore.properties, fora do repositório), debug e release
-// assinam sempre com a mesma chave e o APK novo instala por cima do
-// antigo. Sem a chave, volta pra assinatura de teste do Android.
+// Assinatura fixa do release: com a chave presente (variáveis de
+// ambiente ou android/keystore.properties, fora do repositório), o
+// APK de release assina sempre com a mesma chave e instala por cima
+// do antigo. Sem a chave, o release sai sem assinatura e o debug
+// usa a assinatura de teste do Android.
 def keystoreProps = new Properties()
 def keystorePropsFile = rootProject.file("keystore.properties")
 if (keystorePropsFile.exists()) {
@@ -20,7 +21,11 @@ def signingValue = { String envName, String propName ->
     System.getenv(envName) ?: keystoreProps.getProperty(propName)
 }
 def fixedStoreFile = signingValue("ANDROID_KEYSTORE_PATH", "storeFile")
-def hasFixedSigning = fixedStoreFile != null && file(fixedStoreFile).exists()
+def fixedStorePassword = signingValue("ANDROID_KEYSTORE_PASSWORD", "storePassword")
+def fixedKeyAlias = signingValue("ANDROID_KEY_ALIAS", "keyAlias")
+def fixedKeyPassword = signingValue("ANDROID_KEY_PASSWORD", "keyPassword")
+def hasFixedSigning = fixedStoreFile != null && file(fixedStoreFile).isFile() &&
+    fixedStorePassword && fixedKeyAlias && fixedKeyPassword
 
 android {
     namespace = "com.spacetruckapp.app"
@@ -41,18 +46,15 @@ android {
         if (hasFixedSigning) {
             fixed {
                 storeFile file(fixedStoreFile)
-                storePassword signingValue("ANDROID_KEYSTORE_PASSWORD", "storePassword")
-                keyAlias signingValue("ANDROID_KEY_ALIAS", "keyAlias")
-                keyPassword signingValue("ANDROID_KEY_PASSWORD", "keyPassword")
+                storePassword fixedStorePassword
+                keyAlias fixedKeyAlias
+                keyPassword fixedKeyPassword
             }
         }
     }
     buildTypes {
-        debug {
-            if (hasFixedSigning) {
-                signingConfig signingConfigs.fixed
-            }
-        }
+        // Debug nunca usa a chave fixa: APK depurável com a mesma
+        // identidade do release substituiria o app de verdade.
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

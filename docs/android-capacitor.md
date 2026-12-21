@@ -92,19 +92,24 @@ camada web se atualiza sozinha, igual ao navegador.
   (`notifyAppReady()`) só sai depois que a interface montou e
   pintou; sem ela, o plugin volta sozinho pro pacote anterior.
 - Mudança nativa (plugin/permissão nova, ícone, login nativo)
-  continua exigindo APK novo: subir `OTA_MIN_NATIVE_VERSION_CODE`
-  no mesmo PR (padrão atual: 2, o primeiro APK com OTA). APK antigo
-  demais ignora o pacote e segue funcionando na versão que tem.
+  continua exigindo APK novo: subir o padrão de
+  `OTA_MIN_NATIVE_VERSION_CODE` em `scripts/package-ota.mjs` no
+  mesmo PR (atual: 2, o primeiro APK com OTA) ou definir a variável
+  no ambiente de produção da Vercel. APK antigo demais ignora o
+  pacote e segue funcionando na versão que tem.
 
 ## Assinatura fixa do APK (21/12/2026)
 
-Com a chave presente, debug e release assinam sempre com a mesma
+Com a chave presente, o **release** assina sempre com a mesma
 chave e o APK novo instala por cima do antigo, sem desinstalar.
-A chave e as senhas vivem **fora do repositório**: variáveis
-`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
-`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` ou
-`android/keystore.properties` (ignorado pelo git). Sem a chave, o
-build volta pra assinatura de teste do Android.
+O debug nunca usa a chave fixa (APK depurável com a mesma
+identidade substituiria o app de verdade). A chave e as senhas
+vivem **fora do repositório**: variáveis `ANDROID_KEYSTORE_PATH`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD` ou `android/keystore.properties` (ignorado
+pelo git) com `storeFile`, `storePassword`, `keyAlias` e
+`keyPassword`. Sem a chave completa, o release sai **sem
+assinatura** (não instala) e o debug usa a assinatura de teste.
 
 Perder a chave = nenhum APK futuro instala por cima (só
 desinstalando). Guardar backup dela fora desta máquina é decisão
