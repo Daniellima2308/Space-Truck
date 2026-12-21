@@ -112,14 +112,8 @@ import {
   type BinoSuggestion,
   type BinoTripSummary,
 } from "@/lib/binoChat";
-import {
-  BINO_GESTURE_MS,
-  binoAnimationSrc,
-  binoPauseMs,
-  pickBinoAnimation,
-  type BinoAnimationState,
-  type BinoSituation,
-} from "@/lib/binoAnimations";
+import type { BinoSituation } from "@/lib/binoAnimations";
+import { BinoAvatar, useReducedMotion } from "@/components/BinoAvatar";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
 import { copyText } from "@/lib/nativeBridge";
 import { formatCurrency, formatNumber } from "@/lib/calculations";
@@ -524,7 +518,7 @@ function BinoRecordingBar({
         <div className="flex items-center gap-2 px-2.5 py-2">
           {showAvatar ? (
             <span className="relative flex h-9 w-9 shrink-0 items-center justify-center">
-              <BinoAvatar size="sm" situation="ouvindo" />
+              <BinoAvatar size="sm" situation="ouvindo" animated={false} />
               <span aria-hidden="true" className="bino-rec-dot absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-card" />
             </span>
           ) : (
@@ -619,48 +613,10 @@ function BinoRecordingBar({
 }
 
 
-/** Preferência de movimento reduzido, reativa: ligou no sistema, o
- * WebP animado troca pelo pôster PNG sem esperar outro render. */
-// Uma assinatura só pra todos os avatares: cada BinoAvatar ouvindo o
-// sistema por conta própria multiplicava listeners à toa.
-const reducedMotionListeners = new Set<(reduced: boolean) => void>();
-let reducedMotionQuery: MediaQueryList | null = null;
-function onReducedMotionChange(event: MediaQueryListEvent) {
-  reducedMotionListeners.forEach((listener) => listener(event.matches));
-}
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    if (!reducedMotionQuery) {
-      reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-      reducedMotionQuery.addEventListener("change", onReducedMotionChange);
-    }
-    reducedMotionListeners.add(setReduced);
-    return () => {
-      reducedMotionListeners.delete(setReduced);
-      if (reducedMotionListeners.size === 0 && reducedMotionQuery) {
-        reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
-        reducedMotionQuery = null;
-      }
-    };
-  }, []);
-  return reduced;
-}
+/** Diâmetro do medalhão (px): um número só pros clamps de viewport
+ * e pro posicionamento, pra nunca dessincronizar do botão. */
+const MEDALLION_SIZE = 70;
 
-/**
- * Avatar do Bino animado. Quem chama diz a SITUAÇÃO (repouso,
- * pensando, ouvindo, erro…), não o arquivo: a variante sai da lista
- * da situação sem repetir a anterior, pra expressão casar com o que
- * tá acontecendo sem enjoar um GIF só. Cada gesto toca uma vez,
- * devagar, pausa no pôster e intercala o próximo; movimento
- * reduzido mostra o pôster parado.
- */
 /** Situação do palco único (cabeçalho): prioridade do momento. */
 function headerSituation(state: {
   recording: boolean;
@@ -679,89 +635,6 @@ function headerSituation(state: {
   if (state.error) return "erro";
   if (state.reaction) return state.reaction;
   return state.online ? "repouso" : "sem-sinal";
-}
-
-function BinoAvatar({
-  size = "md",
-  situation = "repouso",
-  animated = true,
-}: Readonly<{
-  size?: "sm" | "md" | "lg";
-  situation?: BinoSituation;
-  // Um Bino animado por vez por tela: quem não é o protagonista do
-  // momento mostra o pôster parado da mesma expressão.
-  animated?: boolean;
-}>) {
-  const sizes = {
-    sm: "h-9 min-w-9",
-    md: "h-12 min-w-12",
-    lg: "h-14 min-w-14",
-  } as const;
-  const reducedMotion = useReducedMotion();
-  const [state, setState] = useState<BinoAnimationState>(() =>
-    pickBinoAnimation(situation),
-  );
-  // Ritmo pedido por Daniel: o gesto toca UMA vez, devagar, pausa
-  // no pôster e só então entra outro gesto intercalado — nada de
-  // repetir o mesmo movimento 8-10 vezes seguidas enjoando.
-  const [playing, setPlaying] = useState(true);
-  const [cycle, setCycle] = useState(0);
-  // O relógio do gesto só começa quando o WebP carrega: na primeira
-  // visita, contar do render cortaria o gesto no meio do download.
-  const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  // Situação mudou: ajusta durante o render, sem frame da anterior,
-  // e o gesto novo começa do início.
-  const [shownSituation, setShownSituation] = useState(situation);
-  if (shownSituation !== situation) {
-    setShownSituation(situation);
-    setState(pickBinoAnimation(situation, state));
-    setPlaying(true);
-    setCycle((value) => value + 1);
-  }
-  const situationRef = useRef(situation);
-  situationRef.current = situation;
-  const stateRef = useRef(state);
-  stateRef.current = state;
-  const gestureKey = `${state}-${cycle}`;
-  const showPoster = reducedMotion || !animated || !playing;
-  // Voltou pro pôster (pausa ou outro Bino virou protagonista):
-  // descarta o load confirmado, pra próxima animação esperar o
-  // WebP carregar de novo em vez de armar o relógio no escuro.
-  useEffect(() => {
-    if (showPoster) setLoadedKey(null);
-  }, [showPoster]);
-  useEffect(() => {
-    if (reducedMotion || !animated) return;
-    if (playing && loadedKey !== gestureKey) return;
-    let timer: number;
-    if (playing) {
-      timer = window.setTimeout(() => setPlaying(false), BINO_GESTURE_MS);
-    } else {
-      timer = window.setTimeout(() => {
-        setState(pickBinoAnimation(situationRef.current, stateRef.current));
-        setCycle((value) => value + 1);
-        setPlaying(true);
-      }, binoPauseMs(situationRef.current));
-    }
-    return () => window.clearTimeout(timer);
-  }, [playing, cycle, gestureKey, loadedKey, reducedMotion, animated]);
-  return (
-    <img
-      key={gestureKey}
-      src={binoAnimationSrc(state, showPoster)}
-      onLoad={() => {
-        if (!showPoster) setLoadedKey(gestureKey);
-      }}
-      onError={() => {
-        if (!showPoster) setPlaying(false);
-      }}
-      alt=""
-      aria-hidden="true"
-      data-bino-situation={situation}
-      data-bino-animated={animated && !reducedMotion && playing ? "true" : "false"}
-      className={`rounded-full object-cover ring-1 ring-border ${sizes[size]}`}
-    />
-  );
 }
 
 /**
@@ -1912,6 +1785,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // direto no DOM via refs — sem re-render a cada movimento (60 fps).
   // Soltar devolve com mola. Redução de movimento: fica parado.
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  // Posição final do arrasto 60fps: mora em ref e só vira estado
+  // (setMedallionPos) no soltar — nada de re-render por frame.
+  const dragPosRef = useRef<{ x: number; y: number } | null>(null);
   const medallionRef = useRef<HTMLButtonElement | null>(null);
   const hintBarRef = useRef<HTMLSpanElement | null>(null);
   const reducedMotion = useReducedMotion();
@@ -1959,7 +1835,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       if (!raw) return null;
       const parsed = JSON.parse(raw) as { x?: unknown; y?: unknown };
       if (typeof parsed.x !== "number" || typeof parsed.y !== "number" || !Number.isFinite(parsed.x) || !Number.isFinite(parsed.y)) return null;
-      return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - 72), y: Math.min(Math.max(8, parsed.y), window.innerHeight - 148) };
+      return { x: Math.min(Math.max(8, parsed.x), window.innerWidth - MEDALLION_SIZE - 8), y: Math.min(Math.max(8, parsed.y), window.innerHeight - MEDALLION_SIZE - 84) };
     } catch { return null; }
   });
   const dragRef = useRef<{ pointerId: number; startX: number; startY: number; curDx: number; curDy: number; baseX: number; baseY: number; moved: boolean; holdDrag: boolean; prevPos: { x: number; y: number } | null; startedAt: number; lockedSwipe: "up" | "side" | "down" | null } | null>(null);
@@ -5814,23 +5690,24 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           aria-label="Fechar as opções do Bino"
           data-testid="bino-dismiss"
           onClick={closeMini}
-          className="fixed inset-0 z-30 cursor-default bg-transparent"
+          className="fixed inset-0 z-30 cursor-default bg-black/25 backdrop-blur-[1px] transition-opacity"
         />
       )}
       {!open && !formFocused && (
         <div
           ref={wrapRef}
           data-testid="bino-medallion-wrap"
+          data-side={medallionOnLeft ? "left" : "right"}
           className={`bino-motion-scope fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
           style={{
-            ...(medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - 64), bottom: Math.max(84, window.innerHeight - medallionPos.y - 64) } : { right: 16, bottom: 84 }),
+            ...(medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - MEDALLION_SIZE), bottom: Math.max(84, window.innerHeight - medallionPos.y - MEDALLION_SIZE) } : { right: 16, bottom: 84 }),
             willChange: "transform",
           }}
         >
           {medallionExpanded && (() => {
             const ctx = binoScreenContext(pathname);
             return (
-              <section style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[1.5rem] border border-border/60 bg-card p-4 shadow-2xl" aria-label="Opções rápidas do Bino nesta tela">
+              <section style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[1.5rem] border border-[#81F16C]/25 bg-card/95 p-4 shadow-2xl backdrop-blur-md" aria-label="Opções rápidas do Bino nesta tela">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="text-[15px] font-bold text-foreground">{ctx.title}</p>
@@ -5857,13 +5734,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           {miniOpen && (
             <div
               style={{ maxWidth: "calc(100vw - 32px)" }}
-              className="w-[340px] bino-mini-in rounded-[1.5rem] border border-border/60 bg-card p-4 shadow-2xl"
+              className="w-[340px] bino-mini-in rounded-[1.5rem] border border-[#81F16C]/25 bg-card/95 p-4 shadow-2xl backdrop-blur-md"
               role="group"
               aria-label="Conversa rápida com o Bino"
               data-testid="bino-mini"
             >
               <div className="flex items-center gap-2">
-                <span className="bino-avatar-bob inline-flex"><BinoAvatar size="lg" situation={headerSituation({ recording, speaking: speakingCount > 0, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} /></span>
+                <span className="inline-flex"><BinoAvatar size="lg" situation={headerSituation({ recording, speaking: speakingCount > 0, sending, thinkingLong, error: Boolean(miniFailed || error), reaction, online })} /></span>
                 <p className="min-w-0 flex-1 truncate text-[15px] font-bold text-foreground">
                   Tô aqui <span className="font-bold text-muted-foreground">· {online ? "na escuta" : "sem sinal"}</span>
                 </p>
@@ -6028,7 +5905,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               {renderAttachMenu("mini")}
               {renderImagePreview([miniId ?? "mini", "mini"])}
             <form
-              className="flex w-full bino-composer-in items-center gap-1 rounded-[1.75rem] border border-border/60 bg-card p-1.5 shadow-2xl"
+              className="flex w-full bino-composer-in items-center gap-1 rounded-[1.75rem] border border-[#81F16C]/25 bg-card/95 p-1.5 shadow-2xl backdrop-blur-md"
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = composerText.trim();
@@ -6140,8 +6017,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
               const base = medallionPos ?? { x: rect.left, y: rect.top };
               const next = {
-                x: Math.min(Math.max(8, base.x + delta[0]), window.innerWidth - 72),
-                y: Math.min(Math.max(8, base.y + delta[1]), window.innerHeight - 148),
+                x: Math.min(Math.max(8, base.x + delta[0]), window.innerWidth - MEDALLION_SIZE - 8),
+                y: Math.min(Math.max(8, base.y + delta[1]), window.innerHeight - MEDALLION_SIZE - 84),
               };
               setMedallionPos(next);
               try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(next)); } catch { /* sem salvar */ }
@@ -6150,6 +6027,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               if (dragRef.current) return; // segundo dedo não rouba o gesto
               try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* sem captura */ }
               const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+              dragPosRef.current = null;
               dragRef.current = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, curDx: 0, curDy: 0, baseX: rect.left, baseY: rect.top, moved: false, holdDrag: false, prevPos: medallionPos, startedAt: performance.now(), lockedSwipe: null };
               gestureHandledRef.current = false;
               // Segurar parado entra em modo arrastar (Daniel,
@@ -6175,11 +6053,17 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               drag.curDx = dx;
               drag.curDy = dy;
               if (drag.holdDrag) {
-                // Modo arrastar: medalhão segue o dedo, preso na tela
-                // e acima da navegação.
-                const x = Math.min(Math.max(8, drag.baseX + dx), window.innerWidth - 72);
-                const y = Math.min(Math.max(8, drag.baseY + dy), window.innerHeight - 148);
-                setMedallionPos({ x, y });
+                // Modo arrastar 60fps: medalhão segue o dedo, preso
+                // na tela e acima da navegação, escrito direto no
+                // DOM (translate3d) — estado só no soltar.
+                const x = Math.min(Math.max(8, drag.baseX + dx), window.innerWidth - MEDALLION_SIZE - 8);
+                const y = Math.min(Math.max(8, drag.baseY + dy), window.innerHeight - MEDALLION_SIZE - 84);
+                dragPosRef.current = { x, y };
+                const wrap = wrapRef.current;
+                if (wrap) {
+                  wrap.style.transition = "none";
+                  wrap.style.transform = `translate3d(${x - drag.baseX}px, ${y - drag.baseY}px, 0)`;
+                }
                 return;
               }
               const sample = { dx, dy, elapsedMs: performance.now() - drag.startedAt };
@@ -6201,6 +6085,15 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               dragRef.current = null;
               if (holdTimerRef.current) { window.clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
               setGestureHint(null);
+              if (drag.holdDrag) {
+                // Commit único do arrasto 60fps: limpa o transform
+                // direto no DOM e só agora vira estado.
+                const wrap = wrapRef.current;
+                if (wrap) {
+                  wrap.style.transition = "none";
+                  wrap.style.transform = "";
+                }
+              }
               resetSwipeFollow();
               const gesture = drag.holdDrag
                 ? "drag"
@@ -6212,11 +6105,14 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 );
               if (gesture === "drag") {
                 gestureHandledRef.current = true;
+                const finalPos = dragPosRef.current ?? drag.prevPos;
+                dragPosRef.current = null;
+                setMedallionPos(finalPos);
                 // Só salva se arrastou de verdade: segurar e soltar
                 // parado não fixa o medalhão onde ele nem estava.
                 const movedPx = Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY);
-                if (movedPx >= 10 && medallionPos) {
-                  try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(medallionPos)); } catch { /* sem salvar */ }
+                if (movedPx >= 10 && finalPos) {
+                  try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(finalPos)); } catch { /* sem salvar */ }
                 }
               } else if (gesture === "swipe-up") {
                 // Repetir o gesto fecha o painel (cancelar óbvio).
@@ -6243,50 +6139,74 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               if (dragRef.current && event.pointerId !== dragRef.current.pointerId) return;
               gestureHandledRef.current = false;
               if (holdTimerRef.current) { window.clearTimeout(holdTimerRef.current); holdTimerRef.current = null; }
-              // Cancelou no meio do arrasto: volta pra onde estava.
-              if (dragRef.current?.holdDrag) setMedallionPos(dragRef.current.prevPos);
+              // Cancelou no meio do arrasto: limpa o transform do
+              // DOM e volta pra onde estava.
+              if (dragRef.current?.holdDrag) {
+                const wrap = wrapRef.current;
+                if (wrap) {
+                  wrap.style.transition = "none";
+                  wrap.style.transform = "";
+                }
+                setMedallionPos(dragRef.current.prevPos);
+              }
+              dragPosRef.current = null;
               dragRef.current = null;
               setDragMode(false);
               setGestureHint(null);
               resetSwipeFollow();
             }}
             data-dragging={dragMode || undefined}
-            className={`relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full bg-card transition ${dragMode ? `cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-lime-400 ${reducedMotion ? "" : "scale-110"}` : "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-lime-400 active:scale-[0.97]"}`}
+            className={`relative flex h-[70px] w-[70px] touch-none select-none items-center justify-center rounded-full bg-[#040F09] transition ${dragMode ? `cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-[#81F16C] ${reducedMotion ? "" : "scale-110"}` : !online ? "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-amber-500/70 active:scale-[0.97]" : `shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-[#81F16C] active:scale-[0.97] ${recording || recordingPending || sending ? "bino-ring-active" : ""}`}`}
           >
-            {/* Repouso gira as variantes pra não enjoar; sem sinal,
-                ele fica sonolento junto com o pontinho âmbar. */}
+            {/* Medalhão vivo: na caixinha compacta (sem cabeçalho
+                próprio) ele reage ao estado real — ouvindo,
+                pensando, repouso, sem sinal. */}
             <BinoAvatar
-              size="lg"
-              animated={!miniOpen && !composerOpen && !medallionExpanded}
-              situation={online ? "repouso" : "sem-sinal"}
+              size="full"
+              animated={!miniOpen && !medallionExpanded}
+              situation={
+                composerOpen && !miniOpen
+                  ? recording || recordingPending
+                    ? "ouvindo"
+                    : sending
+                      ? "pensando"
+                      : online
+                        ? "repouso"
+                        : "sem-sinal"
+                  : online
+                    ? "repouso"
+                    : "sem-sinal"
+              }
             />
             {dragMode && (
               <span aria-live="polite" data-testid="bino-drag-hint" className={`bino-hint-pill-in pointer-events-none absolute -top-10 z-10 whitespace-nowrap rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg ${medallionOnLeft ? "left-0" : "right-0"}`}>
                 Arrasta pra onde quiser — solta pra deixar aqui
               </span>
             )}
-            <span aria-hidden="true" className={`absolute bottom-1 right-1 h-3.5 w-3.5 rounded-full border-2 border-card ${online ? "bg-green-500 animate-pulse" : "bg-amber-500"}`} />
+            {!online && (
+              <span aria-hidden="true" className="absolute bottom-1 right-1 h-3.5 w-3.5 rounded-full border-2 border-card bg-amber-500" />
+            )}
             {/* Dica permanente de deslize, só no estado bolinha: setinha
                 ^ subindo em loop (opções rápidas) e uma discretinha pro
                 lado (digitar/gravar). Nunca somem; o aria-label do botão
                 já explica os gestos pra leitor de tela. */}
             {!dragMode && (medallionExpanded || composerOpen || miniOpen) && (
-              <span aria-hidden="true" className="pointer-events-none absolute -bottom-2.5 left-1/2 -translate-x-1/2">
-                <span data-testid="bino-hint-down" className="bino-hint-down flex h-5 w-5 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-black/25">
-                  <FontAwesomeIcon icon={iconChevronDown} className="h-3 w-3" />
+              <span aria-hidden="true" className="pointer-events-none absolute -bottom-[22px] left-1/2 -translate-x-1/2">
+                <span data-testid="bino-hint-down" className="bino-hint-down flex items-center justify-center text-[#81F16C] opacity-65">
+                  <FontAwesomeIcon icon={iconChevronDown} className="h-4 w-4" />
                 </span>
               </span>
             )}
             {!dragMode && !medallionExpanded && !composerOpen && !miniOpen && (
               <>
-                <span aria-hidden="true" className="pointer-events-none absolute -top-2.5 left-1/2 -translate-x-1/2">
-                  <span data-testid="bino-hint-up" className="bino-hint-up flex h-5 w-5 items-center justify-center rounded-full bg-lime-400 text-black shadow-[0_4px_12px_rgba(0,0,0,0.35)] ring-1 ring-black/25">
-                    <FontAwesomeIcon icon={iconChevronUp} className="h-3 w-3" />
+                <span aria-hidden="true" className="pointer-events-none absolute -top-[22px] left-1/2 -translate-x-1/2">
+                  <span data-testid="bino-hint-up" className="bino-hint-up flex items-center justify-center text-[#81F16C] opacity-65">
+                    <FontAwesomeIcon icon={iconChevronUp} className="h-4 w-4" />
                   </span>
                 </span>
-                <span aria-hidden="true" className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${medallionOnLeft ? "-right-2" : "-left-2"}`}>
-                  <span data-testid="bino-hint-side" className={`${medallionOnLeft ? "bino-hint-side-right" : "bino-hint-side-left"} flex h-[18px] w-[18px] items-center justify-center rounded-full bg-card text-primary-text shadow-[0_4px_12px_rgba(0,0,0,0.3)] ring-1 ring-lime-400/70`}>
-                    <FontAwesomeIcon icon={medallionOnLeft ? iconChevronRight : iconChevronLeft} className="h-2.5 w-2.5" />
+                <span aria-hidden="true" className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${medallionOnLeft ? "-right-[22px]" : "-left-[22px]"}`}>
+                  <span data-testid="bino-hint-side" className={`${medallionOnLeft ? "bino-hint-side-right" : "bino-hint-side-left"} flex items-center justify-center text-[#81F16C] opacity-65`}>
+                    <FontAwesomeIcon icon={medallionOnLeft ? iconChevronRight : iconChevronLeft} className="h-4 w-4" />
                   </span>
                 </span>
               </>

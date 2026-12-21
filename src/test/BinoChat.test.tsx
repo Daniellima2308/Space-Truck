@@ -4775,7 +4775,7 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
   });
 
-  it("movimento reduzido ligado no sistema troca o WebP pelo pôster", () => {
+  it("movimento reduzido ligado no sistema troca o vídeo pelo pôster", () => {
     let listener: ((event: { matches: boolean }) => void) | undefined;
     const original = window.matchMedia;
     window.matchMedia = ((query: string) => ({
@@ -4788,11 +4788,11 @@ describe("cobertura do chat do Bino", () => {
     })) as typeof window.matchMedia;
     try {
       const { container } = render(<BinoChat />);
-      const img = container.querySelector("img");
-      expect(img?.getAttribute("src")).toMatch(/\.webp$/);
+      expect(container.querySelectorAll("video")).toHaveLength(2);
       act(() => listener?.({ matches: true }));
-      expect(container.querySelector("img")?.getAttribute("src")).toMatch(
-        /\.png$/,
+      expect(container.querySelectorAll("video")).toHaveLength(0);
+      expect(container.querySelector("img")?.getAttribute("src")).toBe(
+        "/branding/bino/animacoes/00_poster_bino.webp",
       );
     } finally {
       window.matchMedia = original;
@@ -4867,35 +4867,31 @@ describe("cartão de lançamento do Bino", () => {
     localStorage.setItem("space-truck:bino-media-legal-v12", "1");
   });
 
-  it("gesto toca uma vez depois do load, pausa no pôster e intercala outro", () => {
-    vi.useFakeTimers();
-    try {
-      const { container } = render(<BinoChat />);
-      const avatar = () =>
-        container.querySelector("[data-bino-situation]") as HTMLImageElement;
-      const firstSrc = avatar().getAttribute("src") ?? "";
-      expect(firstSrc.endsWith(".webp")).toBe(true);
-      expect(avatar().dataset.binoAnimated).toBe("true");
-      // Sem o WebP carregar, o relógio do gesto não anda.
-      act(() => vi.advanceTimersByTime(10000));
-      expect(avatar().getAttribute("src")).toBe(firstSrc);
-      fireEvent.load(avatar());
-      act(() => vi.advanceTimersByTime(4930));
-      // Pausa no pôster da mesma expressão.
-      expect(avatar().getAttribute("src")).toBe(firstSrc.replace(".webp", ".png"));
-      expect(avatar().dataset.binoAnimated).toBe("false");
-      fireEvent.load(avatar());
-      act(() => vi.advanceTimersByTime(4200));
-      // Outro gesto intercalado, sem repetir o anterior.
-      const nextSrc = avatar().getAttribute("src") ?? "";
-      expect(nextSrc.endsWith(".webp")).toBe(true);
-      expect(nextSrc).not.toBe(firstSrc);
-      // Erro de carga não trava: cai pra pausa no pôster.
-      fireEvent.error(avatar());
-      expect(avatar().getAttribute("src")).toBe(nextSrc.replace(".webp", ".png"));
-    } finally {
-      vi.useRealTimers();
-    }
+  it("medalhão toca MP4 3D sobre o pôster, dual-video sem flash", () => {
+    const { container } = render(<BinoChat />);
+    const avatar = container.querySelector("[data-bino-situation]") as HTMLElement;
+    expect(avatar.dataset.binoSituation).toBe("repouso");
+    expect(avatar.dataset.binoAnimated).toBe("true");
+    // Pôster neutro sempre por baixo; dois vídeos empilhados.
+    const poster = avatar.querySelector("img");
+    expect(poster?.getAttribute("src")).toBe(
+      "/branding/bino/animacoes/00_poster_bino.webp",
+    );
+    const videos = avatar.querySelectorAll("video");
+    expect(videos).toHaveLength(2);
+    expect(videos[0].getAttribute("src")).toBe(
+      "/branding/bino/animacoes/01_idle_neutro.mp4",
+    );
+    expect(videos[0].className).toContain("opacity-100");
+    expect(videos[1].className).toContain("opacity-0");
+    // Erro de playback não trava nem pisca preto: cai pro pôster.
+    fireEvent.error(videos[0]);
+    const after = container.querySelector("[data-bino-situation]") as HTMLElement;
+    expect(after.dataset.binoAnimated).toBe("false");
+    expect(after.querySelectorAll("video")).toHaveLength(0);
+    expect(after.querySelector("img")?.getAttribute("src")).toContain(
+      "00_poster_bino.webp",
+    );
   });
 
   it("mostra o cartão com valor, categoria, data e viagem", async () => {

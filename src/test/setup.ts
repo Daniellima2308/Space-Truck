@@ -32,3 +32,21 @@ beforeEach(() => {
     // ambiente sem storage
   }
 });
+
+// jsdom não toca mídia: play/pause limpos, sem warning, pro
+// <video> do BinoAvatar (dual-video crossfade) nos testes.
+Object.defineProperty(window.HTMLMediaElement.prototype, "play", {
+  configurable: true,
+  writable: true,
+  value: () => Promise.resolve(),
+});
+Object.defineProperty(window.HTMLMediaElement.prototype, "pause", {
+  configurable: true,
+  writable: true,
+  value: () => {},
+});
+Object.defineProperty(window.HTMLMediaElement.prototype, "load", {
+  configurable: true,
+  writable: true,
+  value: () => {},
+});

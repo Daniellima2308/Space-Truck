@@ -251,10 +251,49 @@ function binoAnimationsPlugin(): Plugin {
         );
         const source = readBinoAnimations().get(name);
         if (!source) return next();
-        res.setHeader(
-          "Content-Type",
-          name.endsWith(".webp") ? "image/webp" : "image/png",
-        );
+        const contentType = name.endsWith(".mp4")
+          ? "video/mp4"
+          : name.endsWith(".webp")
+            ? "image/webp"
+            : name.endsWith(".jpg") || name.endsWith(".jpeg")
+              ? "image/jpeg"
+              : name.endsWith(".png")
+                ? "image/png"
+                : "application/octet-stream";
+        res.setHeader("Content-Type", contentType);
+        res.setHeader("Accept-Ranges", "bytes");
+        // Safari/iOS pede Range pra tocar <video>: responde 206 com
+        // o trecho fatiado, igual ao service worker em produção.
+        const range = req.headers.range;
+        const match =
+          typeof range === "string" ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
+        if (match && (match[1] !== "" || match[2] !== "")) {
+          const total = source.length;
+          let start: number;
+          let end: number;
+          if (match[1] === "") {
+            // Sufixo: últimos N bytes.
+            const suffix = Number(match[2]);
+            start = Math.max(0, total - suffix);
+            end = total - 1;
+          } else {
+            start = Number(match[1]);
+            end = match[2] === "" ? total - 1 : Math.min(Number(match[2]), total - 1);
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
+            res.statusCode = 416;
+            res.setHeader("Content-Range", `bytes */${total}`);
+            res.end();
+            return;
+          }
+          const slice = source.subarray(start, end + 1);
+          res.statusCode = 206;
+          res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+          res.setHeader("Content-Length", String(slice.length));
+          res.end(slice);
+          return;
+        }
+        res.setHeader("Content-Length", String(source.length));
         res.end(source);
       });
     },

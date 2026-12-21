@@ -2,83 +2,55 @@ import { describe, expect, it } from "vitest";
 import {
   BINO_ANIMATIONS,
   BINO_ANIMATION_FILES,
+  BINO_POSTER_SRC,
   BINO_SITUATIONS,
-  binoAnimationSrc,
-  pickBinoAnimation,
+  binoVideoSrc,
+  type BinoSituation,
 } from "@/lib/binoAnimations";
 
 describe("binoAnimations", () => {
-  it("tem 22 estados com arquivo único cada", () => {
+  it("catálogo tem 4 clipes MP4 únicos + pôster", () => {
     const files = Object.values(BINO_ANIMATIONS);
-    expect(files).toHaveLength(22);
-    expect(new Set(files).size).toBe(22);
+    expect(files).toHaveLength(4);
+    expect(new Set(files).size).toBe(4);
+    for (const file of files) expect(file.endsWith(".mp4")).toBe(true);
+    expect(BINO_POSTER_SRC).toBe("/branding/bino/animacoes/00_poster_bino.webp");
   });
 
-  it("src usa WebP animado e pôster PNG no movimento reduzido", () => {
-    expect(binoAnimationSrc("idle", false)).toBe(
-      "/branding/bino/animacoes/bino-03-idle-piscando.webp",
+  it("situações mapeiam pros 4 vídeos oficiais", () => {
+    const expected: Record<BinoSituation, string> = {
+      repouso: "01_idle_neutro.mp4",
+      "sem-sinal": "01_idle_neutro.mp4",
+      procurando: "01_idle_neutro.mp4",
+      ouvindo: "02_ouvindo.mp4",
+      pensando: "03_pensando_velhinho.mp4",
+      confuso: "03_pensando_velhinho.mp4",
+      erro: "03_pensando_velhinho.mp4",
+      aviso: "03_pensando_velhinho.mp4",
+      falando: "04_respondendo.mp4",
+      digitando: "04_respondendo.mp4",
+      recepcao: "04_respondendo.mp4",
+      dica: "04_respondendo.mp4",
+      sucesso: "04_respondendo.mp4",
+      comemorando: "04_respondendo.mp4",
+    };
+    for (const [situation, file] of Object.entries(expected)) {
+      expect(binoVideoSrc(situation as BinoSituation)).toBe(
+        `/branding/bino/animacoes/${file}`,
+      );
+    }
+    expect(Object.keys(BINO_SITUATIONS).sort()).toEqual(
+      Object.keys(expected).sort(),
     );
-    expect(binoAnimationSrc("idle", true)).toBe(
-      "/branding/bino/animacoes/bino-03-idle-piscando.png",
-    );
-    expect(binoAnimationSrc("ouvindo", false)).toContain("bino-22-ouvindo");
   });
 
-  it("pensando lê como pensando: dedo na têmpora, não coçando o boné", () => {
-    expect(BINO_SITUATIONS.pensando).toEqual(["apontando-tempora"]);
-    expect(BINO_SITUATIONS.confuso).toEqual(["pensando"]);
-    expect(BINO_SITUATIONS.ouvindo).toEqual(["ouvindo"]);
-    expect(BINO_SITUATIONS.digitando).toEqual(["digitando"]);
-    expect(BINO_SITUATIONS.recepcao).toEqual(["acenando"]);
-  });
-
-  it("toda animação do pacote tem situação, menos os closes só de cabeça", () => {
-    const used = new Set(Object.values(BINO_SITUATIONS).flat());
-    for (const state of Object.keys(BINO_ANIMATIONS)) {
-      if (state === "idle-close" || state === "idle-close-v2") {
-        // Cabeça cortada no círculo não faz sentido com o lugar
-        // (Daniel, vídeo de 2026-12-15): fora de qualquer situação.
-        expect(used.has(state as never), state).toBe(false);
-      } else {
-        expect(used.has(state as never), state).toBe(true);
-      }
-    }
-  });
-
-  it("ritmo: gesto devagar, pausa entre gestos, repouso pausa mais", async () => {
-    const {
-      BINO_FRAME_MS,
-      BINO_GESTURE_FRAMES,
-      BINO_GESTURE_MS,
-      binoPauseMs,
-    } = await import("@/lib/binoAnimations");
-    // 29 quadros a 170ms, conferido nos 22 WebP reencodados: se um
-    // asset mudar de quadros/duração, esta conta tem que mudar junto.
-    expect(BINO_GESTURE_FRAMES).toBe(29);
-    expect(BINO_FRAME_MS).toBe(170);
-    expect(BINO_GESTURE_MS).toBe(4930);
-    expect(binoPauseMs("repouso")).toBe(4200);
-    expect(binoPauseMs("sem-sinal")).toBe(4200);
-    expect(binoPauseMs("pensando")).toBe(1600);
-  });
-
-  it("rotação de variantes nunca repete a mesma em sequência", () => {
-    for (const situation of ["repouso", "erro", "sucesso", "comemorando"] as const) {
-      let previous = pickBinoAnimation(situation, null, () => 0);
-      for (let i = 0; i < 30; i += 1) {
-        const next = pickBinoAnimation(situation, previous, () => 0);
-        expect(next).not.toBe(previous);
-        previous = next;
-      }
-    }
-  });
-
-  it("pacote offline lista WebP + PNG de todos os estados", () => {
-    expect(BINO_ANIMATION_FILES).toHaveLength(44);
-    expect(new Set(BINO_ANIMATION_FILES).size).toBe(44);
-    for (const file of BINO_ANIMATION_FILES) {
-      expect(file.startsWith("/branding/bino/animacoes/bino-")).toBe(true);
-      expect(file.endsWith(".webp") || file.endsWith(".png")).toBe(true);
-    }
+  it("pacote offline lista os 5 arquivos reais", () => {
+    expect(BINO_ANIMATION_FILES).toEqual([
+      "/branding/bino/animacoes/00_poster_bino.webp",
+      "/branding/bino/animacoes/01_idle_neutro.mp4",
+      "/branding/bino/animacoes/02_ouvindo.mp4",
+      "/branding/bino/animacoes/03_pensando_velhinho.mp4",
+      "/branding/bino/animacoes/04_respondendo.mp4",
+    ]);
   });
 });
