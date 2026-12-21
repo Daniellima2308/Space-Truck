@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build && node scripts/package-ota.mjs",
+    "build": "vite build",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "lint:css": "npx --yes stylelint@16.6.1 \"src/**/*.css\"",
@@ -23,8 +23,7 @@
     "test:e2e:smoke": "playwright test tests/e2e/app-smoke.spec.ts tests/e2e/visual.spec.ts --config=playwright.config.ts",
     "test:a11y": "playwright test tests/e2e/accessibility-smoke.spec.ts --config=playwright.config.ts",
     "build:mobile": "vite build && node scripts/prepare-mobile.mjs && cap sync android",
-    "cap:sync": "cap sync android",
-    "package:ota": "node scripts/package-ota.mjs"
+    "cap:sync": "cap sync android"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
@@ -35,7 +34,6 @@
     "@capacitor/filesystem": "^9.0.0",
     "@capacitor/local-notifications": "^9.0.1",
     "@capacitor/share": "^9.0.2",
-    "@capgo/capacitor-updater": "9.1.7",
     "@fortawesome/fontawesome-svg-core": "^7.2.0",
     "@fortawesome/free-regular-svg-icons": "^7.2.0",
     "@fortawesome/free-solid-svg-icons": "^7.2.0",
@@ -84,7 +82,7 @@
     "react-dom": "^18.3.1",
     "react-hook-form": "^7.61.1",
     "react-resizable-panels": "^2.1.9",
-    "react-router-dom": "^7.18.6",
+    "react-router-dom": "^7.18.8",
     "recharts": "^2.15.4",
     "sonner": "^1.7.4",
     "tailwind-merge": "^2.6.0",
@@ -116,7 +114,6 @@
     "eslint": "^9.32.0",
     "eslint-plugin-react-hooks": "^5.2.0",
     "eslint-plugin-react-refresh": "^0.4.20",
-    "fflate": "^0.8.4",
     "globals": "^15.15.0",
     "jsdom": "^20.0.3",
     "postcss": "^8.5.6",
