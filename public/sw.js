@@ -40,16 +40,19 @@ function contentTypeFor(pathname) {
   return "application/octet-stream";
 }
 
-async function fullResponse(request) {
+async function fullResponse(request, waitUntil) {
   // Busca por URL (sem Range): o cache guarda sempre o arquivo
   // completo, nunca um trecho 206.
   const cached = await caches.match(request.url);
   if (cached) return cached;
   const response = await fetch(request.url);
   if (response.ok) {
+    // Guardar no cache fora do caminho da resposta: o vídeo não
+    // espera a escrita terminar pra começar a tocar.
     const copy = response.clone();
-    const cache = await caches.open(CACHE);
-    await cache.put(request.url, copy);
+    waitUntil(
+      caches.open(CACHE).then((cache) => cache.put(request.url, copy)),
+    );
   }
   return response;
 }
@@ -60,7 +63,7 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     (async () => {
       const range = event.request.headers.get("range");
-      const full = await fullResponse(event.request);
+      const full = await fullResponse(event.request, (promise) => event.waitUntil(promise));
       if (!full.ok) return full;
       if (!range) {
         const headers = new Headers(full.headers);

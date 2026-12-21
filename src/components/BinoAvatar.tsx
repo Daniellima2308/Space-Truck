@@ -147,7 +147,7 @@ export function BinoAvatar({
             loop
             muted
             playsInline
-            preload={slot === active ? "auto" : "metadata"}
+            preload={slot === active ? "auto" : "none"}
             disablePictureInPicture
             aria-hidden="true"
             tabIndex={-1}

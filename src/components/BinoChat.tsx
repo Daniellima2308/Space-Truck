@@ -5654,9 +5654,6 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // trabalhando pulsa o brilho neon.
   let medallionRingClass =
     "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-[#81F16C] active:scale-[0.97]";
-  if (recording || recordingPending || sending) {
-    medallionRingClass += " bino-ring-active";
-  }
   if (!online) {
     medallionRingClass =
       "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-amber-500/70 active:scale-[0.97]";
@@ -6186,6 +6183,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             {/* Medalhão vivo: na caixinha compacta (sem cabeçalho
                 próprio) ele reage ao estado real — ouvindo,
                 pensando, repouso, sem sinal. */}
+            {online && !dragMode && (recording || recordingPending || sending) && (
+              <span aria-hidden="true" className="bino-ring-active pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#81F16C]/60" />
+            )}
             <BinoAvatar
               size="full"
               animated={!miniOpen && !medallionExpanded}
