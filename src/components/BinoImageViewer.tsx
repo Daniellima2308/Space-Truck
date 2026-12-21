@@ -30,6 +30,7 @@ export function BinoImageViewer({
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const closeRef = useRef<HTMLButtonElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<{
     startDistance: number;
@@ -41,12 +42,38 @@ export function BinoImageViewer({
   } | null>(null);
   const lastTapRef = useRef(0);
 
-  // Foco entra no visualizador e volta pra miniatura ao fechar.
+  // Foco entra no visualizador, fica preso nele (Tab não alcança
+  // os controles atrás) e volta pra miniatura ao fechar.
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
-    return () => previous?.focus?.();
-  }, []);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusables = [
+        ...(rootRef.current?.querySelectorAll<HTMLElement>("button") ?? []),
+      ];
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      previous?.focus?.();
+    };
+  }, [onClose]);
 
   const clampOffset = (next: { x: number; y: number }, atScale: number) => {
     const limitX = ((atScale - 1) * window.innerWidth) / 2;
@@ -123,7 +150,18 @@ export function BinoImageViewer({
   const endPointer = (event: React.PointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current;
     pointersRef.current.delete(event.pointerId);
-    if (pointersRef.current.size > 0) return;
+    if (pointersRef.current.size > 0) {
+      // Pinça virou arrasto: rebaseia a origem no dedo que ficou,
+      // senão a foto salta pela distância entre os dedos.
+      const remaining = [...pointersRef.current.values()][0];
+      if (gesture && remaining) {
+        gesture.lastX = remaining.x;
+        gesture.lastY = remaining.y;
+        gesture.startDistance = 0;
+        gesture.moved = true;
+      }
+      return;
+    }
     gestureRef.current = null;
     if (!gesture || gesture.moved || Date.now() - gesture.downAt > 350) return;
     // Toque duplo alterna o zoom; toque simples fora da foto fecha.
@@ -142,17 +180,12 @@ export function BinoImageViewer({
 
   return (
     <div
+      ref={rootRef}
       role="dialog"
       aria-modal="true"
       aria-label="Foto ampliada"
       data-testid="bino-image-viewer"
       className="fixed inset-0 z-[80] flex flex-col bg-black/95"
-      onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-          onClose();
-        }
-      }}
     >
       <div className="flex items-center justify-between gap-2 p-3">
         <p className="min-w-0 flex-1 truncate px-1 text-sm font-bold text-white">

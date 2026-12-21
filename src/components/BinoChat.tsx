@@ -1906,6 +1906,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   }, [revokeAttachedOriginal]);
   // Trocar de conta/desmontar revoga o original da conta anterior.
   useEffect(() => revokeAttachedOriginal, [userId, revokeAttachedOriginal]);
+  // Rascunho do campo do chat cheio estacionado na conversa dele
+  // quando a sessão do gesto abre outra conversa: rascunhos de
+  // conversas diferentes nunca se misturam (Codex, PR #388).
+  const parkedInputRef = useRef<{
+    conversationId: string | null;
+    text: string;
+  } | null>(null);
   const [imageViewer, setImageViewer] = useState<{
     src: string;
     fallbackSrc?: string;
@@ -3264,6 +3271,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   };
 
   const openConversation = (conversationId: string) => {
+    if (parkedInputRef.current?.conversationId === conversationId) {
+      setInput(parkedInputRef.current.text);
+      parkedInputRef.current = null;
+    }
     setActiveId(conversationId);
     setView("chat");
     // Trocar de conversa NÃO descarta o "Tentar de novo" da
@@ -5603,11 +5614,22 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     surfaceEvent("expand");
     // Rascunho da miniatura vai junto pro campo do chat cheio —
     // expandir pra consultar o histórico não apaga o que ele digitava.
-    if (composerText.trim()) {
-      setInput((current) =>
-        current.trim() ? `${current}\n${composerText}` : composerText,
-      );
+    const parked =
+      parkedInputRef.current?.conversationId === miniId
+        ? parkedInputRef.current.text
+        : null;
+    if (parked !== null) parkedInputRef.current = null;
+    const baseInput = parked ?? (activeId === miniId ? input : "");
+    if (input.trim() && activeId !== miniId && parked === null) {
+      parkedInputRef.current = { conversationId: activeId, text: input };
     }
+    setInput(
+      composerText.trim()
+        ? baseInput.trim()
+          ? `${baseInput}\n${composerText}`
+          : composerText
+        : baseInput,
+    );
     setComposerText("");
     setAttachedImage((current) =>
       current &&
@@ -5631,13 +5653,14 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       expandMini();
       return;
     }
+    // Rascunho que estava no campo do chat cheio é de outra
+    // conversa: estaciona nele e leva só o texto da caixinha.
+    if (input.trim()) {
+      parkedInputRef.current = { conversationId: activeId, text: input };
+    }
     const chat = startNewChat();
     setMiniId(chat.id);
-    if (composerText.trim()) {
-      setInput((current) =>
-        current.trim() ? `${current}\n${composerText}` : composerText,
-      );
-    }
+    setInput(composerText);
     setComposerText("");
     setAttachedImage((current) =>
       current && current.conversationId === "mini"

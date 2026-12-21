@@ -1,4 +1,16 @@
 import { fireEvent, render, screen } from "@testing-library/react";
+
+const pointer = (
+  target: HTMLElement,
+  type: string,
+  pointerId: number,
+  clientX: number,
+  clientY: number,
+) => {
+  const event = new MouseEvent(type, { bubbles: true, clientX, clientY });
+  Object.defineProperty(event, "pointerId", { value: pointerId });
+  fireEvent(target, event);
+};
 import { describe, expect, it, vi } from "vitest";
 import { BinoImageViewer } from "@/components/BinoImageViewer";
 
@@ -39,6 +51,53 @@ describe("visualizador de foto do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-image-viewer-reset"));
     expect(screen.getByTestId("bino-image-viewer-reset")).toHaveTextContent(
       "100%",
+    );
+  });
+
+  it("toque duplo amplia e volta; pinça amplia e arrasto move sem saltar", () => {
+    render(
+      <BinoImageViewer src="data:x" alt="Foto" onClose={() => undefined} />,
+    );
+    const stage = screen.getByTestId("bino-image-viewer-stage");
+    const img = screen.getByTestId("bino-image-viewer-img");
+    // Toque duplo: 100% -> 250% -> 100%.
+    pointer(stage, "pointerdown", 1, 100, 100);
+    pointer(img, "pointerup", 1, 100, 100);
+    pointer(stage, "pointerdown", 1, 100, 100);
+    pointer(img, "pointerup", 1, 100, 100);
+    expect(screen.getByTestId("bino-image-viewer-reset")).toHaveTextContent(
+      "250%",
+    );
+    pointer(stage, "pointerdown", 1, 100, 100);
+    pointer(img, "pointerup", 1, 100, 100);
+    pointer(stage, "pointerdown", 1, 100, 100);
+    pointer(img, "pointerup", 1, 100, 100);
+    expect(screen.getByTestId("bino-image-viewer-reset")).toHaveTextContent(
+      "100%",
+    );
+    // Pinça: dois dedos afastando ampliam.
+    pointer(stage, "pointerdown", 1, 100, 100);
+    pointer(stage, "pointerdown", 2, 200, 100);
+    pointer(stage, "pointermove", 2, 300, 100);
+    expect(screen.getByTestId("bino-image-viewer-reset")).not.toHaveTextContent(
+      "100%",
+    );
+    // Levanta o segundo dedo e arrasta com o primeiro: sem salto.
+    pointer(stage, "pointerup", 2, 300, 100);
+    pointer(stage, "pointermove", 1, 110, 100);
+    expect(img.style.transform).toContain("translate(10px, 0px)");
+    pointer(stage, "pointerup", 1, 110, 100);
+  });
+
+  it("Tab fica preso nos botões do visualizador", () => {
+    render(
+      <BinoImageViewer src="data:x" alt="Foto" onClose={() => undefined} />,
+    );
+    const close = screen.getByTestId("bino-image-viewer-close");
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("bino-image-viewer-zoom-out"),
     );
   });
 

@@ -4362,6 +4362,31 @@ describe("cobertura do chat do Bino", () => {
     );
   });
 
+  it("rascunho do chat cheio não mistura com o texto da caixinha", async () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent.click(btn);
+    fireEvent.change(await screen.findByTestId("bino-chat-input"), {
+      target: { value: "rascunho da conversa antiga" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Fechar o chat do Bino/i }),
+    );
+    swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), {
+      target: { value: "texto da caixinha" },
+    });
+    fireEvent.click(screen.getByTestId("bino-dismiss"));
+    const medallion = screen.getByTestId("bino-chat-button");
+    fireEvent(medallion, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(medallion, new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent.click(medallion);
+    expect(btn).toBeTruthy();
+    expect(await screen.findByTestId("bino-chat-input")).toHaveValue(
+      "texto da caixinha",
+    );
+  });
+
   it("fechar a miniatura e deslizar de novo volta pra mesma conversa", async () => {
     render(<BinoChat />);
     swipeSideToComposer();
@@ -5377,6 +5402,15 @@ describe("foto e memória do Bino", () => {
     expect(screen.getByTestId("bino-chat-input")).toHaveValue(
       "nota do diesel",
     );
+    // Depois de enviada, a foto da bolha amplia no mesmo visualizador.
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Ampliar a foto que tu me mandou/i }),
+    );
+    expect(await screen.findByTestId("bino-image-viewer")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-image-viewer-close"));
+    expect(screen.queryByTestId("bino-image-viewer")).not.toBeInTheDocument();
   });
 
   it("envia foto sem legenda e não mostra placeholder como texto", async () => {
