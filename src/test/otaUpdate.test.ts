@@ -14,7 +14,8 @@ const updater = vi.hoisted(() => ({
     checksum: "",
     status: "pending",
   })),
-  next: vi.fn(async () => ({})),
+  set: vi.fn(async () => ({})),
+  list: vi.fn(async () => ({ bundles: [{ id: "bundle-1", version: "abc123" }] })),
 }));
 const appPlugin = vi.hoisted(() => ({
   getInfo: vi.fn(async () => ({ build: "2", version: "1.1" })),
@@ -29,6 +30,7 @@ vi.mock("@capgo/capacitor-updater", () => ({ CapacitorUpdater: updater }));
 vi.mock("@capacitor/app", () => ({ App: appPlugin }));
 
 import {
+  confirmOtaAppReady,
   initOtaUpdates,
   parseOtaManifest,
   shouldDownloadOta,
@@ -85,6 +87,7 @@ describe("shouldDownloadOta", () => {
 describe("initOtaUpdates", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     native.isNative = true;
     vi.stubGlobal(
       "fetch",
@@ -95,19 +98,43 @@ describe("initOtaUpdates", () => {
   it("na web não faz nada", async () => {
     native.isNative = false;
     await initOtaUpdates();
+    await confirmOtaAppReady();
     expect(updater.notifyAppReady).not.toHaveBeenCalled();
+    expect(updater.download).not.toHaveBeenCalled();
   });
 
-  it("confirma o pacote atual, baixa o novo com checksum e agenda pra próxima abertura", async () => {
+  it("baixa o novo com checksum e deixa pendente, sem aplicar em segundo plano", async () => {
     await initOtaUpdates();
-    await vi.waitFor(() => expect(updater.next).toHaveBeenCalled());
-    expect(updater.notifyAppReady).toHaveBeenCalledOnce();
+    await vi.waitFor(() =>
+      expect(localStorage.getItem("space-truck-ota-pending")).not.toBeNull(),
+    );
     expect(updater.download).toHaveBeenCalledWith({
       url: validManifest.url,
       version: "abc123",
       checksum: CHECKSUM,
     });
-    expect(updater.next).toHaveBeenCalledWith({ id: "bundle-1" });
+    expect(updater.set).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem("space-truck-ota-pending") ?? "{}")).toEqual({
+      id: "bundle-1",
+      version: "abc123",
+    });
     expect(appPlugin.addListener).toHaveBeenCalledWith("appStateChange", expect.any(Function));
+  });
+
+  it("na abertura seguinte aplica o pacote pendente antes de procurar outro", async () => {
+    localStorage.setItem(
+      "space-truck-ota-pending",
+      JSON.stringify({ id: "bundle-1", version: "abc123" }),
+    );
+    await initOtaUpdates();
+    expect(updater.set).toHaveBeenCalledWith({ id: "bundle-1" });
+    expect(updater.download).not.toHaveBeenCalled();
+  });
+
+  it("confirma saúde só quando a interface chama confirmOtaAppReady", async () => {
+    await initOtaUpdates();
+    expect(updater.notifyAppReady).not.toHaveBeenCalled();
+    await confirmOtaAppReady();
+    expect(updater.notifyAppReady).toHaveBeenCalledOnce();
   });
 });

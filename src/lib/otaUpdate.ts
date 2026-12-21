@@ -10,11 +10,14 @@ import { isNativeApp, PUBLIC_ORIGIN } from "@/lib/nativeBridge";
  * estatística saindo do aparelho (statsUrl desligado no
  * capacitor.config.ts) e a decisão de baixar fica neste código.
  *
- * Fluxo: notifyAppReady() a cada abertura confirma que o pacote atual
- * funciona (sem isso o plugin volta sozinho pro pacote anterior);
- * havendo versão nova compatível com o APK instalado, ela baixa em
- * segundo plano e entra na próxima vez que o app for pra segundo
- * plano/abrir de novo — nunca recarrega na cara do usuário dirigindo.
+ * Fluxo: confirmOtaAppReady() só depois que a interface montou
+ * confirma que o pacote atual funciona (sem isso o plugin volta
+ * sozinho pro pacote anterior — confirmar antes desarmaria o
+ * rollback de um pacote que abre em tela branca). Havendo versão
+ * nova compatível, ela baixa em segundo plano e fica pendente: só
+ * entra na abertura seguinte do app, antes de qualquer formulário.
+ * Aplicar na ida a segundo plano (next() do plugin) recarregaria o
+ * WebView e perderia despesa/frete sendo preenchido.
  * Mudança nativa (permissão/plugin novo) continua exigindo APK novo:
  * o manifesto declara minNativeVersionCode e APK antigo demais
  * simplesmente ignora o pacote.
@@ -81,8 +84,60 @@ export function shouldDownloadOta(manifest: OtaManifest, device: OtaDeviceState)
 }
 
 const CHECK_THROTTLE_MS = 15 * 60 * 1000;
+const PENDING_KEY = "space-truck-ota-pending";
 let lastCheckAt = 0;
 let checking = false;
+
+interface PendingOta {
+  id: string;
+  version: string;
+}
+
+function readPendingOta(): PendingOta | null {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingOta>;
+    if (typeof parsed.id === "string" && typeof parsed.version === "string") {
+      return { id: parsed.id, version: parsed.version };
+    }
+  } catch {
+    // Registro ilegível é descartado abaixo.
+  }
+  return null;
+}
+
+function writePendingOta(pending: PendingOta | null): void {
+  try {
+    if (pending) localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+    else localStorage.removeItem(PENDING_KEY);
+  } catch {
+    // Sem armazenamento, o pacote baixado só não entra sozinho.
+  }
+}
+
+/**
+ * Aplica o pacote pendente logo na abertura, antes da interface:
+ * recarregar aqui não perde formulário nenhum. Retorna true se
+ * mandou aplicar (a página vai recarregar no pacote novo).
+ */
+async function applyPendingOtaOnLaunch(): Promise<boolean> {
+  const pending = readPendingOta();
+  if (!pending) return false;
+  const { CapacitorUpdater } = await import("@capgo/capacitor-updater");
+  const { bundle } = await CapacitorUpdater.current();
+  if (bundle.version === pending.version) {
+    writePendingOta(null);
+    return false;
+  }
+  const { bundles } = await CapacitorUpdater.list();
+  if (!bundles.some((candidate) => candidate.id === pending.id)) {
+    writePendingOta(null);
+    return false;
+  }
+  await CapacitorUpdater.set({ id: pending.id });
+  return true;
+}
 
 async function checkForOtaUpdate(): Promise<void> {
   const now = Date.now();
@@ -118,8 +173,8 @@ async function checkForOtaUpdate(): Promise<void> {
       version: manifest.version,
       checksum: manifest.checksum,
     });
-    // Entra na próxima ida a segundo plano/abertura, sem recarregar agora.
-    await CapacitorUpdater.next({ id: downloaded.id });
+    // Fica pendente e só entra na abertura seguinte do app.
+    writePendingOta({ id: downloaded.id, version: manifest.version });
   } catch {
     // Sem rede, manifesto fora do ar ou download interrompido: o app
     // segue na versão atual e tenta de novo na próxima abertura.
@@ -130,22 +185,35 @@ async function checkForOtaUpdate(): Promise<void> {
 
 /**
  * Liga o OTA no APK. Na web não faz nada (o navegador já recebe cada
- * deploy na hora). Chamar o quanto antes na abertura: o
- * notifyAppReady() é o que impede o rollback do pacote atual.
+ * deploy na hora). Chamar o quanto antes na abertura: aplica o
+ * pacote pendente antes da interface e procura versão nova.
+ * A confirmação de saúde é separada (confirmOtaAppReady).
  */
 export async function initOtaUpdates(): Promise<void> {
   if (!isNativeApp()) return;
   try {
-    const [{ CapacitorUpdater }, { App }] = await Promise.all([
-      import("@capgo/capacitor-updater"),
-      import("@capacitor/app"),
-    ]);
-    await CapacitorUpdater.notifyAppReady();
+    if (await applyPendingOtaOnLaunch()) return;
+    const { App } = await import("@capacitor/app");
     void checkForOtaUpdate();
     await App.addListener("appStateChange", ({ isActive }) => {
       if (isActive) void checkForOtaUpdate();
     });
   } catch {
     // Plugin indisponível nunca pode impedir o app de abrir.
+  }
+}
+
+/**
+ * Confirma que o pacote atual abriu de verdade. Chamar só depois
+ * que a interface montou: sem essa confirmação dentro do prazo, o
+ * plugin volta sozinho pro pacote anterior (rollback).
+ */
+export async function confirmOtaAppReady(): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    const { CapacitorUpdater } = await import("@capgo/capacitor-updater");
+    await CapacitorUpdater.notifyAppReady();
+  } catch {
+    // Sem confirmação o plugin faz rollback: comportamento seguro.
   }
 }

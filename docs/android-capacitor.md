@@ -84,12 +84,13 @@ camada web se atualiza sozinha, igual ao navegador.
   `/ota/bundle-<commit>.zip` (~5 MB, só o que o app usa), gerados
   por `scripts/package-ota.mjs` dentro do `npm run build`. Preview,
   CI e dev não geram pacote.
-- Na abertura o app chama `notifyAppReady()` (sem isso o plugin
-  volta pro pacote anterior), confere o manifesto e, havendo versão
-  nova, baixa em segundo plano com checksum conferido e aplica na
-  próxima ida a segundo plano/abertura. Nunca recarrega na cara do
-  usuário e, se o pacote novo não confirmar que abriu, o rollback é
-  automático.
+- Na abertura o app aplica o pacote pendente antes da interface,
+  confere o manifesto e, havendo versão nova, baixa em segundo
+  plano com checksum conferido e deixa pendente pra abertura
+  seguinte — aplicar na ida a segundo plano recarregaria o WebView
+  e perderia formulário sendo preenchido. A confirmação de saúde
+  (`notifyAppReady()`) só sai depois que a interface montou e
+  pintou; sem ela, o plugin volta sozinho pro pacote anterior.
 - Mudança nativa (plugin/permissão nova, ícone, login nativo)
   continua exigindo APK novo: subir `OTA_MIN_NATIVE_VERSION_CODE`
   no mesmo PR (padrão atual: 2, o primeiro APK com OTA). APK antigo
