@@ -101,6 +101,26 @@ describe("visualizador de foto do Bino", () => {
     );
   });
 
+  it("zoom pra fora, toque fora fecha e Shift+Tab volta pro último botão", () => {
+    const onClose = vi.fn();
+    render(<BinoImageViewer src="data:x" alt="Foto" onClose={onClose} />);
+    fireEvent.click(screen.getByTestId("bino-image-viewer-zoom-in"));
+    fireEvent.click(screen.getByTestId("bino-image-viewer-zoom-out"));
+    expect(screen.getByTestId("bino-image-viewer-reset")).toHaveTextContent(
+      "100%",
+    );
+    const zoomOut = screen.getByTestId("bino-image-viewer-zoom-out");
+    zoomOut.focus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(
+      screen.getByTestId("bino-image-viewer-close"),
+    );
+    const stage = screen.getByTestId("bino-image-viewer-stage");
+    pointer(stage, "pointerdown", 1, 10, 10);
+    pointer(stage, "pointerup", 1, 10, 10);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("original que não abre cai pra versão comprimida", () => {
     render(
       <BinoImageViewer

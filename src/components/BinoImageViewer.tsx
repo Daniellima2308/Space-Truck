@@ -19,18 +19,18 @@ export function BinoImageViewer({
   fallbackSrc,
   alt,
   onClose,
-}: {
+}: Readonly<{
   src: string;
   fallbackSrc?: string;
   alt: string;
   onClose: () => void;
-}) {
+}>) {
   const reducedMotion = useReducedMotion();
   const [currentSrc, setCurrentSrc] = useState(src);
   const [scale, setScale] = useState(1);
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const closeRef = useRef<HTMLButtonElement | null>(null);
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const rootRef = useRef<HTMLDialogElement | null>(null);
   const pointersRef = useRef(new Map<number, { x: number; y: number }>());
   const gestureRef = useRef<{
     startDistance: number;
@@ -59,7 +59,7 @@ export function BinoImageViewer({
       ];
       if (focusables.length === 0) return;
       const first = focusables[0];
-      const last = focusables[focusables.length - 1];
+      const last = focusables.at(-1) as HTMLElement;
       if (event.shiftKey && document.activeElement === first) {
         event.preventDefault();
         last.focus();
@@ -179,13 +179,17 @@ export function BinoImageViewer({
     "flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-lg font-black text-white transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81F16C]";
 
   return (
-    <div
+    <dialog
       ref={rootRef}
-      role="dialog"
+      open
       aria-modal="true"
       aria-label="Foto ampliada"
       data-testid="bino-image-viewer"
-      className="fixed inset-0 z-[80] flex flex-col bg-black/95"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="fixed inset-0 z-[80] m-0 flex h-full max-h-none w-full max-w-none flex-col border-0 bg-black/95 p-0"
     >
       <div className="flex items-center justify-between gap-2 p-3">
         <p className="min-w-0 flex-1 truncate px-1 text-sm font-bold text-white">
@@ -257,6 +261,6 @@ export function BinoImageViewer({
       <p className="px-4 pb-4 pt-1 text-center text-xs font-semibold text-white/70">
         Pinça pra ampliar, arrasta pra mover, toque duplo volta.
       </p>
-    </div>
+    </dialog>
   );
 }

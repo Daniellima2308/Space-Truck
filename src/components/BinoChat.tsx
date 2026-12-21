@@ -5623,13 +5623,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     if (input.trim() && activeId !== miniId && parked === null) {
       parkedInputRef.current = { conversationId: activeId, text: input };
     }
-    setInput(
-      composerText.trim()
-        ? baseInput.trim()
-          ? `${baseInput}\n${composerText}`
-          : composerText
-        : baseInput,
-    );
+    let nextInput = baseInput;
+    if (composerText.trim()) {
+      nextInput = baseInput.trim()
+        ? `${baseInput}\n${composerText}`
+        : composerText;
+    }
+    setInput(nextInput);
     setComposerText("");
     setAttachedImage((current) =>
       current &&
@@ -5663,7 +5663,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     setInput(composerText);
     setComposerText("");
     setAttachedImage((current) =>
-      current && current.conversationId === "mini"
+      current?.conversationId === "mini"
         ? { ...current, conversationId: chat.id }
         : current,
     );

@@ -5413,6 +5413,45 @@ describe("foto e memória do Bino", () => {
     expect(screen.queryByTestId("bino-image-viewer")).not.toBeInTheDocument();
   });
 
+  it("foto na caixinha: fechar só esconde, deslizar restaura e remover revoga o original", async () => {
+    const createObjectURL = vi.fn(() => "blob:foto-original");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+    try {
+      render(<BinoChat />);
+      const btn = screen.getByTestId("bino-chat-button");
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+      fireEvent.click(screen.getByTestId("bino-mini-attach"));
+      const file = new File(["foto"], "nota.jpg", { type: "image/jpeg" });
+      fireEvent.change(screen.getByTestId("bino-image-gallery-input"), {
+        target: { files: [file] },
+      });
+      expect(await screen.findByTestId("bino-image-preview")).toBeInTheDocument();
+      // Ampliar mostra o arquivo original, não a versão comprimida.
+      fireEvent.click(screen.getByTestId("bino-image-preview-open"));
+      expect(screen.getByTestId("bino-image-viewer-img")).toHaveAttribute(
+        "src",
+        "blob:foto-original",
+      );
+      fireEvent.click(screen.getByTestId("bino-image-viewer-close"));
+      // Toque fora acidental: foto continua guardada.
+      fireEvent.click(screen.getByTestId("bino-dismiss"));
+      expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+      const medallion = screen.getByTestId("bino-chat-button");
+      fireEvent(medallion, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent(medallion, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+      fireEvent(medallion, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+      expect(await screen.findByTestId("bino-image-preview")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("bino-image-remove"));
+      expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:foto-original");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("envia foto sem legenda e não mostra placeholder como texto", async () => {
     openNewChat();
     await attachFromGallery();
