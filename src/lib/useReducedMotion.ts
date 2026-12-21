@@ -10,12 +10,14 @@ function onReducedMotionChange(event: MediaQueryListEvent) {
   for (const listener of reducedMotionListeners) listener(event.matches);
 }
 export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () =>
+  const [reduced, setReduced] = useState(() => {
+    if (reducedMotionQuery) return reducedMotionQuery.matches;
+    return (
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  });
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     if (!reducedMotionQuery) {

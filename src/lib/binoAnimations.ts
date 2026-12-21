@@ -82,5 +82,8 @@ export const binoAnimationSrc = binoVideoSrc;
  * de uma vez: pôster + 4 clipes. */
 export const BINO_ANIMATION_FILES: string[] = [
   BINO_POSTER_SRC,
-  ...Object.values(BINO_ANIMATIONS).map((file) => `${BASE}/${file}`),
+  `${BASE}/${BINO_ANIMATIONS.idle}`,
+  `${BASE}/${BINO_ANIMATIONS.ouvindo}`,
+  `${BASE}/${BINO_ANIMATIONS.pensando}`,
+  `${BASE}/${BINO_ANIMATIONS.respondendo}`,
 ];

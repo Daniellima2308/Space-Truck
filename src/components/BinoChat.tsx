@@ -6178,7 +6178,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               resetSwipeFollow();
             }}
             data-dragging={dragMode || undefined}
-            className={`relative flex h-[70px] w-[70px] touch-none select-none items-center justify-center rounded-full bg-[#040F09] transition ${medallionRingClass}`}
+            className={`relative flex h-[70px] w-[70px] touch-none select-none items-center justify-center rounded-full bg-[#040F09] transition-transform ${medallionRingClass}`}
           >
             {/* Medalhão vivo: na caixinha compacta (sem cabeçalho
                 próprio) ele reage ao estado real — ouvindo,

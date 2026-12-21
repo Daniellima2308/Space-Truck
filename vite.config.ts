@@ -178,8 +178,16 @@ function binoContentType(name: string): string {
 
 let binoAnimationsCache: Map<string, Buffer> | undefined;
 let binoAnimationsStamp = "";
+let binoAnimationsCheckedAt = 0;
 
 function readBinoAnimations(): Map<string, Buffer> {
+  // Middleware de dev chama isto a cada requisição: dentro de 1s,
+  // devolve o cache sem reler a pasta do disco.
+  const now = Date.now();
+  if (binoAnimationsCache && now - binoAnimationsCheckedAt < 1000) {
+    return binoAnimationsCache;
+  }
+  binoAnimationsCheckedAt = now;
   // Invalida se a pasta mudar (arquivo novo/editado no dev sem reiniciar).
   const stamp = fs.existsSync(BINO_ANIMACOES_B64_DIR)
     ? fs

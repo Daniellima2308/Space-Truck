@@ -132,6 +132,9 @@ export function BinoAvatar({
         src={BINO_POSTER_SRC}
         alt=""
         aria-hidden="true"
+        width={480}
+        height={480}
+        decoding="async"
         className="h-full w-full object-cover"
       />
       {showVideo &&
@@ -149,6 +152,7 @@ export function BinoAvatar({
             playsInline
             preload={slot === active ? "auto" : "none"}
             disablePictureInPicture
+            disableRemotePlayback
             aria-hidden="true"
             tabIndex={-1}
             onPlaying={() => promote(slot)}
