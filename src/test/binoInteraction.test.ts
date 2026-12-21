@@ -18,6 +18,11 @@ describe("máquina de estados da superfície do Bino", () => {
     expect(reduceBinoSurface("mini", "swipe-side")).toBe("idle");
   });
 
+  it("restaurar reabre onde parou: miniatura ou caixinha", () => {
+    expect(reduceBinoSurface("idle", "restore-mini")).toBe("mini");
+    expect(reduceBinoSurface("idle", "restore-composer")).toBe("composer");
+  });
+
   it("enviar conversa em miniatura e continua nela", () => {
     expect(reduceBinoSurface("composer", "send")).toBe("mini");
     expect(reduceBinoSurface("mini", "send")).toBe("mini");

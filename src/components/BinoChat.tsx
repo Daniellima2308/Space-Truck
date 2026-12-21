@@ -114,6 +114,7 @@ import {
 } from "@/lib/binoChat";
 import type { BinoSituation } from "@/lib/binoAnimations";
 import { BinoAvatar } from "@/components/BinoAvatar";
+import { BinoImageViewer } from "@/components/BinoImageViewer";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
 import { copyText } from "@/lib/nativeBridge";
@@ -1887,6 +1888,28 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   const [attachedImage, setAttachedImage] = useState<{
     image: BinoCompressedImage;
     conversationId: string;
+    // Arquivo original só pra inspecionar no visualizador antes de
+    // enviar (ler número pequeno da nota). Vive na memória, nunca
+    // é salvo nem enviado — o envio segue com a versão comprimida.
+    originalUrl?: string;
+  } | null>(null);
+  const attachedOriginalRef = useRef<string | null>(null);
+  const revokeAttachedOriginal = useCallback(() => {
+    if (attachedOriginalRef.current) {
+      URL.revokeObjectURL(attachedOriginalRef.current);
+      attachedOriginalRef.current = null;
+    }
+  }, []);
+  const clearAttachedImage = useCallback(() => {
+    revokeAttachedOriginal();
+    setAttachedImage(null);
+  }, [revokeAttachedOriginal]);
+  // Trocar de conta/desmontar revoga o original da conta anterior.
+  useEffect(() => revokeAttachedOriginal, [userId, revokeAttachedOriginal]);
+  const [imageViewer, setImageViewer] = useState<{
+    src: string;
+    fallbackSrc?: string;
+    alt: string;
   } | null>(null);
   const [imageProcessing, setImageProcessing] = useState(false);
   const [attachMenuFor, setAttachMenuFor] = useState<"chat" | "mini" | null>(
@@ -2273,6 +2296,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     pendingSendsRef.current = [];
     setComposerText("");
     setAttachedImage(null);
+    setImageViewer(null);
     setAttachMenuFor(null);
     setView("list");
     setSearch("");
@@ -3284,9 +3308,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     // A prévia sai do composer só quando o envio foi aceito — e só
     // a foto que foi enviada, nunca um anexo de outra conversa.
     if (image) {
-      setAttachedImage((current) =>
-        current?.image.payload.data === image.payload.data ? null : current,
-      );
+      if (attachedImage?.image.payload.data === image.payload.data) {
+        clearAttachedImage();
+      }
       setAttachMenuFor(null);
     }
     const priorMessages = active.messages;
@@ -4283,15 +4307,34 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     const ownerId = userId;
     setAttachMenuFor(null);
     setImageProcessing(true);
+    let originalUrl: string | undefined;
+    try {
+      originalUrl = URL.createObjectURL(file);
+    } catch {
+      originalUrl = undefined;
+    }
     try {
       const image = await compressBinoImage(file);
       // Trocou de conta ou apagou a conversa enquanto comprimia:
       // a foto não aparece na conta/conversa errada.
-      if (userIdRef.current !== ownerId) return;
-      if (deletedConversationIdsRef.current.has(targetConversationId)) return;
-      setAttachedImage({ image, conversationId: targetConversationId });
+      if (userIdRef.current !== ownerId) {
+        if (originalUrl) URL.revokeObjectURL(originalUrl);
+        return;
+      }
+      if (deletedConversationIdsRef.current.has(targetConversationId)) {
+        if (originalUrl) URL.revokeObjectURL(originalUrl);
+        return;
+      }
+      revokeAttachedOriginal();
+      attachedOriginalRef.current = originalUrl ?? null;
+      setAttachedImage({
+        image,
+        conversationId: targetConversationId,
+        ...(originalUrl ? { originalUrl } : {}),
+      });
       clearError();
     } catch (error_) {
+      if (originalUrl) URL.revokeObjectURL(originalUrl);
       if (userIdRef.current !== ownerId) return;
       showError("Não consegui abrir essa foto", friendlyBinoError(error_));
     } finally {
@@ -5232,9 +5275,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     // A fila dela saiu junto (foto inclusa): contador e prévia
     // anexada acompanham, sem foto órfã esperando envio.
     refreshPendingQueue(userId);
-    setAttachedImage((current) =>
-      current?.conversationId === conversationId ? null : current,
-    );
+    if (attachedImage?.conversationId === conversationId) {
+      clearAttachedImage();
+    }
     if (miniId === conversationId) setMiniId(null);
     // A conversa apagada leva os retries dela junto.
     setFailedSends((current) =>
@@ -5274,7 +5317,8 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     setConfirmDeleteId(null);
     setRenamingId(null);
     setMenuChatId(null);
-    setAttachedImage(null);
+    clearAttachedImage();
+    setImageViewer(null);
     setAttachMenuFor(null);
     setInput("");
     setComposerText("");
@@ -5334,13 +5378,43 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   const miniFailed = miniId
     ? failedSends.find((entry) => entry.conversationId === miniId)
     : undefined;
+  // Sessão do gesto: fechar é só esconder, nunca descartar
+  // (Daniel, 2026-12-21). Texto, foto e conversa compacta ficam
+  // guardados; só enviar, remover a foto, apagar ou trocar de
+  // conta descarta. Conversa só com saudação não conta.
+  const hasMiniConversation =
+    miniMessages.length > 0 || miniOutgoing.length > 0 || Boolean(miniFailed);
+  const attachedInGesture = Boolean(
+    attachedImage &&
+      (attachedImage.conversationId === "mini" ||
+        attachedImage.conversationId === miniId),
+  );
+  const hasGestureSession =
+    Boolean(composerText.trim()) ||
+    attachedInGesture ||
+    hasMiniConversation ||
+    Boolean(input.trim() && miniId && activeId === miniId);
   const closeMini = () => {
     // Fechar a miniatura gravando descarta a gravação: microfone
     // nunca fica capturando fora de vista. Envio já escolhido
     // ("Parar e enviar") é preservado pelo cancelRecording.
+    // O resto (texto, foto, conversa) fica guardado na sessão.
     cancelRecording();
+    setAttachMenuFor(null);
     surfaceEvent("dismiss");
-    setComposerText("");
+  };
+  // Deslizar pro lado com a bolinha fechada reabre onde parou:
+  // conversa compacta volta como miniatura; só rascunho/foto volta
+  // como caixinha. Rascunho que ficou no campo do chat cheio
+  // volta pra caixinha — um rascunho só, nunca dois.
+  const restoreGestureSurface = () => {
+    if (input.trim() && miniId && activeId === miniId) {
+      setComposerText((current) =>
+        current.trim() ? `${current}\n${input}` : input,
+      );
+      setInput("");
+    }
+    surfaceEvent(hasMiniConversation ? "restore-mini" : "restore-composer");
   };
   // Microfone da caixinha/miniatura: grava ali mesmo, na conversa
   // compacta, sem abrir a tela cheia. Primeira gravação abre uma
@@ -5548,6 +5622,34 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     if (online) void flushPending();
   };
 
+  // Clicar no medalhão com sessão guardada abre direto na conversa,
+  // sem cair na lista (Daniel, 2026-12-21). Só rascunho/foto, sem
+  // conversa ainda: abre o chat cheio já com legenda e foto no
+  // campo, prontas pra enviar.
+  const openGestureSessionFull = () => {
+    if (miniId && miniChat) {
+      expandMini();
+      return;
+    }
+    const chat = startNewChat();
+    setMiniId(chat.id);
+    if (composerText.trim()) {
+      setInput((current) =>
+        current.trim() ? `${current}\n${composerText}` : composerText,
+      );
+    }
+    setComposerText("");
+    setAttachedImage((current) =>
+      current && current.conversationId === "mini"
+        ? { ...current, conversationId: chat.id }
+        : current,
+    );
+    setAttachMenuFor(null);
+    surfaceEvent("open-full");
+    setOpen(true);
+    if (online) void flushPending();
+  };
+
   // Menu do anexo (padrão Gemini): tirar foto agora ou escolher da
   // galeria. Fica no fluxo, acima do composer — sem avatar novo,
   // o cabeçalho continua sendo o único Bino da tela.
@@ -5607,15 +5709,36 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       return null;
     }
     return (
-      <div data-testid="bino-image-preview" className="px-1 pb-1">
+      <div
+        data-testid="bino-image-preview"
+        className="rounded-[1.5rem] border border-[#81F16C]/25 bg-card/95 p-2.5 shadow-2xl"
+      >
         <div className="flex items-center gap-3">
-          <img
-            src={attachedImage.image.dataUrl}
-            alt="Foto que tu vai me mandar"
-            className="h-16 w-16 shrink-0 rounded-2xl object-cover ring-1 ring-border"
-          />
+          <button
+            type="button"
+            data-testid="bino-image-preview-open"
+            aria-label="Ampliar a foto pra conferir antes de enviar"
+            onClick={() =>
+              setImageViewer({
+                src: attachedImage.originalUrl ?? attachedImage.image.dataUrl,
+                fallbackSrc: attachedImage.image.dataUrl,
+                alt: "Foto que tu vai me mandar",
+              })
+            }
+            className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl ring-1 ring-border transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <img
+              src={attachedImage.image.dataUrl}
+              alt="Foto que tu vai me mandar"
+              className="h-full w-full object-cover"
+            />
+            <span className="absolute inset-x-0 bottom-0 bg-black/65 py-0.5 text-[10px] font-black text-white">
+              Ampliar
+            </span>
+          </button>
           <p className="min-w-0 flex-1 text-xs font-semibold leading-snug text-muted-foreground">
-            Foto pronta. Escreve uma legenda se quiser e toca em enviar.
+            Foto pronta. Toca na foto pra ampliar e conferir, escreve uma
+            legenda se quiser e toca em enviar.
             <span className="mt-0.5 block font-normal">
               Evita foto com CPF, placa ou banco. Mando a foto pro Google analisar.
             </span>
@@ -5624,7 +5747,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             type="button"
             data-testid="bino-image-remove"
             aria-label="Remover a foto anexada"
-            onClick={() => setAttachedImage(null)}
+            onClick={clearAttachedImage}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <FontAwesomeIcon icon={iconX} className="h-4 w-4" />
@@ -5666,6 +5789,14 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
 
   return (
     <>
+      {imageViewer && (
+        <BinoImageViewer
+          src={imageViewer.src}
+          fallbackSrc={imageViewer.fallbackSrc}
+          alt={imageViewer.alt}
+          onClose={() => setImageViewer(null)}
+        />
+      )}
       {showMediaLegalNotice && (
         <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/60 p-4 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="bino-media-legal-title">
           <div className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-2xl">
@@ -5781,12 +5912,24 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                   message.role === "user" ? (
                     <div key={message.id} className="bino-bubble-user max-w-[88%] self-end rounded-[1.25rem] rounded-br-md bg-muted px-3.5 py-2 text-sm text-foreground">
                       {message.imageUrl ? (
-                        <img
-                          src={message.imageUrl}
-                          alt="Foto que tu me mandou"
-                          data-testid="bino-chat-image"
-                          className="mb-1.5 max-h-44 w-full rounded-2xl object-cover"
-                        />
+                        <button
+                          type="button"
+                          aria-label="Ampliar a foto que tu me mandou"
+                          onClick={() =>
+                            setImageViewer({
+                              src: message.imageUrl as string,
+                              alt: "Foto que tu me mandou",
+                            })
+                          }
+                          className="mb-1.5 block w-full overflow-hidden rounded-2xl transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                          <img
+                            src={message.imageUrl}
+                            alt="Foto que tu me mandou"
+                            data-testid="bino-chat-image"
+                            className="max-h-44 w-full object-cover"
+                          />
+                        </button>
                       ) : message.imageAttached ? (
                         <span className="mb-1 flex items-center gap-1.5 text-xs font-bold text-muted-foreground">
                           <FontAwesomeIcon icon={iconImage} className="h-4 w-4" aria-hidden="true" />
@@ -5958,7 +6101,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 });
                 // A foto já entrou na fila da miniatura: a prévia
                 // sai para não parecer que ainda dá pra remover.
-                if (attached) setAttachedImage(null);
+                if (attached) clearAttachedImage();
                 setAttachMenuFor(null);
                 setMiniOutgoing((current) => [
                   ...current,
@@ -6026,8 +6169,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               // controles visíveis — nunca a lista com o microfone
               // capturando escondido (Codex, PR #307).
               if (recording && miniOpen) { expandMini(); return; }
+              // Sessão guardada: direto na conversa, sem lista e
+              // sem apagar rascunho/foto (Daniel, 2026-12-21).
+              if (hasGestureSession) { openGestureSessionFull(); return; }
               surfaceEvent("open-full");
-              setComposerText("");
               openChat();
             }}
             onContextMenu={(event) => event.preventDefault()}
@@ -6143,10 +6288,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 cancelRecording();
                 surfaceEvent("swipe-up");
               } else if (gesture === "swipe-side") {
-                // Repetir pro lado fecha caixa + conversa compacta.
+                // Repetir pro lado fecha caixa + conversa compacta
+                // (só esconde). Com a bolinha fechada, reabre
+                // exatamente onde parou.
                 gestureHandledRef.current = true;
                 cancelRecording();
-                surfaceEvent("swipe-side");
+                if (surface === "idle") restoreGestureSurface();
+                else surfaceEvent("swipe-side");
               } else if (gesture === "swipe-down") {
                 // Gesto reverso: deslizar pra baixo fecha o que abriu.
                 gestureHandledRef.current = true;
@@ -6933,12 +7081,24 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                         ) : message.imageAttached ? (
                           <span className="block">
                             {message.imageUrl ? (
-                              <img
-                                src={message.imageUrl}
-                                alt="Foto que tu me mandou"
-                                data-testid="bino-chat-image"
-                                className="max-h-72 w-full rounded-[1.1rem] object-cover"
-                              />
+                              <button
+                                type="button"
+                                aria-label="Ampliar a foto que tu me mandou"
+                                onClick={() =>
+                                  setImageViewer({
+                                    src: message.imageUrl as string,
+                                    alt: "Foto que tu me mandou",
+                                  })
+                                }
+                                className="block w-full overflow-hidden rounded-[1.1rem] transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                              >
+                                <img
+                                  src={message.imageUrl}
+                                  alt="Foto que tu me mandou"
+                                  data-testid="bino-chat-image"
+                                  className="max-h-72 w-full object-cover"
+                                />
+                              </button>
                             ) : (
                               <span className="flex items-center gap-2 text-sm font-bold text-muted-foreground">
                                 <FontAwesomeIcon icon={iconImage} className="h-5 w-5" aria-hidden="true" />
