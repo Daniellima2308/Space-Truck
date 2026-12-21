@@ -142,6 +142,8 @@
     "@storybook/react-vite": {
       "@joshwooding/vite-plugin-react-docgen-typescript": "0.9.1"
     },
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "parse5": "8.1.1",
+    "plist": "5.0.1"
   }
 }
