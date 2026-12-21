@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const native = vi.hoisted(() => ({ isNative: true }));
+const updater = vi.hoisted(() => ({
+  notifyAppReady: vi.fn(async () => ({})),
+  current: vi.fn(async () => ({
+    bundle: { id: "builtin", version: "builtin", downloaded: "", checksum: "", status: "success" },
+    native: "1.1",
+  })),
+  download: vi.fn(async () => ({
+    id: "bundle-1",
+    version: "abc123",
+    downloaded: "",
+    checksum: "",
+    status: "pending",
+  })),
+  set: vi.fn(async () => ({})),
+  list: vi.fn(async () => ({ bundles: [{ id: "bundle-1", version: "abc123" }] })),
+}));
+const appPlugin = vi.hoisted(() => ({
+  getInfo: vi.fn(async () => ({ build: "2", version: "1.1" })),
+  addListener: vi.fn(async () => ({ remove: vi.fn(async () => undefined) })),
+}));
+
+vi.mock("@/lib/nativeBridge", () => ({
+  PUBLIC_ORIGIN: "https://spacetruckapp.com",
+  isNativeApp: () => native.isNative,
+}));
+vi.mock("@capgo/capacitor-updater", () => ({ CapacitorUpdater: updater }));
+vi.mock("@capacitor/app", () => ({ App: appPlugin }));
+
+import {
+  confirmOtaAppReady,
+  initOtaUpdates,
+  parseOtaManifest,
+  shouldDownloadOta,
+} from "@/lib/otaUpdate";
+
+const CHECKSUM = "a".repeat(64);
+const validManifest = {
+  version: "abc123",
+  url: "https://spacetruckapp.com/ota/bundle-abc123.zip",
+  checksum: CHECKSUM,
+  minNativeVersionCode: 2,
+};
+
+describe("parseOtaManifest", () => {
+  it("aceita manifesto válido do nosso domínio", () => {
+    expect(parseOtaManifest(validManifest)).toEqual(validManifest);
+  });
+
+  it.each([
+    null,
+    "texto",
+    { ...validManifest, version: "../etc" },
+    { ...validManifest, checksum: "curto" },
+    { ...validManifest, minNativeVersionCode: 0 },
+    { ...validManifest, minNativeVersionCode: 1.5 },
+    { ...validManifest, url: "https://exemplo.com/ota/bundle-abc123.zip" },
+    { ...validManifest, url: "https://spacetruckapp.com/ota/outro.zip" },
+    { ...validManifest, url: "não é url" },
+  ])("rejeita manifesto fora do formato: %j", (value) => {
+    expect(parseOtaManifest(value)).toBeNull();
+  });
+});
+
+describe("shouldDownloadOta", () => {
+  const device = { embeddedVersion: "velha", currentVersion: "builtin", nativeVersionCode: 2 };
+
+  it("baixa versão nova compatível", () => {
+    expect(shouldDownloadOta(validManifest, device)).toBe(true);
+  });
+
+  it("ignora pacote que exige APK mais novo", () => {
+    expect(shouldDownloadOta(validManifest, { ...device, nativeVersionCode: 1 })).toBe(false);
+  });
+
+  it("ignora a versão já embutida no APK", () => {
+    expect(shouldDownloadOta(validManifest, { ...device, embeddedVersion: "abc123" })).toBe(false);
+  });
+
+  it("volta pra versão embutida se um OTA mais novo está ativo (redeploy antigo)", () => {
+    expect(
+      shouldDownloadOta(validManifest, {
+        embeddedVersion: "abc123",
+        currentVersion: "mais-nova",
+        nativeVersionCode: 2,
+      }),
+    ).toBe(true);
+  });
+
+  it("ignora a versão já ativa via OTA", () => {
+    expect(shouldDownloadOta(validManifest, { ...device, currentVersion: "abc123" })).toBe(false);
+  });
+});
+
+describe("initOtaUpdates", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    native.isNative = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => validManifest })),
+    );
+  });
+
+  it("na web não faz nada", async () => {
+    native.isNative = false;
+    await initOtaUpdates();
+    await confirmOtaAppReady();
+    expect(updater.notifyAppReady).not.toHaveBeenCalled();
+    expect(updater.download).not.toHaveBeenCalled();
+  });
+
+  it("baixa o novo com checksum e deixa pendente, sem aplicar em segundo plano", async () => {
+    await initOtaUpdates();
+    await vi.waitFor(() =>
+      expect(localStorage.getItem("space-truck-ota-pending")).not.toBeNull(),
+    );
+    expect(updater.download).toHaveBeenCalledWith({
+      url: validManifest.url,
+      version: "abc123",
+      checksum: CHECKSUM,
+    });
+    expect(updater.set).not.toHaveBeenCalled();
+    expect(JSON.parse(localStorage.getItem("space-truck-ota-pending") ?? "{}")).toEqual({
+      id: "bundle-1",
+      version: "abc123",
+    });
+    expect(appPlugin.addListener).toHaveBeenCalledWith("appStateChange", expect.any(Function));
+  });
+
+  it("na abertura seguinte aplica o pacote pendente antes de procurar outro", async () => {
+    localStorage.setItem(
+      "space-truck-ota-pending",
+      JSON.stringify({ id: "bundle-1", version: "abc123" }),
+    );
+    await initOtaUpdates();
+    expect(updater.set).toHaveBeenCalledWith({ id: "bundle-1" });
+    expect(updater.download).not.toHaveBeenCalled();
+  });
+
+  it("confirma saúde só quando a interface chama confirmOtaAppReady", async () => {
+    await initOtaUpdates();
+    expect(updater.notifyAppReady).not.toHaveBeenCalled();
+    await confirmOtaAppReady();
+    expect(updater.notifyAppReady).toHaveBeenCalledOnce();
+  });
+});

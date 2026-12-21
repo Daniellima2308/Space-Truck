@@ -18,6 +18,7 @@ import { useAuth } from "@/context/auth-context";
 import { SimulacaoPonteCard } from "@/components/SimulacaoPonteCard";
 import { listenNativeAuthCallback } from "@/features/auth/nativeOAuth";
 import { listenNativeBackButton } from "@/lib/nativeBridge";
+import { confirmOtaAppReady } from "@/lib/otaUpdate";
 import { authErrorMessage } from "@/features/auth/authErrors";
 import { toast } from "@/hooks/use-toast";
 const WaitingAccessPage = lazy(() => import("./pages/WaitingAccessPage"));
@@ -90,6 +91,16 @@ function NativeAuthCallbackListener() {
       stop?.();
     };
   }, [navigate]);
+
+  // OTA: só confirma que o pacote atual funciona depois que a
+  // interface montou e pintou — confirmar antes desarmaria o
+  // rollback de um pacote que abre em tela branca.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      requestAnimationFrame(() => void confirmOtaAppReady());
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
 
   useEffect(() => {
     let stop: (() => void) | undefined;

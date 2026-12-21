@@ -28,3 +28,10 @@ vitest.config.ts.timestamp-*.mjs
 *.sw?
 
 storybook-static
+
+# Assinatura Android: chave e senhas fora do repositório
+*.jks
+*.keystore
+*.p12
+*.pfx
+android/keystore.properties

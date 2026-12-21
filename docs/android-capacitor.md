@@ -69,3 +69,50 @@ Varredura dos caminhos que quebram no nativo igual ao login Google
 - Microfone/câmera/foto: permissões declaradas no manifesto; seletor de
   arquivo e `getUserMedia` são do WebView — validar no aparelho junto
   com login, PDF e notificação a cada APK novo.
+
+## Atualização automática do APK (OTA, 21/12/2026)
+
+O APK não precisa mais ser reinstalado a cada mudança de tela: a
+camada web se atualiza sozinha, igual ao navegador.
+
+- Plugin `@capgo/capacitor-updater` em modo **manual e
+  auto-hospedado**: nenhum servidor da Capgo é contatado e
+  `statsUrl` está desligado. Quem decide baixar é
+  `src/lib/otaUpdate.ts`, sempre do nosso domínio.
+- Cada deploy de produção publica `/ota/stable.json` (versão =
+  commit, URL, checksum SHA-256, APK mínimo compatível) e
+  `/ota/bundle-<commit>.zip` (~5 MB, só o que o app usa), gerados
+  por `scripts/package-ota.mjs` dentro do `npm run build`. Preview,
+  CI e dev não geram pacote.
+- Na abertura o app aplica o pacote pendente antes da interface,
+  confere o manifesto e, havendo versão nova, baixa em segundo
+  plano com checksum conferido e deixa pendente pra abertura
+  seguinte — aplicar na ida a segundo plano recarregaria o WebView
+  e perderia formulário sendo preenchido. A confirmação de saúde
+  (`notifyAppReady()`) só sai depois que a interface montou e
+  pintou; sem ela, o plugin volta sozinho pro pacote anterior.
+- Mudança nativa (plugin/permissão nova, ícone, login nativo)
+  continua exigindo APK novo: subir o padrão de
+  `OTA_MIN_NATIVE_VERSION_CODE` em `scripts/package-ota.mjs` no
+  mesmo PR (atual: 2, o primeiro APK com OTA) ou definir a variável
+  no ambiente de produção da Vercel. APK antigo demais ignora o
+  pacote e segue funcionando na versão que tem.
+
+## Assinatura fixa do APK (21/12/2026)
+
+Com a chave presente, o **release** assina sempre com a mesma
+chave e o APK novo instala por cima do antigo, sem desinstalar.
+O debug nunca usa a chave fixa (APK depurável com a mesma
+identidade substituiria o app de verdade). A chave e as senhas
+vivem **fora do repositório**: variáveis `ANDROID_KEYSTORE_PATH`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
+`ANDROID_KEY_PASSWORD` ou `android/keystore.properties` (ignorado
+pelo git) com `storeFile`, `storePassword`, `keyAlias` e
+`keyPassword`. Sem a chave completa, o release sai **sem
+assinatura** (não instala) e o debug usa a assinatura de teste.
+
+Perder a chave = nenhum APK futuro instala por cima (só
+desinstalando). Guardar backup dela fora desta máquina é decisão
+pendente do Daniel. O workflow do GitHub ainda gera APK com
+assinatura de teste; pra ele assinar com a chave fixa, faltam os
+secrets no repositório e a edição do workflow pela interface web.
