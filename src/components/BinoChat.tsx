@@ -5712,7 +5712,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           aria-label="Fechar as opções do Bino"
           data-testid="bino-dismiss"
           onClick={closeMini}
-          className="fixed inset-0 z-30 cursor-default bg-black/25 backdrop-blur-[1px] transition-opacity"
+          className="fixed inset-0 z-30 cursor-default bg-black/25 transition-opacity"
         />
       )}
       {!open && !formFocused && (
@@ -5729,7 +5729,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           {medallionExpanded && (() => {
             const ctx = binoScreenContext(pathname);
             return (
-              <section style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[1.5rem] border border-[#81F16C]/25 bg-card/95 p-4 shadow-2xl backdrop-blur-md" aria-label="Opções rápidas do Bino nesta tela">
+              <section style={{ maxWidth: "calc(100vw - 32px)" }} className="w-[320px] bino-pop-in rounded-[1.5rem] border border-[#81F16C]/25 bg-card/95 p-4 shadow-2xl" aria-label="Opções rápidas do Bino nesta tela">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <p className="text-[15px] font-bold text-foreground">{ctx.title}</p>
@@ -5756,7 +5756,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           {miniOpen && (
             <div
               style={{ maxWidth: "calc(100vw - 32px)" }}
-              className="w-[340px] bino-mini-in rounded-[1.5rem] border border-[#81F16C]/25 bg-card/95 p-4 shadow-2xl backdrop-blur-md"
+              className="w-[340px] bino-mini-in rounded-[1.5rem] border border-[#81F16C]/25 bg-card/95 p-4 shadow-2xl"
               role="group"
               aria-label="Conversa rápida com o Bino"
               data-testid="bino-mini"
@@ -5927,7 +5927,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               {renderAttachMenu("mini")}
               {renderImagePreview([miniId ?? "mini", "mini"])}
             <form
-              className="flex w-full bino-composer-in items-center gap-1 rounded-[1.75rem] border border-[#81F16C]/25 bg-card/95 p-1.5 shadow-2xl backdrop-blur-md"
+              className="flex w-full bino-composer-in items-center gap-1 rounded-[1.75rem] border border-[#81F16C]/25 bg-card/95 p-1.5 shadow-2xl"
               onSubmit={(event) => {
                 event.preventDefault();
                 const text = composerText.trim();
