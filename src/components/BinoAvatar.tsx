@@ -108,21 +108,32 @@ export function BinoAvatar({
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const showVideo = animated && !reducedMotion && failedSrc !== src;
 
-  // Slots do crossfade: `active` é o visível; o outro carrega o
-  // próximo clipe escondido e é promovido quando começa a tocar.
-  const [slots, setSlots] = useState<[string, string]>(() => [src, src]);
-  const [active, setActive] = useState(0);
+  // Slots do crossfade: `pair.active` é o slot visível e
+  // `pair.activeSrc` o clipe que ele mostra. O slot reserva é
+  // DERIVADO no render: com transição pendente ele já nasce com o
+  // clipe novo (`src`); sem transição, guarda o clipe anterior
+  // (`pair.standbySrc`) pra não trocar de conteúdo no meio do fade.
+  // Derivar em vez de sincronizar com setState num efeito elimina
+  // o render extra por troca de situação (Codacy Performance,
+  // PR #386) sem mudar o comportamento do crossfade.
+  const [pair, setPair] = useState(() => ({
+    active: 0,
+    activeSrc: src,
+    standbySrc: src,
+  }));
+  const { active } = pair;
+  const standby = pair.activeSrc === src ? pair.standbySrc : src;
+  const slots: [string, string] =
+    active === 0 ? [pair.activeSrc, standby] : [standby, pair.activeSrc];
   const videoRefs = useRef<Array<HTMLVideoElement | null>>([null, null]);
   const timersRef = useRef<number[]>([]);
-  const activeRef = useRef(active);
+  const pairRef = useRef(pair);
   const srcRef = useRef(src);
-  const slotsRef = useRef(slots);
   // Refs espelham o estado pros handlers/timers sem escrever no render.
   useEffect(() => {
-    activeRef.current = active;
+    pairRef.current = pair;
     srcRef.current = src;
-    slotsRef.current = slots;
-  }, [active, src, slots]);
+  }, [pair, src]);
 
   useEffect(() => {
     const timers = timersRef.current;
@@ -139,19 +150,23 @@ export function BinoAvatar({
   );
 
   const promote = useCallback((slot: number) => {
-    if (slot === activeRef.current) return;
-    if (slotsRef.current[slot] !== srcRef.current) return;
-    // Sem transição pendente (slot reserva com o mesmo clipe): não promove.
-    if (slotsRef.current[activeRef.current] === srcRef.current) return;
-    const previous = activeRef.current;
-    setActive(slot);
+    const current = pairRef.current;
+    if (slot === current.active) return;
+    // Sem transição pendente (visível já é o clipe pedido): não promove.
+    if (current.activeSrc === srcRef.current) return;
+    const previous = current.active;
+    setPair({
+      active: slot,
+      activeSrc: srcRef.current,
+      standbySrc: current.activeSrc,
+    });
     // Pausa o anterior só depois do crossfade (200ms), pra não
     // congelar no meio da transição.
     timersRef.current.push(
       window.setTimeout(() => {
         // Se a situação voltou e este slot é o visível de novo,
         // não pausa: pausaria o avatar em cena e congelaria.
-        if (activeRef.current !== previous) {
+        if (pairRef.current.active !== previous) {
           videoRefs.current[previous]?.pause();
         }
       }, 200),
@@ -160,9 +175,9 @@ export function BinoAvatar({
 
   const handleCanPlay = useCallback((slot: number, slotSrc: string) => {
     if (
-      slot !== activeRef.current &&
+      slot !== pairRef.current.active &&
       slotSrc === srcRef.current &&
-      slotsRef.current[activeRef.current] !== srcRef.current
+      pairRef.current.activeSrc !== srcRef.current
     ) {
       videoRefs.current[slot]?.play().catch(ignorePlayError);
     }
@@ -172,26 +187,19 @@ export function BinoAvatar({
     if (slotSrc === srcRef.current) setFailedSrc(slotSrc);
   }, []);
 
-  // Situação trocou (ou voltou a animar): carrega o clipe novo no
-  // slot invisível. Se o visível já é esse clipe, só garante play.
+  // Situação trocou (ou voltou a animar): o slot invisível já tem
+  // o clipe novo (derivado no render); aqui só carrega e toca. Se
+  // o visível já é esse clipe, só garante play.
   useEffect(() => {
     if (!showVideo) {
       for (const video of videoRefs.current) video?.pause();
       return;
     }
-    if (slots[active] === src) {
-      videoRefs.current[active]?.play().catch(ignorePlayError);
+    if (pair.activeSrc === src) {
+      videoRefs.current[pair.active]?.play().catch(ignorePlayError);
       return;
     }
-    const next = 1 - active;
-    if (slots[next] !== src) {
-      setSlots((current) => {
-        const copy: [string, string] = [...current];
-        copy[next] = src;
-        return copy;
-      });
-      return;
-    }
+    const next = 1 - pair.active;
     const video = videoRefs.current[next];
     if (!video) return;
     video.load();
@@ -202,7 +210,7 @@ export function BinoAvatar({
     const timer = window.setTimeout(() => promote(next), 250);
     timersRef.current.push(timer);
     return () => window.clearTimeout(timer);
-  }, [showVideo, slots, active, src, promote]);
+  }, [showVideo, pair, src, promote]);
 
   return (
     <span
