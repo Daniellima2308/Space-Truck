@@ -76,7 +76,7 @@ export function WhatsAppLinkCard() {
     } catch {
       toast({
         title: "Não foi possível gerar o código",
-        description: "Aguarde 1 minuto e tente novamente.",
+        description: "Confira sua conexão e tente novamente.",
         variant: "destructive",
       });
     } finally {
@@ -140,7 +140,7 @@ export function WhatsAppLinkCard() {
     >
       <h2 className="font-black">Bino no WhatsApp</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Número oficial {WHATSAPP_ROBOT_LABEL}. Tire dúvidas e fale com o
+        O número oficial é {WHATSAPP_ROBOT_LABEL}. Tire dúvidas e fale com o
         suporte por lá. No plano Command, você também lança viagens por texto,
         áudio ou foto do comprovante, e nada é salvo sem sua confirmação.
       </p>
@@ -211,7 +211,7 @@ export function WhatsAppLinkCard() {
               VINCULAR {code.code}
             </p>
             <p className="mt-1 text-xs text-muted-foreground" role="timer">
-              Vale por {minutes}:{seconds}. Código de uso único.
+              O código vale por {minutes}:{seconds}. O código é de uso único.
             </p>
           </div>
           <a
@@ -242,7 +242,7 @@ export function WhatsAppLinkCard() {
             onClick={checkLink}
             className="w-full rounded-xl py-3 font-bold border border-border disabled:opacity-50"
           >
-            Já enviei, conferir vínculo
+            Já enviei a mensagem. Quero conferir o vínculo.
           </button>
         </div>
       )}
