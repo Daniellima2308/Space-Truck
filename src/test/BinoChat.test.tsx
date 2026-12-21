@@ -4320,6 +4320,92 @@ describe("cobertura do chat do Bino", () => {
     expect(screen.getByTestId("bino-chat-input")).toHaveValue("rascunho importante");
   });
 
+  it("fechar a caixinha só esconde: deslizar de novo restaura o rascunho", () => {
+    render(<BinoChat />);
+    const btn = swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), {
+      target: { value: "rascunho que não some" },
+    });
+    // Toque fora acidental fecha sem descartar.
+    fireEvent.click(screen.getByTestId("bino-dismiss"));
+    expect(screen.queryByPlaceholderText(/^Fala ou digita…$/i)).toBeNull();
+    swipeSideToComposer();
+    expect(screen.getByPlaceholderText(/^Fala ou digita…$/i)).toHaveValue(
+      "rascunho que não some",
+    );
+    // X também só esconde.
+    fireEvent.click(
+      screen.getByRole("button", { name: /Fechar a caixa de digitar/i }),
+    );
+    swipeSideToComposer();
+    expect(screen.getByPlaceholderText(/^Fala ou digita…$/i)).toHaveValue(
+      "rascunho que não some",
+    );
+    expect(btn).toBeTruthy();
+  });
+
+  it("clicar no medalhão com rascunho abre direto na conversa, sem lista", async () => {
+    render(<BinoChat />);
+    const btn = swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), {
+      target: { value: "legenda guardada" },
+    });
+    fireEvent.click(screen.getByTestId("bino-dismiss"));
+    fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent.click(btn);
+    expect(
+      await screen.findByRole("dialog", { name: /Chat do Bino/i }),
+    ).toBeTruthy();
+    expect(screen.getByTestId("bino-chat-input")).toHaveValue(
+      "legenda guardada",
+    );
+  });
+
+  it("rascunho do chat cheio não mistura com o texto da caixinha", async () => {
+    render(<BinoChat />);
+    const btn = screen.getByTestId("bino-chat-button");
+    fireEvent.click(btn);
+    fireEvent.change(await screen.findByTestId("bino-chat-input"), {
+      target: { value: "rascunho da conversa antiga" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Fechar o chat do Bino/i }),
+    );
+    swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), {
+      target: { value: "texto da caixinha" },
+    });
+    fireEvent.click(screen.getByTestId("bino-dismiss"));
+    const medallion = screen.getByTestId("bino-chat-button");
+    fireEvent(medallion, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent(medallion, new MouseEvent("pointerup", { bubbles: true, clientX: 300, clientY: 600 }));
+    fireEvent.click(medallion);
+    expect(btn).toBeTruthy();
+    expect(await screen.findByTestId("bino-chat-input")).toHaveValue(
+      "texto da caixinha",
+    );
+  });
+
+  it("fechar a miniatura e deslizar de novo volta pra mesma conversa", async () => {
+    render(<BinoChat />);
+    swipeSideToComposer();
+    fireEvent.change(screen.getByPlaceholderText(/^Fala ou digita…$/i), {
+      target: { value: "Opa" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Enviar pro Bino/i }));
+    const mini = await screen.findByTestId("bino-mini");
+    await within(mini).findByText(/Pode deixar, vou te ajudar/i);
+    fireEvent.click(screen.getByTestId("bino-dismiss"));
+    expect(screen.queryByTestId("bino-mini")).toBeNull();
+    swipeSideToComposer();
+    const restored = await screen.findByTestId("bino-mini");
+    expect(within(restored).getByText("Opa")).toBeTruthy();
+    expect(
+      within(restored).getByText(/Pode deixar, vou te ajudar/i),
+    ).toBeTruthy();
+  });
+
   it("medalhão acompanha o dedo no deslize e volta ao soltar", () => {
     render(<BinoChat />);
     const btn = screen.getByTestId("bino-chat-button");
@@ -5300,6 +5386,70 @@ describe("foto e memória do Bino", () => {
         "data:image/jpeg;base64,AAAA",
       );
     });
+  });
+
+  it("tocar na prévia amplia a foto e fechar volta com legenda intacta", async () => {
+    openNewChat();
+    await attachFromGallery();
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "nota do diesel" },
+    });
+    fireEvent.click(screen.getByTestId("bino-image-preview-open"));
+    expect(await screen.findByTestId("bino-image-viewer")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-image-viewer-close"));
+    expect(screen.queryByTestId("bino-image-viewer")).not.toBeInTheDocument();
+    expect(screen.getByTestId("bino-image-preview")).toBeInTheDocument();
+    expect(screen.getByTestId("bino-chat-input")).toHaveValue(
+      "nota do diesel",
+    );
+    // Depois de enviada, a foto da bolha amplia no mesmo visualizador.
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Ampliar a foto que tu me mandou/i }),
+    );
+    expect(await screen.findByTestId("bino-image-viewer")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("bino-image-viewer-close"));
+    expect(screen.queryByTestId("bino-image-viewer")).not.toBeInTheDocument();
+  });
+
+  it("foto na caixinha: fechar só esconde, deslizar restaura e remover revoga o original", async () => {
+    const createObjectURL = vi.fn(() => "blob:foto-original");
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal("URL", { ...URL, createObjectURL, revokeObjectURL });
+    try {
+      render(<BinoChat />);
+      const btn = screen.getByTestId("bino-chat-button");
+      fireEvent(btn, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent(btn, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+      fireEvent(btn, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+      fireEvent.click(screen.getByTestId("bino-mini-attach"));
+      const file = new File(["foto"], "nota.jpg", { type: "image/jpeg" });
+      fireEvent.change(screen.getByTestId("bino-image-gallery-input"), {
+        target: { files: [file] },
+      });
+      expect(await screen.findByTestId("bino-image-preview")).toBeInTheDocument();
+      // Ampliar mostra o arquivo original, não a versão comprimida.
+      fireEvent.click(screen.getByTestId("bino-image-preview-open"));
+      expect(screen.getByTestId("bino-image-viewer-img")).toHaveAttribute(
+        "src",
+        "blob:foto-original",
+      );
+      fireEvent.click(screen.getByTestId("bino-image-viewer-close"));
+      // Toque fora acidental: foto continua guardada.
+      fireEvent.click(screen.getByTestId("bino-dismiss"));
+      expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+      const medallion = screen.getByTestId("bino-chat-button");
+      fireEvent(medallion, new MouseEvent("pointerdown", { bubbles: true, clientX: 300, clientY: 600 }));
+      fireEvent(medallion, new MouseEvent("pointermove", { bubbles: true, clientX: 230, clientY: 602 }));
+      fireEvent(medallion, new MouseEvent("pointerup", { bubbles: true, clientX: 215, clientY: 602 }));
+      expect(await screen.findByTestId("bino-image-preview")).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("bino-image-remove"));
+      expect(screen.queryByTestId("bino-image-preview")).not.toBeInTheDocument();
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:foto-original");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("envia foto sem legenda e não mostra placeholder como texto", async () => {

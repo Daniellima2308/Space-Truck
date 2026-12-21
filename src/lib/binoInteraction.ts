@@ -15,7 +15,9 @@ export type BinoSurfaceEvent =
   | "dismiss"
   | "send"
   | "expand"
-  | "open-full";
+  | "open-full"
+  | "restore-mini"
+  | "restore-composer";
 
 export function reduceBinoSurface(
   mode: BinoSurfaceMode,
@@ -27,6 +29,12 @@ export function reduceBinoSurface(
       return mode === "quick" ? "idle" : "quick";
     case "swipe-side":
       return mode === "composer" || mode === "mini" ? "idle" : "composer";
+    case "restore-mini":
+      // Fechar é só esconder: deslizar de novo reabre a conversa
+      // compacta onde parou (Daniel, 2026-12-21).
+      return "mini";
+    case "restore-composer":
+      return "composer";
     case "send":
       // Enviar pela caixinha conversa em miniatura, sem tela cheia;
       // enviar de novo continua na mesma miniatura.
