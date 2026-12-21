@@ -69,3 +69,44 @@ Varredura dos caminhos que quebram no nativo igual ao login Google
 - Microfone/câmera/foto: permissões declaradas no manifesto; seletor de
   arquivo e `getUserMedia` são do WebView — validar no aparelho junto
   com login, PDF e notificação a cada APK novo.
+
+## Atualização automática do APK (OTA, 21/12/2026)
+
+O APK não precisa mais ser reinstalado a cada mudança de tela: a
+camada web se atualiza sozinha, igual ao navegador.
+
+- Plugin `@capgo/capacitor-updater` em modo **manual e
+  auto-hospedado**: nenhum servidor da Capgo é contatado e
+  `statsUrl` está desligado. Quem decide baixar é
+  `src/lib/otaUpdate.ts`, sempre do nosso domínio.
+- Cada deploy de produção publica `/ota/stable.json` (versão =
+  commit, URL, checksum SHA-256, APK mínimo compatível) e
+  `/ota/bundle-<commit>.zip` (~5 MB, só o que o app usa), gerados
+  por `scripts/package-ota.mjs` dentro do `npm run build`. Preview,
+  CI e dev não geram pacote.
+- Na abertura o app chama `notifyAppReady()` (sem isso o plugin
+  volta pro pacote anterior), confere o manifesto e, havendo versão
+  nova, baixa em segundo plano com checksum conferido e aplica na
+  próxima ida a segundo plano/abertura. Nunca recarrega na cara do
+  usuário e, se o pacote novo não confirmar que abriu, o rollback é
+  automático.
+- Mudança nativa (plugin/permissão nova, ícone, login nativo)
+  continua exigindo APK novo: subir `OTA_MIN_NATIVE_VERSION_CODE`
+  no mesmo PR (padrão atual: 2, o primeiro APK com OTA). APK antigo
+  demais ignora o pacote e segue funcionando na versão que tem.
+
+## Assinatura fixa do APK (21/12/2026)
+
+Com a chave presente, debug e release assinam sempre com a mesma
+chave e o APK novo instala por cima do antigo, sem desinstalar.
+A chave e as senhas vivem **fora do repositório**: variáveis
+`ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` ou
+`android/keystore.properties` (ignorado pelo git). Sem a chave, o
+build volta pra assinatura de teste do Android.
+
+Perder a chave = nenhum APK futuro instala por cima (só
+desinstalando). Guardar backup dela fora desta máquina é decisão
+pendente do Daniel. O workflow do GitHub ainda gera APK com
+assinatura de teste; pra ele assinar com a chave fixa, faltam os
+secrets no repositório e a edição do workflow pela interface web.

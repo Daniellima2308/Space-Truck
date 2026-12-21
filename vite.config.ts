@@ -350,6 +350,13 @@ const htmlInputs = Object.fromEntries(
 );
 
 export default defineConfig({
+  define: {
+    // Versão do pacote OTA deste build (commit do deploy): o app
+    // compara com o manifesto pra não baixar o que já tem embutido.
+    "import.meta.env.VITE_OTA_VERSION": JSON.stringify(
+      process.env.OTA_VERSION || process.env.VERCEL_GIT_COMMIT_SHA || "",
+    ),
+  },
   server: {
     host: "0.0.0.0",
     port: 5000,

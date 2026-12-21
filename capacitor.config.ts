@@ -8,6 +8,18 @@ const config: CapacitorConfig = {
   appId: "com.spacetruckapp.app",
   appName: "Space Truck",
   webDir: "dist",
+  plugins: {
+    // OTA auto-hospedado em modo manual (src/lib/otaUpdate.ts): o
+    // plugin não fala com servidor da Capgo nem manda estatística;
+    // quem decide baixar é o nosso código, do nosso domínio.
+    CapacitorUpdater: {
+      autoUpdate: "off",
+      updateUrl: "https://spacetruckapp.com/ota/stable.json",
+      channelUrl: "https://spacetruckapp.com/ota/stable.json",
+      statsUrl: "",
+      allowModifyUrl: false,
+    },
+  },
 };
 
 export default config;

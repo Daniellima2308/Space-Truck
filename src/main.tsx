@@ -3,6 +3,11 @@ import { ThemeProvider } from "@/context/ThemeContext";
 import App from "./App.tsx";
 import "./index.css";
 import { isNativeApp } from "@/lib/nativeBridge";
+import { initOtaUpdates } from "@/lib/otaUpdate";
+
+// OTA do APK: confirma o pacote atual e procura versão nova
+// (na web é no-op). Antes do render pra não atrasar o rollback.
+void initOtaUpdates();
 
 createRoot(document.getElementById("root")!).render(
   <ThemeProvider>
