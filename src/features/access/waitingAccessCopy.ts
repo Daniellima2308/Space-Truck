@@ -52,8 +52,8 @@ export function getWaitingAccessCopy(status: AccessStatus | undefined): WaitingA
     case "waitlisted":
       return {
         badge: "Lugar guardado na fila",
-        heading: "Tu tá na fila do acesso antecipado.",
-        message: "Teu lugar tá guardado. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro. Quando tua vez chegar, a gente te avisa. Sem pagar nada pra esperar.",
+        heading: "Você está na fila do acesso antecipado.",
+        message: "Seu lugar está guardado. Liberamos o acesso em lotes, por ordem de chegada. Quando chegar a sua vez, avisamos você. Esperar na fila não custa nada.",
         badgeTone: "border-profit/25 bg-profit/10 text-profit",
         iconTone: "text-profit",
         icon: iconCheckCircle,

@@ -75,8 +75,8 @@ export function WhatsAppLinkCard() {
       setConfirmRevoke(false);
     } catch {
       toast({
-        title: "Não deu pra gerar o código",
-        description: "Espera um minuto e tenta de novo.",
+        title: "Não foi possível gerar o código",
+        description: "Confira sua conexão e tente novamente.",
         variant: "destructive",
       });
     } finally {
@@ -91,8 +91,8 @@ export function WhatsAppLinkCard() {
       toast({ title: "Comando copiado" });
     } catch {
       toast({
-        title: "Não deu pra copiar",
-        description: `Digita no WhatsApp: VINCULAR ${code.code}`,
+        title: "Não foi possível copiar",
+        description: `Envie no WhatsApp: VINCULAR ${code.code}`,
         variant: "destructive",
       });
     }
@@ -104,8 +104,8 @@ export function WhatsAppLinkCard() {
       await refresh();
     } catch {
       toast({
-        title: "Não deu pra conferir agora",
-        description: "Tenta de novo em instantes.",
+        title: "Não foi possível conferir agora",
+        description: "Tente novamente em instantes.",
         variant: "destructive",
       });
     } finally {
@@ -124,8 +124,8 @@ export function WhatsAppLinkCard() {
       toast({ title: "Telefone desvinculado" });
     } catch {
       toast({
-        title: "Não deu pra desvincular agora",
-        description: "Tenta de novo em instantes.",
+        title: "Não foi possível desvincular agora",
+        description: "Tente novamente em instantes.",
         variant: "destructive",
       });
     } finally {
@@ -140,18 +140,19 @@ export function WhatsAppLinkCard() {
     >
       <h2 className="font-black">Bino no WhatsApp</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Número oficial {WHATSAPP_ROBOT_LABEL}. Dúvida e atendimento pra todo
-        mundo; lançamento da viagem por texto, áudio ou foto da notinha é do
-        plano Command, sempre com tua confirmação antes de gravar.
+        O número oficial é {WHATSAPP_ROBOT_LABEL}. Tire dúvidas e fale com o
+        suporte por lá. No plano Command, você também lança viagens por texto,
+        áudio ou foto do comprovante, e nada é salvo sem sua confirmação.
       </p>
       <p className="mt-2 text-xs text-muted-foreground">
-        Áudio e foto vão pra IA ler. Não manda CPF, placa, senha nem dado de
-        banco.
+        Os áudios e fotos enviados são lidos automaticamente para montar o
+        lançamento. Por segurança, não envie CPF, placa, senhas ou dados
+        bancários.
       </p>
 
       {!isCommand && (
         <p className="mt-4 rounded-xl border border-border px-4 py-3 text-sm font-semibold">
-          Teu plano atual não libera lançamento no WhatsApp. Gerar código novo abre quando o Command estiver ativo; desvincular continua liberado.
+          Seu plano atual não libera lançamentos no WhatsApp. A geração de um novo código fica disponível quando o plano Command estiver ativo. Você pode desvincular o telefone a qualquer momento.
         </p>
       )}
 
@@ -204,13 +205,13 @@ export function WhatsAppLinkCard() {
         <div className="mt-4 space-y-3">
           <div className="rounded-xl border border-border px-4 py-3 text-center">
             <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-              Manda no WhatsApp
+              Envie no WhatsApp
             </p>
             <p className="mt-1 font-mono text-2xl font-black tracking-widest">
               VINCULAR {code.code}
             </p>
             <p className="mt-1 text-xs text-muted-foreground" role="timer">
-              Vale por {minutes}:{seconds}. Uso único.
+              O código vale por {minutes}:{seconds}. O código é de uso único.
             </p>
           </div>
           <a
@@ -241,7 +242,7 @@ export function WhatsAppLinkCard() {
             onClick={checkLink}
             className="w-full rounded-xl py-3 font-bold border border-border disabled:opacity-50"
           >
-            Já mandei, conferir vínculo
+            Já enviei a mensagem. Quero conferir o vínculo.
           </button>
         </div>
       )}

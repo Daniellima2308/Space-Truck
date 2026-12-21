@@ -142,12 +142,12 @@ const faqs = [
   {
     question: "O Space Truck já está disponível?",
     answer:
-      "Ainda está em fase de preparação e acesso antecipado. A liberação será feita aos poucos para testar com segurança na rotina real da estrada.",
+      "Estamos liberando o acesso aos poucos para testar tudo na estrada antes de abrir geral.",
   },
   {
-    question: "Preciso pagar para entrar na lista?",
+    question: "Preciso pagar para entrar na fila?",
     answer:
-      "Não. O pré-registro serve para acompanhar o lançamento e permitir que os primeiros usuários sejam chamados quando o acesso for liberado.",
+      "Não. Você entra na fila sem pagar e avisamos quando o seu lote for liberado.",
   },
   {
     question: "É para autônomo ou dono de frota?",

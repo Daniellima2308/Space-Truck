@@ -80,7 +80,7 @@ function renderWaitingAccessPage() {
 describe("getWaitingAccessCopy", () => {
   it.each([
     ["approved", "Acesso liberado", "Seu acesso já está aprovado."],
-    ["waitlisted", "Lugar guardado na fila", "Tu tá na fila do acesso antecipado."],
+    ["waitlisted", "Lugar guardado na fila", "Você está na fila do acesso antecipado."],
     ["suspended", "Acesso pausado", "Seu acesso está pausado no momento."],
     ["blocked", "Acesso não liberado", "Seu acesso não está liberado."],
     ["deactivated", "Conta inativa", "Essa conta não está ativa para uso do Space Truck."],

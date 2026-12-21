@@ -26,7 +26,7 @@ describe("home publica estatica", () => {
   it("conceito unico: fila do acesso antecipado, sem lista de espera", () => {
     expect(home.toLowerCase()).not.toContain("lista de espera");
     expect(home).toContain("Entrar na fila do acesso antecipado");
-    expect(home).toContain("Sem pagar nada pra esperar");
+    expect(home).toContain("Esperar na fila não custa nada");
   });
 
   it("sem travessao e sem selo de prova", () => {

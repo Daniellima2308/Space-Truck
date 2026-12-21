@@ -104,7 +104,7 @@ export default function MorePage() {
             <MenuItem
               icon={iconBell}
               label="Lotes da fila"
-              subtitle="Organizar, aprovar e avisar"
+              subtitle="Gerenciar convites da fila"
               onClick={() => navigate("/admin/lotes")}
             />
           </SectionBlock>
