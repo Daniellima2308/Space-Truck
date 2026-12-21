@@ -15,11 +15,11 @@ Object.defineProperty(window, "matchMedia", {
     matches: false,
     media: query,
     onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => {},
+    addListener: () => { /* mock sem listener real */ },
+    removeListener: () => { /* mock sem listener real */ },
+    addEventListener: () => { /* mock sem listener real */ },
+    removeEventListener: () => { /* mock sem listener real */ },
+    dispatchEvent: () => { /* mock sem evento real */ },
   }),
 });
 
@@ -31,4 +31,22 @@ beforeEach(() => {
   } catch {
     // ambiente sem storage
   }
+});
+
+// jsdom não toca mídia: play/pause limpos, sem warning, pro
+// <video> do BinoAvatar (dual-video crossfade) nos testes.
+Object.defineProperty(window.HTMLMediaElement.prototype, "play", {
+  configurable: true,
+  writable: true,
+  value: () => Promise.resolve(),
+});
+Object.defineProperty(window.HTMLMediaElement.prototype, "pause", {
+  configurable: true,
+  writable: true,
+  value: () => { /* jsdom não toca mídia */ },
+});
+Object.defineProperty(window.HTMLMediaElement.prototype, "load", {
+  configurable: true,
+  writable: true,
+  value: () => { /* jsdom não toca mídia */ },
 });

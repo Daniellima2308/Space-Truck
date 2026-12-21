@@ -160,10 +160,34 @@ function siteAssetsPlugin(): Plugin {
   };
 }
 
+const BINO_ANIMACOES_OFICIAIS = new Set([
+  "00_poster_bino.webp",
+  "01_idle_neutro.mp4",
+  "02_ouvindo.mp4",
+  "03_pensando_velhinho.mp4",
+  "04_respondendo.mp4",
+]);
+
+function binoContentType(name: string): string {
+  if (name.endsWith(".mp4")) return "video/mp4";
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+  if (name.endsWith(".png")) return "image/png";
+  return "application/octet-stream";
+}
+
 let binoAnimationsCache: Map<string, Buffer> | undefined;
 let binoAnimationsStamp = "";
+let binoAnimationsCheckedAt = 0;
 
 function readBinoAnimations(): Map<string, Buffer> {
+  // Middleware de dev chama isto a cada requisição: dentro de 1s,
+  // devolve o cache sem reler a pasta do disco.
+  const now = Date.now();
+  if (binoAnimationsCache && now - binoAnimationsCheckedAt < 1000) {
+    return binoAnimationsCache;
+  }
+  binoAnimationsCheckedAt = now;
   // Invalida se a pasta mudar (arquivo novo/editado no dev sem reiniciar).
   const stamp = fs.existsSync(BINO_ANIMACOES_B64_DIR)
     ? fs
@@ -188,6 +212,7 @@ function readBinoAnimations(): Map<string, Buffer> {
       for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR).sort()) {
         if (!entry.endsWith(".b64")) continue;
         const name = entry.slice(0, -".b64".length);
+        if (!BINO_ANIMACOES_OFICIAIS.has(name)) continue;
         const encoded = fs.readFileSync(
           path.join(BINO_ANIMACOES_B64_DIR, entry),
           "utf8",
@@ -251,10 +276,40 @@ function binoAnimationsPlugin(): Plugin {
         );
         const source = readBinoAnimations().get(name);
         if (!source) return next();
-        res.setHeader(
-          "Content-Type",
-          name.endsWith(".webp") ? "image/webp" : "image/png",
-        );
+        res.setHeader("Content-Type", binoContentType(name));
+        res.setHeader("Accept-Ranges", "bytes");
+        // Safari/iOS pede Range pra tocar <video>: responde 206 com
+        // o trecho fatiado, igual ao service worker em produção.
+        const range = req.headers.range;
+        const match =
+          typeof range === "string" ? /^bytes=(\d*)-(\d*)$/.exec(range.trim()) : null;
+        if (match && (match[1] !== "" || match[2] !== "")) {
+          const total = source.length;
+          let start: number;
+          let end: number;
+          if (match[1] === "") {
+            // Sufixo: últimos N bytes.
+            const suffix = Number(match[2]);
+            start = Math.max(0, total - suffix);
+            end = total - 1;
+          } else {
+            start = Number(match[1]);
+            end = match[2] === "" ? total - 1 : Math.min(Number(match[2]), total - 1);
+          }
+          if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= total) {
+            res.statusCode = 416;
+            res.setHeader("Content-Range", `bytes */${total}`);
+            res.end();
+            return;
+          }
+          const slice = source.subarray(start, end + 1);
+          res.statusCode = 206;
+          res.setHeader("Content-Range", `bytes ${start}-${end}/${total}`);
+          res.setHeader("Content-Length", String(slice.length));
+          res.end(slice);
+          return;
+        }
+        res.setHeader("Content-Length", String(source.length));
         res.end(source);
       });
     },

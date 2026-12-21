@@ -252,6 +252,21 @@
     animation: bino-mini-in 0.42s cubic-bezier(0.34, 1.35, 0.64, 1) both;
     transform-origin: bottom right;
   }
+  /* Medalhão no lado esquerdo: menus nascem do canto dele, não do
+     canto oposto — origem e entrada espelhadas. */
+  [data-side="left"] .bino-pop-in,
+  [data-side="left"] .bino-composer-in,
+  [data-side="left"] .bino-mini-in {
+    transform-origin: bottom left;
+  }
+  [data-side="left"] .bino-composer-in {
+    animation-name: bino-composer-in-left;
+  }
+  /* Anel neon do medalhão trabalhando (gravando/enviando): brilho
+     pulsante suave, sem bolinha de status online. */
+  .bino-ring-active {
+    animation: bino-ring-active 1.6s ease-in-out infinite;
+  }
   .bino-bubble-user {
     animation: bino-bubble-user 0.32s cubic-bezier(0.34, 1.45, 0.64, 1) both;
     transform-origin: bottom right;
@@ -269,9 +284,6 @@
   }
   .bino-hint-pill-in {
     animation: bino-pop-in 0.25s cubic-bezier(0.34, 1.45, 0.64, 1) both;
-  }
-  .bino-avatar-bob {
-    animation: bino-avatar-bob 2.6s ease-in-out infinite;
   }
   /* Gravação: barra entra com física suave, ponto vermelho
      pulsa e a onda de voz acompanha o microfone. */
@@ -355,21 +367,26 @@
   0%, 100% { transform: scale(1); }
   50% { transform: scale(1.07); }
 }
-@keyframes bino-avatar-bob {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2px); }
+@keyframes bino-composer-in-left {
+  from { opacity: 0; transform: translateX(-26px) scale(0.96); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+/* Só transform/opacity: animar box-shadow repinta a cada frame. */
+@keyframes bino-ring-active {
+  0% { transform: scale(1); opacity: 0.55; }
+  70%, 100% { transform: scale(1.14); opacity: 0; }
 }
 
 @keyframes bino-hint-up {
   0%,
   100% {
     transform: translateY(2px);
-    opacity: 0.8;
+    opacity: 0.45;
   }
 
   50% {
     transform: translateY(-3px);
-    opacity: 1;
+    opacity: 0.65;
   }
 }
 
@@ -377,12 +394,12 @@
   0%,
   100% {
     transform: translateY(-2px);
-    opacity: 0.8;
+    opacity: 0.45;
   }
 
   50% {
     transform: translateY(3px);
-    opacity: 1;
+    opacity: 0.65;
   }
 }
 
@@ -390,12 +407,12 @@
   0%,
   100% {
     transform: translateX(2px);
-    opacity: 0.85;
+    opacity: 0.5;
   }
 
   50% {
     transform: translateX(-2px);
-    opacity: 1;
+    opacity: 0.65;
   }
 }
 
@@ -403,12 +420,12 @@
   0%,
   100% {
     transform: translateX(-2px);
-    opacity: 0.85;
+    opacity: 0.5;
   }
 
   50% {
     transform: translateX(2px);
-    opacity: 1;
+    opacity: 0.65;
   }
 }
 
@@ -425,7 +442,7 @@
   .bino-reply-glow,
   .bino-send-ready,
   .bino-hint-pill-in,
-  .bino-avatar-bob,
+  .bino-ring-active,
   .bino-rec-in,
   .bino-rec-dot,
   .bino-rec-bar,
