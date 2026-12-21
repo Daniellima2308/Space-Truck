@@ -42,7 +42,13 @@ describe("WhatsAppLinkCard", () => {
     });
     render(<WhatsAppLinkCard />);
     expect(
-      await screen.findByText(/não libera lançamento no WhatsApp/i),
+      await screen.findByText(/não libera lançamentos no WhatsApp/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/nada é salvo sem sua confirmação/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/não envie CPF, placa, senhas ou dados bancários/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /gerar código/i }),

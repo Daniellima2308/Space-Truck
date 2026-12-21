@@ -76,7 +76,7 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
     } else {
       toast({
         title: "Conta criada, lugar guardado na fila do acesso antecipado!",
-        description: "Confirma teu e-mail pelo link que a gente mandou. Quando tua vez chegar, avisamos nesse mesmo e-mail.",
+        description: "Confirme seu e-mail pelo link que enviamos. Quando chegar a sua vez, avisaremos nesse mesmo e-mail.",
       });
       navigate("/login");
     }
@@ -87,12 +87,12 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
     <main className="min-h-screen bg-background flex flex-col items-center justify-center px-6 py-10">
       <div className="w-full max-w-sm space-y-8">
         <div className="flex flex-col items-center pt-2">
-          <a href="/" aria-label="Voltar pra página inicial do Space Truck">
+          <a href="/" aria-label="Voltar para a página inicial do Space Truck">
             <img src={logoSrc} alt="Space Truck" className="h-24 w-auto drop-shadow-[0_4px_32px_rgba(0,0,0,0.4)]" />
           </a>
-          <h1 className="mt-6 text-xl font-bold text-foreground">Entra na fila do acesso antecipado</h1>
+          <h1 className="mt-6 text-xl font-bold text-foreground">Entre na fila do acesso antecipado</h1>
           <p className="mt-2 text-center text-sm leading-relaxed text-muted-foreground">
-            Tu entra na fila. A gente libera em lotes, por ordem de chegada: quem entrou primeiro, entra primeiro. Quando tua vez chegar, a gente te avisa no e-mail do cadastro. Sem pagar nada pra esperar, sem pedir cartão.
+            Você entra na fila e liberamos o acesso em lotes, por ordem de chegada. Quando chegar a sua vez, avisamos você no e-mail do cadastro. Você não paga para esperar e não pedimos cartão.
           </p>
         </div>
 
@@ -107,7 +107,7 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
         <form onSubmit={handleRegister} className="space-y-4">
           <div>
             <label htmlFor="register-name" className="mb-1.5 block text-sm font-semibold text-foreground">
-              Teu nome
+              Seu nome
             </label>
             <input
               id="register-name"
@@ -128,7 +128,7 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
               id="register-email"
               type="email"
               inputMode="email"
-              placeholder="teu@email.com"
+              placeholder="seu@email.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="input-field w-full text-base py-3.5 rounded-xl"
@@ -184,11 +184,11 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
             disabled={submitting || !accepted}
             className="w-full gradient-profit text-primary-foreground rounded-xl py-3.5 text-base font-bold hover:opacity-90 transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
           >
-            {submitting ? "Criando tua conta…" : "Entrar na fila do acesso antecipado"}
+            {submitting ? "Criando sua conta…" : "Entrar na fila do acesso antecipado"}
           </button>
           {!accepted && (
             <p className="text-center text-xs text-muted-foreground">
-              Aceita os Termos e a Privacidade pra liberar o cadastro.
+              Aceite os Termos e a Política de Privacidade para liberar o cadastro.
             </p>
           )}
         </form>
