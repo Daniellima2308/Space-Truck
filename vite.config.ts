@@ -160,6 +160,22 @@ function siteAssetsPlugin(): Plugin {
   };
 }
 
+const BINO_ANIMACOES_OFICIAIS = new Set([
+  "00_poster_bino.webp",
+  "01_idle_neutro.mp4",
+  "02_ouvindo.mp4",
+  "03_pensando_velhinho.mp4",
+  "04_respondendo.mp4",
+]);
+
+function binoContentType(name: string): string {
+  if (name.endsWith(".mp4")) return "video/mp4";
+  if (name.endsWith(".webp")) return "image/webp";
+  if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+  if (name.endsWith(".png")) return "image/png";
+  return "application/octet-stream";
+}
+
 let binoAnimationsCache: Map<string, Buffer> | undefined;
 let binoAnimationsStamp = "";
 
@@ -188,6 +204,7 @@ function readBinoAnimations(): Map<string, Buffer> {
       for (const entry of fs.readdirSync(BINO_ANIMACOES_B64_DIR).sort()) {
         if (!entry.endsWith(".b64")) continue;
         const name = entry.slice(0, -".b64".length);
+        if (!BINO_ANIMACOES_OFICIAIS.has(name)) continue;
         const encoded = fs.readFileSync(
           path.join(BINO_ANIMACOES_B64_DIR, entry),
           "utf8",
@@ -251,16 +268,7 @@ function binoAnimationsPlugin(): Plugin {
         );
         const source = readBinoAnimations().get(name);
         if (!source) return next();
-        const contentType = name.endsWith(".mp4")
-          ? "video/mp4"
-          : name.endsWith(".webp")
-            ? "image/webp"
-            : name.endsWith(".jpg") || name.endsWith(".jpeg")
-              ? "image/jpeg"
-              : name.endsWith(".png")
-                ? "image/png"
-                : "application/octet-stream";
-        res.setHeader("Content-Type", contentType);
+        res.setHeader("Content-Type", binoContentType(name));
         res.setHeader("Accept-Ranges", "bytes");
         // Safari/iOS pede Range pra tocar <video>: responde 206 com
         // o trecho fatiado, igual ao service worker em produção.

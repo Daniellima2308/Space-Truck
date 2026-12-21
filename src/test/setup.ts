@@ -15,11 +15,11 @@ Object.defineProperty(window, "matchMedia", {
     matches: false,
     media: query,
     onchange: null,
-    addListener: () => {},
-    removeListener: () => {},
-    addEventListener: () => {},
-    removeEventListener: () => {},
-    dispatchEvent: () => {},
+    addListener: () => { /* mock sem listener real */ },
+    removeListener: () => { /* mock sem listener real */ },
+    addEventListener: () => { /* mock sem listener real */ },
+    removeEventListener: () => { /* mock sem listener real */ },
+    dispatchEvent: () => { /* mock sem evento real */ },
   }),
 });
 
@@ -43,10 +43,10 @@ Object.defineProperty(window.HTMLMediaElement.prototype, "play", {
 Object.defineProperty(window.HTMLMediaElement.prototype, "pause", {
   configurable: true,
   writable: true,
-  value: () => {},
+  value: () => { /* jsdom não toca mídia */ },
 });
 Object.defineProperty(window.HTMLMediaElement.prototype, "load", {
   configurable: true,
   writable: true,
-  value: () => {},
+  value: () => { /* jsdom não toca mídia */ },
 });

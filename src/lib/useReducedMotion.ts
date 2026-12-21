@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 const reducedMotionListeners = new Set<(reduced: boolean) => void>();
 let reducedMotionQuery: MediaQueryList | null = null;
 function onReducedMotionChange(event: MediaQueryListEvent) {
-  reducedMotionListeners.forEach((listener) => listener(event.matches));
+  for (const listener of reducedMotionListeners) listener(event.matches);
 }
 export function useReducedMotion(): boolean {
   const [reduced, setReduced] = useState(

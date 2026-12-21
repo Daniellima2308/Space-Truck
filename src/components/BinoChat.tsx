@@ -5643,6 +5643,30 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
   // tela, conforme o lado onde o medalhão está parado.
   const medallionOnLeft = Boolean(medallionPos && medallionPos.x < window.innerWidth / 2);
 
+  // Situação do medalhão: na caixinha compacta (sem cabeçalho
+  // próprio) ele reage ao estado real; fora dela, repouso/sem sinal.
+  let medallionSituation: BinoSituation = online ? "repouso" : "sem-sinal";
+  if (composerOpen && !miniOpen) {
+    if (recording || recordingPending) medallionSituation = "ouvindo";
+    else if (sending) medallionSituation = "pensando";
+  }
+  // Anel do medalhão: arrastando engrossa, offline fica âmbar,
+  // trabalhando pulsa o brilho neon.
+  let medallionRingClass =
+    "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-[#81F16C] active:scale-[0.97]";
+  if (recording || recordingPending || sending) {
+    medallionRingClass += " bino-ring-active";
+  }
+  if (!online) {
+    medallionRingClass =
+      "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-amber-500/70 active:scale-[0.97]";
+  }
+  if (dragMode) {
+    medallionRingClass =
+      "cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-[#81F16C]";
+    if (!reducedMotion) medallionRingClass += " scale-110";
+  }
+
   return (
     <>
       {showMediaLegalNotice && (
@@ -6157,7 +6181,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               resetSwipeFollow();
             }}
             data-dragging={dragMode || undefined}
-            className={`relative flex h-[70px] w-[70px] touch-none select-none items-center justify-center rounded-full bg-[#040F09] transition ${dragMode ? `cursor-grabbing shadow-[0_18px_40px_rgba(0,0,0,0.55)] ring-4 ring-[#81F16C] ${reducedMotion ? "" : "scale-110"}` : !online ? "shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-amber-500/70 active:scale-[0.97]" : `shadow-[0_10px_28px_rgba(0,0,0,0.4)] ring-2 ring-[#81F16C] active:scale-[0.97] ${recording || recordingPending || sending ? "bino-ring-active" : ""}`}`}
+            className={`relative flex h-[70px] w-[70px] touch-none select-none items-center justify-center rounded-full bg-[#040F09] transition ${medallionRingClass}`}
           >
             {/* Medalhão vivo: na caixinha compacta (sem cabeçalho
                 próprio) ele reage ao estado real — ouvindo,
@@ -6165,19 +6189,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             <BinoAvatar
               size="full"
               animated={!miniOpen && !medallionExpanded}
-              situation={
-                composerOpen && !miniOpen
-                  ? recording || recordingPending
-                    ? "ouvindo"
-                    : sending
-                      ? "pensando"
-                      : online
-                        ? "repouso"
-                        : "sem-sinal"
-                  : online
-                    ? "repouso"
-                    : "sem-sinal"
-              }
+              situation={medallionSituation}
             />
             {dragMode && (
               <span aria-live="polite" data-testid="bino-drag-hint" className={`bino-hint-pill-in pointer-events-none absolute -top-10 z-10 whitespace-nowrap rounded-full bg-lime-400 px-3 py-1.5 text-xs font-black text-black shadow-lg ${medallionOnLeft ? "left-0" : "right-0"}`}>

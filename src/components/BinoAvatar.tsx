@@ -6,6 +6,12 @@ import {
   type BinoSituation,
 } from "@/lib/binoAnimations";
 
+// Autoplay bloqueado pelo navegador não é erro do avatar: o pôster
+// por baixo segura o visual e o próximo play tenta de novo.
+function ignorePlayError() {
+  // intencionalmente vazio — ver comentário acima
+}
+
 const SIZES = {
   sm: "h-9 w-9",
   md: "h-12 w-12",
@@ -49,12 +55,15 @@ export function BinoAvatar({
   const videoRefs = useRef<Array<HTMLVideoElement | null>>([null, null]);
   const timersRef = useRef<number[]>([]);
   const activeRef = useRef(active);
-  activeRef.current = active;
   const srcRef = useRef(src);
-  srcRef.current = src;
+  // Refs espelham o estado pros handlers/timers sem escrever no render.
+  useEffect(() => {
+    activeRef.current = active;
+    srcRef.current = src;
+  }, [active, src]);
 
   const clearTimers = () => {
-    timersRef.current.forEach((timer) => window.clearTimeout(timer));
+    for (const timer of timersRef.current) window.clearTimeout(timer);
     timersRef.current = [];
   };
   useEffect(() => clearTimers, []);
@@ -83,11 +92,11 @@ export function BinoAvatar({
   // slot invisível. Se o visível já é esse clipe, só garante play.
   useEffect(() => {
     if (!showVideo) {
-      videoRefs.current.forEach((video) => video?.pause());
+      for (const video of videoRefs.current) video?.pause();
       return;
     }
     if (slots[active] === src) {
-      videoRefs.current[active]?.play().catch(() => {});
+      videoRefs.current[active]?.play().catch(ignorePlayError);
       return;
     }
     const next = 1 - active;
@@ -102,7 +111,7 @@ export function BinoAvatar({
     const video = videoRefs.current[next];
     if (!video) return;
     video.load();
-    video.play().catch(() => {});
+    video.play().catch(ignorePlayError);
     // Fallback curto: se onPlaying/onCanPlay não vierem (rede lenta,
     // codec), promove mesmo assim — o pôster por baixo segura o
     // visual até o 1º frame chegar.
@@ -128,7 +137,7 @@ export function BinoAvatar({
       {showVideo &&
         slots.map((slotSrc, slot) => (
           <video
-            key={slot}
+            key={slot === 0 ? "slot-a" : "slot-b"}
             ref={(element) => {
               videoRefs.current[slot] = element;
               if (element) element.muted = true;
@@ -138,7 +147,7 @@ export function BinoAvatar({
             loop
             muted
             playsInline
-            preload="auto"
+            preload={slot === active ? "auto" : "metadata"}
             disablePictureInPicture
             aria-hidden="true"
             tabIndex={-1}
@@ -149,7 +158,7 @@ export function BinoAvatar({
                 slotSrc === srcRef.current &&
                 slots[activeRef.current] !== srcRef.current
               ) {
-                videoRefs.current[slot]?.play().catch(() => {});
+                videoRefs.current[slot]?.play().catch(ignorePlayError);
               }
             }}
             onError={() => {

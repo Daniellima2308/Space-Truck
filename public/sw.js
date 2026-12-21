@@ -74,8 +74,8 @@ self.addEventListener("fetch", (event) => {
           headers,
         });
       }
-      const buffer = await full.arrayBuffer();
-      const total = buffer.byteLength;
+      const blob = await full.blob();
+      const total = blob.size;
       const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
       let start;
       let end;
@@ -100,7 +100,9 @@ self.addEventListener("fetch", (event) => {
           headers: { "Content-Range": "bytes */" + total },
         });
       }
-      const slice = buffer.slice(start, end + 1);
+      // Blob.slice é preguiçoso: não copia o arquivo inteiro pra
+      // memória a cada Range que o Safari pede.
+      const slice = blob.slice(start, end + 1);
       return new Response(slice, {
         status: 206,
         statusText: "Partial Content",
@@ -108,7 +110,7 @@ self.addEventListener("fetch", (event) => {
           "Content-Type": contentTypeFor(url.pathname),
           "Content-Range": "bytes " + start + "-" + end + "/" + total,
           "Accept-Ranges": "bytes",
-          "Content-Length": String(slice.byteLength),
+          "Content-Length": String(slice.size),
         },
       });
     })(),
