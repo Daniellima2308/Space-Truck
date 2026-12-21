@@ -95,9 +95,9 @@ describe("RegisterPage", () => {
 
   it("avisa da fila, tem labels e bloqueia sem aceite legal", () => {
     renderRegister();
-    expect(screen.getByRole("heading", { name: /Entra na fila/ })).toBeInTheDocument();
-    expect(screen.getByText(/Sem pagar nada pra esperar/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Teu nome")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /Entre na fila/ })).toBeInTheDocument();
+    expect(screen.getByText(/Você não paga para esperar/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Seu nome")).toBeInTheDocument();
     expect(screen.getByLabelText("E-mail")).toBeInTheDocument();
     expect(screen.getByLabelText("Senha")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Entrar na fila do acesso antecipado" })).toBeDisabled();
@@ -106,7 +106,7 @@ describe("RegisterPage", () => {
 
   it("cadastra com aceite versionado no metadata", async () => {
     renderRegister();
-    fireEvent.change(screen.getByLabelText("Teu nome"), { target: { value: "Daniel" } });
+    fireEvent.change(screen.getByLabelText("Seu nome"), { target: { value: "Daniel" } });
     fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "daniel@exemplo.com" } });
     fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo1" } });
     fireEvent.click(screen.getByLabelText(/Li e concordo/));
@@ -135,7 +135,7 @@ describe("RegisterPage", () => {
   it("mostra erro em pt-BR, sem inglês do Supabase", async () => {
     supabaseMock.signUp.mockResolvedValue({ error: { code: "user_already_exists", message: "User already registered" } });
     renderRegister();
-    fireEvent.change(screen.getByLabelText("Teu nome"), { target: { value: "Daniel" } });
+    fireEvent.change(screen.getByLabelText("Seu nome"), { target: { value: "Daniel" } });
     fireEvent.change(screen.getByLabelText("E-mail"), { target: { value: "daniel@exemplo.com" } });
     fireEvent.change(screen.getByLabelText("Senha"), { target: { value: "segredo1" } });
     fireEvent.click(screen.getByLabelText(/Li e concordo/));
