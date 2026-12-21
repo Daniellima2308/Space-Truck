@@ -1,43 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 import {
   BINO_POSTER_SRC,
   binoVideoSrc,
   type BinoSituation,
 } from "@/lib/binoAnimations";
-
-/** Preferência de movimento reduzido, reativa: ligou no sistema, o
- * vídeo troca pelo pôster sem esperar outro render. */
-// Uma assinatura só pra todos os avatares: cada BinoAvatar ouvindo o
-// sistema por conta própria multiplicava listeners à toa.
-const reducedMotionListeners = new Set<(reduced: boolean) => void>();
-let reducedMotionQuery: MediaQueryList | null = null;
-function onReducedMotionChange(event: MediaQueryListEvent) {
-  reducedMotionListeners.forEach((listener) => listener(event.matches));
-}
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    if (!reducedMotionQuery) {
-      reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-      reducedMotionQuery.addEventListener("change", onReducedMotionChange);
-    }
-    reducedMotionListeners.add(setReduced);
-    return () => {
-      reducedMotionListeners.delete(setReduced);
-      if (reducedMotionListeners.size === 0 && reducedMotionQuery) {
-        reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
-        reducedMotionQuery = null;
-      }
-    };
-  }, []);
-  return reduced;
-}
 
 const SIZES = {
   sm: "h-9 w-9",
@@ -102,7 +69,13 @@ export function BinoAvatar({
     // Pausa o anterior só depois do crossfade (200ms), pra não
     // congelar no meio da transição.
     timersRef.current.push(
-      window.setTimeout(() => videoRefs.current[previous]?.pause(), 200),
+      window.setTimeout(() => {
+        // Se a situação voltou e este slot é o visível de novo,
+        // não pausa: pausaria o avatar em cena e congelaria.
+        if (activeRef.current !== previous) {
+          videoRefs.current[previous]?.pause();
+        }
+      }, 200),
     );
   };
 

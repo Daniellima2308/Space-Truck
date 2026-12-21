@@ -113,7 +113,8 @@ import {
   type BinoTripSummary,
 } from "@/lib/binoChat";
 import type { BinoSituation } from "@/lib/binoAnimations";
-import { BinoAvatar, useReducedMotion } from "@/components/BinoAvatar";
+import { BinoAvatar } from "@/components/BinoAvatar";
+import { useReducedMotion } from "@/lib/useReducedMotion";
 import { stripBinoMarkdown } from "@/lib/binoMarkdown";
 import { copyText } from "@/lib/nativeBridge";
 import { formatCurrency, formatNumber } from "@/lib/calculations";
