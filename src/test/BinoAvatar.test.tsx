@@ -1,5 +1,5 @@
-import { fireEvent, render } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
 import { BinoAvatar } from "@/components/BinoAvatar";
 
 const IDLE = "/branding/bino/animacoes/01_idle_neutro.mp4";
@@ -36,6 +36,60 @@ describe("BinoAvatar crossfade", () => {
     expect(hidden.className).toContain("opacity-100");
     expect(visible.getAttribute("src")).toBe(IDLE);
     expect(visible.className).toContain("opacity-0");
+  });
+
+  it("canplay do reserva toca e playing promove; sem transição não promove", () => {
+    const { container, rerender } = render(
+      <BinoAvatar situation="repouso" />,
+    );
+    // Sem transição pendente: playing em qualquer slot não troca o par.
+    let [visible, hidden] = videos(container);
+    fireEvent.playing(hidden);
+    fireEvent.playing(visible);
+    [visible, hidden] = videos(container);
+    expect(visible.className).toContain("opacity-100");
+
+    rerender(<BinoAvatar situation="ouvindo" />);
+    [visible, hidden] = videos(container);
+    expect(hidden.getAttribute("src")).toContain("02_ouvindo.mp4");
+    fireEvent.canPlay(hidden);
+    fireEvent.playing(hidden);
+    [visible, hidden] = videos(container);
+    expect(hidden.className).toContain("opacity-100");
+    expect(visible.getAttribute("src")).toBe(IDLE);
+  });
+
+  it("fallback promove o reserva mesmo sem playing/canplay", () => {
+    vi.useFakeTimers();
+    try {
+      const { container, rerender } = render(
+        <BinoAvatar situation="repouso" />,
+      );
+      rerender(<BinoAvatar situation="pensando" />);
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      const [visible, hidden] = videos(container);
+      expect(hidden.getAttribute("src")).toBe(PENSANDO);
+      expect(hidden.className).toContain("opacity-100");
+      expect(visible.className).toContain("opacity-0");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("erro de playback cai pro pôster e avatar parado não monta vídeo", () => {
+    const { container, rerender } = render(
+      <BinoAvatar situation="repouso" />,
+    );
+    fireEvent.error(videos(container)[0]);
+    expect(videos(container)).toHaveLength(0);
+    expect(container.querySelector("img")).not.toBeNull();
+
+    rerender(<BinoAvatar situation="pensando" animated={false} />);
+    expect(videos(container)).toHaveLength(0);
+    const avatar = container.querySelector("[data-bino-situation]");
+    expect(avatar?.getAttribute("data-bino-animated")).toBe("false");
   });
 
   it("voltar pra situação anterior antes de promover não quebra o par", () => {
