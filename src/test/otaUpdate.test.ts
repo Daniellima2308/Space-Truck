@@ -207,6 +207,37 @@ describe("initOtaUpdates", () => {
     expect(updater.download).not.toHaveBeenCalled();
   });
 
+  it("já na versão do manifesto registra atualizado e não baixa", async () => {
+    updater.current.mockResolvedValueOnce({
+      bundle: { id: "b1", version: "abc123", downloaded: "", checksum: "", status: "success" },
+      native: "1.1",
+    });
+    await initOtaUpdates();
+    await vi.waitFor(() =>
+      expect(localStorage.getItem("space-truck-ota-status")).not.toBeNull(),
+    );
+    const status = JSON.parse(localStorage.getItem("space-truck-ota-status") ?? "{}");
+    expect(status.result).toBe("atualizado");
+    expect(updater.download).not.toHaveBeenCalled();
+  });
+
+  it("download com status de erro registra e não registra next()", async () => {
+    updater.download.mockResolvedValueOnce({
+      id: "bundle-erro",
+      version: "abc123",
+      downloaded: "",
+      checksum: "",
+      status: "error",
+    });
+    await initOtaUpdates();
+    await vi.waitFor(() =>
+      expect(localStorage.getItem("space-truck-ota-status")).not.toBeNull(),
+    );
+    const status = JSON.parse(localStorage.getItem("space-truck-ota-status") ?? "{}");
+    expect(status.result).toBe("download-erro");
+    expect(updater.next).not.toHaveBeenCalled();
+  });
+
   it("confirma saúde só quando a interface chama confirmOtaAppReady", async () => {
     await initOtaUpdates();
     expect(updater.notifyAppReady).not.toHaveBeenCalled();
