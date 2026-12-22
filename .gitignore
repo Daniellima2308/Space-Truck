@@ -35,3 +35,8 @@ storybook-static
 *.p12
 *.pfx
 android/keystore.properties
+
+# Variáveis de ambiente: nunca no Git (somente exemplos liberados)
+.env
+.env.*
+!.env.example

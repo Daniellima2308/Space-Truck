@@ -56,3 +56,8 @@ jobs:
           # SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
           # For SonarCloud, remove SONAR_HOST_URL and set the organization in sonar-project.properties:
           # sonar.organization=<your-sonarcloud-org>
+
+env:
+  VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+  VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+  VITE_SUPABASE_PROJECT_ID: ${{ vars.VITE_SUPABASE_PROJECT_ID }}

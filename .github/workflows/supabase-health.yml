@@ -8,23 +8,24 @@ on:
 permissions:
   contents: read
 
+env:
+  VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+  VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+  VITE_SUPABASE_PROJECT_ID: ${{ vars.VITE_SUPABASE_PROJECT_ID }}
+
 jobs:
   database-health:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Obter repositório
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
-        with:
-          persist-credentials: false
-
       - name: Verificar endpoint público do banco
         shell: bash
         run: |
           set -euo pipefail
-          url="$(sed -n 's/^VITE_SUPABASE_URL="\([^"]*\)"$/\1/p' .env)"
-          key="$(sed -n 's/^VITE_SUPABASE_PUBLISHABLE_KEY="\([^"]*\)"$/\1/p' .env)"
-          if [[ "$url" != "https://mjkmgnyxiyyuibrmvuqt.supabase.co" || "$key" != sb_publishable_* ]]; then
+          url="$VITE_SUPABASE_URL"
+          key="$VITE_SUPABASE_PUBLISHABLE_KEY"
+          if [[ "$url" != "https://${VITE_SUPABASE_PROJECT_ID}.supabase.co" || "$key" != sb_publishable_* ]]
+          then
             echo "::error::Configuração pública do Supabase inválida."
             exit 1
           fi
@@ -33,8 +34,9 @@ jobs:
             --connect-timeout 10 --max-time 20 --retry 2 --retry-max-time 60 \
             --header "apikey: $key" --output /dev/null --write-out '%{http_code}' \
             "$url/rest/v1/px_channels?select=id&limit=1")"
-          if [[ "$status" != 200 && "$status" != 206 ]]; then
-            echo "::error::Código HTTP inesperado do Supabase: $status"
+          if [[ "$status" != 200 && "$status" != 206 ]]
+          then
+            echo "::error::Data API do Supabase respondeu HTTP $status."
             exit 1
           fi
-          echo "Data API do Supabase disponível (HTTP $status)."
+          echo "Supabase Data API saudável (HTTP $status)."
