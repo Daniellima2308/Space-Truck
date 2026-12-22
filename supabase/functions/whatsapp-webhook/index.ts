@@ -138,9 +138,9 @@ function cleanCopy(text:string):string{
 }
 function todaySaoPaulo():string{return new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 function proposalFromOptionalDraft(draft:ReturnType<typeof draftFromReceipt>,tripId:string):WhatsAppProposal|null{
-  if(!draft?.kind||typeof draft.value!=="number"||draft.uncertainValue!==undefined||draft.dateKnown===false)return null;
+  if(!draft?.kind||typeof draft.value!=="number"||draft.uncertainValue!==undefined)return null;
   const base={idempotencyKey:crypto.randomUUID(),tripId,tripLabel:"Viagem aberta",value:draft.value,
-    date:draft.date??todaySaoPaulo()};
+    date:draft.date??(()=>{const d=new Date(`${todaySaoPaulo()}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+(draft.dateOffsetDays??0));return d.toISOString().slice(0,10);})()};
   if(draft.kind==="abastecimento")return {...base,kind:"abastecimento",station:draft.station,liters:draft.liters,
     kmCurrent:draft.kmCurrent??0,fullTank:draft.fullTank??false,
     informed:{liters:draft.liters!==undefined,kmCurrent:draft.kmCurrent!==undefined,fullTank:draft.fullTank!==undefined}};
@@ -256,7 +256,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
         return;
       }
     }
-    if(ctx?.pending_proposal&&linkedCommand&&msg.type==="text"&&!isConfirm(msg.text)&&!isCancel(msg.text)){
+    if(ctx?.pending_proposal&&ctx.pending_expires_at&&new Date(ctx.pending_expires_at)>new Date()&&linkedCommand&&msg.type==="text"&&!isConfirm(msg.text)&&!isCancel(msg.text)){
       const corrected=applyProposalCorrection(ctx.pending_proposal as WhatsAppProposal,msg.text,todaySaoPaulo());
       if(corrected){
         const {error}=await db.from("whatsapp_sessions").update({pending_proposal:corrected,
@@ -332,16 +332,6 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
       await sendButtons(msg.from,proposalSummary(proposal),
         [{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}]);
       return;
-    }
-    if(!linkedCommand){
-      const dayStart=new Date(`${todaySaoPaulo()}T00:00:00-03:00`).toISOString();
-      const {count}=await db.from("whatsapp_events").select("message_id",{count:"exact",head:true})
-        .eq("phone_hash",phoneHash).gte("created_at",dayStart);
-      if((count??0)>VISITOR_DAILY_LIMIT){
-        await sendButtons(msg.from,"Você já usou o limite de respostas de hoje por aqui. Para continuar agora, toque em Atendimento.",
-          [{id:"atendimento",title:"Atendimento"}]);
-        return;
-      }
     }
     await send(msg.from,supportReply(msg.text));
 }

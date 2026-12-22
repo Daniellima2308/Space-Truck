@@ -26,7 +26,7 @@ Recebimento externo em `contato@spacetruckapp.com` e `privacidade@spacetruckapp.
 ## Resgate do mês Command
 
 - 3 parceiros com cadastro confirmado pelo link geram o benefício em `waitlist_referral_rewards`.
-- Quando a pessoa entra pelo lote, o cartão de resgate aparece em Configurações.
+- Quando a pessoa entra pelo lote e já conquistou o benefício com 3 parceiros confirmados, o cartão de resgate aparece em Configurações. Entrar no lote, sozinho, não cria direito ao resgate.
 - Resgatar cria a concessão em `user_plan_grants`, com plano Command por 1 mês a partir do resgate, 1 vez por pessoa e de forma idempotente.
 - `get_my_plan()` é a leitura oficial do plano vigente enquanto não existe cobrança ou assinatura.
 - Concessão interna de teste não substitui o sistema completo de planos, perfil e trava por plano, que continua como frente separada.

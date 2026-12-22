@@ -42,7 +42,7 @@ export function normalizePhone(value: string): string | null {
 export function normalizeText(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g, " ").trim();
 }
-const HUMAN = /\b(atendimento|humano|pessoa|suporte|problema|cobranca|reembolso|cancelar assinatura|falar com alguem)\b/;
+const HUMAN = /\b(atendimento|humano|pessoa|suporte|problema|cobranca|reembolso|cancelar assinatura|falar com alguem)\b|erro que impede|impede o uso|nao consigo usar/;
 const SUPPORT = /^(como|onde|quando|quanto|qual|quais|por que|porque|duvida|ajuda)\b|\b(como funciona|nao consigo|erro|nao abre|nao entra)\b/;
 const LAUNCH = /\b(lanca|lance|lancar|registra|registrar|anota|anotar|gastei|paguei|pagar|abasteci|abastecer|despesa|gasto|frete|diesel|pedagio|alimentacao|hospedagem|estacionamento|multa|manutencao)\b/;
 export function routeIntent(text: string, linkedCommand: boolean): WhatsAppMode {
@@ -145,10 +145,10 @@ const CATEGORIES: Record<string, [string, string]> = {
   pedagio: ["pedagio", "Pedágio"], estacionamento: ["estacionamento", "Estacionamento"],
   alimentacao: ["alimentacao", "Alimentação"], almoco: ["alimentacao", "Alimentação"],
   janta: ["alimentacao", "Alimentação"], cafe: ["alimentacao", "Alimentação"],
-  comida: ["alimentacao", "Alimentação"], hospedagem: ["hospedagem", "Hospedagem"],
+  comida: ["alimentacao", "Alimentação"], restaurante: ["alimentacao", "Alimentação"], lanche: ["alimentacao", "Alimentação"], marmita: ["alimentacao", "Alimentação"], hospedagem: ["hospedagem", "Hospedagem"],
   hotel: ["hospedagem", "Hospedagem"], multa: ["multa", "Multa"],
   manutencao: ["manutencao", "Manutenção"], oficina: ["manutencao", "Manutenção"],
-  pneu: ["manutencao", "Manutenção"], oleo: ["manutencao", "Manutenção"],
+  pneu: ["manutencao", "Manutenção"], oleo: ["manutencao", "Manutenção"], borracharia: ["manutencao", "Manutenção"], mecanica: ["manutencao", "Manutenção"],
 };
 function money(text: string): number | null {
   const explicit = text.match(/r\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i);
@@ -175,16 +175,19 @@ export function parseWhatsAppProposal(text: string, tripId: string, today: strin
     const km = Number(text.match(/(?:km(?: atual)?\s*(?:de\s*)?|painel\s*(?:em\s*)?)(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i)?.[1]?.replace(/\./g, ""));
     const fullTank = /parcial|nao encheu|nao completou/.test(n) ? false : /tanque cheio|encheu|completou/.test(n) ? true : undefined;
     return { ...base, kind: "abastecimento", liters: liters > 0 ? liters : undefined,
-      kmCurrent: km > 0 ? km : 0, fullTank: fullTank ?? false,
-      informed: { liters: liters > 0, kmCurrent: km > 0, fullTank: fullTank !== undefined } };
+      kmCurrent: km > 0 && km <= 9_999_999 ? km : 0, fullTank: fullTank ?? false,
+      informed: { liters: liters > 0, kmCurrent: km > 0 && km <= 9_999_999, fullTank: fullTank !== undefined } };
   }
   if (/\bfrete\b/.test(n)) {
-    const route = text.match(/\bde\s+(.+?)\s+(?:para|pra|ate)\s+(.+?)(?:[.!?]|$)/i);
-    const origin = route?.[1]?.trim(); const destination = route?.[2]?.trim();
+    const route = text.replace(/(?:r\$\s*)?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|(?:r\$\s*)?\d+(?:[.,]\d{1,2})?/gi," ").match(/\bde\s+(.+?)\s+(?:para|pra|ate)\s+(.+?)(?:[.!?]|$)/i);
+    const origin = route?.[1]?.trim().replace(/^de\s+/i,""); const destination = route?.[2]?.trim();
     return { ...base, kind: "frete", origin: origin || "Não informado", destination: destination || "Não informado",
       informed: { origin: Boolean(origin), destination: Boolean(destination) } };
   }
-  const key = Object.keys(CATEGORIES).find((k) => new RegExp(`\\b${k}\\b`).test(n));
+  const categoryHits = Object.keys(CATEGORIES).flatMap((k) => [...n.matchAll(new RegExp(`\\b${k}\\b`, "g"))].map((m) => ({ k, index: m.index ?? 0 })))
+    .filter(({ index }) => !/nao foi\s*$/.test(n.slice(Math.max(0, index - 12), index)))
+    .sort((a, b) => a.index - b.index);
+  const key = categoryHits.at(-1)?.k;
   if (!key && !/\b(gastei|paguei|despesa|gasto)\b/.test(n)) return null;
   const [category, categoryLabel] = key ? CATEGORIES[key] : ["outros", "Outros"];
   return { ...base, kind: "despesa", category, categoryLabel };
@@ -215,9 +218,12 @@ export function applyProposalCorrection(p: WhatsAppProposal, text: string, today
   let changed = false;
   if (/\b(era|troca|corrige|muda|na verdade|foi)\b/.test(n)) {
     const value = money(text);
-    if (value !== null && !/\blitros?\b/.test(n) && !/\bkm\b/.test(n) && !/\bpainel\b/.test(n)) { next.value = value; changed = true; }
+    if (value !== null) { next.value = value; changed = true; }
   }
-  const key = Object.keys(CATEGORIES).find((k) => new RegExp(`\\b${k}\\b`).test(n));
+  const categoryHits = Object.keys(CATEGORIES).flatMap((k) => [...n.matchAll(new RegExp(`\\b${k}\\b`, "g"))].map((m) => ({ k, index: m.index ?? 0 })))
+    .filter(({ index }) => !/nao foi\s*$/.test(n.slice(Math.max(0, index - 12), index)))
+    .sort((a, b) => a.index - b.index);
+  const key = categoryHits.at(-1)?.k;
   if (key && next.kind === "despesa" && /\b(troca|corrige|muda|nao foi|foi)\b/.test(n)) {
     [next.category, next.categoryLabel] = CATEGORIES[key]; changed = true;
   }
@@ -227,12 +233,12 @@ export function applyProposalCorrection(p: WhatsAppProposal, text: string, today
   const liters = Number(text.match(/(\d+(?:[.,]\d+)?)\s*(?:l|litros?)\b/i)?.[1]?.replace(",", "."));
   if (next.kind === "abastecimento" && liters > 0) { next.liters = liters; next.informed!.liters = true; changed = true; }
   const km = Number(text.match(/(?:km(?: atual)?\s*(?:de\s*)?|painel\s*(?:em\s*)?)(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i)?.[1]?.replace(/\./g, ""));
-  if (next.kind === "abastecimento" && km > 0) { next.kmCurrent = km; next.informed!.kmCurrent = true; changed = true; }
+  if (next.kind === "abastecimento" && km > 0 && km <= 9_999_999) { next.kmCurrent = km; next.informed!.kmCurrent = true; changed = true; }
   if (next.kind === "abastecimento" && !/parcial|nao encheu|nao completou/.test(n) && /tanque cheio|encheu|completou/.test(n)) { next.fullTank = true; next.informed!.fullTank = true; changed = true; }
   if (next.kind === "abastecimento" && /parcial|nao encheu/.test(n)) { next.fullTank = false; next.informed!.fullTank = true; changed = true; }
-  const route = text.match(/\bde\s+(.+?)\s+(?:para|pra|ate)\s+(.+?)(?:[.!?]|$)/i);
+  const route = text.replace(/(?:r\$\s*)?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|(?:r\$\s*)?\d+(?:[.,]\d{1,2})?/gi," ").match(/\bde\s+(.+?)\s+(?:para|pra|ate)\s+(.+?)(?:[.!?]|$)/i);
   if (next.kind === "frete" && route) {
-    next.origin = route[1].trim(); next.destination = route[2].trim();
+    next.origin = route[1].trim().replace(/^de\s+/i,""); next.destination = route[2].trim();
     next.informed!.origin = true; next.informed!.destination = true; changed = true;
   }
   return changed ? next : null;

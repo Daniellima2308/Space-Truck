@@ -66,7 +66,7 @@ Deno.test("motorista: campos opcionais não bloqueiam e correção natural alter
   const fuel=parseWhatsAppProposal("abasteci 300 de diesel","trip","2026-12-22");
   assert(fuel); assertEquals(fuel.kind,"abastecimento"); assertEquals(fuel.value,300);
   const corrected=applyProposalCorrection(fuel,"foi tanque cheio, 80 litros, km 412380","2026-12-22");
-  assert(corrected); assertEquals(corrected.liters,80); assertEquals(corrected.kmCurrent,412380);
+  assert(corrected); assertEquals(corrected.liters,80); assertEquals(corrected.fullTank,true); assertEquals(corrected.kmCurrent,412380);
   assert(proposalSummary(corrected).startsWith("Montei assim:"));
   const freight=parseWhatsAppProposal("frete de 5400","trip","2026-12-22");
   assert(freight); assertEquals(freight.kind,"frete");
@@ -81,4 +81,14 @@ Deno.test("revisores: dinheiro não confunde litros, painel nem negação",()=>{
   assert(p); assertEquals(p.value,480); assertEquals(p.liters,80); assertEquals(p.fullTank,false);
   const c=applyProposalCorrection(p,"foi no painel 412500","2026-12-22");
   assert(c); assertEquals(c.value,480); assertEquals(c.kmCurrent,412500);
+});
+
+Deno.test("revisores cubic: categoria negada, erro bloqueante e rota sem valor",()=>{
+  const p=parseWhatsAppProposal("gastei 50 no restaurante","trip","2026-12-22"); assert(p);
+  assertEquals(p.category,"alimentacao");
+  const c=applyProposalCorrection(p,"não foi pedágio, foi alimentação","2026-12-22"); assert(c);
+  assertEquals(c.category,"alimentacao");
+  assertEquals(routeIntent("deu um erro que impede o uso",false),"human");
+  const f=parseWhatsAppProposal("frete de 5400 de Osório para Curitiba","trip","2026-12-22"); assert(f);
+  assertEquals(f.origin,"Osório"); assertEquals(f.destination,"Curitiba");
 });
