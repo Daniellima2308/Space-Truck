@@ -150,6 +150,16 @@ function proposalFromOptionalDraft(draft:ReturnType<typeof draftFromReceipt>,tri
   const category=draft.category??"outros";
   return {...base,kind:"despesa",category,categoryLabel:labels[category]??"Outros",description:draft.description};
 }
+async function knownKm(db:Db,userId:string):Promise<number>{
+  const {data}=await db.from("fuelings").select("km_current").eq("user_id",userId).gt("km_current",0)
+    .order("created_at",{ascending:false}).limit(1).maybeSingle();
+  return Number(data?.km_current)>0?Number(data.km_current):0;
+}
+async function protectFuelingKm(db:Db,userId:string,_trip:unknown,proposal:WhatsAppProposal){
+  if(proposal.kind==="abastecimento"&&!proposal.informed?.kmCurrent){
+    proposal.kmCurrent=await knownKm(db,userId);
+  }
+}
 async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
     const code=extractLinkCode(msg.text);
     if(code){
@@ -160,6 +170,17 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
     const {data:ctxRows}=await db.rpc("whatsapp_context",{p_phone:msg.from});
     const ctx=Array.isArray(ctxRows)?ctxRows[0]:ctxRows;
     const linkedCommand=Boolean(ctx?.user_id&&ctx?.plan==="command");
+    if(!linkedCommand&&msg.text.trim().toLowerCase()!=="bino"&&routeIntent(msg.text,false)!=="human"){
+      const dayStart=new Date(`${todaySaoPaulo()}T00:00:00-03:00`).toISOString();
+      const {count}=await db.from("whatsapp_events").select("message_id",{count:"exact",head:true})
+        .eq("phone_hash",phoneHash).gte("created_at",dayStart);
+      if((count??0)>VISITOR_DAILY_LIMIT+1)return;
+      if((count??0)===VISITOR_DAILY_LIMIT+1){
+        await sendButtons(msg.from,"Você já usou o limite de respostas de hoje por aqui. Para continuar agora, toque em Atendimento.",
+          [{id:"atendimento",title:"Atendimento"}]);
+        return;
+      }
+    }
     if((msg.type==="audio"||msg.type==="image")&&msg.mediaId){
       const gate=mediaGate(linkedCommand,Boolean(ctx?.human_until&&new Date(ctx.human_until)>new Date()),msg.text);
       if(gate==="human"){
@@ -219,6 +240,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
           await send(msg.from,`Li o comprovante. ${cleanCopy(receiptSummary(draft))} ${question} Nada foi salvo ainda.`);
           return;
         }
+        await protectFuelingKm(db,ctx.user_id,null,proposal);
         const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
           pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
           pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
@@ -247,6 +269,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
           .order("created_at",{ascending:false}).limit(1).maybeSingle();
         const proposal=trip?proposalFromOptionalDraft(flow.draft,trip.id):null;
         if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Abra a viagem no aplicativo e envie de novo.");return;}
+        await protectFuelingKm(db,ctx.user_id,null,proposal);
         const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
           pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
           pending_ambiguous_text:null,pending_ambiguous_expires_at:null,updated_at:new Date().toISOString()});
@@ -325,6 +348,8 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
       if(!trip){await send(msg.from,"Não achei viagem aberta. Abra a viagem no aplicativo e envie de novo.");return;}
       const proposal=parseWhatsAppProposal(msg.text,trip.id,todaySaoPaulo());
       if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Envie o tipo e o valor, por exemplo: gastei 200 de pedágio.");return;}
+      await protectFuelingKm(db,ctx.user_id,trip,proposal);
+      await protectFuelingKm(db,ctx.user_id,null,proposal);
       const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
         pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
         updated_at:new Date().toISOString()});
