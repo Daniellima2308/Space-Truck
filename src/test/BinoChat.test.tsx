@@ -1693,7 +1693,9 @@ describe("cobertura do chat do Bino", () => {
       fireEvent.click(screen.getByRole("button", { name: /Gravar áudio pro Bino/i }));
       const bar = await screen.findByTestId("bino-chat-recording");
       // Barra premium: onda animada, tempo e teto, sem texto cortado.
-      expect(bar.querySelectorAll("[data-testid=bino-rec-level]").length).toBeGreaterThan(8);
+      await waitFor(() => {
+        expect(bar.querySelectorAll("[data-testid=bino-rec-level]").length).toBeGreaterThan(8);
+      });
       expect(within(bar).getByText("0:00")).toBeInTheDocument();
       expect(within(bar).getByText("/1:00")).toBeInTheDocument();
       expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
