@@ -14,10 +14,14 @@ import { isNativeApp, PUBLIC_ORIGIN } from "@/lib/nativeBridge";
  * confirma que o pacote atual funciona (sem isso o plugin volta
  * sozinho pro pacote anterior — confirmar antes desarmaria o
  * rollback de um pacote que abre em tela branca). Havendo versão
- * nova compatível, ela baixa em segundo plano e fica pendente: só
- * entra na abertura seguinte do app, antes de qualquer formulário.
- * Aplicar na ida a segundo plano (next() do plugin) recarregaria o
- * WebView e perderia despesa/frete sendo preenchido.
+ * nova compatível, ela baixa em segundo plano e é registrada no
+ * plugin com next(): entra quando o app vai pra segundo plano ou é
+ * reaberto, sem recarregar na frente do usuário. O registro manual
+ * anterior (localStorage + set na abertura) dependia de o processo
+ * morrer de verdade; com o app só minimizado, a atualização nunca
+ * entrava. Pacote já baixado numa tentativa anterior é reaproveitado
+ * sem baixar de novo, e falha de download tenta de novo na próxima
+ * volta ao app em vez de esperar o intervalo inteiro.
  * Mudança nativa (permissão/plugin novo) continua exigindo APK novo:
  * o manifesto declara minNativeVersionCode e APK antigo demais
  * simplesmente ignora o pacote.
@@ -89,8 +93,16 @@ export function shouldDownloadOta(manifest: OtaManifest, device: OtaDeviceState)
 }
 
 const CHECK_THROTTLE_MS = 15 * 60 * 1000;
+const RETRY_MIN_INTERVAL_MS = 60 * 1000;
+const STATUS_KEY = "space-truck-ota-status";
 const PENDING_KEY = "space-truck-ota-pending";
-let lastCheckAt = 0;
+let nextCheckAt = 0;
+
+/** Só pros testes: zera o intervalo entre checagens. */
+export function resetOtaCheckThrottle(): void {
+  nextCheckAt = 0;
+  checking = false;
+}
 let checking = false;
 
 interface PendingOta {
@@ -121,6 +133,36 @@ function writePendingOta(pending: PendingOta | null): void {
   }
 }
 
+interface OtaStatus {
+  at: number;
+  result: string;
+  version?: string;
+  error?: string;
+}
+
+/** Último resultado da checagem, pra diagnóstico sem log do aparelho. */
+function recordOtaStatus(status: Omit<OtaStatus, "at">): void {
+  try {
+    localStorage.setItem(STATUS_KEY, JSON.stringify({ at: Date.now(), ...status }));
+  } catch {
+    // Diagnóstico nunca pode quebrar a atualização.
+  }
+}
+
+export function readOtaStatus(): OtaStatus | null {
+  try {
+    const raw = localStorage.getItem(STATUS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<OtaStatus>;
+    if (typeof parsed.at === "number" && typeof parsed.result === "string") {
+      return parsed as OtaStatus;
+    }
+  } catch {
+    // Registro ilegível: sem diagnóstico.
+  }
+  return null;
+}
+
 /**
  * Aplica o pacote pendente logo na abertura, antes da interface:
  * recarregar aqui não perde formulário nenhum. Retorna true se
@@ -146,16 +188,21 @@ async function applyPendingOtaOnLaunch(): Promise<boolean> {
 
 async function checkForOtaUpdate(): Promise<void> {
   const now = Date.now();
-  if (checking || now - lastCheckAt < CHECK_THROTTLE_MS) return;
+  if (checking || now < nextCheckAt) return;
   checking = true;
   try {
     const response = await fetch(OTA_MANIFEST_URL, { cache: "no-store" });
-    if (!response.ok) return;
+    if (!response.ok) {
+      nextCheckAt = now + RETRY_MIN_INTERVAL_MS;
+      recordOtaStatus({ result: "manifesto-indisponivel", error: String(response.status) });
+      return;
+    }
     const manifest = parseOtaManifest(await response.json());
-    if (!manifest) return;
-    // Só consome o intervalo depois de ler um manifesto válido:
-    // falha de rede pode tentar de novo na próxima volta ao app.
-    lastCheckAt = now;
+    if (!manifest) {
+      nextCheckAt = now + CHECK_THROTTLE_MS;
+      recordOtaStatus({ result: "manifesto-invalido" });
+      return;
+    }
 
     const [{ CapacitorUpdater }, { App }] = await Promise.all([
       import("@capgo/capacitor-updater"),
@@ -173,18 +220,49 @@ async function checkForOtaUpdate(): Promise<void> {
         nativeVersionCode: Number.isNaN(nativeVersionCode) ? 0 : nativeVersionCode,
       })
     ) {
+      // Já está na versão do manifesto: só agora consome o intervalo
+      // longo. Falha antes disso tenta de novo na próxima volta.
+      nextCheckAt = now + CHECK_THROTTLE_MS;
+      recordOtaStatus({ result: "atualizado", version: manifest.version });
       return;
     }
-    const downloaded = await CapacitorUpdater.download({
-      url: manifest.url,
-      version: manifest.version,
-      checksum: manifest.checksum,
-    });
-    // Fica pendente e só entra na abertura seguinte do app.
-    writePendingOta({ id: downloaded.id, version: manifest.version });
-  } catch {
+
+    // Pacote dessa versão já baixado antes (download ok, aplicação
+    // que não aconteceu): registra de novo sem baixar 5 MB outra vez.
+    const { bundles } = await CapacitorUpdater.list();
+    const existing = bundles.find(
+      (candidate) =>
+        candidate.version === manifest.version &&
+        (candidate.status === "pending" || candidate.status === "success"),
+    );
+    const ready =
+      existing ??
+      (await CapacitorUpdater.download({
+        url: manifest.url,
+        version: manifest.version,
+        checksum: manifest.checksum,
+      }));
+    if (ready.status === "error") {
+      nextCheckAt = now + RETRY_MIN_INTERVAL_MS;
+      recordOtaStatus({ result: "download-erro", version: manifest.version });
+      return;
+    }
+    // next() é o caminho nativo: o plugin aplica ao ir pra segundo
+    // plano ou reabrir, com rollback se o pacote novo não confirmar
+    // saúde. O registro local fica como reserva pra abertura fria.
+    await CapacitorUpdater.next({ id: ready.id });
+    writePendingOta({ id: ready.id, version: manifest.version });
+    nextCheckAt = now + CHECK_THROTTLE_MS;
+    recordOtaStatus({ result: "baixado-aguardando-aplicar", version: manifest.version });
+  } catch (error) {
     // Sem rede, manifesto fora do ar ou download interrompido: o app
-    // segue na versão atual e tenta de novo na próxima abertura.
+    // segue na versão atual e tenta de novo na próxima volta, sem
+    // esperar o intervalo longo (só o mínimo entre tentativas).
+    nextCheckAt = now + RETRY_MIN_INTERVAL_MS;
+    recordOtaStatus({
+      result: "falha",
+      error: error instanceof Error ? error.message : String(error),
+    });
   } finally {
     checking = false;
   }

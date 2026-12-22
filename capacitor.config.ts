@@ -18,6 +18,13 @@ const config: CapacitorConfig = {
       channelUrl: "https://spacetruckapp.com/ota/stable.json",
       statsUrl: "",
       allowModifyUrl: false,
+      // A versão do pacote é "9.0.0-<commit>" (scripts/package-ota.mjs);
+      // a trava de versão mínima do plugin não se aplica ao nosso
+      // esquema e só bloquearia pacote válido.
+      builtinMinimum: false,
+      // Download de ~5 MB em sinal fraco de estrada: o padrão de
+      // 20s derrubava a atualização no meio do caminho.
+      responseTimeout: 120,
     },
   },
 };
