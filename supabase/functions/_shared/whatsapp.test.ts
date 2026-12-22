@@ -76,3 +76,9 @@ Deno.test("copy pública sem lista negra",()=>{
     proposalSummary(parseWhatsAppProposal("gastei 47,60 de pedágio","trip","2026-12-22")!)];
   for(const text of texts) assert(!/\b(tu|teu|tua|contigo)\b|notinha|antes de gravar|Modo Bino|Modo dúvida|pra ti/i.test(text),text);
 });
+Deno.test("revisores: dinheiro não confunde litros, painel nem negação",()=>{
+  const p=parseWhatsAppProposal("abasteci 80 litros por R$ 480, não encheu, km 412380","trip","2026-12-22");
+  assert(p); assertEquals(p.value,480); assertEquals(p.liters,80); assertEquals(p.fullTank,false);
+  const c=applyProposalCorrection(p,"foi no painel 412500","2026-12-22");
+  assert(c); assertEquals(c.value,480); assertEquals(c.kmCurrent,412500);
+});

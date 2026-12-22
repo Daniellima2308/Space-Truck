@@ -151,9 +151,12 @@ const CATEGORIES: Record<string, [string, string]> = {
   pneu: ["manutencao", "Manutenção"], oleo: ["manutencao", "Manutenção"],
 };
 function money(text: string): number | null {
-  const m = text.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i);
-  if (!m) return null;
-  const v = Number(m[1].replace(/\.(?=\d{3}(?:\D|$))/g, "").replace(",", "."));
+  const explicit = text.match(/r\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i);
+  const candidates = explicit ? [explicit[1]] : [...text.matchAll(/(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)(\s*(?:l|litros?|km|quilometros?)\b)?/gi)]
+    .filter((m) => !m[2] && !/(?:km(?: atual)?|painel)\s*(?:de\s*|em\s*)?$/i.test(text.slice(0, m.index)))
+    .map((m) => m[1]);
+  if (!candidates.length) return null;
+  const v = Number(candidates[0].replace(/\.(?=\d{3}(?:\D|$))/g, "").replace(",", "."));
   return Number.isFinite(v) && v > 0 && v <= 1_000_000 ? Math.round(v * 100) / 100 : null;
 }
 function dateFrom(text: string, today: string): string {
@@ -170,7 +173,7 @@ export function parseWhatsAppProposal(text: string, tripId: string, today: strin
   if (/\b(diesel|abastec\w*|combustivel)\b/.test(n)) {
     const liters = Number(text.match(/(\d+(?:[.,]\d+)?)\s*(?:l|litros?)\b/i)?.[1]?.replace(",", "."));
     const km = Number(text.match(/(?:km(?: atual)?\s*(?:de\s*)?|painel\s*(?:em\s*)?)(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i)?.[1]?.replace(/\./g, ""));
-    const fullTank = /tanque cheio|encheu|completou/.test(n) ? true : /parcial|nao encheu/.test(n) ? false : undefined;
+    const fullTank = /parcial|nao encheu|nao completou/.test(n) ? false : /tanque cheio|encheu|completou/.test(n) ? true : undefined;
     return { ...base, kind: "abastecimento", liters: liters > 0 ? liters : undefined,
       kmCurrent: km > 0 ? km : 0, fullTank: fullTank ?? false,
       informed: { liters: liters > 0, kmCurrent: km > 0, fullTank: fullTank !== undefined } };
@@ -212,7 +215,7 @@ export function applyProposalCorrection(p: WhatsAppProposal, text: string, today
   let changed = false;
   if (/\b(era|troca|corrige|muda|na verdade|foi)\b/.test(n)) {
     const value = money(text);
-    if (value !== null && !/\blitros?\b/.test(n) && !/\bkm\b/.test(n)) { next.value = value; changed = true; }
+    if (value !== null && !/\blitros?\b/.test(n) && !/\bkm\b/.test(n) && !/\bpainel\b/.test(n)) { next.value = value; changed = true; }
   }
   const key = Object.keys(CATEGORIES).find((k) => new RegExp(`\\b${k}\\b`).test(n));
   if (key && next.kind === "despesa" && /\b(troca|corrige|muda|nao foi|foi)\b/.test(n)) {
@@ -225,7 +228,7 @@ export function applyProposalCorrection(p: WhatsAppProposal, text: string, today
   if (next.kind === "abastecimento" && liters > 0) { next.liters = liters; next.informed!.liters = true; changed = true; }
   const km = Number(text.match(/(?:km(?: atual)?\s*(?:de\s*)?|painel\s*(?:em\s*)?)(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i)?.[1]?.replace(/\./g, ""));
   if (next.kind === "abastecimento" && km > 0) { next.kmCurrent = km; next.informed!.kmCurrent = true; changed = true; }
-  if (next.kind === "abastecimento" && /tanque cheio|encheu|completou/.test(n)) { next.fullTank = true; next.informed!.fullTank = true; changed = true; }
+  if (next.kind === "abastecimento" && !/parcial|nao encheu|nao completou/.test(n) && /tanque cheio|encheu|completou/.test(n)) { next.fullTank = true; next.informed!.fullTank = true; changed = true; }
   if (next.kind === "abastecimento" && /parcial|nao encheu/.test(n)) { next.fullTank = false; next.informed!.fullTank = true; changed = true; }
   const route = text.match(/\bde\s+(.+?)\s+(?:para|pra|ate)\s+(.+?)(?:[.!?]|$)/i);
   if (next.kind === "frete" && route) {
