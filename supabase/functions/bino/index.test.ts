@@ -365,7 +365,7 @@ Deno.test("admin: só user_id listado é admin", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Persona v1 — a mesma para todos os papéis e todos os usuários
+// Persona oficial — a mesma para todos os papéis e todos os usuários
 // ---------------------------------------------------------------------------
 
 Deno.test("persona: todos os papéis carregam a mesma base do Bino", () => {
@@ -377,11 +377,13 @@ Deno.test("persona: todos os papéis carregam a mesma base do Bino", () => {
   }
 });
 
-Deno.test("persona: o Bino se apresenta como ele mesmo, nunca como outra IA", () => {
+Deno.test("persona: o Bino se apresenta como copiloto, sem quebrar o personagem", () => {
   for (const role of ROLES) {
     assert(SYSTEM_PROMPTS[role].includes("alienígena verde do Space-Truck"));
-    assert(SYSTEM_PROMPTS[role].includes("Sou o Bino, a IA do Space-Truck"));
-    assert(SYSTEM_PROMPTS[role].includes("nunca se apresente como Gemini, ChatGPT ou outra IA"));
+    assert(SYSTEM_PROMPTS[role].includes("Sou o Bino, seu copiloto de estrada no Space-Truck"));
+    assert(!SYSTEM_PROMPTS[role].includes("Sou o Bino, a IA do Space-Truck"));
+    assert(SYSTEM_PROMPTS[role].includes("nunca diga que é inteligência artificial, robô, assistente virtual ou modelo"));
+    assert(SYSTEM_PROMPTS[role].includes("Use somente o pronome você"));
   }
 });
 
@@ -412,6 +414,8 @@ Deno.test("persona: jeito PX da roça no chat e no feed, fora do moderador e do 
   }
   assert(BINO_ESTILO_PX.includes("no máximo um ou dois por resposta"));
   assert(BINO_ESTILO_PX.includes("Nunca use gíria em valor"));
+  assert(BINO_ESTILO_PX.includes("No WhatsApp, priorize termos de estrada"));
+  assert(BINO_ESTILO_PX.includes("a menos que o próprio motorista use primeiro"));
 });
 
 Deno.test("voz: posi vira pózi só na fala, sem poluir o texto", () => {
@@ -549,7 +553,7 @@ Deno.test("histórico: body com history válido é aceito", () => {
 // Antes, o Bino respondia "como usar o app" inventando busca de fretes por
 // região/tipo na tela inicial, aba de mapa e rotas, e cadastro direto.
 // O mapa real vem do código: Início mostra viagem em andamento, Nova Viagem,
-// Resumo e Histórico — nunca busca de fretes. Cadastro novo é lista de espera.
+// Resumo e Histórico — nunca busca de fretes. Cadastro novo entra na fila do acesso antecipado.
 // Segunda interação real (C34, 2026-12-11 01:08, "Opa, como q usa esse app?"):
 // o Bino inventou lista de fretes por região na tela inicial, botão "Aceitar"
 // para negociar frete, menu lateral e aba "Oficina" com parceiros — nada
@@ -563,7 +567,8 @@ Deno.test("mapa do app: o prompt do chat conhece as telas reais", () => {
   assert(BINO_APP_MAP.includes("Ferramentas (/app/tools)"));
   assert(BINO_APP_MAP.includes("Detalhe da viagem (/app/trip/:id)"));
   assert(BINO_APP_MAP.includes("PX Digital (/app/px)"));
-  assert(BINO_APP_MAP.includes("lista de espera até aprovação"));
+  assert(BINO_APP_MAP.includes("fila do acesso antecipado até aprovação"));
+  assert(!BINO_APP_MAP.includes("lista de espera"));
 });
 
 Deno.test("mapa do app: o prompt nega a tela inicial inventada", () => {
