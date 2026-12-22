@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { extractLinkCode,isCancel,isConfirm,isUndo,normalizePhone,parseMetaWebhook,routeIntent,verifyMetaSignature } from "./whatsapp.ts";
+import { extractLinkCode,isCancel,isConfirm,isUndo,normalizePhone,parseMetaWebhook,routeIntent,verifyMetaSignature,VISITOR_DAILY_LIMIT } from "./whatsapp.ts";
 Deno.test("roteador separa dúvida, lançamento e humano",()=>{
   assertEquals(routeIntent("gastei 200 de pedágio",true),"bino");
   assertEquals(routeIntent("como lanço 200 de pedágio?",true),"ambiguous");
@@ -92,3 +92,5 @@ Deno.test("revisores cubic: categoria negada, erro bloqueante e rota sem valor",
   const f=parseWhatsAppProposal("frete de 5400 de Osório para Curitiba","trip","2026-12-22"); assert(f);
   assertEquals(f.origin,"Osório"); assertEquals(f.destination,"Curitiba");
 });
+
+Deno.test("visitante tem limite diário rígido de 20 respostas",()=>{assertEquals(VISITOR_DAILY_LIMIT,20);});
