@@ -97,7 +97,7 @@ O produto deve nascer com alma de boleia.
 
 ## Tom de voz
 
-Todo texto público segue `~/GUIA-REDACAO-PUBLICA.md`, autoridade máxima de redação. Se este blueprint conflitar com o guia em assunto de redação, o guia vence.
+Todo texto público segue `~/GUIA-REDACAO-PUBLICA.md` (arquivo local de Daniel, fora do repositório), autoridade máxima de redação. Se este blueprint conflitar com o guia em assunto de redação, o guia vence.
 
 O tom deve ser direto, seguro, brasileiro e ligado à estrada sem virar caricatura. O pronome oficial é "você" em todos os canais públicos, com frases completas, naturais e gramaticalmente corretas, sem picotar frases nem escrever em estilo de telegrama. Ser conciso é cortar enchimento.
 
