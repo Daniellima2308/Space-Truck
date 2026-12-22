@@ -34,6 +34,7 @@ import {
   confirmOtaAppReady,
   initOtaUpdates,
   parseOtaManifest,
+  readOtaStatus,
   resetOtaCheckThrottle,
   shouldDownloadOta,
 } from "@/lib/otaUpdate";
@@ -165,6 +166,45 @@ describe("initOtaUpdates", () => {
     const status = JSON.parse(localStorage.getItem("space-truck-ota-status") ?? "{}");
     expect(status.result).toBe("baixado-aguardando-aplicar");
     expect(status.version).toBe("abc123");
+  });
+
+  it("readOtaStatus lê o registro e ignora lixo", () => {
+    expect(readOtaStatus()).toBeNull();
+    localStorage.setItem("space-truck-ota-status", "não é json");
+    expect(readOtaStatus()).toBeNull();
+    localStorage.setItem(
+      "space-truck-ota-status",
+      JSON.stringify({ at: 123, result: "atualizado", version: "abc123" }),
+    );
+    expect(readOtaStatus()).toEqual({ at: 123, result: "atualizado", version: "abc123" });
+  });
+
+  it("falha de rede registra o erro e não baixa nada", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("sem rede");
+      }),
+    );
+    await initOtaUpdates();
+    await vi.waitFor(() =>
+      expect(localStorage.getItem("space-truck-ota-status")).not.toBeNull(),
+    );
+    const status = JSON.parse(localStorage.getItem("space-truck-ota-status") ?? "{}");
+    expect(status.result).toBe("falha");
+    expect(status.error).toBe("sem rede");
+    expect(updater.download).not.toHaveBeenCalled();
+  });
+
+  it("manifesto indisponível registra e tenta depois", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
+    await initOtaUpdates();
+    await vi.waitFor(() =>
+      expect(localStorage.getItem("space-truck-ota-status")).not.toBeNull(),
+    );
+    const status = JSON.parse(localStorage.getItem("space-truck-ota-status") ?? "{}");
+    expect(status.result).toBe("manifesto-indisponivel");
+    expect(updater.download).not.toHaveBeenCalled();
   });
 
   it("confirma saúde só quando a interface chama confirmOtaAppReady", async () => {
