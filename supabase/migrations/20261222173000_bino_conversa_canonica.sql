@@ -1,0 +1,406 @@
+-- PR 2 do cérebro unificado do Bino: conversa canônica (app + WhatsApp),
+-- propostas pendentes, anexos de comprovante e medição de uso persistente.
+--
+-- Segurança:
+-- * RLS em todas as tabelas novas; cliente autenticado só lê as próprias
+--   linhas ((select auth.uid()) = user_id). Nenhuma escrita direta do
+--   cliente: quem grava é a Edge Function com service_role, depois de
+--   validar a identidade (JWT do app ou vínculo do WhatsApp). O user_id
+--   nunca vem de texto livre nem da saída do modelo.
+-- * Áudio bruto não é armazenado: anexo só aceita imagem de comprovante.
+-- * Foto temporária expira com a proposta; a limpeza marca o anexo e
+--   devolve o caminho para a função apagar o objeto do bucket privado.
+-- * Uso justo sem franquia mensal de respostas: teto diário de turnos de
+--   IA com subtetos de áudio e foto, contado de forma atômica no banco.
+--   Telemetria separa custo de IA, mensagens gratuitas dentro da janela
+--   de 24 horas e modelos pagos fora da janela (zerados nesta fase).
+--
+-- Idempotente: IF NOT EXISTS / CREATE OR REPLACE / DROP POLICY IF EXISTS.
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
+-- ---------------------------------------------------------------------
+-- Conversa canônica
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.bino_conversations (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  title text CHECK (title IS NULL OR char_length(title) BETWEEN 1 AND 160),
+  origin_channel text NOT NULL DEFAULT 'app'
+    CHECK (origin_channel IN ('app', 'whatsapp')),
+  status text NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active', 'archived')),
+  summary text CHECK (summary IS NULL OR char_length(summary) <= 2000),
+  last_message_at timestamptz NOT NULL DEFAULT now(),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS bino_conversations_user_recent_idx
+  ON public.bino_conversations (user_id, status, last_message_at DESC);
+
+-- ---------------------------------------------------------------------
+-- Anexos de comprovante (somente imagem; áudio bruto nunca é guardado)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.bino_attachments (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  conversation_id uuid REFERENCES public.bino_conversations(id) ON DELETE SET NULL,
+  kind text NOT NULL DEFAULT 'receipt_image'
+    CHECK (kind IN ('receipt_image')),
+  storage_bucket text NOT NULL DEFAULT 'receipts'
+    CHECK (storage_bucket = 'receipts'),
+  storage_path text NOT NULL
+    CHECK (storage_path LIKE user_id::text || '/%'),
+  mime_type text NOT NULL
+    CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+  size_bytes integer NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+  sha256 text CHECK (sha256 IS NULL OR sha256 ~ '^[0-9a-f]{64}$'),
+  status text NOT NULL DEFAULT 'temporary'
+    CHECK (status IN ('temporary', 'linked', 'expired', 'deleted')),
+  linked_table text CHECK (
+    linked_table IS NULL
+    OR linked_table IN ('expenses', 'fuelings', 'freights')
+  ),
+  linked_id uuid,
+  expires_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (status <> 'temporary' OR expires_at IS NOT NULL),
+  CHECK (
+    status <> 'linked'
+    OR (linked_table IS NOT NULL AND linked_id IS NOT NULL)
+  ),
+  UNIQUE (storage_bucket, storage_path)
+);
+
+CREATE INDEX IF NOT EXISTS bino_attachments_user_status_idx
+  ON public.bino_attachments (user_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS bino_attachments_expiry_idx
+  ON public.bino_attachments (expires_at)
+  WHERE status = 'temporary';
+
+-- ---------------------------------------------------------------------
+-- Mensagens da conversa canônica (texto sanitizado; áudio vira transcrição)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.bino_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  conversation_id uuid NOT NULL
+    REFERENCES public.bino_conversations(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  channel text NOT NULL CHECK (channel IN ('app', 'whatsapp')),
+  role text NOT NULL CHECK (role IN ('user', 'bino', 'system')),
+  kind text NOT NULL DEFAULT 'text'
+    CHECK (kind IN ('text', 'audio_transcript', 'image', 'tool')),
+  content text NOT NULL CHECK (char_length(content) BETWEEN 1 AND 8000),
+  attachment_id uuid REFERENCES public.bino_attachments(id) ON DELETE SET NULL,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb
+    CHECK (jsonb_typeof(metadata) = 'object'),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS bino_messages_conversation_recent_idx
+  ON public.bino_messages (conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS bino_messages_user_recent_idx
+  ON public.bino_messages (user_id, created_at DESC);
+
+-- ---------------------------------------------------------------------
+-- Propostas e ações pendentes (validade curta + idempotência)
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.bino_pending_actions (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  conversation_id uuid NOT NULL
+    REFERENCES public.bino_conversations(id) ON DELETE CASCADE,
+  channel text NOT NULL CHECK (channel IN ('app', 'whatsapp')),
+  action_type text NOT NULL CHECK (char_length(action_type) BETWEEN 1 AND 80),
+  payload jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
+  status text NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending', 'confirmed', 'cancelled', 'expired')),
+  idempotency_key text NOT NULL
+    CHECK (char_length(idempotency_key) BETWEEN 8 AND 200),
+  attachment_id uuid REFERENCES public.bino_attachments(id) ON DELETE SET NULL,
+  result jsonb CHECK (result IS NULL OR jsonb_typeof(result) = 'object'),
+  expires_at timestamptz NOT NULL,
+  resolved_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (user_id, idempotency_key)
+);
+
+-- Uma proposta pendente por conversa: confirmar ou cancelar resolve antes
+-- de outra nascer, sem ambiguidade entre app e WhatsApp.
+CREATE UNIQUE INDEX IF NOT EXISTS bino_pending_actions_one_pending_idx
+  ON public.bino_pending_actions (conversation_id)
+  WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS bino_pending_actions_user_status_idx
+  ON public.bino_pending_actions (user_id, status, expires_at);
+
+-- ---------------------------------------------------------------------
+-- Medição de uso: eventos detalhados + contador diário atômico
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.bino_usage_events (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  channel text NOT NULL CHECK (channel IN ('app', 'whatsapp')),
+  event_type text NOT NULL
+    CHECK (event_type IN ('ai_turn', 'whatsapp_message')),
+  media_kind text NOT NULL DEFAULT 'text'
+    CHECK (media_kind IN ('text', 'audio', 'image', 'none')),
+  provider text CHECK (provider IS NULL OR char_length(provider) <= 60),
+  model text CHECK (model IS NULL OR char_length(model) <= 120),
+  input_tokens integer NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+  output_tokens integer NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  estimated_cost_micro_usd bigint NOT NULL DEFAULT 0
+    CHECK (estimated_cost_micro_usd >= 0),
+  whatsapp_window text CHECK (
+    whatsapp_window IS NULL
+    OR whatsapp_window IN ('free_24h', 'template_outside')
+  ),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (
+    (event_type = 'whatsapp_message' AND whatsapp_window IS NOT NULL)
+    OR (event_type = 'ai_turn' AND whatsapp_window IS NULL)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS bino_usage_events_user_recent_idx
+  ON public.bino_usage_events (user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.bino_usage_daily (
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  usage_date date NOT NULL,
+  ai_turns integer NOT NULL DEFAULT 0 CHECK (ai_turns >= 0),
+  audio_turns integer NOT NULL DEFAULT 0 CHECK (audio_turns >= 0),
+  image_turns integer NOT NULL DEFAULT 0 CHECK (image_turns >= 0),
+  whatsapp_free_messages integer NOT NULL DEFAULT 0
+    CHECK (whatsapp_free_messages >= 0),
+  whatsapp_template_messages integer NOT NULL DEFAULT 0
+    CHECK (whatsapp_template_messages >= 0),
+  input_tokens bigint NOT NULL DEFAULT 0 CHECK (input_tokens >= 0),
+  output_tokens bigint NOT NULL DEFAULT 0 CHECK (output_tokens >= 0),
+  estimated_cost_micro_usd bigint NOT NULL DEFAULT 0
+    CHECK (estimated_cost_micro_usd >= 0),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (user_id, usage_date)
+);
+
+-- ---------------------------------------------------------------------
+-- RLS rígido: leitura somente do dono; escrita somente do serviço
+-- ---------------------------------------------------------------------
+ALTER TABLE public.bino_conversations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bino_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bino_pending_actions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bino_attachments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bino_usage_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bino_usage_daily ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON public.bino_conversations, public.bino_messages,
+  public.bino_pending_actions, public.bino_attachments,
+  public.bino_usage_events, public.bino_usage_daily
+  FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.bino_conversations, public.bino_messages,
+  public.bino_pending_actions, public.bino_attachments,
+  public.bino_usage_events, public.bino_usage_daily
+  TO authenticated;
+
+DROP POLICY IF EXISTS bino_conversations_select_own
+  ON public.bino_conversations;
+CREATE POLICY bino_conversations_select_own
+  ON public.bino_conversations FOR SELECT TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+DROP POLICY IF EXISTS bino_messages_select_own ON public.bino_messages;
+CREATE POLICY bino_messages_select_own
+  ON public.bino_messages FOR SELECT TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+DROP POLICY IF EXISTS bino_pending_actions_select_own
+  ON public.bino_pending_actions;
+CREATE POLICY bino_pending_actions_select_own
+  ON public.bino_pending_actions FOR SELECT TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+DROP POLICY IF EXISTS bino_attachments_select_own ON public.bino_attachments;
+CREATE POLICY bino_attachments_select_own
+  ON public.bino_attachments FOR SELECT TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+DROP POLICY IF EXISTS bino_usage_events_select_own ON public.bino_usage_events;
+CREATE POLICY bino_usage_events_select_own
+  ON public.bino_usage_events FOR SELECT TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+DROP POLICY IF EXISTS bino_usage_daily_select_own ON public.bino_usage_daily;
+CREATE POLICY bino_usage_daily_select_own
+  ON public.bino_usage_daily FOR SELECT TO authenticated
+  USING ((select auth.uid()) = user_id);
+
+-- ---------------------------------------------------------------------
+-- Consumo atômico do teto diário (somente service_role)
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.bino_consume_ai_turn(
+  p_user_id uuid,
+  p_media_kind text,
+  p_turn_limit integer DEFAULT 40,
+  p_audio_limit integer DEFAULT 8,
+  p_image_limit integer DEFAULT 5
+)
+RETURNS TABLE (
+  allowed boolean,
+  ai_turns integer,
+  audio_turns integer,
+  image_turns integer,
+  usage_date date
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_date date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
+  v_row public.bino_usage_daily%ROWTYPE;
+BEGIN
+  IF p_user_id IS NULL THEN
+    RAISE EXCEPTION 'p_user_id é obrigatório';
+  END IF;
+  IF p_media_kind NOT IN ('text', 'audio', 'image') THEN
+    RAISE EXCEPTION 'p_media_kind inválido';
+  END IF;
+  IF p_turn_limit <= 0 OR p_audio_limit < 0 OR p_image_limit < 0 THEN
+    RAISE EXCEPTION 'limites inválidos';
+  END IF;
+
+  INSERT INTO public.bino_usage_daily (user_id, usage_date)
+  VALUES (p_user_id, v_date)
+  ON CONFLICT (user_id, usage_date) DO NOTHING;
+
+  SELECT * INTO v_row
+  FROM public.bino_usage_daily
+  WHERE user_id = p_user_id AND usage_date = v_date
+  FOR UPDATE;
+
+  IF v_row.ai_turns >= p_turn_limit
+     OR (p_media_kind = 'audio' AND v_row.audio_turns >= p_audio_limit)
+     OR (p_media_kind = 'image' AND v_row.image_turns >= p_image_limit) THEN
+    RETURN QUERY SELECT false, v_row.ai_turns, v_row.audio_turns,
+      v_row.image_turns, v_date;
+    RETURN;
+  END IF;
+
+  UPDATE public.bino_usage_daily SET
+    ai_turns = ai_turns + 1,
+    audio_turns = audio_turns + CASE WHEN p_media_kind = 'audio' THEN 1 ELSE 0 END,
+    image_turns = image_turns + CASE WHEN p_media_kind = 'image' THEN 1 ELSE 0 END,
+    updated_at = now()
+  WHERE user_id = p_user_id AND usage_date = v_date
+  RETURNING * INTO v_row;
+
+  RETURN QUERY SELECT true, v_row.ai_turns, v_row.audio_turns,
+    v_row.image_turns, v_date;
+END;
+$$;
+
+COMMENT ON FUNCTION public.bino_consume_ai_turn(uuid, text, integer, integer, integer) IS
+  'Consome um turno do teto diário de uso justo do Bino de forma atômica. Somente service_role, com user_id já validado pela Edge Function.';
+
+REVOKE ALL ON FUNCTION public.bino_consume_ai_turn(uuid, text, integer, integer, integer)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bino_consume_ai_turn(uuid, text, integer, integer, integer)
+  TO service_role;
+
+-- ---------------------------------------------------------------------
+-- Registro de uso detalhado + contadores do dia (somente service_role)
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.bino_record_usage(
+  p_user_id uuid,
+  p_channel text,
+  p_event_type text,
+  p_media_kind text DEFAULT 'text',
+  p_provider text DEFAULT NULL,
+  p_model text DEFAULT NULL,
+  p_input_tokens integer DEFAULT 0,
+  p_output_tokens integer DEFAULT 0,
+  p_estimated_cost_micro_usd bigint DEFAULT 0,
+  p_whatsapp_window text DEFAULT NULL
+)
+RETURNS uuid
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_date date := (now() AT TIME ZONE 'America/Sao_Paulo')::date;
+  v_id uuid;
+BEGIN
+  IF p_user_id IS NULL THEN
+    RAISE EXCEPTION 'p_user_id é obrigatório';
+  END IF;
+
+  INSERT INTO public.bino_usage_events (
+    user_id, channel, event_type, media_kind, provider, model,
+    input_tokens, output_tokens, estimated_cost_micro_usd, whatsapp_window
+  ) VALUES (
+    p_user_id, p_channel, p_event_type, p_media_kind, p_provider, p_model,
+    GREATEST(p_input_tokens, 0), GREATEST(p_output_tokens, 0),
+    GREATEST(p_estimated_cost_micro_usd, 0), p_whatsapp_window
+  )
+  RETURNING id INTO v_id;
+
+  INSERT INTO public.bino_usage_daily (user_id, usage_date)
+  VALUES (p_user_id, v_date)
+  ON CONFLICT (user_id, usage_date) DO NOTHING;
+
+  UPDATE public.bino_usage_daily SET
+    whatsapp_free_messages = whatsapp_free_messages
+      + CASE WHEN p_whatsapp_window = 'free_24h' THEN 1 ELSE 0 END,
+    whatsapp_template_messages = whatsapp_template_messages
+      + CASE WHEN p_whatsapp_window = 'template_outside' THEN 1 ELSE 0 END,
+    input_tokens = input_tokens + GREATEST(p_input_tokens, 0),
+    output_tokens = output_tokens + GREATEST(p_output_tokens, 0),
+    estimated_cost_micro_usd = estimated_cost_micro_usd
+      + GREATEST(p_estimated_cost_micro_usd, 0),
+    updated_at = now()
+  WHERE user_id = p_user_id AND usage_date = v_date;
+
+  RETURN v_id;
+END;
+$$;
+
+COMMENT ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text) IS
+  'Registra evento de uso do Bino e soma os contadores do dia, separando IA, janela gratuita de 24 horas e modelo pago fora da janela. Somente service_role.';
+
+REVOKE ALL ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text)
+  TO service_role;
+
+-- ---------------------------------------------------------------------
+-- Expiração de propostas e anexos temporários (somente service_role)
+-- Devolve os caminhos para a função apagar os objetos do bucket privado.
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.bino_expire_stale()
+RETURNS TABLE (attachment_id uuid, storage_bucket text, storage_path text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  UPDATE public.bino_pending_actions
+  SET status = 'expired', resolved_at = now(), updated_at = now()
+  WHERE status = 'pending' AND expires_at <= now();
+
+  RETURN QUERY
+  UPDATE public.bino_attachments a
+  SET status = 'expired', updated_at = now()
+  WHERE a.status = 'temporary' AND a.expires_at <= now()
+  RETURNING a.id, a.storage_bucket, a.storage_path;
+END;
+$$;
+
+COMMENT ON FUNCTION public.bino_expire_stale() IS
+  'Expira propostas vencidas e anexos temporários vencidos, devolvendo os caminhos para remoção do bucket privado. Somente service_role.';
+
+REVOKE ALL ON FUNCTION public.bino_expire_stale()
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bino_expire_stale() TO service_role;

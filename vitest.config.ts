@@ -19,6 +19,7 @@ export default defineConfig({
         // Vitest, mas vive fora de src/ — sem esta linha a cobertura dele
         // não entra no relatório e o Sonar/Codecov o contam como 0%.
         "supabase/functions/_shared/rateLimit.ts",
+        "supabase/functions/_shared/bino/conversation.ts",
       ],
       exclude: [
         "src/**/*.{test,spec}.{ts,tsx}",
