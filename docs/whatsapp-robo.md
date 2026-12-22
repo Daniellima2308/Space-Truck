@@ -1,68 +1,63 @@
-# Robô WhatsApp Space Truck
+# Bino no WhatsApp
 
-Um número oficial, dois modos. Número dedicado informado por Daniel:
-+55 51 98039-1396. Não publicar promessa antes de ligar e testar.
+Um número oficial, dois modos. O número dedicado é +55 51 98039-1396.
 
-## Como separa
+## Estado real em 2026-12-22
 
-- `gastei 200 de pedágio` em conta Command vinculada: Bino propõe,
-  usuário responde `CONFIRMAR`, só então grava. `CANCELAR` não grava.
-  `DESFAZER` apaga o último lançamento do WhatsApp em até 24 horas.
-- `preciso atendimento`, problema, cobrança ou reembolso: abre ticket,
-  avisa Daniel por e-mail, pausa lançamentos por 24 horas e não grava.
-- Ambíguo: pergunta lançamento ou dúvida, sem gravar.
-- Sem vínculo ou sem Command: só dúvida/atendimento.
-- Vínculo: Configurações → Bino no WhatsApp gera código de 6 dígitos
-  válido por 10 minutos (uso único, um por minuto), com botão que abre
-  o WhatsApp já com `VINCULAR 123456`. Telefone único por conta;
-  status sai mascarado e revogar limpa vínculo, código e proposta
-  pendente na mesma transação.
-- Botões: confirmar/cancelar lançamento, lançamento/dúvida/atendimento
-  no ambíguo e desfazer depois de lançar. Texto continua valendo.
-- Áudio/foto: só Command vinculado baixa mídia da Meta (tipo conferido,
-  máx. 2 MB). Áudio é transcrito e cai no mesmo roteador/confirmação;
-  foto de notinha é lida e vira proposta, nunca grava sem confirmar.
-  Sem vínculo, mídia não é baixada nem lida. Áudio/foto vão pra IA;
-  aviso de não mandar CPF, placa, senha ou banco fica na tela.
+- Aplicativo da Meta publicado, número registrado somente na Cloud API e webhook assinado para o campo `messages`.
+- Função `whatsapp-webhook` ativa no Supabase, com `verify_jwt=false` e assinatura HMAC da Meta como trava.
+- Migrations do robô e do vínculo aplicadas em produção.
+- Resposta básica e vínculo da conta Command de teste de Daniel foram provados no aparelho.
+- Ainda falta a bateria real completa depois da Fatia 1A: lançamento confirmado, cancelamento, desfazer, áudio, foto, mensagem ambígua, atendimento humano e reentrega duplicada.
+- Abertura de viagem e consulta de resumo pelo WhatsApp ficam para a Fatia 1B.
+- Sem forma de pagamento cadastrada na Meta, nenhuma mensagem proativa sai fora da janela de 24 horas aberta pela pessoa. Não usar modelo de mensagem nem iniciar conversa fora dessa janela até essa decisão mudar.
+
+## Modo visitante ou não vinculado
+
+- Saudação sozinha recebe apresentação curta e pergunta aberta.
+- Pergunta clara recebe cumprimento curto e resposta direta, sem menu.
+- Respostas do básico são determinísticas. Não há conversa livre ilimitada com modelo caro para visitante.
+- O limite rígido é de 20 respostas por número por dia nesse modo. Depois disso, a saída é atendimento humano.
+- Nunca inventar preço, data, módulo futuro ou limite de plano. Planos pagos ainda não estão à venda.
+- Áudio e foto de visitante não são baixados nem lidos. A resposta pede texto ou atendimento.
+
+## Modo motorista vinculado Command
+
+- Texto, áudio e foto de comprovante entram no mesmo fluxo.
+- O mínimo obrigatório para montar proposta é tipo e valor. Litros, quilômetro, tanque cheio ou parcial, posto, origem e destino são opcionais e não bloqueiam o lançamento.
+- Nada é salvo sem confirmação. A proposta usa a frase “Montei assim: ... Confirma pra eu salvar?” e botões Confirmar e Cancelar.
+- Correção natural antes de confirmar altera somente o campo citado, como valor, categoria, data, litros, quilômetro, tanque ou rota, e mostra a proposta corrigida.
+- Cancelar não salva nada. Desfazer apaga somente o último lançamento feito pelo WhatsApp dentro de 24 horas.
+- Sem viagem aberta, o lançamento não é salvo e a pessoa é orientada a abrir a viagem no aplicativo. A abertura pelo WhatsApp entra na Fatia 1B.
+- Vínculo: Configurações → Bino no WhatsApp gera código de 6 dígitos válido por 10 minutos, de uso único e com limite de 1 por minuto. Telefone único por conta. Revogar limpa vínculo, código e proposta pendente.
+
+## Atendimento humano
+
+- Pedido de pessoa, cobrança, reembolso, problema de conta ou erro que impede o uso abre ticket e avisa Daniel por e-mail.
+- Durante o atendimento, lançamentos ficam pausados e as mensagens continuam registradas.
+- A mensagem de pausa mostra o botão Voltar ao Bino e o comando BINO. A pessoa não fica presa por 24 horas sem saída.
+- Nunca pedir senha, CPF, placa, dado bancário ou código de login. O único código aceito é o código temporário de vínculo gerado dentro do aplicativo.
 
 ## Segurança
 
-Webhook `whatsapp-webhook` com `verify_jwt=false` porque a Meta não
-manda JWT Supabase. A trava é assinatura `X-Hub-Signature-256`
-(HMAC SHA-256 com App Secret), verificação GET por verify token,
-idempotência por `message_id`, tabelas sem acesso de cliente e RPCs de escrita do webhook só para `service_role`; gerar/revogar código é RPC autenticada do próprio usuário. Confirmação confere vínculo,
-Command vigente, proposta pendente não vencida e viagem aberta na
-mesma transação. Nunca pedir senha, CPF, placa ou código de login.
+- A Meta não envia JWT do Supabase. A trava do webhook é a assinatura `X-Hub-Signature-256`, com HMAC SHA-256 e segredo do aplicativo.
+- Verificação inicial usa token próprio. Idempotência usa o identificador da mensagem, para reentrega duplicada não duplicar lançamento, ticket ou resposta financeira.
+- Tabelas do WhatsApp não têm acesso de cliente. Escritas do webhook usam somente `service_role`. Gerar e revogar código são ações autenticadas da própria conta.
+- Confirmação confere vínculo, Command vigente, proposta não vencida e viagem aberta na mesma transação.
+- Mídia de Command vinculado tem tipo conferido e limite de 2 MB. Sem vínculo, a mídia não é baixada.
 
-## Setup Meta
+## Segredos e deploy
 
-1. Criar app Meta com WhatsApp, adicionar o número dedicado e gerar
-   Phone Number ID e token permanente de System User.
-2. Secrets Supabase: `WHATSAPP_VERIFY_TOKEN` (inventado por Daniel),
-   `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`,
-   `WHATSAPP_PHONE_NUMBER_ID`, mais `RESEND_API_KEY`,
-   `WAITLIST_EMAIL_FROM` e `SUPPORT_NOTIFY_EMAIL` já existentes. Nunca colar segredo no chat/repo.
-3. Aplicar as migrations e deployar a função pelo dashboard/CLI do
-   Supabase até o workflow `Deploy Supabase Function` ganhar a opção
-   `whatsapp-webhook` (permissão de workflows pendente); cadastrar
-   webhook `https://<projeto>.supabase.co/functions/v1/whatsapp-webhook`,
-   campo `messages`.
-4. Testar com número de Daniel: dúvida, atendimento, vínculo,
-   lançamento, cancelar, confirmar, desfazer e reentrega duplicada.
-5. Só então `WHATSAPP_ROBOT_ENABLED=true`. Sem a flag, webhook
-   assinado responde 200 e não processa.
+Segredos no Supabase: `WHATSAPP_VERIFY_TOKEN`, `WHATSAPP_APP_SECRET`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ROBOT_ENABLED`, `RESEND_API_KEY`, `WAITLIST_EMAIL_FROM` e `SUPPORT_NOTIFY_EMAIL`. Nunca colar segredo no chat ou no repositório. Nunca gerar token extra sem plano de revogação imediata.
 
-## Custos Brasil
+O workflow de deploy ainda não oferece `whatsapp-webhook`, porque falta permissão de workflows ao aplicativo instalado. Até isso fechar, o caminho limpo é a CLI oficial do Supabase, com a conta autorizada, a partir da `main` sincronizada:
 
-Tabela Meta consultada em 19/12/2026: atendimento tem 1.000
-mensagens de serviço grátis por número/mês; depois R$ 0,035 por
-mensagem entregue. Marketing R$ 0,3217. Sem mensalidade Meta;
-somar número dedicado e custo de IA quando sair do parser
-determinístico. Conferir tabela vigente antes de orçar.
+```sh
+supabase functions deploy whatsapp-webhook --project-ref mjkmgnyxiyyuibrmvuqt --yes
+```
 
-## Limites desta entrega
+Deploy em produção exige autorização expressa de Daniel na rodada. Depois do deploy, conferir a função ativa, `verify_jwt=false`, logs sem erro e rodar a bateria real no celular.
 
-Texto, botões, áudio e foto da notinha implementados, ainda desligados
-até setup/teste Meta. Resposta
-humana sai pelo WhatsApp Business oficial; ticket e aviso por e-mail
-já ficam registrados.
+## Custos
+
+Conferir a tabela vigente da Meta antes de orçar. Em 2026-12-19, a referência registrada era de 1.000 mensagens de serviço gratuitas por número por mês e cobrança por mensagem entregue depois disso, sem mensalidade da Meta. Somar número dedicado e custo de leitura de áudio e foto quando houver uso real.

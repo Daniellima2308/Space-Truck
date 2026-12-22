@@ -55,3 +55,24 @@ Deno.test("mídia: tipo, tamanho string e portão por vínculo",()=>{
   assertEquals(mediaGate(true,true,""),"human");
   assertEquals(mediaGate(false,false,"preciso atendimento"),"human");
 });
+import { applyProposalCorrection, isGreetingOnly, parseWhatsAppProposal, proposalSummary, supportReply } from "./whatsapp.ts";
+Deno.test("visitante: saudação abre menu e pergunta clara responde direto",()=>{
+  assert(isGreetingOnly("Bom dia"));
+  assert(supportReply("oi").includes("O que você precisa agora?"));
+  assert(supportReply("como entro na fila?").includes("acesso antecipado"));
+  assert(!supportReply("quanto custa?").includes("O que você precisa agora?"));
+});
+Deno.test("motorista: campos opcionais não bloqueiam e correção natural altera campo",()=>{
+  const fuel=parseWhatsAppProposal("abasteci 300 de diesel","trip","2026-12-22");
+  assert(fuel); assertEquals(fuel.kind,"abastecimento"); assertEquals(fuel.value,300);
+  const corrected=applyProposalCorrection(fuel,"foi tanque cheio, 80 litros, km 412380","2026-12-22");
+  assert(corrected); assertEquals(corrected.liters,80); assertEquals(corrected.kmCurrent,412380);
+  assert(proposalSummary(corrected).startsWith("Montei assim:"));
+  const freight=parseWhatsAppProposal("frete de 5400","trip","2026-12-22");
+  assert(freight); assertEquals(freight.kind,"frete");
+});
+Deno.test("copy pública sem lista negra",()=>{
+  const texts=[supportReply("oi"),supportReply("quanto custa?"),supportReply("como entro na fila?"),
+    proposalSummary(parseWhatsAppProposal("gastei 47,60 de pedágio","trip","2026-12-22")!)];
+  for(const text of texts) assert(!/\b(tu|teu|tua|contigo)\b|notinha|antes de gravar|Modo Bino|Modo dúvida|pra ti/i.test(text),text);
+});
