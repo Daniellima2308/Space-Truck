@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "https://deno.land/std@0.168.0/testing/asserts.ts";
-import { extractLinkCode,isCancel,isConfirm,isUndo,normalizePhone,parseMetaWebhook,routeIntent,verifyMetaSignature } from "./whatsapp.ts";
+import { extractLinkCode,isCancel,isConfirm,isUndo,normalizePhone,parseMetaWebhook,routeIntent,verifyMetaSignature,VISITOR_DAILY_LIMIT } from "./whatsapp.ts";
 Deno.test("roteador separa dúvida, lançamento e humano",()=>{
   assertEquals(routeIntent("gastei 200 de pedágio",true),"bino");
   assertEquals(routeIntent("como lanço 200 de pedágio?",true),"ambiguous");
@@ -55,3 +55,42 @@ Deno.test("mídia: tipo, tamanho string e portão por vínculo",()=>{
   assertEquals(mediaGate(true,true,""),"human");
   assertEquals(mediaGate(false,false,"preciso atendimento"),"human");
 });
+import { applyProposalCorrection, isGreetingOnly, parseWhatsAppProposal, proposalSummary, supportReply } from "./whatsapp.ts";
+Deno.test("visitante: saudação abre menu e pergunta clara responde direto",()=>{
+  assert(isGreetingOnly("Bom dia"));
+  assert(supportReply("oi").includes("O que você precisa agora?"));
+  assert(supportReply("como entro na fila?").includes("acesso antecipado"));
+  assert(!supportReply("quanto custa?").includes("O que você precisa agora?"));
+});
+Deno.test("motorista: campos opcionais não bloqueiam e correção natural altera campo",()=>{
+  const fuel=parseWhatsAppProposal("abasteci 300 de diesel","trip","2026-12-22");
+  assert(fuel); assertEquals(fuel.kind,"abastecimento"); assertEquals(fuel.value,300);
+  const corrected=applyProposalCorrection(fuel,"foi tanque cheio, 80 litros, km 412380","2026-12-22");
+  assert(corrected); assertEquals(corrected.liters,80); assertEquals(corrected.fullTank,true); assertEquals(corrected.kmCurrent,412380);
+  assert(proposalSummary(corrected).startsWith("Montei assim:"));
+  const freight=parseWhatsAppProposal("frete de 5400","trip","2026-12-22");
+  assert(freight); assertEquals(freight.kind,"frete");
+});
+Deno.test("copy pública sem lista negra",()=>{
+  const texts=[supportReply("oi"),supportReply("quanto custa?"),supportReply("como entro na fila?"),
+    proposalSummary(parseWhatsAppProposal("gastei 47,60 de pedágio","trip","2026-12-22")!)];
+  for(const text of texts) assert(!/\b(tu|teu|tua|contigo)\b|notinha|antes de gravar|Modo Bino|Modo dúvida|pra ti/i.test(text),text);
+});
+Deno.test("revisores: dinheiro não confunde litros, painel nem negação",()=>{
+  const p=parseWhatsAppProposal("abasteci 80 litros por R$ 480, não encheu, km 412380","trip","2026-12-22");
+  assert(p); assertEquals(p.value,480); assertEquals(p.liters,80); assertEquals(p.fullTank,false);
+  const c=applyProposalCorrection(p,"foi no painel 412500","2026-12-22");
+  assert(c); assertEquals(c.value,480); assertEquals(c.kmCurrent,412500);
+});
+
+Deno.test("revisores cubic: categoria negada, erro bloqueante e rota sem valor",()=>{
+  const p=parseWhatsAppProposal("gastei 50 no restaurante","trip","2026-12-22"); assert(p);
+  assertEquals(p.category,"alimentacao");
+  const c=applyProposalCorrection(p,"não foi pedágio, foi alimentação","2026-12-22"); assert(c);
+  assertEquals(c.category,"alimentacao");
+  assertEquals(routeIntent("deu um erro que impede o uso",false),"human");
+  const f=parseWhatsAppProposal("frete de 5400 de Osório para Curitiba","trip","2026-12-22"); assert(f);
+  assertEquals(f.origin,"Osório"); assertEquals(f.destination,"Curitiba");
+});
+
+Deno.test("visitante tem limite diário rígido de 20 respostas",()=>{assertEquals(VISITOR_DAILY_LIMIT,20);});

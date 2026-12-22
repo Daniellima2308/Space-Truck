@@ -1,63 +1,38 @@
-# Fila do acesso antecipado — lotes, aviso e resgate
+# Fila do acesso antecipado, lotes, aviso e resgate
 
-Fluxo fechado em 18/12/2026: o Bino organiza a fila, o Daniel só
-aprova o lote, o aviso sai por e-mail e o mês Command de indicação é
-resgatável uma vez, sem cobrar.
+Fluxo fechado em 2026-12-18: o Bino organiza a fila, Daniel aprova o lote, o aviso sai por e-mail e o mês Command de indicação é resgatável 1 vez, sem cobrar.
 
-## Como liberar um lote (Daniel)
+## Estado real em 2026-12-22
 
-1. App → Configurações → **Lotes da fila** (só aparece pra admin).
-2. Escolhe quantas pessoas entram e toca **Montar lote** — o sistema
-   pega as primeiras da fila, por ordem de chegada, sem furar.
-3. Confere o cartão (lote, quantidade) e toca **Aprovar e liberar**.
-   Sem esse sim, ninguém entra. Cancelar o rascunho devolve todo
-   mundo pra fila na mesma ordem.
-4. Toca **Disparar avisos agora** pra enviar o e-mail "chegou tua
-   vez" pra quem ainda não recebeu. Falha fica nomeada e dá pra
-   tentar de novo no mesmo botão.
+- Fila, número fixo, indicação, lotes e resgate estão na `main` e as migrations correspondentes foram aplicadas em produção.
+- A função `notify-waitlist-batch` está deployada e os segredos do Resend estão salvos no Supabase.
+- O teste de envio para Daniel foi entregue. A função ainda não foi disparada contra usuários reais.
+- O workflow `deploy-supabase-function.yml` já lista `notify-waitlist-batch` e `send-contact-email`. Ele ainda não lista `whatsapp-webhook`, porque falta permissão de workflows ao aplicativo instalado.
+- O WhatsApp oficial já existe como canal separado de atendimento e lançamento Command. Ele não é usado para aviso proativo de lote fora da janela de 24 horas da Meta enquanto não houver forma de pagamento cadastrada e decisão expressa para isso.
 
-## Aviso por e-mail — o que falta ligar
+## Como liberar um lote
 
-A Edge Function `notify-waitlist-batch` envia pelo Resend e só marca
-"enviado" quando o provedor aceita. Pra ligar de verdade, nos secrets
-da função no Supabase:
+1. No aplicativo, abra Configurações e entre em Lotes da fila. Essa tela aparece somente para administrador.
+2. Escolha quantas pessoas entram e toque em Montar lote. O sistema pega as primeiras pessoas da fila, por ordem de chegada, sem furar a fila.
+3. Confira o cartão do lote e toque em Aprovar e liberar. Sem esse sim, ninguém entra. Cancelar o rascunho devolve todo mundo para a fila na mesma ordem.
+4. Toque em Disparar avisos agora para enviar o e-mail de liberação para quem ainda não recebeu. Falha fica nomeada e pode ser tentada de novo no mesmo botão.
 
-- `RESEND_API_KEY` — chave da conta Resend.
-- `WAITLIST_EMAIL_FROM` — remetente verificado no domínio, ex.:
-  `Space Truck <contato@spacetruckapp.com>` (domínio precisa estar
-  verificado no Resend com SPF/DKIM).
+## Aviso por e-mail
 
-Sem isso, o botão responde "provedor ainda não configurado" e nenhum
-aviso é fingido. WhatsApp: não existe canal de envio real no repo
-hoje (RodoZap não está integrado); quando existir, entra como segundo
-canal na mesma função.
+A função `notify-waitlist-batch` envia pelo Resend e só marca como enviado quando o provedor aceita. Os segredos necessários são `RESEND_API_KEY` e `WAITLIST_EMAIL_FROM`, com remetente verificado no domínio. Sem provedor configurado, a função nomeia o erro e nenhum aviso é fingido.
 
-Deploy da função: o workflow `deploy-supabase-function.yml` ainda não
-lista `notify-waitlist-batch` nas opções (o app do Muse não tem
-permissão de workflows pra adicionar). Até lá, deploy manual com a
-Supabase CLI logada: `supabase functions deploy notify-waitlist-batch
---project-ref mjkmgnyxiyyuibrmvuqt --yes`. Adicionar a opção no
-workflow é um clique do Daniel no GitHub.
+Recebimento externo em `contato@spacetruckapp.com` e `privacidade@spacetruckapp.com` ainda precisa de teste próprio. Envio e recebimento são provas separadas.
 
 ## Resgate do mês Command
 
-- 3 parceiros com cadastro confirmado pelo link = benefício ganho
-  (`waitlist_referral_rewards`, já existia).
-- Quando a pessoa entra (lote liberado), o cartão **"Quer Ganhar
-  1 mês grátis no plano command?"** aparece em Configurações.
-- Resgatar cria a concessão em `user_plan_grants` (plano `command`,
-  1 mês a partir do resgate, uma vez por pessoa, idempotente).
-  `get_my_plan()` é a leitura oficial do plano vigente enquanto não
-  existe cobrança/assinatura.
+- 3 parceiros com cadastro confirmado pelo link geram o benefício em `waitlist_referral_rewards`.
+- Quando a pessoa entra pelo lote e já conquistou o benefício com 3 parceiros confirmados, o cartão de resgate aparece em Configurações. Entrar no lote, sozinho, não cria direito ao resgate.
+- Resgatar cria a concessão em `user_plan_grants`, com plano Command por 1 mês a partir do resgate, 1 vez por pessoa e de forma idempotente.
+- `get_my_plan()` é a leitura oficial do plano vigente enquanto não existe cobrança ou assinatura.
+- Concessão interna de teste não substitui o sistema completo de planos, perfil e trava por plano, que continua como frente separada.
 
-## Banco
+## Banco e deploy
 
-Migration `20261218180000_lotes_aviso_resgate_command.sql`: tabelas
-`waitlist_batches`, `waitlist_batch_members`, `user_plan_grants`,
-coluna `redeemed_at` e RPCs `admin_waitlist_overview`,
-`admin_create_waitlist_batch`, `admin_approve_waitlist_batch`,
-`admin_cancel_waitlist_batch`, `get_my_plan`,
-`redeem_command_free_month`. Cliente não escreve em nenhuma delas.
+A migration `20261218180000_lotes_aviso_resgate_command.sql` criou `waitlist_batches`, `waitlist_batch_members`, `user_plan_grants`, a coluna `redeemed_at` e as funções de lote, plano e resgate. Cliente não escreve nessas tabelas.
 
-Aplicação em produção é manual pelo workflow
-`deploy-supabase-migrations` (dispatch do Daniel), como as anteriores.
+Migration em produção segue o workflow manual de migrations, com prévia e confirmação expressa. Função do aviso segue o workflow de deploy de funções. Deploy do `whatsapp-webhook` segue o caminho registrado em `docs/whatsapp-robo.md` até o workflow ganhar essa opção.
