@@ -151,13 +151,20 @@ function proposalFromOptionalDraft(draft:ReturnType<typeof draftFromReceipt>,tri
   return {...base,kind:"despesa",category,categoryLabel:labels[category]??"Outros",description:draft.description};
 }
 async function knownKm(db:Db,userId:string):Promise<number>{
-  const {data}=await db.from("fuelings").select("km_current").eq("user_id",userId).gt("km_current",0)
+  const {data:trip}=await db.from("trips").select("vehicle_id").eq("user_id",userId).eq("status","open")
     .order("created_at",{ascending:false}).limit(1).maybeSingle();
-  return Number(data?.km_current)>0?Number(data.km_current):0;
+  if(trip?.vehicle_id){
+    const {data:vehicle}=await db.from("vehicles").select("current_km").eq("id",trip.vehicle_id).eq("user_id",userId).maybeSingle();
+    if(Number(vehicle?.current_km)>0)return Number(vehicle.current_km);
+    const {data}=await db.from("fuelings").select("km_current").eq("user_id",userId).eq("vehicle_id",trip.vehicle_id).gt("km_current",0)
+      .order("created_at",{ascending:false}).limit(1).maybeSingle();
+    if(Number(data?.km_current)>0)return Number(data.km_current);
+  }
+  return 0;
 }
 async function protectFuelingKm(db:Db,userId:string,_trip:unknown,proposal:WhatsAppProposal){
   if(proposal.kind==="abastecimento"&&!proposal.informed?.kmCurrent){
-    proposal.kmCurrent=await knownKm(db,userId);
+    proposal.kmCurrent=await knownKm(db,userId); if(proposal.kmCurrent>0){proposal.informed={...(proposal.informed??{}),kmCurrent:true};}
   }
 }
 async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
@@ -170,11 +177,11 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
     const {data:ctxRows}=await db.rpc("whatsapp_context",{p_phone:msg.from});
     const ctx=Array.isArray(ctxRows)?ctxRows[0]:ctxRows;
     const linkedCommand=Boolean(ctx?.user_id&&ctx?.plan==="command");
-    if(!linkedCommand&&msg.text.trim().toLowerCase()!=="bino"&&routeIntent(msg.text,false)!=="human"){
+    if(!linkedCommand&&!(msg.text.trim().toLowerCase()==="bino"&&ctx?.human_until&&new Date(ctx.human_until)>new Date())&&routeIntent(msg.text,false)!=="human"){
       const dayStart=new Date(`${todaySaoPaulo()}T00:00:00-03:00`).toISOString();
-      const {count}=await db.from("whatsapp_events").select("message_id",{count:"exact",head:true})
+      const {count,error:countErr}=await db.from("whatsapp_events").select("message_id",{count:"exact",head:true})
         .eq("phone_hash",phoneHash).gte("created_at",dayStart);
-      if((count??0)>VISITOR_DAILY_LIMIT+1)return;
+      if(countErr)return; if((count??0)>VISITOR_DAILY_LIMIT+1)return;
       if((count??0)===VISITOR_DAILY_LIMIT+1){
         await sendButtons(msg.from,"Você já usou o limite de respostas de hoje por aqui. Para continuar agora, toque em Atendimento.",
           [{id:"atendimento",title:"Atendimento"}]);
@@ -349,7 +356,6 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
       const proposal=parseWhatsAppProposal(msg.text,trip.id,todaySaoPaulo());
       if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Envie o tipo e o valor, por exemplo: gastei 200 de pedágio.");return;}
       await protectFuelingKm(db,ctx.user_id,trip,proposal);
-      await protectFuelingKm(db,ctx.user_id,null,proposal);
       const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
         pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
         updated_at:new Date().toISOString()});
