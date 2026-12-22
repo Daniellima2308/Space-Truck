@@ -33,8 +33,8 @@ android {
     defaultConfig {
         applicationId "com.spacetruckapp.app"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 2
-        versionName "1.1"
+        versionCode 4
+        versionName "1.1.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -56,7 +56,7 @@ android {
         // Debug nunca usa a chave fixa: APK depurável com a mesma
         // identidade do release substituiria o app de verdade.
         release {
-            minifyEnabled true
+            minifyEnabled false // primeiro release minificado nao abria no aparelho; religar apos teste real em aparelho
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (hasFixedSigning) {
                 signingConfig signingConfigs.fixed

@@ -20,7 +20,11 @@ import path from "node:path";
 import { zipSync } from "fflate";
 
 const PUBLIC_ORIGIN = "https://spacetruckapp.com";
-// Versão é o commit: URL do pacote é única e pode ser imutável.
+// Versão é "9.0.0-<commit>": URL do pacote única e imutável, e o
+// prefixo numérico alto impede o plugin de recusar o pacote por
+// comparar a versão com a do APK (builtinMinimum): um commit
+// começando com 0 ou 1 seria lido como versão menor que a nativa
+// e o download seria bloqueado sem aviso.
 const VERSION_PATTERN = /^[a-f0-9]{40}$/;
 
 function shouldPackage() {
@@ -81,9 +85,10 @@ function main() {
     console.log("OTA: fora de produção, pacote não gerado.");
     return;
   }
-  const version =
+  const commit =
     process.env.OTA_VERSION || process.env.VERCEL_GIT_COMMIT_SHA || process.env.GITHUB_SHA || "";
-  if (!VERSION_PATTERN.test(version)) {
+  const version = VERSION_PATTERN.test(commit) ? `9.0.0-${commit}` : commit;
+  if (!/^9\.0\.0-[a-f0-9]{40}$/.test(version)) {
     console.error("OTA: versão ausente ou inválida (defina OTA_VERSION).");
     process.exit(1);
   }
