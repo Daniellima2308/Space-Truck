@@ -97,7 +97,11 @@ O produto deve nascer com alma de boleia.
 
 ## Tom de voz
 
-O tom deve ser direto, parceiro, seguro, brasileiro e ligado à estrada sem virar caricatura.
+Todo texto público segue `~/GUIA-REDACAO-PUBLICA.md` (arquivo local de Daniel, fora do repositório), autoridade máxima de redação. Se este blueprint conflitar com o guia em assunto de redação, o guia vence.
+
+O tom deve ser direto, seguro, brasileiro e ligado à estrada sem virar caricatura. O pronome oficial é "você" em todos os canais públicos, com frases completas, naturais e gramaticalmente corretas, sem picotar frases nem escrever em estilo de telegrama. Ser conciso é cortar enchimento.
+
+A promessa segue o guia: o produto é mostrado no presente como ferramenta séria, com transparência real. O acesso antecipado e a fila ficam claros, os números fictícios são rotulados como exemplo, nenhuma data é inventada e nenhum recurso indisponível é prometido como liberado hoje. Os e-mails automáticos são curtos e objetivos, sem enrolação corporativa.
 
 Evitar frases como:
 
@@ -111,7 +115,6 @@ Preferir frases como:
 - `Veja se a viagem valeu a pena de verdade.`
 - `Controle frete, custos e lucro sem depender de planilha.`
 - `O Space Truck ajuda a entender quanto sobrou limpo no fim do trecho.`
-- `Menos chute. Mais leitura da operação.`
 - `Feito para a rotina real de quem vive na estrada.`
 
 ## Fluxo macro
@@ -190,7 +193,7 @@ Variações possíveis:
 
 - `Controle frete, custos e lucro sem planilha.`
 - `O copiloto que ajuda a entender sua viagem do começo ao fim.`
-- `Menos chute na boleia. Mais clareza no resultado.`
+- `Entenda quanto sobrou no fim de cada trecho.`
 
 Subheadline recomendada:
 
@@ -365,7 +368,7 @@ Estrutura:
 Copy principal:
 
 - título: `Seu acesso está na fila de liberação.`
-- texto: `Você já está na lista do Space Truck. Estamos liberando aos poucos para garantir qualidade, segurança e uma experiência boa para quem usa na estrada.`
+- texto: `Você já está na fila do acesso antecipado do Space Truck. Estamos liberando o acesso aos poucos para testar tudo na estrada antes de abrir geral.`
 - mensagem com Bino: `Enquanto isso, o Bino fica de olho no seu cadastro. Assim que seu acesso for aprovado, você será avisado.`
 
 Estados necessários:
@@ -384,7 +387,7 @@ Etapas recomendadas:
 - identidade: nome/apelido, username futuro e avatar opcional;
 - contato: telefone/WhatsApp, consentimento e e-mail vindo do auth;
 - perfil de estrada: tipo de motorista, cidade/UF base, tipo de caminhão/carroceria e principal interesse;
-- confirmação: resumo, aviso de lista de espera e CTA para concluir.
+- confirmação: resumo, aviso da fila do acesso antecipado e CTA para concluir.
 
 Para Google login, oferecer criação de senha sem bloquear conversão imediatamente.
 
@@ -545,7 +548,7 @@ Perguntas recomendadas:
 - `Vou receber mensagem no WhatsApp?`
 - `O app calcula lucro automaticamente?`
 
-Respostas devem ser honestas, sem prometer disponibilidade geral antes da hora e sem inventar números de usuários.
+Respostas devem ser honestas, sem prometer disponibilidade geral antes da hora, sem inventar data, sem prometer recurso indisponível como liberado hoje e sem inventar números de usuários. Números fictícios de demonstração são rotulados como exemplo.
 
 ## Mensagens automáticas futuras
 
