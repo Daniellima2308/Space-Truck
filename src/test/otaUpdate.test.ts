@@ -245,3 +245,5 @@ describe("initOtaUpdates", () => {
     expect(updater.notifyAppReady).toHaveBeenCalledOnce();
   });
 });
+
+// Cobertura do fluxo OTA: download, next(), reaproveitamento e falhas.
