@@ -444,8 +444,12 @@ BEGIN
   IF p_attachment_id IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM public.bino_attachments AS a
     WHERE a.id = p_attachment_id AND a.user_id = p_user_id
+      AND (
+        a.status = 'linked'
+        OR (a.status = 'temporary' AND a.expires_at > now())
+      )
   ) THEN
-    RAISE EXCEPTION 'anexo não pertence ao usuário';
+    RAISE EXCEPTION 'anexo não pertence ao usuário ou não está disponível';
   END IF;
 
   INSERT INTO public.bino_messages (
@@ -458,8 +462,8 @@ BEGIN
   RETURNING * INTO v_message;
 
   UPDATE public.bino_conversations AS c
-  SET last_message_at = v_message.created_at,
-      updated_at = v_message.created_at
+  SET last_message_at = GREATEST(c.last_message_at, v_message.created_at),
+      updated_at = GREATEST(c.updated_at, v_message.created_at)
   WHERE c.id = p_conversation_id AND c.user_id = p_user_id;
 
   RETURN v_message;
@@ -472,6 +476,71 @@ COMMENT ON FUNCTION public.bino_append_message(uuid, uuid, text, text, text, tex
 REVOKE ALL ON FUNCTION public.bino_append_message(uuid, uuid, text, text, text, text, uuid, jsonb)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.bino_append_message(uuid, uuid, text, text, text, text, uuid, jsonb)
+  TO service_role;
+
+
+-- ---------------------------------------------------------------------
+-- Resolução atômica de proposta (somente service_role): confirmar ou
+-- cancelar só dentro da validade, expirar só depois dela, e o anexo
+-- temporário vence junto na mesma transação quando não confirma.
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.bino_resolve_pending_action(
+  p_user_id uuid,
+  p_action_id uuid,
+  p_status text,
+  p_result jsonb DEFAULT NULL
+)
+RETURNS public.bino_pending_actions
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_action public.bino_pending_actions%ROWTYPE;
+BEGIN
+  IF p_user_id IS NULL THEN
+    RAISE EXCEPTION 'p_user_id é obrigatório';
+  END IF;
+  IF p_status NOT IN ('confirmed', 'cancelled', 'expired') THEN
+    RAISE EXCEPTION 'status inválido';
+  END IF;
+
+  UPDATE public.bino_pending_actions AS a
+  SET status = p_status,
+      result = p_result,
+      resolved_at = now(),
+      updated_at = now()
+  WHERE a.id = p_action_id
+    AND a.user_id = p_user_id
+    AND a.status = 'pending'
+    AND (
+      (p_status = 'expired' AND a.expires_at <= now())
+      OR (p_status <> 'expired' AND a.expires_at > now())
+    )
+  RETURNING a.* INTO v_action;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'proposta não está pendente dentro da validade';
+  END IF;
+
+  IF v_action.attachment_id IS NOT NULL AND p_status <> 'confirmed' THEN
+    UPDATE public.bino_attachments AS att
+    SET expires_at = now(), updated_at = now()
+    WHERE att.id = v_action.attachment_id
+      AND att.user_id = p_user_id
+      AND att.status = 'temporary';
+  END IF;
+
+  RETURN v_action;
+END;
+$$;
+
+COMMENT ON FUNCTION public.bino_resolve_pending_action(uuid, uuid, text, jsonb) IS
+  'Resolve proposta pendente de forma atômica, respeitando a validade e vencendo o anexo temporário quando não confirma. Somente service_role.';
+
+REVOKE ALL ON FUNCTION public.bino_resolve_pending_action(uuid, uuid, text, jsonb)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bino_resolve_pending_action(uuid, uuid, text, jsonb)
   TO service_role;
 
 -- ---------------------------------------------------------------------

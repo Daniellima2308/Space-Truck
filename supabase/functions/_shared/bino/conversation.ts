@@ -384,47 +384,17 @@ export async function resolvePendingAction(
   actionId: string,
   status: "confirmed" | "cancelled" | "expired",
   resultPayload?: Record<string, unknown>,
-  now = new Date(),
 ): Promise<void> {
   assertValidatedUserId(userId);
-  let query = db
-    .from("bino_pending_actions")
-    .update({
-      status,
-      result: resultPayload ?? null,
-      resolved_at: now.toISOString(),
-      updated_at: now.toISOString(),
-    })
-    .eq("id", actionId)
-    .eq("user_id", userId)
-    .eq("status", "pending");
-  // Confirmar ou cancelar só vale dentro da validade; expirar só vale
-  // depois dela. A limpeza não é quem impede confirmação vencida.
-  query =
-    status === "expired"
-      ? query.lte("expires_at", now.toISOString())
-      : query.gt("expires_at", now.toISOString());
-  const result = await query.select("id, attachment_id");
-  const rows = unwrap<Array<{ id: string; attachment_id: string | null }> | null>(
-    result,
-    "resolver proposta pendente",
-  );
-  if (!rows || rows.length === 0) {
-    throw new Error("proposta não está pendente dentro da validade");
-  }
-  const attachmentId = rows[0].attachment_id;
-  if (attachmentId && status !== "confirmed") {
-    // Cancelou ou venceu: a foto temporária vence junto e entra na
-    // limpeza, sem esperar o prazo original do anexo.
-    const expired = await db
-      .from("bino_attachments")
-      .update({ expires_at: now.toISOString(), updated_at: now.toISOString() })
-      .eq("id", attachmentId)
-      .eq("user_id", userId)
-      .eq("status", "temporary")
-      .select("id");
-    unwrap(expired, "vencer anexo da proposta resolvida");
-  }
+  // RPC transacional: validade, resolução e vencimento do anexo temporário
+  // acontecem juntos, sem estado parcial em falha entre escritas.
+  const result = await db.rpc("bino_resolve_pending_action", {
+    p_user_id: userId,
+    p_action_id: actionId,
+    p_status: status,
+    p_result: resultPayload ?? null,
+  });
+  unwrap(result, "resolver proposta pendente");
 }
 
 export interface RegisterAttachmentInput {

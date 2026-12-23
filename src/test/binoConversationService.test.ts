@@ -227,24 +227,17 @@ describe("conversa canônica do Bino", () => {
     });
   });
 
-  it("resolver proposta só toca linha pendente do próprio usuário", async () => {
-    const now = new Date("2026-12-22T20:00:00.000Z");
+  it("resolver proposta usa a transação com validade no banco", async () => {
     const { db, calls } = fakeDb({
-      bino_pending_actions: [[{ id: "a1", attachment_id: null }]],
+      "rpc:bino_resolve_pending_action": [{ id: "a1", status: "cancelled" }],
     });
-    await resolvePendingAction(db, USER_ID, "a1", "cancelled", undefined, now);
-    expect(calls[0].filters).toContainEqual(["user_id", USER_ID]);
-    expect(calls[0].filters).toContainEqual(["status", "pending"]);
-    expect(calls[0].filters).toContainEqual([
-      "gt:expires_at",
-      now.toISOString(),
-    ]);
-    expect(calls[0].values).toMatchObject({ status: "cancelled" });
-
-    const empty = fakeDb({ bino_pending_actions: [[]] });
-    await expect(
-      resolvePendingAction(empty.db, USER_ID, "a1", "confirmed", undefined, now),
-    ).rejects.toThrow();
+    await resolvePendingAction(db, USER_ID, "a1", "cancelled");
+    expect(calls[0].rpc).toBe("bino_resolve_pending_action");
+    expect(calls[0].params).toMatchObject({
+      p_user_id: USER_ID,
+      p_action_id: "a1",
+      p_status: "cancelled",
+    });
   });
 
   it("anexo temporário exige caminho dentro da pasta privada do usuário", async () => {
@@ -422,12 +415,13 @@ describe("migration da conversa canônica", () => {
       "bino_record_usage",
       "bino_expire_stale",
       "bino_append_message",
+      "bino_resolve_pending_action",
     ]) {
       expect(sql).toContain(`CREATE OR REPLACE FUNCTION public.${fn}`);
     }
     expect(
       sql.match(/GRANT EXECUTE ON FUNCTION public\.bino_[^;]*TO service_role/g),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
     expect(sql).not.toMatch(/GRANT EXECUTE[^;]*TO (anon|authenticated)/);
     expect(sql).toContain("whatsapp_free_messages");
     expect(sql).toContain("whatsapp_template_messages");
