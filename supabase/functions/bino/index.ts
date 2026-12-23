@@ -2609,7 +2609,7 @@ export async function fetchUserData(
           const ids = vehicleTrips.map((t) => encodeURIComponent(t.id)).join(",");
           return rows<BinoFuelingRow>(
             await postgrest(
-              `fuelings?select=id,liters,date,km_current,full_tank&trip_id=in.(${ids})&user_id=eq.${uid}&order=km_current.asc`,
+              `fuelings?select=id,liters,date,km_current,full_tank,average&trip_id=in.(${ids})&user_id=eq.${uid}&order=km_current.asc`,
               token,
             ),
           );
@@ -5760,10 +5760,13 @@ export function proposalFromStructuredIntent(
       : context.today ?? todaySaoPaulo(),
   };
   if (launch.kind === "despesa") {
-    const category = launch.category &&
-        (EXPENSE_CATEGORIES as readonly string[]).includes(launch.category)
-      ? launch.category as ExpenseCategory
-      : "outros";
+    // Categoria ausente ou desconhecida não vira "outros" em silêncio:
+    // o fluxo pergunta o motivo, igual à coleta determinística.
+    if (
+      !launch.category ||
+      !(EXPENSE_CATEGORIES as readonly string[]).includes(launch.category)
+    ) return null;
+    const category = launch.category as ExpenseCategory;
     return {
       ...base,
       kind: "despesa",
@@ -6736,6 +6739,17 @@ export async function handleRequest(req: Request): Promise<Response> {
       if (turn.ok && !proposal) {
         if (tripContext) {
           proposal = proposalFromStructuredIntent(turn.intent, tripContext);
+          if (
+            !proposal && turn.intent.kind === "montar_lancamento" &&
+            turn.intent.launch?.kind === "despesa" &&
+            (!turn.intent.launch.category ||
+              !(EXPENSE_CATEGORIES as readonly string[]).includes(
+                turn.intent.launch.category,
+              ))
+          ) {
+            deterministicSuffix =
+              "Anotado o valor. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?";
+          }
         } else if (turn.intent.kind === "montar_lancamento") {
           deterministicSuffix =
             "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro contigo aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";

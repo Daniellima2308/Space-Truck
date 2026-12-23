@@ -6497,8 +6497,44 @@ Deno.test("intenção estruturada vira cartão sem inventar km, litros ou tanque
     },
   );
   assertEquals(proposal?.kind, "abastecimento");
+  assertEquals(proposal?.tripId, "11111111-1111-4111-8111-111111111111");
+  assertEquals(
+    proposal?.idempotencyKey,
+    "22222222-2222-4222-8222-222222222222",
+  );
+  assertEquals(proposal?.tripLabel, "Viagem aberta");
+  assertEquals(proposal?.station, "Posto Graal");
+  assertEquals(proposal?.date, "2026-12-23");
   assertEquals(proposal?.value, 650);
   assertEquals(proposal?.liters, undefined);
   assertEquals(proposal?.fullTank, undefined);
   assertEquals(proposal?.kmCurrent, undefined);
+});
+
+Deno.test("intenção estruturada: despesa sem categoria não vira outros", () => {
+  const proposal = proposalFromStructuredIntent(
+    {
+      kind: "montar_lancamento",
+      launch: {
+        kind: "despesa",
+        value: 85,
+        category: null,
+        description: null,
+        station: null,
+        liters: null,
+        fullTank: null,
+        kmCurrent: null,
+        origin: null,
+        destination: null,
+        date: null,
+      },
+      question: null,
+    },
+    {
+      tripId: "11111111-1111-4111-8111-111111111111",
+      tripLabel: "Viagem aberta",
+      today: "2026-12-23",
+    },
+  );
+  assertEquals(proposal, null);
 });
