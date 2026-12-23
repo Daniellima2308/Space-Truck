@@ -91,7 +91,11 @@ function fakeDb(responses: Record<string, unknown[]> = {}) {
     },
     async rpc(name: string, params: Record<string, unknown>) {
       calls.push({ operation: "rpc", rpc: name, params, filters: [], orders: [] });
-      return { data: next(`rpc:${name}`), error: null };
+      const value = next(`rpc:${name}`) as { __error?: string } | null;
+      if (value && typeof value === "object" && "__error" in value) {
+        return { data: null, error: { message: value.__error } };
+      }
+      return { data: value, error: null };
     },
     storage: {
       from(bucket: string) {
@@ -238,6 +242,15 @@ describe("conversa canônica do Bino", () => {
       p_action_id: "a1",
       p_status: "cancelled",
     });
+
+    const expired = fakeDb({
+      "rpc:bino_resolve_pending_action": [
+        { __error: "proposta não está pendente dentro da validade" },
+      ],
+    });
+    await expect(
+      resolvePendingAction(expired.db, USER_ID, "a1", "confirmed"),
+    ).rejects.toThrow("validade");
   });
 
   it("anexo temporário exige caminho dentro da pasta privada do usuário", async () => {
@@ -430,5 +443,7 @@ describe("migration da conversa canônica", () => {
     expect(sql).toContain("bino_usage_events_event_key_idx");
     expect(sql).toContain("allowed_mime_types");
     expect(sql).toContain("a.status = 'expired'");
+    expect(sql).toContain("p_status <> 'expired' AND a.expires_at > now()");
+    expect(sql).toContain("a.user_id = p_user_id");
   });
 });
