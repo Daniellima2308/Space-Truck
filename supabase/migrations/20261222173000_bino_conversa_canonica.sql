@@ -38,6 +38,11 @@ CREATE TABLE IF NOT EXISTS public.bino_conversations (
 
 CREATE INDEX IF NOT EXISTS bino_conversations_user_recent_idx
   ON public.bino_conversations (user_id, status, last_message_at DESC);
+-- Uma única conversa ativa por usuário: aplicativo e WhatsApp compartilham
+-- o mesmo histórico, mesmo em primeiras mensagens simultâneas.
+CREATE UNIQUE INDEX IF NOT EXISTS bino_conversations_one_active_idx
+  ON public.bino_conversations (user_id)
+  WHERE status = 'active';
 
 -- ---------------------------------------------------------------------
 -- Anexos de comprovante (somente imagem; áudio bruto nunca é guardado)
@@ -79,6 +84,13 @@ CREATE INDEX IF NOT EXISTS bino_attachments_user_status_idx
 CREATE INDEX IF NOT EXISTS bino_attachments_expiry_idx
   ON public.bino_attachments (expires_at)
   WHERE status = 'temporary';
+
+-- O bucket privado de comprovantes só aceita imagem, com teto de tamanho:
+-- áudio bruto não entra nem por upload direto do cliente.
+UPDATE storage.buckets
+SET allowed_mime_types = ARRAY['image/jpeg', 'image/png', 'image/webp'],
+    file_size_limit = 10485760
+WHERE id = 'receipts';
 
 -- ---------------------------------------------------------------------
 -- Mensagens da conversa canônica (texto sanitizado; áudio vira transcrição)
@@ -157,6 +169,9 @@ CREATE TABLE IF NOT EXISTS public.bino_usage_events (
     whatsapp_window IS NULL
     OR whatsapp_window IN ('free_24h', 'template_outside')
   ),
+  event_key text CHECK (
+    event_key IS NULL OR char_length(event_key) BETWEEN 8 AND 200
+  ),
   created_at timestamptz NOT NULL DEFAULT now(),
   CHECK (
     (event_type = 'whatsapp_message' AND whatsapp_window IS NOT NULL)
@@ -166,6 +181,10 @@ CREATE TABLE IF NOT EXISTS public.bino_usage_events (
 
 CREATE INDEX IF NOT EXISTS bino_usage_events_user_recent_idx
   ON public.bino_usage_events (user_id, created_at DESC);
+-- Repetição do mesmo evento (resposta perdida) não duplica custo nem contador.
+CREATE UNIQUE INDEX IF NOT EXISTS bino_usage_events_event_key_idx
+  ON public.bino_usage_events (user_id, event_key)
+  WHERE event_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS public.bino_usage_daily (
   user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
@@ -273,11 +292,11 @@ BEGIN
 
   INSERT INTO public.bino_usage_daily (user_id, usage_date)
   VALUES (p_user_id, v_date)
-  ON CONFLICT (user_id, usage_date) DO NOTHING;
+  ON CONFLICT ON CONSTRAINT bino_usage_daily_pkey DO NOTHING;
 
-  SELECT * INTO v_row
-  FROM public.bino_usage_daily
-  WHERE user_id = p_user_id AND usage_date = v_date
+  SELECT d.* INTO v_row
+  FROM public.bino_usage_daily AS d
+  WHERE d.user_id = p_user_id AND d.usage_date = v_date
   FOR UPDATE;
 
   IF v_row.ai_turns >= p_turn_limit
@@ -288,13 +307,16 @@ BEGIN
     RETURN;
   END IF;
 
-  UPDATE public.bino_usage_daily SET
-    ai_turns = ai_turns + 1,
-    audio_turns = audio_turns + CASE WHEN p_media_kind = 'audio' THEN 1 ELSE 0 END,
-    image_turns = image_turns + CASE WHEN p_media_kind = 'image' THEN 1 ELSE 0 END,
+  UPDATE public.bino_usage_daily AS d SET
+    ai_turns = d.ai_turns + 1,
+    audio_turns = d.audio_turns + CASE WHEN p_media_kind = 'audio' THEN 1 ELSE 0 END,
+    image_turns = d.image_turns + CASE WHEN p_media_kind = 'image' THEN 1 ELSE 0 END,
     updated_at = now()
-  WHERE user_id = p_user_id AND usage_date = v_date
-  RETURNING * INTO v_row;
+  WHERE d.user_id = p_user_id AND d.usage_date = v_date
+  RETURNING d.user_id, d.usage_date, d.ai_turns, d.audio_turns,
+    d.image_turns, d.whatsapp_free_messages, d.whatsapp_template_messages,
+    d.input_tokens, d.output_tokens, d.estimated_cost_micro_usd, d.updated_at
+  INTO v_row;
 
   RETURN QUERY SELECT true, v_row.ai_turns, v_row.audio_turns,
     v_row.image_turns, v_date;
@@ -322,7 +344,8 @@ CREATE OR REPLACE FUNCTION public.bino_record_usage(
   p_input_tokens integer DEFAULT 0,
   p_output_tokens integer DEFAULT 0,
   p_estimated_cost_micro_usd bigint DEFAULT 0,
-  p_whatsapp_window text DEFAULT NULL
+  p_whatsapp_window text DEFAULT NULL,
+  p_event_key text DEFAULT NULL
 )
 RETURNS uuid
 LANGUAGE plpgsql
@@ -339,40 +362,116 @@ BEGIN
 
   INSERT INTO public.bino_usage_events (
     user_id, channel, event_type, media_kind, provider, model,
-    input_tokens, output_tokens, estimated_cost_micro_usd, whatsapp_window
+    input_tokens, output_tokens, estimated_cost_micro_usd, whatsapp_window,
+    event_key
   ) VALUES (
     p_user_id, p_channel, p_event_type, p_media_kind, p_provider, p_model,
     GREATEST(p_input_tokens, 0), GREATEST(p_output_tokens, 0),
-    GREATEST(p_estimated_cost_micro_usd, 0), p_whatsapp_window
+    GREATEST(p_estimated_cost_micro_usd, 0), p_whatsapp_window, p_event_key
   )
+  ON CONFLICT (user_id, event_key) WHERE event_key IS NOT NULL DO NOTHING
   RETURNING id INTO v_id;
+
+  IF v_id IS NULL THEN
+    -- Mesmo evento repetido: devolve o registro existente sem somar de novo.
+    SELECT e.id INTO v_id
+    FROM public.bino_usage_events AS e
+    WHERE e.user_id = p_user_id AND e.event_key = p_event_key;
+    RETURN v_id;
+  END IF;
 
   INSERT INTO public.bino_usage_daily (user_id, usage_date)
   VALUES (p_user_id, v_date)
-  ON CONFLICT (user_id, usage_date) DO NOTHING;
+  ON CONFLICT ON CONSTRAINT bino_usage_daily_pkey DO NOTHING;
 
-  UPDATE public.bino_usage_daily SET
-    whatsapp_free_messages = whatsapp_free_messages
+  UPDATE public.bino_usage_daily AS d SET
+    whatsapp_free_messages = d.whatsapp_free_messages
       + CASE WHEN p_whatsapp_window = 'free_24h' THEN 1 ELSE 0 END,
-    whatsapp_template_messages = whatsapp_template_messages
+    whatsapp_template_messages = d.whatsapp_template_messages
       + CASE WHEN p_whatsapp_window = 'template_outside' THEN 1 ELSE 0 END,
-    input_tokens = input_tokens + GREATEST(p_input_tokens, 0),
-    output_tokens = output_tokens + GREATEST(p_output_tokens, 0),
-    estimated_cost_micro_usd = estimated_cost_micro_usd
+    input_tokens = d.input_tokens + GREATEST(p_input_tokens, 0),
+    output_tokens = d.output_tokens + GREATEST(p_output_tokens, 0),
+    estimated_cost_micro_usd = d.estimated_cost_micro_usd
       + GREATEST(p_estimated_cost_micro_usd, 0),
     updated_at = now()
-  WHERE user_id = p_user_id AND usage_date = v_date;
+  WHERE d.user_id = p_user_id AND d.usage_date = v_date;
 
   RETURN v_id;
 END;
 $$;
 
-COMMENT ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text) IS
+COMMENT ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text, text) IS
   'Registra evento de uso do Bino e soma os contadores do dia, separando IA, janela gratuita de 24 horas e modelo pago fora da janela. Somente service_role.';
 
-REVOKE ALL ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text)
+REVOKE ALL ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text, text)
   FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text)
+GRANT EXECUTE ON FUNCTION public.bino_record_usage(uuid, text, text, text, text, text, integer, integer, bigint, text, text)
+  TO service_role;
+
+
+-- ---------------------------------------------------------------------
+-- Gravação atômica de mensagem (somente service_role): valida que a
+-- conversa e o anexo pertencem ao usuário e atualiza a conversa na
+-- mesma transação, sem mensagem órfã em falha parcial.
+-- ---------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.bino_append_message(
+  p_user_id uuid,
+  p_conversation_id uuid,
+  p_channel text,
+  p_role text,
+  p_kind text,
+  p_content text,
+  p_attachment_id uuid DEFAULT NULL,
+  p_metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS public.bino_messages
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_message public.bino_messages%ROWTYPE;
+BEGIN
+  IF p_user_id IS NULL THEN
+    RAISE EXCEPTION 'p_user_id é obrigatório';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM public.bino_conversations AS c
+    WHERE c.id = p_conversation_id AND c.user_id = p_user_id
+  ) THEN
+    RAISE EXCEPTION 'conversa não pertence ao usuário';
+  END IF;
+  IF p_attachment_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM public.bino_attachments AS a
+    WHERE a.id = p_attachment_id AND a.user_id = p_user_id
+  ) THEN
+    RAISE EXCEPTION 'anexo não pertence ao usuário';
+  END IF;
+
+  INSERT INTO public.bino_messages (
+    conversation_id, user_id, channel, role, kind, content,
+    attachment_id, metadata
+  ) VALUES (
+    p_conversation_id, p_user_id, p_channel, p_role, p_kind, p_content,
+    p_attachment_id, COALESCE(p_metadata, '{}'::jsonb)
+  )
+  RETURNING * INTO v_message;
+
+  UPDATE public.bino_conversations AS c
+  SET last_message_at = v_message.created_at,
+      updated_at = v_message.created_at
+  WHERE c.id = p_conversation_id AND c.user_id = p_user_id;
+
+  RETURN v_message;
+END;
+$$;
+
+COMMENT ON FUNCTION public.bino_append_message(uuid, uuid, text, text, text, text, uuid, jsonb) IS
+  'Grava mensagem na conversa canônica de forma atômica, validando dono da conversa e do anexo. Somente service_role.';
+
+REVOKE ALL ON FUNCTION public.bino_append_message(uuid, uuid, text, text, text, text, uuid, jsonb)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.bino_append_message(uuid, uuid, text, text, text, text, uuid, jsonb)
   TO service_role;
 
 -- ---------------------------------------------------------------------
@@ -390,10 +489,14 @@ BEGIN
   SET status = 'expired', resolved_at = now(), updated_at = now()
   WHERE status = 'pending' AND expires_at <= now();
 
+  -- Anexo já marcado como expirado continua elegível até a função
+  -- confirmar a remoção do objeto e marcar como deleted: falha no
+  -- Storage não deixa comprovante órfão sem nova tentativa.
   RETURN QUERY
   UPDATE public.bino_attachments a
   SET status = 'expired', updated_at = now()
-  WHERE a.status = 'temporary' AND a.expires_at <= now()
+  WHERE (a.status = 'temporary' AND a.expires_at <= now())
+     OR a.status = 'expired'
   RETURNING a.id, a.storage_bucket, a.storage_path;
 END;
 $$;

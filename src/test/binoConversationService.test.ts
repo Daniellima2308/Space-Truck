@@ -29,6 +29,7 @@ interface RecordedCall {
   operation: string;
   values?: Record<string, unknown>;
   filters: Array<[string, unknown]>;
+  orders: Array<[string, boolean]>;
   rpc?: string;
   params?: Record<string, unknown>;
 }
@@ -44,7 +45,7 @@ function fakeDb(responses: Record<string, unknown[]> = {}) {
 
   const db = {
     from(table: string) {
-      const call: RecordedCall = { table, operation: "select", filters: [] };
+      const call: RecordedCall = { table, operation: "select", filters: [], orders: [] };
       calls.push(call);
       const query: Record<string, unknown> = {};
       const chain = () => query;
@@ -63,16 +64,33 @@ function fakeDb(responses: Record<string, unknown[]> = {}) {
         call.filters.push([column, value]);
         return query;
       };
-      query.order = chain;
+      query.gt = (column: string, value: unknown) => {
+        call.filters.push([`gt:${column}`, value]);
+        return query;
+      };
+      query.lte = (column: string, value: unknown) => {
+        call.filters.push([`lte:${column}`, value]);
+        return query;
+      };
+      query.order = (column: string, options: { ascending: boolean }) => {
+        call.orders.push([column, options.ascending]);
+        return query;
+      };
       query.limit = chain;
-      query.maybeSingle = async () => ({ data: next(table), error: null });
-      query.single = async () => ({ data: next(table), error: null });
-      query.then = (resolve: (value: unknown) => void) =>
-        resolve({ data: next(table), error: null });
+      const respond = () => {
+        const value = next(table) as { __error?: string } | null;
+        if (value && typeof value === "object" && "__error" in value) {
+          return { data: null, error: { message: value.__error } };
+        }
+        return { data: value, error: null };
+      };
+      query.maybeSingle = async () => respond();
+      query.single = async () => respond();
+      query.then = (resolve: (value: unknown) => void) => resolve(respond());
       return query;
     },
     async rpc(name: string, params: Record<string, unknown>) {
-      calls.push({ operation: "rpc", rpc: name, params, filters: [] });
+      calls.push({ operation: "rpc", rpc: name, params, filters: [], orders: [] });
       return { data: next(`rpc:${name}`), error: null };
     },
     storage: {
@@ -84,6 +102,7 @@ function fakeDb(responses: Record<string, unknown[]> = {}) {
               table: bucket,
               values: { paths },
               filters: [],
+              orders: [],
             });
             return { data: paths, error: null };
           },
@@ -126,6 +145,16 @@ describe("conversa canônica do Bino", () => {
     });
   });
 
+  it("criação simultânea reaproveita a conversa ativa que venceu a corrida", async () => {
+    const existing = { id: CONVERSATION_ID, user_id: USER_ID, status: "active" };
+    const { db } = fakeDb({
+      bino_conversations: [null, { __error: "duplicate key" }, existing],
+    });
+    await expect(
+      getOrCreateActiveConversation(db, USER_ID, "app"),
+    ).resolves.toEqual(existing);
+  });
+
   it("histórico recente volta em ordem cronológica e filtrado pelo dono", async () => {
     const rows = [
       { id: "2", content: "segunda" },
@@ -139,17 +168,17 @@ describe("conversa canônica do Bino", () => {
       "conversation_id",
       CONVERSATION_ID,
     ]);
+    expect(calls[0].orders).toContainEqual(["created_at", false]);
   });
 
-  it("mensagem gravada atualiza a conversa e rejeita texto vazio", async () => {
+  it("mensagem gravada usa a transação e rejeita texto vazio", async () => {
     const message = {
       id: "m1",
       conversation_id: CONVERSATION_ID,
       created_at: "2026-12-22T20:00:00.000Z",
     };
     const { db, calls } = fakeDb({
-      bino_messages: [message],
-      bino_conversations: [[{ id: CONVERSATION_ID }]],
+      "rpc:bino_append_message": [message],
     });
     await appendMessage(db, USER_ID, {
       conversationId: CONVERSATION_ID,
@@ -158,12 +187,13 @@ describe("conversa canônica do Bino", () => {
       kind: "audio_transcript",
       content: "  abasteci 300 reais  ",
     });
-    expect(calls[0].values).toMatchObject({
-      user_id: USER_ID,
-      kind: "audio_transcript",
-      content: "abasteci 300 reais",
+    expect(calls[0].rpc).toBe("bino_append_message");
+    expect(calls[0].params).toMatchObject({
+      p_user_id: USER_ID,
+      p_conversation_id: CONVERSATION_ID,
+      p_kind: "audio_transcript",
+      p_content: "abasteci 300 reais",
     });
-    expect(calls[1].operation).toBe("update");
 
     await expect(
       appendMessage(db, USER_ID, {
@@ -178,7 +208,8 @@ describe("conversa canônica do Bino", () => {
   it("proposta pendente nasce com validade curta e idempotência", async () => {
     const now = new Date("2026-12-22T20:00:00.000Z");
     const { db, calls } = fakeDb({
-      bino_pending_actions: [{ id: "a1", status: "pending" }],
+      bino_pending_actions: [null, { id: "a1", status: "pending" }],
+      bino_conversations: [{ id: CONVERSATION_ID }],
     });
     await createPendingAction(db, USER_ID, {
       conversationId: CONVERSATION_ID,
@@ -188,7 +219,8 @@ describe("conversa canônica do Bino", () => {
       idempotencyKey: "chave-unica-1",
       now,
     });
-    expect(calls[0].values).toMatchObject({
+    const insert = calls.find((call) => call.operation === "insert");
+    expect(insert?.values).toMatchObject({
       user_id: USER_ID,
       idempotency_key: "chave-unica-1",
       expires_at: "2026-12-22T20:30:00.000Z",
@@ -196,16 +228,29 @@ describe("conversa canônica do Bino", () => {
   });
 
   it("resolver proposta só toca linha pendente do próprio usuário", async () => {
-    const { db, calls } = fakeDb({ bino_pending_actions: [[{ id: "a1" }]] });
-    await resolvePendingAction(db, USER_ID, "a1", "cancelled");
+    const now = new Date("2026-12-22T20:00:00.000Z");
+    const { db, calls } = fakeDb({
+      bino_pending_actions: [[{ id: "a1", attachment_id: null }]],
+    });
+    await resolvePendingAction(db, USER_ID, "a1", "cancelled", undefined, now);
     expect(calls[0].filters).toContainEqual(["user_id", USER_ID]);
     expect(calls[0].filters).toContainEqual(["status", "pending"]);
+    expect(calls[0].filters).toContainEqual([
+      "gt:expires_at",
+      now.toISOString(),
+    ]);
     expect(calls[0].values).toMatchObject({ status: "cancelled" });
+
+    const empty = fakeDb({ bino_pending_actions: [[]] });
+    await expect(
+      resolvePendingAction(empty.db, USER_ID, "a1", "confirmed", undefined, now),
+    ).rejects.toThrow();
   });
 
   it("anexo temporário exige caminho dentro da pasta privada do usuário", async () => {
     const { db, calls } = fakeDb({
       bino_attachments: [{ id: "f1", status: "temporary" }],
+      bino_conversations: [{ id: CONVERSATION_ID }],
     });
     await registerTemporaryAttachment(db, USER_ID, {
       conversationId: CONVERSATION_ID,
@@ -214,7 +259,8 @@ describe("conversa canônica do Bino", () => {
       sizeBytes: 12345,
       now: new Date("2026-12-22T20:00:00.000Z"),
     });
-    expect(calls[0].values).toMatchObject({
+    const insert = calls.find((call) => call.operation === "insert");
+    expect(insert?.values).toMatchObject({
       kind: "receipt_image",
       storage_bucket: "receipts",
       status: "temporary",
@@ -233,6 +279,7 @@ describe("conversa canônica do Bino", () => {
   it("vincular anexo remove a validade e fixa o lançamento", async () => {
     const { db, calls } = fakeDb({ bino_attachments: [[{ id: "f1" }]] });
     await linkAttachment(db, USER_ID, "f1", "fuelings", "lancamento-1");
+    expect(calls[0].filters).toContainEqual(["status", "temporary"]);
     expect(calls[0].values).toMatchObject({
       status: "linked",
       linked_table: "fuelings",
@@ -245,8 +292,16 @@ describe("conversa canônica do Bino", () => {
     const { db, calls } = fakeDb({
       "rpc:bino_expire_stale": [
         [
-          { storage_bucket: "receipts", storage_path: `${USER_ID}/a.jpg` },
-          { storage_bucket: "receipts", storage_path: `${USER_ID}/b.jpg` },
+          {
+            attachment_id: "f1",
+            storage_bucket: "receipts",
+            storage_path: `${USER_ID}/a.jpg`,
+          },
+          {
+            attachment_id: "f2",
+            storage_bucket: "receipts",
+            storage_path: `${USER_ID}/b.jpg`,
+          },
         ],
       ],
     });
@@ -254,6 +309,12 @@ describe("conversa canônica do Bino", () => {
     const removal = calls.find((call) => call.operation === "storage.remove");
     expect(removal?.table).toBe("receipts");
     expect(removal?.values?.paths).toHaveLength(2);
+    const marked = calls.filter(
+      (call) =>
+        call.table === "bino_attachments" && call.operation === "update",
+    );
+    expect(marked).toHaveLength(2);
+    expect(marked[0].values).toMatchObject({ status: "deleted" });
   });
 
   it("consumo de turno usa o contador atômico com os tetos aprovados", async () => {
@@ -290,6 +351,7 @@ describe("conversa canônica do Bino", () => {
   it("telemetria separa custo de IA, janela gratuita e modelo pago", async () => {
     const { db, calls } = fakeDb({ "rpc:bino_record_usage": ["e1", "e2"] });
     await recordAiUsage(db, USER_ID, {
+      eventKey: "turno-0001",
       channel: "whatsapp",
       mediaKind: "image",
       provider: "gemini",
@@ -298,15 +360,17 @@ describe("conversa canônica do Bino", () => {
       outputTokens: 180,
       estimatedCostMicroUsd: 1145,
     });
-    await recordWhatsAppMessage(db, USER_ID, "free_24h");
+    await recordWhatsAppMessage(db, USER_ID, "free_24h", "msg-0001");
     expect(calls[0].params).toMatchObject({
       p_event_type: "ai_turn",
       p_whatsapp_window: null,
+      p_event_key: "turno-0001",
       p_estimated_cost_micro_usd: 1145,
     });
     expect(calls[1].params).toMatchObject({
       p_event_type: "whatsapp_message",
       p_whatsapp_window: "free_24h",
+      p_event_key: "msg-0001",
       p_estimated_cost_micro_usd: 0,
     });
   });
@@ -357,12 +421,20 @@ describe("migration da conversa canônica", () => {
       "bino_consume_ai_turn",
       "bino_record_usage",
       "bino_expire_stale",
+      "bino_append_message",
     ]) {
       expect(sql).toContain(`CREATE OR REPLACE FUNCTION public.${fn}`);
     }
-    expect(sql.match(/GRANT EXECUTE ON FUNCTION public\.bino_/g)).toHaveLength(3);
+    expect(
+      sql.match(/GRANT EXECUTE ON FUNCTION public\.bino_[^;]*TO service_role/g),
+    ).toHaveLength(4);
     expect(sql).not.toMatch(/GRANT EXECUTE[^;]*TO (anon|authenticated)/);
     expect(sql).toContain("whatsapp_free_messages");
     expect(sql).toContain("whatsapp_template_messages");
+    expect(sql).toContain("bino_conversations_one_active_idx");
+    expect(sql).toContain("ON CONFLICT ON CONSTRAINT bino_usage_daily_pkey");
+    expect(sql).toContain("bino_usage_events_event_key_idx");
+    expect(sql).toContain("allowed_mime_types");
+    expect(sql).toContain("a.status = 'expired'");
   });
 });

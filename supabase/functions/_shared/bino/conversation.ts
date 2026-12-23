@@ -50,6 +50,8 @@ export interface BinoDbQuery<T> extends PromiseLike<BinoDbResult<T>> {
   insert(values: Record<string, unknown>): BinoDbQuery<T>;
   update(values: Record<string, unknown>): BinoDbQuery<T>;
   eq(column: string, value: unknown): BinoDbQuery<T>;
+  gt(column: string, value: unknown): BinoDbQuery<T>;
+  lte(column: string, value: unknown): BinoDbQuery<T>;
   order(column: string, options: { ascending: boolean }): BinoDbQuery<T>;
   limit(count: number): BinoDbQuery<T>;
   maybeSingle(): PromiseLike<BinoDbResult<T>>;
@@ -171,7 +173,50 @@ export async function getOrCreateActiveConversation(
 ): Promise<BinoConversation> {
   const existing = await getActiveConversation(db, userId);
   if (existing) return existing;
-  return createConversation(db, userId, channel);
+  try {
+    return await createConversation(db, userId, channel);
+  } catch (error) {
+    // Primeira mensagem simultânea no aplicativo e no WhatsApp: o índice
+    // único de conversa ativa faz a segunda criação falhar; reaproveita a
+    // conversa que a outra chamada acabou de criar.
+    const raced = await getActiveConversation(db, userId);
+    if (raced) return raced;
+    throw error;
+  }
+}
+
+async function assertConversationOwned(
+  db: BinoDb,
+  userId: string,
+  conversationId: string,
+): Promise<void> {
+  const result = await db
+    .from("bino_conversations")
+    .select("id")
+    .eq("id", conversationId)
+    .eq("user_id", userId)
+    .limit(1)
+    .maybeSingle();
+  if (!unwrap(result, "validar conversa do usuário")) {
+    throw new Error("conversa não pertence ao usuário");
+  }
+}
+
+async function assertAttachmentOwned(
+  db: BinoDb,
+  userId: string,
+  attachmentId: string,
+): Promise<void> {
+  const result = await db
+    .from("bino_attachments")
+    .select("id")
+    .eq("id", attachmentId)
+    .eq("user_id", userId)
+    .limit(1)
+    .maybeSingle();
+  if (!unwrap(result, "validar anexo do usuário")) {
+    throw new Error("anexo não pertence ao usuário");
+  }
 }
 
 export async function listRecentMessages(
@@ -210,29 +255,19 @@ export async function appendMessage(
   assertValidatedUserId(userId);
   const content = input.content.trim().slice(0, 8000);
   if (!content) throw new Error("mensagem vazia não entra na conversa");
-  const result = await db
-    .from("bino_messages")
-    .insert({
-      conversation_id: input.conversationId,
-      user_id: userId,
-      channel: input.channel,
-      role: input.role,
-      kind: input.kind ?? "text",
-      content,
-      attachment_id: input.attachmentId ?? null,
-      metadata: input.metadata ?? {},
-    })
-    .select("*")
-    .single();
-  const message = unwrap<BinoMessage>(result, "gravar mensagem");
-  const touched = await db
-    .from("bino_conversations")
-    .update({ last_message_at: message.created_at, updated_at: message.created_at })
-    .eq("id", input.conversationId)
-    .eq("user_id", userId)
-    .select("id");
-  unwrap(touched, "atualizar conversa");
-  return message;
+  // RPC transacional: valida dono da conversa e do anexo e atualiza a
+  // conversa na mesma transação, sem mensagem órfã em falha parcial.
+  const result = await db.rpc("bino_append_message", {
+    p_user_id: userId,
+    p_conversation_id: input.conversationId,
+    p_channel: input.channel,
+    p_role: input.role,
+    p_kind: input.kind ?? "text",
+    p_content: content,
+    p_attachment_id: input.attachmentId ?? null,
+    p_metadata: input.metadata ?? {},
+  });
+  return unwrap<BinoMessage>(result, "gravar mensagem");
 }
 
 export interface CreatePendingActionInput {
@@ -255,6 +290,43 @@ export async function createPendingAction(
   const now = input.now ?? new Date();
   const ttl = input.ttlMinutes ?? BINO_PENDING_TTL_MINUTES;
   const expiresAt = new Date(now.getTime() + ttl * 60_000).toISOString();
+
+  // Repetição da mesma solicitação devolve a proposta já criada.
+  const existingResult = await db
+    .from("bino_pending_actions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("idempotency_key", input.idempotencyKey)
+    .limit(1)
+    .maybeSingle();
+  const existing = unwrap<BinoPendingAction | null>(
+    existingResult,
+    "ler proposta pela chave de idempotência",
+  );
+  if (existing) return existing;
+
+  await assertConversationOwned(db, userId, input.conversationId);
+  if (input.attachmentId) {
+    await assertAttachmentOwned(db, userId, input.attachmentId);
+    // A foto acompanha a validade da proposta que a usa: não vence antes
+    // da confirmação nem fica guardada depois dela.
+    const extended = await db
+      .from("bino_attachments")
+      .update({ expires_at: expiresAt, updated_at: now.toISOString() })
+      .eq("id", input.attachmentId)
+      .eq("user_id", userId)
+      .eq("status", "temporary")
+      .gt("expires_at", now.toISOString())
+      .select("id");
+    const rows = unwrap<Array<{ id: string }> | null>(
+      extended,
+      "alinhar validade do anexo à proposta",
+    );
+    if (!rows || rows.length === 0) {
+      throw new Error("anexo não está mais disponível para a proposta");
+    }
+  }
+
   const result = await db
     .from("bino_pending_actions")
     .insert({
@@ -269,6 +341,20 @@ export async function createPendingAction(
     })
     .select("*")
     .single();
+  if (result.error) {
+    const racedResult = await db
+      .from("bino_pending_actions")
+      .select("*")
+      .eq("user_id", userId)
+      .eq("idempotency_key", input.idempotencyKey)
+      .limit(1)
+      .maybeSingle();
+    const raced = unwrap<BinoPendingAction | null>(
+      racedResult,
+      "ler proposta pela chave de idempotência",
+    );
+    if (raced) return raced;
+  }
   return unwrap<BinoPendingAction>(result, "criar proposta pendente");
 }
 
@@ -276,6 +362,7 @@ export async function getPendingAction(
   db: BinoDb,
   userId: string,
   conversationId: string,
+  now = new Date(),
 ): Promise<BinoPendingAction | null> {
   assertValidatedUserId(userId);
   const result = await db
@@ -284,6 +371,7 @@ export async function getPendingAction(
     .eq("user_id", userId)
     .eq("conversation_id", conversationId)
     .eq("status", "pending")
+    .gt("expires_at", now.toISOString())
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -299,7 +387,7 @@ export async function resolvePendingAction(
   now = new Date(),
 ): Promise<void> {
   assertValidatedUserId(userId);
-  const result = await db
+  let query = db
     .from("bino_pending_actions")
     .update({
       status,
@@ -309,9 +397,34 @@ export async function resolvePendingAction(
     })
     .eq("id", actionId)
     .eq("user_id", userId)
-    .eq("status", "pending")
-    .select("id");
-  unwrap(result, "resolver proposta pendente");
+    .eq("status", "pending");
+  // Confirmar ou cancelar só vale dentro da validade; expirar só vale
+  // depois dela. A limpeza não é quem impede confirmação vencida.
+  query =
+    status === "expired"
+      ? query.lte("expires_at", now.toISOString())
+      : query.gt("expires_at", now.toISOString());
+  const result = await query.select("id, attachment_id");
+  const rows = unwrap<Array<{ id: string; attachment_id: string | null }> | null>(
+    result,
+    "resolver proposta pendente",
+  );
+  if (!rows || rows.length === 0) {
+    throw new Error("proposta não está pendente dentro da validade");
+  }
+  const attachmentId = rows[0].attachment_id;
+  if (attachmentId && status !== "confirmed") {
+    // Cancelou ou venceu: a foto temporária vence junto e entra na
+    // limpeza, sem esperar o prazo original do anexo.
+    const expired = await db
+      .from("bino_attachments")
+      .update({ expires_at: now.toISOString(), updated_at: now.toISOString() })
+      .eq("id", attachmentId)
+      .eq("user_id", userId)
+      .eq("status", "temporary")
+      .select("id");
+    unwrap(expired, "vencer anexo da proposta resolvida");
+  }
 }
 
 export interface RegisterAttachmentInput {
@@ -332,6 +445,9 @@ export async function registerTemporaryAttachment(
   assertValidatedUserId(userId);
   if (!input.storagePath.startsWith(`${userId}/`)) {
     throw new Error("anexo fora da pasta privada do usuário");
+  }
+  if (input.conversationId) {
+    await assertConversationOwned(db, userId, input.conversationId);
   }
   const now = input.now ?? new Date();
   const ttl = input.ttlMinutes ?? BINO_PENDING_TTL_MINUTES;
@@ -374,8 +490,16 @@ export async function linkAttachment(
     })
     .eq("id", attachmentId)
     .eq("user_id", userId)
+    .eq("status", "temporary")
+    .gt("expires_at", now.toISOString())
     .select("id");
-  unwrap(result, "vincular anexo ao lançamento");
+  const rows = unwrap<Array<{ id: string }> | null>(
+    result,
+    "vincular anexo ao lançamento",
+  );
+  if (!rows || rows.length === 0) {
+    throw new Error("anexo não está mais disponível para vínculo");
+  }
 }
 
 // Expira propostas e anexos temporários vencidos e apaga os objetos do
@@ -383,21 +507,37 @@ export async function linkAttachment(
 export async function expireStale(db: BinoDb): Promise<number> {
   const result = await db.rpc("bino_expire_stale", {});
   const rows =
-    unwrap<Array<{ storage_bucket: string; storage_path: string }> | null>(
-      result,
-      "expirar propostas e anexos",
-    ) ?? [];
-  const byBucket = new Map<string, string[]>();
+    unwrap<
+      Array<{
+        attachment_id: string;
+        storage_bucket: string;
+        storage_path: string;
+      }> | null
+    >(result, "expirar propostas e anexos") ?? [];
+  const byBucket = new Map<string, typeof rows>();
   for (const row of rows) {
-    const paths = byBucket.get(row.storage_bucket) ?? [];
-    paths.push(row.storage_path);
-    byBucket.set(row.storage_bucket, paths);
+    const bucketRows = byBucket.get(row.storage_bucket) ?? [];
+    bucketRows.push(row);
+    byBucket.set(row.storage_bucket, bucketRows);
   }
   let removed = 0;
-  for (const [bucket, paths] of byBucket) {
-    const removal = await db.storage.from(bucket).remove(paths);
+  for (const [bucket, bucketRows] of byBucket) {
+    const removal = await db.storage
+      .from(bucket)
+      .remove(bucketRows.map((row) => row.storage_path));
+    // Se a remoção falhar, o anexo continua expirado e elegível para a
+    // próxima tentativa; só vira deleted depois da confirmação.
     unwrap(removal, "apagar anexo expirado do bucket privado");
-    removed += paths.length;
+    for (const row of bucketRows) {
+      const marked = await db
+        .from("bino_attachments")
+        .update({ status: "deleted", updated_at: new Date().toISOString() })
+        .eq("id", row.attachment_id)
+        .eq("status", "expired")
+        .select("id");
+      unwrap(marked, "marcar anexo expirado como removido");
+    }
+    removed += bucketRows.length;
   }
   return removed;
 }
@@ -441,6 +581,9 @@ export async function consumeAiTurn(
 }
 
 export interface RecordAiUsageInput {
+  // Chave única do evento: repetição após resposta perdida não duplica
+  // custo nem contador.
+  eventKey: string;
   channel: BinoChannel;
   mediaKind: BinoMediaKind;
   provider?: string | null;
@@ -470,6 +613,7 @@ export async function recordAiUsage(
       Math.trunc(input.estimatedCostMicroUsd ?? 0),
     ),
     p_whatsapp_window: null,
+    p_event_key: input.eventKey,
   });
   unwrap(result, "registrar uso de IA");
 }
@@ -481,6 +625,7 @@ export async function recordWhatsAppMessage(
   db: BinoDb,
   userId: string,
   window: "free_24h" | "template_outside",
+  eventKey: string,
 ): Promise<void> {
   assertValidatedUserId(userId);
   const result = await db.rpc("bino_record_usage", {
@@ -494,6 +639,7 @@ export async function recordWhatsAppMessage(
     p_output_tokens: 0,
     p_estimated_cost_micro_usd: 0,
     p_whatsapp_window: window,
+    p_event_key: eventKey,
   });
   unwrap(result, "registrar mensagem do WhatsApp");
 }
