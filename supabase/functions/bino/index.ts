@@ -1569,7 +1569,16 @@ function isCollectionQuestion(text: string): boolean {
     return true;
   }
   // Pergunta dinâmica do valor borrado da notinha.
-  return /O valor é R\$ [\d.,]+ mesmo\? Se não for, me fala o valor certo\.$/
+  if (
+    /O valor é R\$ [\d.,]+ mesmo\? Se não for, me fala o valor certo\.$/
+      .test(trimmed)
+  ) {
+    return true;
+  }
+  // Despesa entendida pelo orquestrador sem categoria: o valor
+  // validado vai na pergunta para não se perder quando ele foi dito
+  // por extenso e o parser determinístico reconstruir a coleta.
+  return /Anotado o valor de R\$ [\d.,]+\. Foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\?$/
     .test(trimmed);
 }
 
@@ -1619,6 +1628,23 @@ export function launchFlow(
     }
     for (const message of segment) {
       if (message.role === "bino") {
+        const structuredExpense = message.text.match(
+          /Anotado o valor de (R\$ [\d.,]+)\. Foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\?$/,
+        );
+        if (structuredExpense) {
+          const value = parseMoneyValue(structuredExpense[1]);
+          if (value !== null) {
+            draft = {
+              ...draft,
+              kind: "despesa",
+              value,
+              uncertainValue: undefined,
+              category: undefined,
+              description: undefined,
+            };
+          }
+          continue;
+        }
         const seeded = parseReceiptSummary(message.text);
         // Resumo de notinha nova substitui o rascunho inteiro, não
         // mescla: campo que a foto nova não leu (litros, posto,
@@ -5740,6 +5766,23 @@ async function recordPersistentUsage(
   }
 }
 
+export function structuredExpenseCategoryQuestion(
+  intent: BinoStructuredIntent,
+): string | null {
+  if (intent.kind !== "montar_lancamento" || !intent.launch) return null;
+  const launch = intent.launch;
+  if (
+    launch.kind !== "despesa" || launch.value === null ||
+    !Number.isFinite(launch.value) || launch.value <= 0 ||
+    launch.value > MAX_PROPOSAL_VALUE ||
+    (launch.category &&
+      (EXPENSE_CATEGORIES as readonly string[]).includes(launch.category))
+  ) {
+    return null;
+  }
+  return `Anotado o valor de ${formatBRL(round2(launch.value))}. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?`;
+}
+
 // Intenção estruturada validada vira o mesmo cartão determinístico de
 // sempre. Viagem e identidade vêm do servidor; campo ausente continua
 // ausente no cartão, sem quilômetro histórico e sem tanque assumido.
@@ -6739,16 +6782,9 @@ export async function handleRequest(req: Request): Promise<Response> {
       if (turn.ok && !proposal) {
         if (tripContext) {
           proposal = proposalFromStructuredIntent(turn.intent, tripContext);
-          if (
-            !proposal && turn.intent.kind === "montar_lancamento" &&
-            turn.intent.launch?.kind === "despesa" &&
-            (!turn.intent.launch.category ||
-              !(EXPENSE_CATEGORIES as readonly string[]).includes(
-                turn.intent.launch.category,
-              ))
-          ) {
+          if (!proposal) {
             deterministicSuffix =
-              "Anotado o valor. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?";
+              structuredExpenseCategoryQuestion(turn.intent) ?? undefined;
           }
         } else if (turn.intent.kind === "montar_lancamento") {
           deterministicSuffix =

@@ -58,6 +58,7 @@ import {
   parseMoneyValue,
   parseTankLevelQuestion,
   proposalFromStructuredIntent,
+  structuredExpenseCategoryQuestion,
   parseProposal,
   proposalFromDraft,
   PX_CLOSE_BEEP_DURATION_MS,
@@ -6537,4 +6538,46 @@ Deno.test("intenção estruturada: despesa sem categoria não vira outros", () =
     },
   );
   assertEquals(proposal, null);
+});
+
+Deno.test("intenção estruturada: categoria ausente preserva valor por extenso", () => {
+  const intent = {
+    kind: "montar_lancamento" as const,
+    launch: {
+      kind: "despesa" as const,
+      value: 85,
+      category: null,
+      description: null,
+      station: null,
+      liters: null,
+      fullTank: null,
+      kmCurrent: null,
+      origin: null,
+      destination: null,
+      date: null,
+    },
+    question: null,
+  };
+  const question = structuredExpenseCategoryQuestion(intent);
+  assertEquals(
+    question,
+    "Anotado o valor de R$ 85,00. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?",
+  );
+  const flow = launchFlow("alimentação", [
+    { role: "user", text: "gastei oitenta e cinco reais" },
+    { role: "bino", text: `Entendi.\n\n${question}` },
+  ]);
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
+    assertEquals(flow.draft.kind, "despesa");
+    assertEquals(flow.draft.value, 85);
+    assertEquals(flow.draft.category, "alimentacao");
+  }
+  assertEquals(
+    structuredExpenseCategoryQuestion({
+      ...intent,
+      launch: { ...intent.launch, value: null },
+    }),
+    null,
+  );
 });
