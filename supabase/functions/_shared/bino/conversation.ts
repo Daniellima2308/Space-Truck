@@ -378,6 +378,25 @@ export async function getPendingAction(
   return unwrap<BinoPendingAction | null>(result, "ler proposta pendente");
 }
 
+export async function getPendingActionByIdempotencyKey(
+  db: BinoDb,
+  userId: string,
+  idempotencyKey: string,
+): Promise<BinoPendingAction | null> {
+  assertValidatedUserId(userId);
+  const result = await db
+    .from("bino_pending_actions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("idempotency_key", idempotencyKey)
+    .limit(1)
+    .maybeSingle();
+  return unwrap<BinoPendingAction | null>(
+    result,
+    "ler proposta pela chave de idempotência",
+  );
+}
+
 export async function resolvePendingAction(
   db: BinoDb,
   userId: string,
@@ -548,6 +567,36 @@ export async function consumeAiTurn(
     p_image_limit: BINO_DAILY_IMAGE_LIMIT,
   });
   return parseAiTurnAllowance(unwrap(result, "consumir turno de IA"));
+}
+
+// Estorno de falha definitiva de configuração: devolve o turno e o
+// subteto de mídia sem apagar o evento de telemetria já registrado.
+export async function refundAiTurn(
+  db: BinoDb,
+  userId: string,
+  mediaKind: BinoMediaKind,
+  allowance: AiTurnAllowance,
+): Promise<void> {
+  assertValidatedUserId(userId);
+  if (!allowance.allowed || !allowance.usageDate) return;
+  const values: Record<string, unknown> = {
+    ai_turns: Math.max(0, allowance.aiTurns - 1),
+    updated_at: new Date().toISOString(),
+  };
+  if (mediaKind === "audio") {
+    values.audio_turns = Math.max(0, allowance.audioTurns - 1);
+  }
+  if (mediaKind === "image") {
+    values.image_turns = Math.max(0, allowance.imageTurns - 1);
+  }
+  const result = await db
+    .from("bino_usage_daily")
+    .update(values)
+    .eq("user_id", userId)
+    .eq("usage_date", allowance.usageDate)
+    .eq("ai_turns", allowance.aiTurns)
+    .select("user_id");
+  unwrap(result, "estornar turno de IA");
 }
 
 export interface RecordAiUsageInput {
