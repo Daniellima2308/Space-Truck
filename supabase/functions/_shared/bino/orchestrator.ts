@@ -1,0 +1,314 @@
+// Orquestrador estruturado único do Bino (aplicativo + WhatsApp).
+//
+// Uma chamada ao modelo por turno de conversa. O modelo apenas conversa
+// e propõe uma intenção estruturada; quem valida, calcula, confirma e
+// grava é o código determinístico do canal. Nenhuma intenção carrega
+// user_id, viagem ou veículo: identidade e referências reais são
+// resolvidas pelo servidor com a identidade já validada.
+
+import { formatLiveContext, type LiveContextSnapshot } from "./context.ts";
+import type { BinoHistoryMessage } from "./persona.ts";
+import { removeTrailingClosingPhrase } from "./persona.ts";
+import { sanitizeText } from "./rules.ts";
+import type {
+  AiTurnAllowance,
+  BinoChannel,
+  BinoMediaKind,
+  RecordAiUsageInput,
+} from "./conversation.ts";
+
+export const BINO_INTENT_KINDS = [
+  "conversa",
+  "montar_lancamento",
+  "corrigir_ou_desfazer",
+  "gerir_viagem",
+  "consultar_viagem_e_financeiro",
+  "simular_frete",
+  "atendimento_humano",
+  "pergunta",
+] as const;
+
+export type BinoIntentKind = (typeof BINO_INTENT_KINDS)[number];
+
+export interface BinoStructuredLaunch {
+  kind: "despesa" | "abastecimento" | "frete" | null;
+  value: number | null;
+  category: string | null;
+  description: string | null;
+  station: string | null;
+  // Ausência continua ausência: nunca preencher com histórico, nunca
+  // assumir parcial e nunca bloquear só para interrogar o motorista.
+  liters: number | null;
+  fullTank: boolean | null;
+  kmCurrent: number | null;
+  origin: string | null;
+  destination: string | null;
+  date: string | null;
+}
+
+export interface BinoStructuredIntent {
+  kind: BinoIntentKind;
+  launch: BinoStructuredLaunch | null;
+  question: string | null;
+}
+
+export interface BinoModelUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+}
+
+export interface BinoModelResult {
+  ok: boolean;
+  text?: string;
+  provider?: string;
+  model?: string;
+  status?: number;
+  reason?: string;
+  reasonCode?: string;
+  attempts?: string[];
+  usage?: BinoModelUsage;
+}
+
+export interface OrchestratorTurnInput {
+  channel: BinoChannel;
+  mediaKind: BinoMediaKind;
+  message: string;
+  context: LiveContextSnapshot;
+  history?: BinoHistoryMessage[];
+  eventKey: string;
+}
+
+export interface OrchestratorDeps {
+  consumeTurn: (mediaKind: BinoMediaKind) => Promise<AiTurnAllowance>;
+  recordUsage: (input: RecordAiUsageInput) => Promise<void>;
+  callModel: (
+    prompt: string,
+    history: BinoHistoryMessage[],
+  ) => Promise<BinoModelResult>;
+}
+
+export type OrchestratorTurnResult =
+  | {
+    ok: true;
+    reply: string;
+    intent: BinoStructuredIntent;
+    provider?: string;
+    model?: string;
+    attempts?: string[];
+    allowance: AiTurnAllowance;
+  }
+  | {
+    ok: false;
+    reason: string;
+    reasonCode: string;
+    status: number;
+    allowance?: AiTurnAllowance;
+    provider?: string;
+    model?: string;
+    attempts?: string[];
+  };
+
+function cleanText(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
+  const text = sanitizeText(value).text.replace(/\s+/g, " ").trim().slice(0, max);
+  return text || null;
+}
+
+function cleanNumber(
+  value: unknown,
+  minExclusive: number,
+  max: number,
+): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value <= minExclusive || value > max) return null;
+  return Math.round(value * 100) / 100;
+}
+
+function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const record = value as Record<string, unknown>;
+  const kind = record.kind === "despesa" ||
+      record.kind === "abastecimento" || record.kind === "frete"
+    ? record.kind
+    : null;
+  const date = typeof record.date === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+    ? record.date
+    : null;
+  return {
+    kind,
+    value: cleanNumber(record.value, 0, 1_000_000),
+    category: cleanText(record.category, 40),
+    description: cleanText(record.description, 120),
+    station: cleanText(record.station, 80),
+    liters: cleanNumber(record.liters, 0, 10_000),
+    fullTank: typeof record.fullTank === "boolean" ? record.fullTank : null,
+    kmCurrent: cleanNumber(record.kmCurrent, 0, 9_999_999),
+    origin: cleanText(record.origin, 80),
+    destination: cleanText(record.destination, 80),
+    date,
+  };
+}
+
+export function parseStructuredIntent(
+  rawText: string,
+): { reply: string; intent: BinoStructuredIntent } {
+  const fallbackReply = sanitizeText(
+    removeTrailingClosingPhrase(rawText),
+  ).text.trim();
+  const start = rawText.indexOf("{");
+  const end = rawText.lastIndexOf("}");
+  if (start < 0 || end <= start) {
+    return {
+      reply: fallbackReply,
+      intent: { kind: "conversa", launch: null, question: null },
+    };
+  }
+  try {
+    const parsed = JSON.parse(rawText.slice(start, end + 1)) as Record<
+      string,
+      unknown
+    >;
+    const reply = cleanText(parsed.reply, 4000) ?? "";
+    const intentRecord = parsed.intent && typeof parsed.intent === "object" &&
+        !Array.isArray(parsed.intent)
+      ? parsed.intent as Record<string, unknown>
+      : {};
+    const kind = (BINO_INTENT_KINDS as readonly string[]).includes(
+        String(intentRecord.kind),
+      )
+      ? intentRecord.kind as BinoIntentKind
+      : "conversa";
+    return {
+      reply: sanitizeText(removeTrailingClosingPhrase(reply)).text.trim() ||
+        fallbackReply,
+      intent: {
+        kind,
+        launch: cleanLaunch(intentRecord.launch),
+        question: cleanText(intentRecord.question, 300),
+      },
+    };
+  } catch {
+    return {
+      reply: fallbackReply,
+      intent: { kind: "conversa", launch: null, question: null },
+    };
+  }
+}
+
+export function buildOrchestratorPrompt(input: OrchestratorTurnInput): string {
+  const channelRule = input.channel === "whatsapp"
+    ? "Canal WhatsApp: frases curtas, termos de estrada compreensíveis e sem siglas fechadas de rádio, salvo se o motorista usar primeiro. Botões de confirmação são mostrados pelo sistema quando houver escrita."
+    : "Canal aplicativo: o cartão de confirmação é mostrado pelo sistema quando houver escrita.";
+  return [
+    formatLiveContext(input.context),
+    channelRule,
+    "Responda somente com JSON válido neste formato:",
+    '{"reply":"resposta curta em português do Brasil, somente com você","intent":{"kind":"conversa|montar_lancamento|corrigir_ou_desfazer|gerir_viagem|consultar_viagem_e_financeiro|simular_frete|atendimento_humano|pergunta","launch":null,"question":null}}',
+    "Quando a intenção for montar_lancamento, launch deve ter kind, value, category, description, station, liters, fullTank, kmCurrent, origin, destination e date. Campo não informado fica null. Nunca use quilômetro histórico, nunca assuma tanque parcial ou cheio e nunca bloqueie a proposta só porque quilômetro, litros ou tipo de tanque faltam; apenas indique de forma curta que ele pode complementar antes de confirmar se quiser.",
+    "Nunca diga que salvou, lançou ou gravou algo. Escrita só acontece depois da confirmação do motorista e da validação do código.",
+    "Nunca invente número. Para saldo, comissão, média ou total, use somente o contexto vivo calculado pelo sistema.",
+    `Mensagem do motorista: ${sanitizeText(input.message).text}`,
+  ].join("\n\n");
+}
+
+// Estimativa somente para telemetria. Preço do Gemini 3.1 Flash-Lite
+// conferido na arquitetura aprovada: entrada de texto/imagem, entrada
+// de áudio e saída têm tarifas diferentes por milhão de tokens.
+export function estimateAiCostMicroUsd(input: {
+  provider?: string | null;
+  model?: string | null;
+  mediaKind: BinoMediaKind;
+  inputTokens?: number;
+  outputTokens?: number;
+}): number {
+  if (input.provider !== "gemini") return 0;
+  const inputRate = input.mediaKind === "audio" ? 0.50 : 0.25;
+  const outputRate = 1.50;
+  const dollars = ((input.inputTokens ?? 0) * inputRate +
+    (input.outputTokens ?? 0) * outputRate) / 1_000_000;
+  return Math.max(0, Math.round(dollars * 1_000_000));
+}
+
+export async function runOrchestratorTurn(
+  input: OrchestratorTurnInput,
+  deps: OrchestratorDeps,
+): Promise<OrchestratorTurnResult> {
+  const allowance = await deps.consumeTurn(input.mediaKind);
+  if (!allowance.allowed) {
+    return {
+      ok: false,
+      reason: "Você já falou bastante comigo hoje. Amanhã a gente continua.",
+      reasonCode: "limite_diario",
+      status: 429,
+      allowance,
+    };
+  }
+
+  const history = (input.history ?? input.context.history).slice(-12);
+  const model = await deps.callModel(
+    buildOrchestratorPrompt(input),
+    history,
+  );
+
+  // Telemetria é best effort para não derrubar a resposta, mas o evento
+  // tem chave idempotente: repetição não duplica custo nem contador.
+  try {
+    await deps.recordUsage({
+      eventKey: input.eventKey,
+      channel: input.channel,
+      mediaKind: input.mediaKind,
+      provider: model.provider ?? null,
+      model: model.model ?? null,
+      inputTokens: model.usage?.inputTokens ?? 0,
+      outputTokens: model.usage?.outputTokens ?? 0,
+      estimatedCostMicroUsd: estimateAiCostMicroUsd({
+        provider: model.provider,
+        model: model.model,
+        mediaKind: input.mediaKind,
+        inputTokens: model.usage?.inputTokens,
+        outputTokens: model.usage?.outputTokens,
+      }),
+    });
+  } catch {
+    // O turno já foi consumido de forma persistente; falha de telemetria
+    // não transforma resposta boa em erro para o motorista.
+  }
+
+  if (!model.ok || !model.text?.trim()) {
+    return {
+      ok: false,
+      reason: model.reason ?? "Estou indisponível no momento. Tente de novo em alguns minutos.",
+      reasonCode: model.reasonCode ?? "ia_indisponivel",
+      status: model.status ?? 503,
+      allowance,
+      provider: model.provider,
+      model: model.model,
+      attempts: model.attempts,
+    };
+  }
+
+  const parsed = parseStructuredIntent(model.text);
+  if (!parsed.reply) {
+    return {
+      ok: false,
+      reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+      reasonCode: "ia_indisponivel",
+      status: 503,
+      allowance,
+      provider: model.provider,
+      model: model.model,
+      attempts: model.attempts,
+    };
+  }
+
+  return {
+    ok: true,
+    reply: parsed.reply,
+    intent: parsed.intent,
+    provider: model.provider,
+    model: model.model,
+    attempts: model.attempts,
+    allowance,
+  };
+}

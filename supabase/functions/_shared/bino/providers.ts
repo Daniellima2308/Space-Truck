@@ -44,6 +44,7 @@ export interface BrainResult {
   reasonCode?: string;
   /** Provedores tentados, na ordem (para o log — nunca vai para o usuário). */
   attempts?: string[];
+  usage?: { inputTokens?: number; outputTokens?: number };
 }
 
 // ---------------------------------------------------------------------------
@@ -149,6 +150,29 @@ export function geminiResponseText(data: unknown): string {
     .trim();
 }
 
+export function geminiUsage(data: unknown): BrainResult["usage"] {
+  const usage = (data as { usageMetadata?: Record<string, unknown> } | null)
+    ?.usageMetadata;
+  if (!usage) return undefined;
+  const input = Number(usage.promptTokenCount ?? 0);
+  const output = Number(usage.candidatesTokenCount ?? 0);
+  return {
+    inputTokens: Number.isFinite(input) ? Math.max(0, Math.trunc(input)) : 0,
+    outputTokens: Number.isFinite(output) ? Math.max(0, Math.trunc(output)) : 0,
+  };
+}
+
+export function openAiUsage(data: unknown): BrainResult["usage"] {
+  const usage = (data as { usage?: Record<string, unknown> } | null)?.usage;
+  if (!usage) return undefined;
+  const input = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0);
+  const output = Number(usage.completion_tokens ?? usage.output_tokens ?? 0);
+  return {
+    inputTokens: Number.isFinite(input) ? Math.max(0, Math.trunc(input)) : 0,
+    outputTokens: Number.isFinite(output) ? Math.max(0, Math.trunc(output)) : 0,
+  };
+}
+
 async function callGemini(
   config: ProviderConfig,
   role: BinoRole,
@@ -216,7 +240,7 @@ async function callGemini(
 
 
   if (!text) return { ok: false, provider: "gemini", model: config.model };
-  return { ok: true, text, provider: "gemini", model: config.model };
+  return { ok: true, text, provider: "gemini", model: config.model, usage: geminiUsage(data) };
 }
 
 async function callGroq(
@@ -274,7 +298,7 @@ async function callGroq(
   if (!text) {
     return { ok: false, provider: "groq", model: config.model };
   }
-  return { ok: true, text, provider: "groq", model: config.model };
+  return { ok: true, text, provider: "groq", model: config.model, usage: openAiUsage(data) };
 }
 
 async function callOpenRouter(
@@ -357,7 +381,7 @@ async function callOpenRouter(
       };
       const text = (data.choices?.[0]?.message?.content ?? "").trim();
       if (text) {
-        return { ok: true, text, provider: "openrouter", model };
+        return { ok: true, text, provider: "openrouter", model, usage: openAiUsage(data) };
       }
       // Resposta vazia: tenta o próximo modelo grátis.
       lastStatus = undefined;
@@ -458,7 +482,7 @@ async function callCloudflare(
   if (!text) {
     return { ok: false, provider: "cloudflare", model: config.model };
   }
-  return { ok: true, text, provider: "cloudflare", model: config.model };
+  return { ok: true, text, provider: "cloudflare", model: config.model, usage: openAiUsage(data) };
 }
 
 export async function callBrain(

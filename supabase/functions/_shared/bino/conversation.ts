@@ -378,6 +378,25 @@ export async function getPendingAction(
   return unwrap<BinoPendingAction | null>(result, "ler proposta pendente");
 }
 
+export async function getPendingActionByIdempotencyKey(
+  db: BinoDb,
+  userId: string,
+  idempotencyKey: string,
+): Promise<BinoPendingAction | null> {
+  assertValidatedUserId(userId);
+  const result = await db
+    .from("bino_pending_actions")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("idempotency_key", idempotencyKey)
+    .limit(1)
+    .maybeSingle();
+  return unwrap<BinoPendingAction | null>(
+    result,
+    "ler proposta pela chave de idempotência",
+  );
+}
+
 export async function resolvePendingAction(
   db: BinoDb,
   userId: string,

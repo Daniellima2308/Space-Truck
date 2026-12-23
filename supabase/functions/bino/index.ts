@@ -118,9 +118,25 @@
 // mais, ajuste BINO_GEMINI_MODEL — não é preciso mudar o código.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
+  appendMessage,
   applyRules,
   BINO_APP_MAP,
+  BINO_DAILY_TURN_LIMIT,
+  buildLiveContextSnapshot,
+  consumeAiTurn,
+  createPendingAction,
+  estimateAiCostMicroUsd,
+  formatLiveContext,
+  geminiUsage,
+  getOrCreateActiveConversation,
+  getPendingAction,
+  getPendingActionByIdempotencyKey,
+  listRecentMessages,
+  recordAiUsage,
+  resolvePendingAction,
+  runOrchestratorTurn,
   BINO_ESTILO_PX,
   BINO_PERSONA_BASE,
   type BinoHistoryMessage,
@@ -149,7 +165,11 @@ import {
   validateBinoHistory,
 } from "../_shared/bino/index.ts";
 import type {
+  AiTurnAllowance,
+  BinoDb,
+  BinoMediaKind,
   BrainResult,
+  LiveContextSnapshot,
   RuleDecision,
   RuleDecisionKind,
   SanitizeResult,
@@ -212,7 +232,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 // Modelo padrão do Gemini. Confirmar o ID no AI Studio antes de ligar (ver topo).
 
-export const DEFAULT_DAILY_LIMIT_CHAT = 30;
+export const DEFAULT_DAILY_LIMIT_CHAT = BINO_DAILY_TURN_LIMIT;
 export const DEFAULT_DAILY_LIMIT_MODERATION = 100;
 
 export type RateLimitBucket = "chat" | "moderacao" | "voz";
@@ -1972,6 +1992,8 @@ export interface BinoTripRow {
 
 export interface BinoFreightRow {
   status?: string | null;
+  date?: string | null;
+  created_at?: string | null;
   origin?: string | null;
   destination?: string | null;
   km_initial?: number | string | null;
@@ -1985,6 +2007,7 @@ export interface BinoExpenseRow {
   description?: string | null;
   value?: number | string | null;
   date?: string | null;
+  created_at?: string | null;
 }
 
 export interface BinoFuelingRow {
@@ -1999,6 +2022,7 @@ export interface BinoFuelingRow {
   /** Tanque cheio: só abastecimento assim entra na média (regra do app). */
   full_tank?: boolean | null;
   date?: string | null;
+  created_at?: string | null;
   km_current?: number | string | null;
 }
 
@@ -2009,6 +2033,8 @@ export interface BinoVehicleRow {
   year?: number | string | null;
   current_km?: number | string | null;
   default_commission_percent?: number | string | null;
+  operation_profile?: string | null;
+  driver_bond?: string | null;
   // A placa NUNCA é buscada nem entra aqui.
 }
 
@@ -2023,6 +2049,7 @@ export interface BinoPersonalExpenseRow {
 }
 
 export interface BinoUserData {
+  profile?: { display_name?: string | null } | null;
   trip: BinoTripRow | null;
   /** Diário de Gastos: fora do saldo da viagem, só pra linha separada. */
   personalExpenses?: BinoPersonalExpenseRow[];
@@ -2498,8 +2525,8 @@ export async function fetchUserData(
   // com dois ou mais, nenhum é escolhido no chute (km/manutenção
   // do caminhão errado é número errado com cara de certo).
   const vehicleQuery = trip?.vehicle_id
-    ? `vehicles?select=id,brand,model,year,current_km,default_commission_percent&id=eq.${encodeURIComponent(trip.vehicle_id)}&user_id=eq.${uid}&limit=1`
-    : `vehicles?select=id,brand,model,year,current_km,default_commission_percent&user_id=eq.${uid}&limit=2`;
+    ? `vehicles?select=id,brand,model,year,current_km,default_commission_percent,operation_profile,driver_bond&id=eq.${encodeURIComponent(trip.vehicle_id)}&user_id=eq.${uid}&limit=1`
+    : `vehicles?select=id,brand,model,year,current_km,default_commission_percent,operation_profile,driver_bond&user_id=eq.${uid}&limit=2`;
 
   // O veículo vem primeiro: a manutenção é dele (vehicle_id), para o
   // vencimento ser calculado com o km do caminhão certo — nunca
@@ -2510,23 +2537,29 @@ export async function fetchUserData(
   const multipleVehicles = !trip?.vehicle_id && vehicles.length > 1;
   const vehicle = multipleVehicles ? null : vehicles[0] ?? null;
 
-  const [freights, expenses, fuelings, maintenance, personalExpenses, vehicleFuelings] =
+  const [profileRows, freights, expenses, fuelings, maintenance, personalExpenses, vehicleFuelings] =
     await Promise.all([
+      postgrest(
+        `profiles?select=display_name&user_id=eq.${uid}&limit=1`,
+        token,
+      ).then((result) =>
+        rows<{ display_name?: string | null }>(result)
+      ).catch(() => [] as Array<{ display_name?: string | null }>),
       trip
         ? postgrest(
-          `freights?select=status,origin,destination,km_initial,km_final,gross_value,commission_value&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `freights?select=status,origin,destination,km_initial,km_final,gross_value,commission_value,created_at&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoFreightRow>(result))
         : Promise.resolve([] as BinoFreightRow[]),
       trip
         ? postgrest(
-          `expenses?select=category,description,value,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `expenses?select=category,description,value,date,created_at&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoExpenseRow>(result))
         : Promise.resolve([] as BinoExpenseRow[]),
       trip
         ? postgrest(
-          `fuelings?select=id,station,total_value,allocated_value,liters,average,full_tank,km_current,date&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `fuelings?select=id,station,total_value,allocated_value,liters,average,full_tank,km_current,date,created_at&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoFuelingRow>(result))
         : Promise.resolve([] as BinoFuelingRow[]),
@@ -2566,6 +2599,7 @@ export async function fetchUserData(
     ]);
 
   return {
+    profile: profileRows[0] ?? null,
     trip,
     personalExpenses,
     freights,
@@ -2804,6 +2838,11 @@ export async function handleConfirmLaunch(
       ),
     );
     if (already[0]) {
+      await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
+        table,
+        record_id: already[0].id,
+        already_saved: true,
+      });
       return jsonResponse({
         ok: true,
         record: { table, id: already[0].id },
@@ -2920,6 +2959,11 @@ export async function handleConfirmLaunch(
     const outcome = (inserted.data as { outcome?: string } | null)?.outcome;
 
     if (outcome === "already_saved") {
+      await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
+        table,
+        record_id: proposal.idempotencyKey,
+        already_saved: true,
+      });
       return jsonResponse({
         ok: true,
         record: { table, id: proposal.idempotencyKey },
@@ -2983,6 +3027,10 @@ export async function handleConfirmLaunch(
       record_table: table,
       record_id: proposal.idempotencyKey,
       summary: proposalSummary(proposal),
+    });
+    await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
+      table,
+      record_id: proposal.idempotencyKey,
     });
     logBino({
       user_id: userId,
@@ -3838,6 +3886,11 @@ export async function handleConfirmSkill(
     const outcome = (opened.data as { outcome?: string } | null)?.outcome;
 
     if (outcome === "already_saved") {
+      await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
+        table: "trips",
+        record_id: proposal.idempotencyKey,
+        already_saved: true,
+      });
       return jsonResponse({
         ok: true,
         record: { table: "trips", id: proposal.idempotencyKey },
@@ -3916,6 +3969,10 @@ export async function handleConfirmSkill(
       record_table: "trips",
       record_id: proposal.idempotencyKey,
       summary,
+    });
+    await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
+      table: "trips",
+      record_id: proposal.idempotencyKey,
     });
     logBino({
       user_id: userId,
@@ -4064,6 +4121,7 @@ export async function handleUndoSkill(
 
 export interface TranscribeResult {
   ok: boolean;
+  usage?: { inputTokens?: number; outputTokens?: number };
   text?: string;
   provider?: string;
   model?: string;
@@ -4354,6 +4412,7 @@ export async function transcribeAudio(
     text,
     provider: "gemini",
     model: gemini.model,
+    usage: geminiUsage(data),
   };
 }
 
@@ -4372,6 +4431,7 @@ export async function transcribeAudio(
 
 export interface AnalyzeImageResult {
   ok: boolean;
+  usage?: { inputTokens?: number; outputTokens?: number };
   text?: string;
   /** Leitura validada da notinha, quando a foto é recibo lançável. */
   receipt?: BinoReceipt | null;
@@ -4754,6 +4814,7 @@ export async function analyzeImage(
     receipt,
     provider: "gemini",
     model: gemini.model,
+    usage: geminiUsage(data),
   };
 }
 
@@ -5436,6 +5497,195 @@ function logBino(event: Record<string, unknown>): void {
 }
 
 // ---------------------------------------------------------------------------
+// Conversa canônica + uso persistente (PR 3)
+// ---------------------------------------------------------------------------
+// O cliente de serviço só entra depois que o gateway validou o JWT e o
+// user_id foi lido do claim sub. Ele nunca recebe identidade do corpo,
+// do texto ou da saída do modelo. Sem SUPABASE_SERVICE_ROLE_KEY (testes
+// locais e ambientes antigos), o chat preserva o comportamento anterior:
+// histórico enviado pelo aplicativo e limite em memória.
+
+interface CanonicalChatState {
+  db: BinoDb;
+  conversationId: string;
+  history: BinoHistoryMessage[];
+  pendingAction: Awaited<ReturnType<typeof getPendingAction>>;
+}
+
+function canonicalDb(): BinoDb | null {
+  const url = Deno.env.get("SUPABASE_URL");
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!url || !serviceKey) return null;
+  return createClient(url, serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  }) as unknown as BinoDb;
+}
+
+async function loadCanonicalChat(
+  userId: string,
+): Promise<CanonicalChatState | null> {
+  const db = canonicalDb();
+  if (!db) return null;
+  try {
+    const conversation = await getOrCreateActiveConversation(db, userId, "app");
+    const [messages, pendingAction] = await Promise.all([
+      listRecentMessages(db, userId, conversation.id, MAX_HISTORY_MESSAGES),
+      getPendingAction(db, userId, conversation.id),
+    ]);
+    return {
+      db,
+      conversationId: conversation.id,
+      history: messages
+        .filter((message) => message.role === "user" || message.role === "bino")
+        .map((message) => ({
+          role: message.role as "user" | "bino",
+          text: sanitizeText(message.content).text.slice(0, MAX_HISTORY_TEXT_LENGTH),
+        }))
+        .filter((message) => message.text.trim().length > 0),
+      pendingAction,
+    };
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "conversa_canonica_leitura_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return null;
+  }
+}
+
+async function appendCanonicalMessage(
+  canonical: CanonicalChatState | null,
+  userId: string,
+  role: "user" | "bino",
+  kind: "text" | "audio_transcript" | "image",
+  content: string,
+): Promise<void> {
+  if (!canonical || !content.trim()) return;
+  try {
+    await appendMessage(canonical.db, userId, {
+      conversationId: canonical.conversationId,
+      channel: "app",
+      role,
+      kind,
+      content: sanitizeText(content).text.slice(0, 8000),
+    });
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "conversa_canonica_escrita_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+async function registerCanonicalProposal(
+  canonical: CanonicalChatState | null,
+  userId: string,
+  extra: Record<string, unknown>,
+): Promise<void> {
+  if (!canonical) return;
+  const proposal = extra.proposal as BinoProposal | undefined;
+  const skillProposal = extra.skillProposal as BinoSkillProposal | undefined;
+  const card = proposal ?? skillProposal;
+  if (!card?.idempotencyKey) return;
+  try {
+    await createPendingAction(canonical.db, userId, {
+      conversationId: canonical.conversationId,
+      channel: "app",
+      actionType: proposal ? "montar_lancamento" : "gerir_viagem",
+      payload: card as unknown as Record<string, unknown>,
+      idempotencyKey: card.idempotencyKey,
+    });
+  } catch (error) {
+    // Cartão atual continua válido pelo fluxo determinístico; proposta
+    // canônica é sincronização e contexto, não pode quebrar a resposta.
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "proposta_canonica_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+async function resolveCanonicalProposal(
+  userId: string,
+  idempotencyKey: string,
+  result: Record<string, unknown>,
+): Promise<void> {
+  const db = canonicalDb();
+  if (!db) return;
+  try {
+    const pending = await getPendingActionByIdempotencyKey(
+      db,
+      userId,
+      idempotencyKey,
+    );
+    if (pending?.status === "pending") {
+      await resolvePendingAction(db, userId, pending.id, "confirmed", result);
+    }
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "proposta_canonica_resolucao_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+async function consumePersistentTurn(
+  canonical: CanonicalChatState | null,
+  userId: string,
+  mediaKind: BinoMediaKind,
+): Promise<AiTurnAllowance | null> {
+  if (!canonical) return null;
+  return await consumeAiTurn(canonical.db, userId, mediaKind);
+}
+
+async function recordPersistentUsage(
+  canonical: CanonicalChatState | null,
+  userId: string,
+  input: {
+    eventKey: string;
+    mediaKind: BinoMediaKind;
+    provider?: string | null;
+    model?: string | null;
+    usage?: { inputTokens?: number; outputTokens?: number };
+  },
+): Promise<void> {
+  if (!canonical) return;
+  try {
+    await recordAiUsage(canonical.db, userId, {
+      eventKey: input.eventKey,
+      channel: "app",
+      mediaKind: input.mediaKind,
+      provider: input.provider ?? null,
+      model: input.model ?? null,
+      inputTokens: input.usage?.inputTokens ?? 0,
+      outputTokens: input.usage?.outputTokens ?? 0,
+      estimatedCostMicroUsd: estimateAiCostMicroUsd({
+        provider: input.provider,
+        model: input.model,
+        mediaKind: input.mediaKind,
+        inputTokens: input.usage?.inputTokens,
+        outputTokens: input.usage?.outputTokens,
+      }),
+    });
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "uso_persistente_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Handler
 // ---------------------------------------------------------------------------
 
@@ -5588,8 +5838,14 @@ export async function handleRequest(req: Request): Promise<Response> {
       400,
     );
   }
-  const { role, history, audio, image } = validated;
+  const { role, audio, image } = validated;
   let text = validated.text;
+  const canonical = role === "chat" ? await loadCanonicalChat(userId) : null;
+  const history = canonical && canonical.history.length > 0
+    ? canonical.history
+    : validated.history;
+  const turnEventKey = crypto.randomUUID();
+  let persistentAllowance: AiTurnAllowance | null = null;
 
   // Papel admin (Fase 1): rejeitado, salvo se o user_id estiver na lista de
   // admins. O painel de controle do Daniel vem depois — Fase 1 não tem painel.
@@ -5609,8 +5865,20 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
   }
 
-  // Rate limit por usuário por dia.
-  const rate = checkRateLimit(userId, role);
+  // Limite diário: conversa canônica usa o teto persistente de 40
+  // turnos somente quando há chamada de IA. Fluxo determinístico de
+  // texto não consome turno. Sem cliente de serviço, preserva o limite
+  // em memória anterior. Moderador, feed e admin seguem no limite próprio.
+  const rate = role === "chat" && canonical
+    ? {
+      allowed: true,
+      bucket: "chat" as const,
+      limit: BINO_DAILY_TURN_LIMIT,
+      used: 0,
+      remaining: BINO_DAILY_TURN_LIMIT,
+      day: todaySaoPaulo(),
+    }
+    : checkRateLimit(userId, role);
   if (!rate.allowed) {
     logBino({
       role,
@@ -5624,7 +5892,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       {
         ok: false,
         reason:
-          "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
+          "Você já falou bastante comigo hoje. Amanhã a gente continua.",
         reasonCode: "limite_diario",
         limit: rate.limit,
         bucket: rate.bucket,
@@ -5639,7 +5907,51 @@ export async function handleRequest(req: Request): Promise<Response> {
   // cadeia de fallback da resposta.
   let transcript: string | undefined;
   if (audio) {
+    if (canonical) {
+      try {
+        persistentAllowance = await consumePersistentTurn(
+          canonical,
+          userId,
+          "audio",
+        );
+      } catch (error) {
+        logBino({
+          role,
+          user_id: userId,
+          decision: "error",
+          reason: "limite_persistente_falhou",
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+            reasonCode: "ia_indisponivel",
+          },
+          503,
+        );
+      }
+      if (persistentAllowance && !persistentAllowance.allowed) {
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Você já falou bastante comigo hoje. Amanhã a gente continua.",
+            reasonCode: "limite_diario",
+            limit: BINO_DAILY_TURN_LIMIT,
+            bucket: "chat",
+          },
+          429,
+        );
+      }
+    }
     const heard = await transcribeAudio(audio);
+    await recordPersistentUsage(canonical, userId, {
+      eventKey: `${turnEventKey}:audio`,
+      mediaKind: "audio",
+      provider: heard.provider,
+      model: heard.model,
+      usage: heard.usage,
+    });
     if (!heard.ok || !heard.text) {
       // Falha definitiva de configuração não consome o limite do dia.
       if (heard.definitive) refundRateLimit(userId, role, rate.day);
@@ -5676,6 +5988,22 @@ export async function handleRequest(req: Request): Promise<Response> {
   const rules = applyRules(text);
 
   if (rules.decision === "reject") {
+    if (role === "chat") {
+      await appendCanonicalMessage(
+        canonical,
+        userId,
+        "user",
+        audio ? "audio_transcript" : image ? "image" : "text",
+        (transcript ?? sanitizeText(text).text) || "Foto enviada para análise.",
+      );
+      await appendCanonicalMessage(
+        canonical,
+        userId,
+        "bino",
+        "text",
+        rules.reason ?? "",
+      );
+    }
     logBino({
       role,
       user_id: userId,
@@ -5701,6 +6029,22 @@ export async function handleRequest(req: Request): Promise<Response> {
     const isChatSensitiveData =
       role === "chat" && rules.category === "dados_sensiveis";
     if (!isChatSensitiveData) {
+      if (role === "chat") {
+        await appendCanonicalMessage(
+          canonical,
+          userId,
+          "user",
+          audio ? "audio_transcript" : image ? "image" : "text",
+          (transcript ?? sanitizeText(text).text) || "Foto enviada para análise.",
+        );
+        await appendCanonicalMessage(
+          canonical,
+          userId,
+          "bino",
+          "text",
+          rules.reason ?? "",
+        );
+      }
       logBino({
         role,
         user_id: userId,
@@ -5730,6 +6074,15 @@ export async function handleRequest(req: Request): Promise<Response> {
       text: sanitizeText(message.text).text,
     }))
     .filter((message) => message.text.trim().length > 0);
+  if (role === "chat") {
+    await appendCanonicalMessage(
+      canonical,
+      userId,
+      "user",
+      audio ? "audio_transcript" : image ? "image" : "text",
+      (transcript ?? sanitized.text) || "Foto enviada para análise.",
+    );
+  }
 
   // Dados reais só no chat (nunca moderator/feed/admin): resumo sanitizado
   // entra no prompt e a proposta de lançamento sai do parser determinístico.
@@ -5755,6 +6108,7 @@ export async function handleRequest(req: Request): Promise<Response> {
   let tripReadFailed = false;
   let captionDraft: BinoLaunchDraft | null = null;
   let chatCommand = false;
+  let liveContext: LiveContextSnapshot | null = null;
   if (role === "chat") {
     // Fluxos determinísticos primeiro: comando do próprio chat e
     // coleta guiada de lançamento nunca caem no cérebro livre (era
@@ -5765,7 +6119,9 @@ export async function handleRequest(req: Request): Promise<Response> {
       reply: string,
       extra: Record<string, unknown> = {},
     ) => {
-      if (!audio) refundRateLimit(userId, role, rate.day);
+      if (!audio && !canonical) refundRateLimit(userId, role, rate.day);
+      await registerCanonicalProposal(canonical, userId, extra);
+      await appendCanonicalMessage(canonical, userId, "bino", "text", reply);
       logBino({ role, user_id: userId, decision: "allow", deterministic: true });
       // Mandou áudio, recebe áudio — também na coleta guiada e no
       // cartão (a fala é o texto da resposta, o cartão ele confere
@@ -5941,7 +6297,22 @@ export async function handleRequest(req: Request): Promise<Response> {
           }
         }
       }
-      const summary = buildUserDataSummary(userData);
+      liveContext = buildLiveContextSnapshot({
+        profile: userData.profile,
+        vehicle: userData.vehicle,
+        multipleVehicles: userData.multipleVehicles,
+        trip: userData.trip,
+        freights: userData.freights,
+        expenses: userData.expenses,
+        fuelings: userData.fuelings,
+        personalExpensesTotal: (userData.personalExpenses ?? []).reduce(
+          (sum, expense) => sum + Number(expense.value ?? 0),
+          0,
+        ),
+        pendingAction: canonical?.pendingAction ?? null,
+        history: sanitizedHistory,
+      });
+      const summary = formatLiveContext(liveContext);
       userDataSummary = summary;
       prompt = summary +
         (proposal
@@ -5983,15 +6354,61 @@ export async function handleRequest(req: Request): Promise<Response> {
   // Texto e áudio seguem a cadeia de fallback normal.
   let brain: BrainResult;
   if (image) {
+    if (canonical) {
+      try {
+        persistentAllowance = await consumePersistentTurn(
+          canonical,
+          userId,
+          "image",
+        );
+      } catch (error) {
+        logBino({
+          role,
+          user_id: userId,
+          decision: "error",
+          reason: "limite_persistente_falhou",
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+            reasonCode: "ia_indisponivel",
+          },
+          503,
+        );
+      }
+      if (persistentAllowance && !persistentAllowance.allowed) {
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Você já falou bastante comigo hoje. Amanhã a gente continua.",
+            reasonCode: "limite_diario",
+            limit: BINO_DAILY_TURN_LIMIT,
+            bucket: "chat",
+          },
+          429,
+        );
+      }
+    }
     const seen = await analyzeImage(image, {
       caption: sanitized.text,
       history: sanitizedHistory,
       userDataSummary,
       proposalPending: proposal !== null,
     });
+    await recordPersistentUsage(canonical, userId, {
+      eventKey: `${turnEventKey}:image`,
+      mediaKind: "image",
+      provider: seen.provider,
+      model: seen.model,
+      usage: seen.usage,
+    });
     if (!seen.ok || !seen.text) {
       // Falha definitiva de configuração não consome o limite do dia.
-      if (seen.definitive) refundRateLimit(userId, role, rate.day);
+      if (seen.definitive && !canonical) {
+        refundRateLimit(userId, role, rate.day);
+      }
       logBino({
         role,
         user_id: userId,
@@ -6017,6 +6434,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       provider: seen.provider,
       model: seen.model,
       attempts: ["gemini"],
+      usage: seen.usage,
     };
     // Notinha na foto: monta o mesmo cartão pré-preenchido, ou
     // pergunta só o que falta/incerto. Legenda que já montou cartão
@@ -6112,6 +6530,79 @@ export async function handleRequest(req: Request): Promise<Response> {
           brain.text = summary;
         }
       }
+    }
+  } else if (role === "chat" && canonical) {
+    const context = liveContext ?? buildLiveContextSnapshot({
+      pendingAction: canonical.pendingAction,
+      history: sanitizedHistory,
+    });
+    try {
+      const turn = await runOrchestratorTurn(
+        {
+          channel: "app",
+          mediaKind: audio ? "audio" : "text",
+          message: sanitized.text,
+          context,
+          history: sanitizedHistory,
+          eventKey: `${turnEventKey}:brain`,
+        },
+        {
+          // Áudio já consumiu o turno na transcrição; texto consome aqui.
+          consumeTurn: async (mediaKind) =>
+            persistentAllowance ??
+            await consumeAiTurn(canonical.db, userId, mediaKind),
+          recordUsage: async (input) => {
+            await recordAiUsage(canonical.db, userId, input);
+          },
+          callModel: async (modelPrompt, modelHistory) =>
+            await callBrain(role, modelPrompt, modelHistory),
+        },
+      );
+      brain = turn.ok
+        ? {
+          ok: true,
+          text: turn.reply,
+          provider: turn.provider,
+          model: turn.model,
+          attempts: turn.attempts,
+        }
+        : {
+          ok: false,
+          provider: turn.provider,
+          model: turn.model,
+          attempts: turn.attempts,
+          status: turn.status,
+          reason: turn.reason,
+          reasonCode: turn.reasonCode,
+        };
+      if (!turn.ok && turn.reasonCode === "limite_diario") {
+        return jsonResponse(
+          {
+            ok: false,
+            reason: turn.reason,
+            reasonCode: turn.reasonCode,
+            limit: BINO_DAILY_TURN_LIMIT,
+            bucket: "chat",
+          },
+          429,
+        );
+      }
+    } catch (error) {
+      logBino({
+        role,
+        user_id: userId,
+        decision: "error",
+        reason: "orquestrador_falhou",
+        error: error instanceof Error ? error.name : "unknown",
+      });
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+          reasonCode: "ia_indisponivel",
+        },
+        503,
+      );
     }
   } else {
     brain = await callBrain(role, prompt, sanitizedHistory);
@@ -6238,6 +6729,14 @@ export async function handleRequest(req: Request): Promise<Response> {
   const finalReply = deterministicSuffix
     ? `${sanitizedReply.text}\n\n${deterministicSuffix}`
     : sanitizedReply.text;
+  if (role === "chat") {
+    await registerCanonicalProposal(
+      canonical,
+      userId,
+      proposal ? { proposal } : {},
+    );
+    await appendCanonicalMessage(canonical, userId, "bino", "text", finalReply);
+  }
   return jsonResponse({
     ok: true,
     decision: "allow",

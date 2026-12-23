@@ -20,6 +20,8 @@ export default defineConfig({
         // não entra no relatório e o Sonar/Codecov o contam como 0%.
         "supabase/functions/_shared/rateLimit.ts",
         "supabase/functions/_shared/bino/conversation.ts",
+        "supabase/functions/_shared/bino/context.ts",
+        "supabase/functions/_shared/bino/orchestrator.ts",
       ],
       exclude: [
         "src/**/*.{test,spec}.{ts,tsx}",

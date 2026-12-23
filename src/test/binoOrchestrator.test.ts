@@ -1,0 +1,249 @@
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  buildLiveContextSnapshot,
+  formatLiveContext,
+} from "../../supabase/functions/_shared/bino/context";
+import {
+  buildOrchestratorPrompt,
+  estimateAiCostMicroUsd,
+  parseStructuredIntent,
+  runOrchestratorTurn,
+} from "../../supabase/functions/_shared/bino/orchestrator";
+
+const context = buildLiveContextSnapshot({
+  profile: { display_name: "Daniel" },
+  vehicle: {
+    brand: "Mercedes-Benz",
+    model: "Atego 2425",
+    year: 2020,
+    current_km: 480000,
+    operation_profile: "commissioned_driver",
+    driver_bond: "agregado",
+    default_commission_percent: 17,
+  },
+  trip: { id: "trip-1", vehicle_id: "vehicle-1", status: "open" },
+  freights: [
+    {
+      status: "completed",
+      origin: "Osório",
+      destination: "Catalão",
+      gross_value: 10000,
+      commission_value: 1700,
+      created_at: "2026-12-20T10:00:00Z",
+    },
+    {
+      status: "planned",
+      origin: "Catalão",
+      destination: "Osório",
+      gross_value: 9000,
+      commission_value: 1530,
+      created_at: "2026-12-21T10:00:00Z",
+    },
+  ],
+  expenses: [
+    {
+      category: "pedagio",
+      description: "Pedágio BR-101",
+      value: 300,
+      date: "2026-12-20",
+      created_at: "2026-12-20T12:00:00Z",
+    },
+    {
+      category: "alimentacao",
+      description: "Almoço",
+      value: 80,
+      date: "2026-12-21",
+      created_at: "2026-12-21T12:00:00Z",
+    },
+  ],
+  fuelings: [
+    {
+      station: "Posto Graal",
+      total_value: 1200,
+      allocated_value: 1000,
+      liters: 200,
+      average: 3.2,
+      full_tank: true,
+      km_current: 479000,
+      date: "2026-12-21",
+      created_at: "2026-12-21T13:00:00Z",
+    },
+  ],
+  personalExpensesTotal: 50,
+  pendingAction: {
+    id: "action-1",
+    user_id: "user-1",
+    conversation_id: "conversation-1",
+    channel: "whatsapp",
+    action_type: "montar_lancamento",
+    payload: {},
+    status: "pending",
+    idempotency_key: "chave-1",
+    attachment_id: null,
+    expires_at: "2026-12-22T20:30:00.000Z",
+    created_at: "2026-12-22T20:00:00.000Z",
+  },
+  history: [{ role: "user", text: "Meu CPF é 123.456.789-09" }],
+});
+
+describe("contexto vivo do Bino", () => {
+  it("calcula totais por código e ignora frete planejado no saldo", () => {
+    expect(context.operation).toMatchObject({
+      label: "motorista comissionado",
+      commissionPercent: 17,
+    });
+    expect(context.trip).toMatchObject({
+      freightsTotal: 10000,
+      commissionsTotal: 1700,
+      expensesTotal: 380,
+      fuelingsTotal: 1000,
+      balance: 6920,
+      averageKmPerLiter: 3.2,
+      plannedFreightsCount: 1,
+    });
+    expect(context.trip?.expensesByCategory).toEqual([
+      { category: "pedagio", total: 300 },
+      { category: "alimentacao", total: 80 },
+    ]);
+    expect(context.lastLaunches).toHaveLength(4);
+    expect(context.history[0].text).not.toContain("123.456.789-09");
+  });
+
+  it("formata contexto sem placa e sem transformar km histórico em lançamento", () => {
+    const formatted = formatLiveContext(context);
+    expect(formatted).toContain("Daniel");
+    expect(formatted).toContain("comissão padrão de 17%");
+    expect(formatted).toContain("nunca deve ser usado como quilômetro de um abastecimento novo");
+    expect(formatted).not.toContain("placa");
+  });
+});
+
+describe("orquestrador estruturado do Bino", () => {
+  it("mantém km, litros e tanque ausentes como null", () => {
+    const parsed = parseStructuredIntent(JSON.stringify({
+      reply: "Montei a proposta para você conferir.",
+      intent: {
+        kind: "montar_lancamento",
+        launch: {
+          kind: "abastecimento",
+          value: 650,
+          station: "Posto Graal",
+          liters: null,
+          fullTank: null,
+          kmCurrent: null,
+          user_id: "outro-usuario",
+          tripId: "viagem-inventada",
+        },
+        question: null,
+      },
+    }));
+    expect(parsed.intent.launch).toMatchObject({
+      kind: "abastecimento",
+      value: 650,
+      liters: null,
+      fullTank: null,
+      kmCurrent: null,
+    });
+    expect(parsed.intent.launch).not.toHaveProperty("user_id");
+    expect(parsed.intent.launch).not.toHaveProperty("tripId");
+  });
+
+  it("prompt proíbe injeção, interrogatório e promessa de gravação", () => {
+    const prompt = buildOrchestratorPrompt({
+      channel: "whatsapp",
+      mediaKind: "audio",
+      message: "Abasteci 650 reais",
+      context,
+      eventKey: "evento-1",
+    });
+    expect(prompt).toContain("Campo não informado fica null");
+    expect(prompt).toContain("nunca bloqueie a proposta");
+    expect(prompt).toContain("Nunca diga que salvou");
+    expect(prompt).toContain("somente com você");
+  });
+
+  it("consome teto persistente, chama uma vez e registra custo", async () => {
+    const consumeTurn = vi.fn(async () => ({
+      allowed: true,
+      aiTurns: 1,
+      audioTurns: 0,
+      imageTurns: 0,
+      usageDate: "2026-12-22",
+    }));
+    const recordUsage = vi.fn(async () => undefined);
+    const callModel = vi.fn(async () => ({
+      ok: true,
+      text: JSON.stringify({
+        reply: "Seu saldo calculado está no contexto.",
+        intent: { kind: "consultar_viagem_e_financeiro", launch: null, question: null },
+      }),
+      provider: "gemini",
+      model: "gemini-3.1-flash-lite",
+      usage: { inputTokens: 4000, outputTokens: 200 },
+    }));
+
+    const result = await runOrchestratorTurn(
+      {
+        channel: "app",
+        mediaKind: "text",
+        message: "Como está meu saldo?",
+        context,
+        eventKey: "evento-saldo-1",
+      },
+      { consumeTurn, recordUsage, callModel },
+    );
+
+    expect(result.ok).toBe(true);
+    expect(consumeTurn).toHaveBeenCalledTimes(1);
+    expect(callModel).toHaveBeenCalledTimes(1);
+    expect(recordUsage).toHaveBeenCalledWith(expect.objectContaining({
+      eventKey: "evento-saldo-1",
+      channel: "app",
+      inputTokens: 4000,
+      outputTokens: 200,
+      estimatedCostMicroUsd: 1300,
+    }));
+  });
+
+  it("não chama modelo quando o teto diário acabou", async () => {
+    const callModel = vi.fn(async () => ({ ok: true, text: "não deveria" }));
+    const result = await runOrchestratorTurn(
+      {
+        channel: "whatsapp",
+        mediaKind: "audio",
+        message: "Oi",
+        context,
+        eventKey: "evento-limite-1",
+      },
+      {
+        consumeTurn: async () => ({
+          allowed: false,
+          aiTurns: 40,
+          audioTurns: 8,
+          imageTurns: 0,
+          usageDate: "2026-12-22",
+        }),
+        recordUsage: async () => undefined,
+        callModel,
+      },
+    );
+    expect(result).toMatchObject({ ok: false, reasonCode: "limite_diario", status: 429 });
+    expect(callModel).not.toHaveBeenCalled();
+  });
+
+  it("estima custo de áudio com tarifa própria", () => {
+    expect(estimateAiCostMicroUsd({
+      provider: "gemini",
+      mediaKind: "audio",
+      inputTokens: 10000,
+      outputTokens: 1000,
+    })).toBe(6500);
+    expect(estimateAiCostMicroUsd({
+      provider: "openrouter",
+      mediaKind: "text",
+      inputTokens: 10000,
+      outputTokens: 1000,
+    })).toBe(0);
+  });
+});

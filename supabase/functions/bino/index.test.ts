@@ -25,6 +25,7 @@ import {
   checkRateLimit,
   checkVoiceRateLimit,
   decodeJwtSub,
+  DEFAULT_DAILY_LIMIT_CHAT,
   DEFAULT_CLOUDFLARE_MODEL,
   DEFAULT_CLOUDFLARE_MODEL_QUALITY,
   DEFAULT_GROQ_MODEL,
@@ -3641,7 +3642,7 @@ Deno.test("foto handler: falha transitória cobra o limite uma vez por foto até
     "generativelanguage.googleapis.com": () => httpError(503),
   });
   try {
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < DEFAULT_DAILY_LIMIT_CHAT; i++) {
       const response = await handleRequest(binoChatRequest("usuario-foto-6", {
         role: "chat",
         image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
