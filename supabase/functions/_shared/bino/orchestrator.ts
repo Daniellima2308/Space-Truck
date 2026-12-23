@@ -72,6 +72,8 @@ export interface BinoModelResult {
 export interface OrchestratorTurnInput {
   channel: BinoChannel;
   mediaKind: BinoMediaKind;
+  /** Mídia da chamada ao modelo para custo; áudio já transcrito é texto. */
+  usageMediaKind?: BinoMediaKind;
   message: string;
   context: LiveContextSnapshot;
   history?: BinoHistoryMessage[];
@@ -121,7 +123,8 @@ function cleanNumber(
 ): number | null {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
   if (value <= minExclusive || value > max) return null;
-  return Math.round(value * 100) / 100;
+  const rounded = Math.round(value * 100) / 100;
+  return rounded > minExclusive ? rounded : null;
 }
 
 function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
@@ -180,8 +183,8 @@ export function parseStructuredIntent(
       ? intentRecord.kind as BinoIntentKind
       : "conversa";
     return {
-      reply: sanitizeText(removeTrailingClosingPhrase(reply)).text.trim() ||
-        fallbackReply,
+      // JSON válido sem reply é resposta inválida, nunca o JSON cru.
+      reply: sanitizeText(removeTrailingClosingPhrase(reply)).text.trim(),
       intent: {
         kind,
         launch: cleanLaunch(intentRecord.launch),
@@ -257,7 +260,7 @@ export async function runOrchestratorTurn(
     await deps.recordUsage({
       eventKey: input.eventKey,
       channel: input.channel,
-      mediaKind: input.mediaKind,
+      mediaKind: input.usageMediaKind ?? input.mediaKind,
       provider: model.provider ?? null,
       model: model.model ?? null,
       inputTokens: model.usage?.inputTokens ?? 0,
@@ -265,7 +268,7 @@ export async function runOrchestratorTurn(
       estimatedCostMicroUsd: estimateAiCostMicroUsd({
         provider: model.provider,
         model: model.model,
-        mediaKind: input.mediaKind,
+        mediaKind: input.usageMediaKind ?? input.mediaKind,
         inputTokens: model.usage?.inputTokens,
         outputTokens: model.usage?.outputTokens,
       }),

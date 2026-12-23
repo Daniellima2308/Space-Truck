@@ -569,6 +569,36 @@ export async function consumeAiTurn(
   return parseAiTurnAllowance(unwrap(result, "consumir turno de IA"));
 }
 
+// Estorno de falha definitiva de configuração: devolve o turno e o
+// subteto de mídia sem apagar o evento de telemetria já registrado.
+export async function refundAiTurn(
+  db: BinoDb,
+  userId: string,
+  mediaKind: BinoMediaKind,
+  allowance: AiTurnAllowance,
+): Promise<void> {
+  assertValidatedUserId(userId);
+  if (!allowance.allowed || !allowance.usageDate) return;
+  const values: Record<string, unknown> = {
+    ai_turns: Math.max(0, allowance.aiTurns - 1),
+    updated_at: new Date().toISOString(),
+  };
+  if (mediaKind === "audio") {
+    values.audio_turns = Math.max(0, allowance.audioTurns - 1);
+  }
+  if (mediaKind === "image") {
+    values.image_turns = Math.max(0, allowance.imageTurns - 1);
+  }
+  const result = await db
+    .from("bino_usage_daily")
+    .update(values)
+    .eq("user_id", userId)
+    .eq("usage_date", allowance.usageDate)
+    .eq("ai_turns", allowance.aiTurns)
+    .select("user_id");
+  unwrap(result, "estornar turno de IA");
+}
+
 export interface RecordAiUsageInput {
   // Chave única do evento: repetição após resposta perdida não duplica
   // custo nem contador.

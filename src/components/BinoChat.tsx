@@ -74,6 +74,7 @@ import {
   callBinoChatWithProposal,
   callBinoImage,
   compressBinoImage,
+  cancelBinoProposal,
   confirmBinoProposal,
   confirmBinoSkill,
   clearAllBinoConversations,
@@ -3763,6 +3764,14 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       message.proposalUncertain
     ) {
       return;
+    }
+    const cancelKey =
+      message.proposal?.idempotencyKey ?? message.skillProposal?.idempotencyKey;
+    if (cancelKey) {
+      void cancelBinoProposal(cancelKey).catch(() => {
+        // Cancelamento local já vale na tela; a proposta canônica
+        // vence sozinha ou é substituída pelo próximo cartão.
+      });
     }
     patchCardMessage(
       conversationId,

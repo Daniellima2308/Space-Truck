@@ -57,6 +57,7 @@ import {
   MAX_IMAGE_BYTES,
   parseMoneyValue,
   parseTankLevelQuestion,
+  proposalFromStructuredIntent,
   parseProposal,
   proposalFromDraft,
   PX_CLOSE_BEEP_DURATION_MS,
@@ -785,6 +786,7 @@ interface CapturedCall {
 type FetchHandler = (call: CapturedCall) => Response | Error;
 
 const FALLBACK_ENV_KEYS = [
+  "BINO_DAILY_LIMIT_CHAT",
   "GEMINI_API_KEY",
   "GROQ_API_KEY",
   "OPENROUTER_API_KEY",
@@ -2748,7 +2750,7 @@ Deno.test("coleta: despesa em pedaços monta o cartão", () => {
   }
 });
 
-Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", () => {
+Deno.test("coleta: 'lança abastecida pra mim' pergunta o valor e monta o cartão", () => {
   assert(isLaunchIntent("lança abastecida pra mim"));
   const first = launchFlow("Pretendo trocar amanhã, lança abastecida pra mim", []);
   assertEquals(first.kind, "question");
@@ -2765,28 +2767,13 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta valor, litros e posto", 
       text: "Em qual posto foi? Se não lembrar, fala \"não sei\" que eu sigo sem.",
     },
   ];
-  const tankQuestion = launchFlow("posto Graal", history);
-  assertEquals(tankQuestion.kind, "question");
-  if (tankQuestion.kind === "question") {
-    assertEquals(
-      tankQuestion.reply,
-      "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
-    );
-  }
-  const kmQuestion = launchFlow("tanque cheio", [
-    ...history,
-    { role: "user" as const, text: "posto Graal" },
-    {
-      role: "bino" as const,
-      text: "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
-    },
-  ]);
-  assertEquals(kmQuestion.kind, "question");
-  if (kmQuestion.kind === "question") {
-    assertEquals(
-      kmQuestion.reply,
-      "Qual o km do painel agora? É ele que fecha a média certinha.",
-    );
+  // Com valor, litros e posto o cartão já nasce; tanque e km ausentes
+  // ficam vazios para complementar no cartão, sem interrogatório.
+  const card = launchFlow("posto Graal", history);
+  assertEquals(card.kind, "complete");
+  if (card.kind === "complete") {
+    assertEquals(card.draft.fullTank, undefined);
+    assertEquals(card.draft.kmCurrent, undefined);
   }
   const flow = launchFlow("100900", [
     ...history,
@@ -2882,14 +2869,14 @@ Deno.test("coleta: número seco nos litros não sobrescreve o total", () => {
     },
   ];
   const flow = launchFlow("50", history);
-  assertEquals(flow.kind, "question");
-  if (flow.kind === "question") {
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
     assertEquals(flow.draft.value, 300);
     assertEquals(flow.draft.liters, 50);
   }
 });
 
-Deno.test("coleta: 'não sei' nos litros ainda pergunta o posto", () => {
+Deno.test("coleta: 'não sei' nos litros monta o cartão sem litros", () => {
   const history = [
     { role: "user" as const, text: "lança abastecimento de 300 reais" },
     {
@@ -2898,10 +2885,10 @@ Deno.test("coleta: 'não sei' nos litros ainda pergunta o posto", () => {
     },
   ];
   const flow = launchFlow("não sei", history);
-  assertEquals(flow.kind, "question");
-  if (flow.kind === "question") {
-    assert(flow.reply.includes("posto"));
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
     assertEquals(flow.draft.value, 300);
+    assertEquals(flow.draft.liters, undefined);
   }
 });
 
@@ -4513,8 +4500,8 @@ Deno.test("notinha: foto nova em coleta não herda litros nem posto da anterior"
     },
   ];
   const flow = launchFlow("200", history);
-  assertEquals(flow.kind, "question");
-  if (flow.kind === "question") {
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
     assertEquals(flow.draft.value, 900);
     assertEquals(flow.draft.liters, 200);
     assertEquals(flow.draft.station, undefined);
@@ -6170,18 +6157,16 @@ Deno.test("voz+habilidades: áudio pedindo resumo volta falado, com transcriçã
   }
 });
 
-Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
-  // Sem dizer: coleta pergunta, um pedaço por vez.
+Deno.test("tanque: cartão nasce sem assumir cheio nem parcial", () => {
+  // Sem dizer: o cartão nasce com tanque e km vazios, sem assumir.
   const flow = launchFlow(
     "lança abastecimento de 700 reais, 150 litros no posto Graal",
     [],
   );
-  assertEquals(flow.kind, "question");
-  if (flow.kind === "question") {
-    assertEquals(
-      flow.reply,
-      "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
-    );
+  assertEquals(flow.kind, "complete");
+  if (flow.kind === "complete") {
+    assertEquals(flow.draft.fullTank, undefined);
+    assertEquals(flow.draft.kmCurrent, undefined);
   }
   const history = [
     {
@@ -6206,8 +6191,12 @@ Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
   if (cheio.kind === "complete") {
     assertEquals(proposalFromDraft(cheio.draft, PROPOSAL_CTX)?.fullTank, true);
   }
-  // "não sei" não pula: sem resposta, sem cartão.
-  assertEquals(launchFlow("não sei", history).kind, "question");
+  // "não sei" não assume nada: cartão sem tanque marcado.
+  const naoSei = launchFlow("não sei", history);
+  assertEquals(naoSei.kind, "complete");
+  if (naoSei.kind === "complete") {
+    assertEquals(naoSei.draft.fullTank, undefined);
+  }
   // Negação nunca vira cheio.
   assertEquals(extractFullTank("nao foi tanque cheio"), false);
   assertEquals(extractFullTank("enchi o tanque"), true);
@@ -6226,7 +6215,7 @@ Deno.test("tanque: pergunta sempre, nunca assume cheio nem parcial", () => {
   );
 });
 
-Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-marca", async () => {
+Deno.test("notinha sem indicação de tanque monta cartão vazio; com tanque cheio pré-marca", async () => {
   resetRateLimits();
   const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
   const restoreSupabase = setSupabaseEnv();
@@ -6251,25 +6240,13 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     );
     const bodySem = await semIndicacao.json() as {
       reply: string;
-      proposal?: unknown;
+      proposal?: Record<string, unknown>;
     };
-    assertEquals(bodySem.proposal, undefined);
-    assert(
-      bodySem.reply.endsWith(
-        "Foi tanque cheio ou parcial? Preciso saber pra média fechar certo.",
-      ),
-    );
-    // Resposta na coleta fecha com parcial gravado como parcial.
-    const flow = launchFlow("foi parcial, km 100900", [
-      { role: "user" as const, text: "[Foto]" },
-      { role: "bino" as const, text: bodySem.reply },
-    ]);
-    assertEquals(flow.kind, "complete");
-    if (flow.kind === "complete") {
-      const proposal = proposalFromDraft(flow.draft, PROPOSAL_CTX);
-      assertEquals(proposal?.fullTank, false);
-      assertEquals(proposal?.value, 700);
-    }
+    assertEquals(bodySem.proposal?.kind, "abastecimento");
+    assertEquals(bodySem.proposal?.fullTank, undefined);
+    assertEquals(bodySem.proposal?.kmCurrent, undefined);
+    // Complemento de parcial e km acontece no cartão, não na conversa.
+    assertEquals(bodySem.proposal?.value, 700);
 
     receipt = {
       kind: "abastecimento",
@@ -6294,7 +6271,7 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
     assert(bodyCom.reply.includes("tanque cheio"));
     assertEquals(bodyCom.proposal?.fullTank, true);
 
-    // Indicação incerta não pré-marca: pergunta.
+    // Indicação incerta não pré-marca: cartão sem tanque marcado.
     receipt = {
       kind: "abastecimento",
       fullTank: true,
@@ -6311,8 +6288,10 @@ Deno.test("notinha sem indicação de tanque pergunta; com tanque cheio pré-mar
         image: { data: JPEG_SAMPLE, mimeType: "image/jpeg" },
       }),
     );
-    const bodyIncerta = await incerta.json() as { proposal?: unknown };
-    assertEquals(bodyIncerta.proposal, undefined);
+    const bodyIncerta = await incerta.json() as {
+      proposal?: Record<string, unknown>;
+    };
+    assertEquals(bodyIncerta.proposal?.fullTank, undefined);
   } finally {
     restore();
     restoreSupabase();
@@ -6489,4 +6468,37 @@ Deno.test("voz: synthesize sem texto ou sem chave falha honesto", async () => {
   const semTexto = await synthesizeSpeech("   ");
   assertEquals(semTexto.ok, false);
   assertEquals(semTexto.reasonCode, "voz_sem_texto");
+});
+
+Deno.test("intenção estruturada vira cartão sem inventar km, litros ou tanque", () => {
+  const proposal = proposalFromStructuredIntent(
+    {
+      kind: "montar_lancamento",
+      launch: {
+        kind: "abastecimento",
+        value: 650,
+        category: null,
+        description: null,
+        station: "Posto Graal",
+        liters: null,
+        fullTank: null,
+        kmCurrent: null,
+        origin: null,
+        destination: null,
+        date: null,
+      },
+      question: null,
+    },
+    {
+      tripId: "11111111-1111-4111-8111-111111111111",
+      tripLabel: "Viagem aberta",
+      today: "2026-12-23",
+      idempotencyKey: "22222222-2222-4222-8222-222222222222",
+    },
+  );
+  assertEquals(proposal?.kind, "abastecimento");
+  assertEquals(proposal?.value, 650);
+  assertEquals(proposal?.liters, undefined);
+  assertEquals(proposal?.fullTank, undefined);
+  assertEquals(proposal?.kmCurrent, undefined);
 });

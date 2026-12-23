@@ -2385,6 +2385,11 @@ export async function confirmBinoProposal(
   return { record, alreadySaved: data.alreadySaved === true };
 }
 
+/** Registra o cancelamento do cartão na conversa canônica. */
+export async function cancelBinoProposal(idempotencyKey: string): Promise<void> {
+  await invokeBino({ action: "cancelar_proposta", idempotencyKey });
+}
+
 /** Desfaz um lançamento já confirmado, pelo registro guardado. */
 export async function undoBinoRecord(record: BinoSavedRecord): Promise<void> {
   const clean = parseBinoSavedRecord(record);

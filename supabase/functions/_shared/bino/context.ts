@@ -32,6 +32,8 @@ export interface LiveTripRow {
 
 export interface LiveFreightRow {
   status?: string | null;
+  km_initial?: number | string | null;
+  km_final?: number | string | null;
   origin?: string | null;
   destination?: string | null;
   gross_value?: number | string | null;
@@ -49,6 +51,7 @@ export interface LiveExpenseRow {
 }
 
 export interface LiveFuelingRow {
+  id?: string | null;
   station?: string | null;
   total_value?: number | string | null;
   allocated_value?: number | string | null;
@@ -60,6 +63,12 @@ export interface LiveFuelingRow {
   created_at?: string | null;
 }
 
+export interface LiveMaintenanceRow {
+  service_name?: string | null;
+  last_change_km?: number | string | null;
+  interval_km?: number | string | null;
+}
+
 export interface LiveContextInput {
   profile?: LiveProfileRow | null;
   vehicle?: LiveVehicleRow | null;
@@ -68,6 +77,7 @@ export interface LiveContextInput {
   freights?: LiveFreightRow[];
   expenses?: LiveExpenseRow[];
   fuelings?: LiveFuelingRow[];
+  maintenance?: LiveMaintenanceRow[];
   personalExpensesTotal?: number;
   pendingAction?: BinoPendingAction | null;
   history?: BinoHistoryMessage[];
@@ -104,9 +114,18 @@ export interface LiveContextSnapshot {
     litersTotal: number;
     balance: number;
     averageKmPerLiter: number | null;
+    distanceKm: number | null;
+    distanceSource: "rodada" | "estimada" | null;
+    costPerKm: number | null;
     personalExpensesTotal: number;
   } | null;
   lastLaunches: LiveLaunch[];
+  maintenance: Array<{
+    serviceName: string;
+    nextKm: number | null;
+    remainingKm: number | null;
+    intervalKm: number | null;
+  }>;
   pendingAction: {
     actionType: string;
     channel: string;
@@ -160,19 +179,25 @@ function weightedAverage(fuelings: LiveFuelingRow[]): number | null {
   const ordered = [...fuelings].sort((a, b) => {
     const km = num(a.km_current) - num(b.km_current);
     if (km !== 0) return km;
-    return (a.date ?? "").localeCompare(b.date ?? "");
+    const date = (a.date ?? "").localeCompare(b.date ?? "");
+    if (date !== 0) return date;
+    return (a.id ?? "").localeCompare(b.id ?? "");
   });
+  // Mesma regra do aplicativo: parcial antes do primeiro tanque cheio
+  // é marco zero e não entra em média nenhuma.
+  let hasBase = false;
   let segmentLiters = 0;
   let weighted = 0;
   let weight = 0;
   for (const fueling of ordered) {
-    segmentLiters += num(fueling.liters);
+    if (hasBase) segmentLiters += num(fueling.liters);
     if (fueling.full_tank === true) {
-      if (num(fueling.average) > 0 && segmentLiters > 0) {
+      if (hasBase && num(fueling.average) > 0 && segmentLiters > 0) {
         weighted += num(fueling.average) * segmentLiters;
         weight += segmentLiters;
       }
       segmentLiters = 0;
+      hasBase = true;
     }
   }
   return weight > 0 ? round2(weighted / weight) : null;
@@ -249,6 +274,44 @@ export function buildLiveContextSnapshot(
     }
     : null;
 
+  const checkpoints = [
+    ...operational.map((freight) => num(freight.km_initial)),
+    ...operational.map((freight) => num(freight.km_final)),
+    ...fuelings.map((fueling) => num(fueling.km_current)),
+  ].filter((km) => km > 0);
+  const vehicleKm = num(input.vehicle?.current_km);
+  if (vehicleKm > 0 && checkpoints.length > 0 && vehicleKm > Math.min(...checkpoints)) {
+    checkpoints.push(vehicleKm);
+  }
+  let distanceKm: number | null = null;
+  let distanceSource: "rodada" | "estimada" | null = null;
+  if (checkpoints.length >= 2) {
+    const rodada = Math.max(...checkpoints) - Math.min(...checkpoints);
+    if (rodada > 0) {
+      distanceKm = round2(rodada);
+      distanceSource = "rodada";
+    }
+  }
+  if (distanceKm === null && num(input.trip?.estimated_distance) > 0) {
+    distanceKm = round2(num(input.trip?.estimated_distance));
+    distanceSource = "estimada";
+  }
+  const maintenance = (input.maintenance ?? []).slice(0, 8).flatMap((service) => {
+    const serviceName = clean(service.service_name, 80);
+    if (!serviceName) return [];
+    const nextKmRaw = num(service.last_change_km) + num(service.interval_km);
+    const nextKm = nextKmRaw > 0 ? Math.round(nextKmRaw) : null;
+    return [{
+      serviceName,
+      nextKm,
+      remainingKm: nextKm !== null && vehicleKm > 0
+        ? Math.round(nextKm - vehicleKm)
+        : null,
+      intervalKm: num(service.interval_km) > 0
+        ? Math.round(num(service.interval_km))
+        : null,
+    }];
+  });
   const commission = input.vehicle?.default_commission_percent;
   return {
     displayName: input.profile?.display_name?.includes("@")
@@ -285,6 +348,11 @@ export function buildLiveContextSnapshot(
           freightsTotal - commissionsTotal - expensesTotal - fuelingsTotal,
         ),
         averageKmPerLiter: weightedAverage(fuelings),
+        distanceKm,
+        distanceSource,
+        costPerKm: distanceKm && expensesTotal + fuelingsTotal > 0
+          ? round2((expensesTotal + fuelingsTotal) / distanceKm)
+          : null,
         personalExpensesTotal: round2(input.personalExpensesTotal ?? 0),
       }
       : null,
@@ -292,6 +360,7 @@ export function buildLiveContextSnapshot(
       .sort((a, b) => b.sortKey.localeCompare(a.sortKey))
       .slice(0, 5)
       .map(({ sortKey: _sortKey, ...launch }) => launch),
+    maintenance,
     pendingAction: input.pendingAction
       ? {
         actionType: clean(input.pendingAction.action_type, 80) ?? "proposta",
@@ -357,9 +426,27 @@ export function formatLiveContext(snapshot: LiveContextSnapshot): string {
         ? `- Média válida calculada: ${trip.averageKmPerLiter.toLocaleString("pt-BR")} km/L.`
         : "- Média de consumo: ainda não há fechamento válido para calcular.",
     );
+    if (trip.costPerKm !== null && trip.distanceKm !== null) {
+      lines.push(
+        `- Custo por km calculado: ${brl(trip.costPerKm)} por km, sobre ${trip.distanceKm.toLocaleString("pt-BR")} km ${trip.distanceSource === "rodada" ? "rodados lançados" : "estimados de rota"}.`,
+      );
+    }
     if (trip.personalExpensesTotal > 0) {
       lines.push(
         `- Gastos pessoais fora do saldo da viagem: ${brl(trip.personalExpensesTotal)}.`,
+      );
+    }
+  }
+  for (const service of snapshot.maintenance) {
+    if (service.remainingKm !== null && service.nextKm !== null) {
+      lines.push(
+        service.remainingKm >= 0
+          ? `- Manutenção ${service.serviceName}: faltam ${service.remainingKm.toLocaleString("pt-BR")} km, próxima aos ${service.nextKm.toLocaleString("pt-BR")} km.`
+          : `- Manutenção ${service.serviceName}: vencida há ${Math.abs(service.remainingKm).toLocaleString("pt-BR")} km, era aos ${service.nextKm.toLocaleString("pt-BR")} km.`,
+      );
+    } else if (service.intervalKm !== null) {
+      lines.push(
+        `- Manutenção ${service.serviceName}: a cada ${service.intervalKm.toLocaleString("pt-BR")} km.`,
       );
     }
   }

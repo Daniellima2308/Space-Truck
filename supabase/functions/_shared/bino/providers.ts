@@ -155,7 +155,8 @@ export function geminiUsage(data: unknown): BrainResult["usage"] {
     ?.usageMetadata;
   if (!usage) return undefined;
   const input = Number(usage.promptTokenCount ?? 0);
-  const output = Number(usage.candidatesTokenCount ?? 0);
+  const output = Number(usage.candidatesTokenCount ?? 0) +
+    Number(usage.thoughtsTokenCount ?? 0);
   return {
     inputTokens: Number.isFinite(input) ? Math.max(0, Math.trunc(input)) : 0,
     outputTokens: Number.isFinite(output) ? Math.max(0, Math.trunc(output)) : 0,

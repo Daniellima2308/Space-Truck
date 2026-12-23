@@ -29,6 +29,7 @@ const context = buildLiveContextSnapshot({
       origin: "Osório",
       destination: "Catalão",
       gross_value: 10000,
+      km_initial: 478500,
       commission_value: 1700,
       created_at: "2026-12-20T10:00:00Z",
     },
@@ -70,6 +71,9 @@ const context = buildLiveContextSnapshot({
       created_at: "2026-12-21T13:00:00Z",
     },
   ],
+  maintenance: [
+    { service_name: "Troca de óleo", last_change_km: 475000, interval_km: 10000 },
+  ],
   personalExpensesTotal: 50,
   pendingAction: {
     id: "action-1",
@@ -99,7 +103,7 @@ describe("contexto vivo do Bino", () => {
       expensesTotal: 380,
       fuelingsTotal: 1000,
       balance: 6920,
-      averageKmPerLiter: 3.2,
+      averageKmPerLiter: null,
       plannedFreightsCount: 1,
     });
     expect(context.trip?.expensesByCategory).toEqual([
@@ -110,12 +114,28 @@ describe("contexto vivo do Bino", () => {
     expect(context.history[0].text).not.toContain("123.456.789-09");
   });
 
+  it("média ponderada ignora parcial antes da base e usa o fechamento", () => {
+    const snapshot = buildLiveContextSnapshot({
+      trip: { id: "trip-1", status: "open" },
+      fuelings: [
+        { id: "a", liters: 50, average: 9, full_tank: false, km_current: 1000 },
+        { id: "b", liters: 100, average: 0, full_tank: true, km_current: 1100 },
+        { id: "c", liters: 50, average: 0, full_tank: false, km_current: 1250 },
+        { id: "d", liters: 150, average: 3.2, full_tank: true, km_current: 1740 },
+      ],
+    });
+    expect(snapshot.trip?.averageKmPerLiter).toBe(3.2);
+  });
+
   it("formata contexto sem placa e sem transformar km histórico em lançamento", () => {
     const formatted = formatLiveContext(context);
     expect(formatted).toContain("Daniel");
     expect(formatted).toContain("comissão padrão de 17%");
     expect(formatted).toContain("nunca deve ser usado como quilômetro de um abastecimento novo");
     expect(formatted).not.toContain("placa");
+    expect(context.trip?.costPerKm).toBe(0.92);
+    expect(formatted).toContain("Custo por km calculado");
+    expect(formatted).toContain("Manutenção Troca de óleo: faltam 5.000 km");
   });
 });
 

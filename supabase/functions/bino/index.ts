@@ -135,6 +135,7 @@ import {
   getPendingActionByIdempotencyKey,
   listRecentMessages,
   recordAiUsage,
+  refundAiTurn,
   resolvePendingAction,
   runOrchestratorTurn,
   BINO_ESTILO_PX,
@@ -169,6 +170,7 @@ import type {
   BinoDb,
   BinoMediaKind,
   BrainResult,
+  BinoStructuredIntent,
   LiveContextSnapshot,
   RuleDecision,
   RuleDecisionKind,
@@ -1129,9 +1131,9 @@ export function parseProposal(
   if (/\b(diesel|abastec\w*|combustivel)\b/.test(normalized)) {
     const fullTank = extractFullTank(normalized);
     const kmCurrent = extractKmCurrent(text);
-    // Sem tanque cheio/parcial e sem km do painel, não propõe:
-    // assumir qualquer um quebra a média. A coleta pergunta.
-    if (fullTank === undefined || kmCurrent === undefined) return null;
+    // Campo ausente continua ausente no cartão: nunca assumir tanque
+    // nem injetar quilômetro histórico. O cartão pede o complemento
+    // antes de confirmar, sem interrogatório na conversa.
     return {
       ...base,
       kind: "abastecimento",
@@ -1534,9 +1536,17 @@ const COLLECTION_QUESTIONS: Record<string, string> = {
   data: "Que dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
 };
 
+const OPTIONAL_LAUNCH_SLOTS = ["litros", "posto", "tanque", "km"] as const;
+
 export function collectionQuestion(draft: BinoLaunchDraft): string | null {
   const missing = missingLaunchSlot(draft);
   if (!missing) return null;
+  // Abastecimento com valor já nasce como cartão: litros, posto,
+  // tanque e quilômetro ausentes ficam vazios para complementar no
+  // cartão, sem bloquear a proposta com perguntas obrigatórias.
+  if ((OPTIONAL_LAUNCH_SLOTS as readonly string[]).includes(missing)) {
+    return null;
+  }
   if (missing === "confirmar_valor") {
     return `O valor é ${formatBRL(draft.uncertainValue ?? 0)} mesmo? Se não for, me fala o valor certo.`;
   }
@@ -1633,7 +1643,12 @@ export function proposalFromDraft(
   draft: BinoLaunchDraft,
   context: ProposalContext,
 ): BinoProposal | null {
-  if (missingLaunchSlot(draft) || !draft.kind || draft.value === undefined) {
+  const missing = missingLaunchSlot(draft);
+  if (
+    (missing &&
+      !(OPTIONAL_LAUNCH_SLOTS as readonly string[]).includes(missing)) ||
+    !draft.kind || draft.value === undefined
+  ) {
     return null;
   }
   const today = context.today ?? todaySaoPaulo();
@@ -5521,6 +5536,29 @@ function canonicalDb(): BinoDb | null {
   }) as unknown as BinoDb;
 }
 
+// O cliente de serviço ignora o isolamento de contas do banco, então
+// a identidade não pode repousar só na verificação do gateway: o token
+// é conferido no Auth antes de qualquer leitura ou escrita canônica.
+async function verifyServiceRoleIdentity(
+  token: string,
+  userId: string,
+): Promise<boolean> {
+  const db = canonicalDb() as unknown as {
+    auth?: {
+      getUser: (
+        jwt: string,
+      ) => Promise<{ data: { user: { id: string } | null }; error: unknown }>;
+    };
+  } | null;
+  if (!db) return true;
+  try {
+    const { data, error } = await db.auth!.getUser(token);
+    return !error && data.user?.id === userId;
+  } catch {
+    return false;
+  }
+}
+
 async function loadCanonicalChat(
   userId: string,
 ): Promise<CanonicalChatState | null> {
@@ -5551,7 +5589,9 @@ async function loadCanonicalChat(
       reason: "conversa_canonica_leitura_falhou",
       error: error instanceof Error ? error.name : "unknown",
     });
-    return null;
+    // Cliente de serviço configurado e leitura falhou: não cair para
+    // limite em memória, que não garante o teto persistente.
+    throw error;
   }
 }
 
@@ -5592,6 +5632,17 @@ async function registerCanonicalProposal(
   const card = proposal ?? skillProposal;
   if (!card?.idempotencyKey) return;
   try {
+    const previous = canonical.pendingAction;
+    if (previous && previous.idempotency_key !== card.idempotencyKey) {
+      await resolvePendingAction(
+        canonical.db,
+        userId,
+        previous.id,
+        "cancelled",
+        { superseded_by: card.idempotencyKey },
+      );
+      canonical.pendingAction = null;
+    }
     await createPendingAction(canonical.db, userId, {
       conversationId: canonical.conversationId,
       channel: "app",
@@ -5685,6 +5736,57 @@ async function recordPersistentUsage(
   }
 }
 
+// Intenção estruturada validada vira o mesmo cartão determinístico de
+// sempre. Viagem e identidade vêm do servidor; campo ausente continua
+// ausente no cartão, sem quilômetro histórico e sem tanque assumido.
+export function proposalFromStructuredIntent(
+  intent: BinoStructuredIntent,
+  context: ProposalContext,
+): BinoProposal | null {
+  if (intent.kind !== "montar_lancamento" || !intent.launch) return null;
+  const launch = intent.launch;
+  if (!launch.kind || launch.value === null || launch.value <= 0) return null;
+  const base = {
+    idempotencyKey: context.idempotencyKey ?? crypto.randomUUID(),
+    tripId: context.tripId,
+    tripLabel: context.tripLabel,
+    value: round2(launch.value),
+    date: launch.date && isRealCalendarDate(launch.date)
+      ? launch.date
+      : context.today ?? todaySaoPaulo(),
+  };
+  if (launch.kind === "despesa") {
+    const category = launch.category &&
+        (EXPENSE_CATEGORIES as readonly string[]).includes(launch.category)
+      ? launch.category as ExpenseCategory
+      : "outros";
+    return {
+      ...base,
+      kind: "despesa",
+      category,
+      categoryLabel: EXPENSE_CATEGORY_LABELS[category],
+      description: cleanOptionalText(launch.description ?? undefined, 120) ??
+        EXPENSE_CATEGORY_LABELS[category],
+    };
+  }
+  if (launch.kind === "abastecimento") {
+    return {
+      ...base,
+      kind: "abastecimento",
+      station: cleanOptionalText(launch.station ?? undefined, 80),
+      liters: launch.liters ?? undefined,
+      fullTank: launch.fullTank ?? undefined,
+      kmCurrent: launch.kmCurrent !== null
+        ? Math.round(launch.kmCurrent)
+        : undefined,
+    };
+  }
+  const origin = cleanOptionalText(launch.origin ?? undefined, 80);
+  const destination = cleanOptionalText(launch.destination ?? undefined, 80);
+  if (!origin || !destination) return null;
+  return { ...base, kind: "frete", origin, destination };
+}
+
 // ---------------------------------------------------------------------------
 // Handler
 // ---------------------------------------------------------------------------
@@ -5735,6 +5837,17 @@ export async function handleRequest(req: Request): Promise<Response> {
     );
   }
 
+  if (!(await verifyServiceRoleIdentity(token, userId))) {
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Sessão inválida. Entre de novo para usar o Bino.",
+        reasonCode: "token_invalido",
+      },
+      401,
+    );
+  }
+
   let body: unknown;
   try {
     body = await req.json();
@@ -5766,6 +5879,34 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
     if (bodyRecord.action === "desfazer_habilidade") {
       return handleUndoSkill(token, userId, bodyRecord);
+    }
+    if (bodyRecord.action === "cancelar_proposta") {
+      const key = bodyRecord.idempotencyKey;
+      if (typeof key !== "string" || !UUID_PATTERN.test(key)) {
+        return jsonResponse(
+          { ok: false, reason: "Proposta inválida.", reasonCode: "proposta_invalida" },
+          400,
+        );
+      }
+      const db = canonicalDb();
+      if (db) {
+        try {
+          const pending = await getPendingActionByIdempotencyKey(db, userId, key);
+          if (pending?.status === "pending") {
+            await resolvePendingAction(db, userId, pending.id, "cancelled", {
+              cancelled_in_app: true,
+            });
+          }
+        } catch (error) {
+          logBino({
+            user_id: userId,
+            decision: "error",
+            reason: "cancelar_proposta_canonica_falhou",
+            error: error instanceof Error ? error.name : "unknown",
+          });
+        }
+      }
+      return jsonResponse({ ok: true });
     }
     if (bodyRecord.action === "falar_resposta") {
       // Botão Ouvir: fala uma resposta já mostrada. Cota própria de
@@ -5840,10 +5981,27 @@ export async function handleRequest(req: Request): Promise<Response> {
   }
   const { role, audio, image } = validated;
   let text = validated.text;
-  const canonical = role === "chat" ? await loadCanonicalChat(userId) : null;
-  const history = canonical && canonical.history.length > 0
-    ? canonical.history
-    : validated.history;
+  let canonical: CanonicalChatState | null = null;
+  if (role === "chat") {
+    try {
+      canonical = await loadCanonicalChat(userId);
+    } catch {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+          reasonCode: "ia_indisponivel",
+        },
+        503,
+      );
+    }
+  }
+  // A conversa selecionada no aplicativo manda no histórico enquanto
+  // os identificadores locais não estiverem integrados à conversa
+  // canônica; o histórico canônico só entra como reserva.
+  const history = validated.history.length > 0
+    ? validated.history
+    : canonical?.history ?? [];
   const turnEventKey = crypto.randomUUID();
   let persistentAllowance: AiTurnAllowance | null = null;
 
@@ -5954,7 +6112,13 @@ export async function handleRequest(req: Request): Promise<Response> {
     });
     if (!heard.ok || !heard.text) {
       // Falha definitiva de configuração não consome o limite do dia.
-      if (heard.definitive) refundRateLimit(userId, role, rate.day);
+      if (heard.definitive) {
+        refundRateLimit(userId, role, rate.day);
+        if (canonical && persistentAllowance) {
+          await refundAiTurn(canonical.db, userId, "audio", persistentAllowance)
+            .catch(() => {});
+        }
+      }
       logBino({
         role,
         user_id: userId,
@@ -6305,6 +6469,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         freights: userData.freights,
         expenses: userData.expenses,
         fuelings: userData.fuelings,
+        maintenance: userData.maintenance,
         personalExpensesTotal: (userData.personalExpenses ?? []).reduce(
           (sum, expense) => sum + Number(expense.value ?? 0),
           0,
@@ -6406,8 +6571,12 @@ export async function handleRequest(req: Request): Promise<Response> {
     });
     if (!seen.ok || !seen.text) {
       // Falha definitiva de configuração não consome o limite do dia.
-      if (seen.definitive && !canonical) {
+      if (seen.definitive) {
         refundRateLimit(userId, role, rate.day);
+        if (canonical && persistentAllowance) {
+          await refundAiTurn(canonical.db, userId, "image", persistentAllowance)
+            .catch(() => {});
+        }
       }
       logBino({
         role,
@@ -6541,6 +6710,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         {
           channel: "app",
           mediaKind: audio ? "audio" : "text",
+          usageMediaKind: "text",
           message: sanitized.text,
           context,
           history: sanitizedHistory,
@@ -6558,6 +6728,14 @@ export async function handleRequest(req: Request): Promise<Response> {
             await callBrain(role, modelPrompt, modelHistory),
         },
       );
+      if (turn.ok && !proposal) {
+        if (tripContext) {
+          proposal = proposalFromStructuredIntent(turn.intent, tripContext);
+        } else if (turn.intent.kind === "montar_lancamento") {
+          deterministicSuffix =
+            "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro contigo aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+        }
+      }
       brain = turn.ok
         ? {
           ok: true,
