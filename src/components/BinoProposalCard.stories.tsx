@@ -183,7 +183,7 @@ export const NotinhaAbastecimento: Story = {
       ...baseMessage,
       id: "story-cartao-8",
       text:
-        "Li na notinha: abastecimento · R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nMontei o cartão com o que li na notinha. Confere aí embaixo e confirma se tiver certo — nada entra antes do teu toque. Se algo tiver errado, cancela e me fala o certo.",
+        "Li no comprovante: abastecimento · R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nMontei o cartão com o que li no comprovante. Confira aí embaixo e confirme se estiver certo. Nada entra antes do seu toque. Se algo estiver errado, cancele e me fale o certo.",
       proposal: {
         kind: "abastecimento",
         idempotencyKey: "55555555-5555-4555-8555-555555555555",

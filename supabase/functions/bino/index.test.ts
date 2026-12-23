@@ -3779,7 +3779,7 @@ function comViagemHandlers(): Record<string, FetchHandler> {
   };
 }
 
-function geminiReceipt(receipt: unknown, reply = "Li tua notinha.") {
+function geminiReceipt(receipt: unknown, reply = "Li seu comprovante.") {
   return geminiOk(JSON.stringify({ reply, receipt }));
 }
 
@@ -3813,11 +3813,11 @@ Deno.test("notinha handler: abastecimento completo monta cartão pré-preenchido
       reply: string;
       proposal?: Record<string, unknown>;
     };
-    assert(body.reply.includes("Li na notinha: abastecimento"));
+    assert(body.reply.includes("Li no comprovante: abastecimento"));
     assert(body.reply.includes("150 litros"));
     assert(body.reply.includes("posto Graal"));
     assert(body.reply.includes("14/12/2026"));
-    assert(body.reply.includes("nada entra antes do teu toque"));
+    assert(body.reply.includes("Nada entra antes do seu toque"));
     assertEquals(body.proposal?.kind, "abastecimento");
     assertEquals(body.proposal?.value, 700);
     assertEquals(body.proposal?.liters, 150);
@@ -3955,7 +3955,7 @@ Deno.test("notinha handler: foto que não é nota segue só análise, sem cartã
     };
     assertEquals(body.proposal, undefined);
     assert(body.reply.includes("luz do óleo"));
-    assert(!body.reply.includes("Li na notinha"));
+    assert(!body.reply.includes("Li no comprovante"));
   } finally {
     restore();
     restoreSupabase();
@@ -3993,7 +3993,7 @@ Deno.test("notinha: cartão concluído não é semente de lançamento novo", () 
     {
       role: "bino" as const,
       text:
-        "Li na notinha: despesa · R$ 85,00 · alimentação · Almoço · 14/12/2026.\n\nMontei o cartão com o que li na notinha. Confere aí embaixo e confirma se tiver certo — nada entra antes do teu toque. Se algo tiver errado, cancela e me fala o certo.",
+        "Li no comprovante: despesa · R$ 85,00 · alimentação · Almoço · 14/12/2026.\n\nMontei o cartão com o que li no comprovante. Confira aí embaixo e confirme se estiver certo. Nada entra antes do seu toque. Se algo estiver errado, cancele e me fale o certo.",
     },
     { role: "user" as const, text: "lança uma despesa" },
     {
@@ -4088,7 +4088,7 @@ Deno.test("notinha handler: falha ao ler viagem não vira 'sem viagem aberta'", 
 
 Deno.test("foto: JSON truncado ou sem reply nunca vaza cru pro motorista", async () => {
   const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
-  let texto = '{"reply":"Li tua notinha","receipt":{"kind":"despesa","val';
+  let texto = '{"reply":"Li seu comprovante","receipt":{"kind":"despesa","val';
   const { restore } = stubFetch({
     "generativelanguage.googleapis.com": () => geminiOk(texto),
   });
@@ -4118,7 +4118,7 @@ Deno.test("notinha: negar o valor borrado não confirma o candidato", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (const negacao of ["não é esse", "não, esse valor não está certo"]) {
@@ -4142,7 +4142,7 @@ Deno.test("notinha: confirmação com 'não' depois ainda confirma", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4200,7 +4200,7 @@ Deno.test("notinha: negação iniciada por 'isso' e repetir negando não confirm
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4346,7 +4346,7 @@ Deno.test("notinha handler: 'cancela' na legenda e foto nova sem legenda não he
         {
           role: "bino",
           text:
-            "Li na notinha: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+            "Li no comprovante: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
         },
       ],
     }));
@@ -4366,7 +4366,7 @@ Deno.test("foto: JSON em array não vaza cru pro motorista", async () => {
   const restoreEnv = setFallbackEnv({ GEMINI_API_KEY: "chave-teste" });
   const { restore } = stubFetch({
     "generativelanguage.googleapis.com": () =>
-      geminiOk('[{"reply":"Li tua notinha.","receipt":null}]'),
+      geminiOk('[{"reply":"Li seu comprovante.","receipt":null}]'),
   });
   try {
     const result = await analyzeImage({
@@ -4410,7 +4410,7 @@ Deno.test("notinha handler: foto nova com legenda 'hoje' não completa coleta an
         {
           role: "bino",
           text:
-            "Li na notinha: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+            "Li no comprovante: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
         },
       ],
     }));
@@ -4469,7 +4469,7 @@ Deno.test("notinha: correção de valor junto da resposta da data vale", () => {
     {
       role: "bino" as const,
       text:
-        "Li na notinha: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+        "Li no comprovante: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
     },
   ];
   const flow = launchFlow("ontem, mas o valor foi R$ 650", history);
@@ -4490,13 +4490,13 @@ Deno.test("notinha: foto nova em coleta não herda litros nem posto da anterior"
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · R$ 700,00 · 150 litros · posto Graal · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+        "Li no comprovante: abastecimento · R$ 700,00 · 150 litros · posto Graal · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
     },
     { role: "user" as const, text: "[Foto]" },
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · R$ 900,00 · 14/12/2026.\n\nQuantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
+        "Li no comprovante: abastecimento · R$ 900,00 · 14/12/2026.\n\nQuantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
     },
   ];
   const flow = launchFlow("200", history);
@@ -4515,7 +4515,7 @@ Deno.test("notinha: correção de categoria junto da data ou da confirmação va
     {
       role: "bino" as const,
       text:
-        "Li na notinha: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+        "Li no comprovante: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
     },
   ];
   const pelaData = launchFlow("ontem, mas foi pedágio", semData);
@@ -4529,7 +4529,7 @@ Deno.test("notinha: correção de categoria junto da data ou da confirmação va
     {
       role: "bino" as const,
       text:
-        "Li na notinha: despesa · valor borrado, parece R$ 700,00 · alimentação · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li no comprovante: despesa · valor borrado, parece R$ 700,00 · alimentação · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   const pelaConfirmacao = launchFlow("sim, mas foi pedágio", borrado);
@@ -4582,7 +4582,7 @@ Deno.test("notinha: correção com duas categorias vale a afirmada, não a negad
     {
       role: "bino" as const,
       text:
-        "Li na notinha: despesa · valor borrado, parece R$ 700,00 · pedágio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li no comprovante: despesa · valor borrado, parece R$ 700,00 · pedágio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4634,7 +4634,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
     assertEquals(bodyDespesa.proposal?.kind, "despesa");
     assertEquals(bodyDespesa.proposal?.category, "pedagio");
     assertEquals(bodyDespesa.proposal?.value, 700);
-    assert(bodyDespesa.reply.includes("Li na notinha: despesa"));
+    assert(bodyDespesa.reply.includes("Li no comprovante: despesa"));
 
     receipt = {
       kind: "despesa",
@@ -4672,7 +4672,7 @@ Deno.test("notinha: negar o candidato e afirmar outro valor corrige o borrado", 
     {
       role: "bino" as const,
       text:
-        "Li na notinha: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (

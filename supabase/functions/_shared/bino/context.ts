@@ -78,6 +78,7 @@ export interface LiveContextInput {
   expenses?: LiveExpenseRow[];
   fuelings?: LiveFuelingRow[];
   maintenance?: LiveMaintenanceRow[];
+  vehicleFuelings?: LiveFuelingRow[];
   personalExpensesTotal?: number;
   pendingAction?: BinoPendingAction | null;
   history?: BinoHistoryMessage[];
@@ -192,9 +193,12 @@ function weightedAverage(fuelings: LiveFuelingRow[]): number | null {
   for (const fueling of ordered) {
     if (hasBase) segmentLiters += num(fueling.liters);
     if (fueling.full_tank === true) {
-      if (hasBase && num(fueling.average) > 0 && segmentLiters > 0) {
-        weighted += num(fueling.average) * segmentLiters;
-        weight += segmentLiters;
+      // Primeiro tanque cheio do recorte com média gravada válida já
+      // fechou um ciclo do veículo: pesa pelos próprios litros.
+      const segment = hasBase ? segmentLiters : num(fueling.liters);
+      if (num(fueling.average) > 0 && segment > 0) {
+        weighted += num(fueling.average) * segment;
+        weight += segment;
       }
       segmentLiters = 0;
       hasBase = true;
@@ -347,7 +351,7 @@ export function buildLiveContextSnapshot(
         balance: round2(
           freightsTotal - commissionsTotal - expensesTotal - fuelingsTotal,
         ),
-        averageKmPerLiter: weightedAverage(fuelings),
+        averageKmPerLiter: weightedAverage(input.vehicleFuelings ?? fuelings),
         distanceKm,
         distanceSource,
         costPerKm: distanceKm && expensesTotal + fuelingsTotal > 0

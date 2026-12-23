@@ -103,7 +103,7 @@ describe("contexto vivo do Bino", () => {
       expensesTotal: 380,
       fuelingsTotal: 1000,
       balance: 6920,
-      averageKmPerLiter: null,
+      averageKmPerLiter: 3.2,
       plannedFreightsCount: 1,
     });
     expect(context.trip?.expensesByCategory).toEqual([
