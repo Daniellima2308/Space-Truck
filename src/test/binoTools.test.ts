@@ -264,6 +264,11 @@ describe("lote de lançamentos do Bino", () => {
     expect(parseBatchCorrection("corrige o item 0 para 50")).toBeNull();
     expect(parseBatchCorrection("corrige o item 2 para 50,555")).toBeNull();
     expect(parseBatchCorrection("item 2 é 1.2345")).toBeNull();
+    expect(parseBatchCorrection("corrige o item 2 para 50.")).toEqual({
+      index: 1,
+      itemNumber: 2,
+      value: 50,
+    });
   });
 });
 
@@ -279,7 +284,8 @@ describe("migration do lote atômico", () => {
     expect(sql.match(/\nSECURITY INVOKER\n/g)).toHaveLength(2);
     expect(sql.match(/SET search_path = ''/g)).toHaveLength(2);
     expect(sql).not.toContain("SECURITY DEFINER");
-    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.bino_confirm_batch(uuid, uuid, jsonb)");
+    expect(sql).toContain("p_require_existing boolean DEFAULT false");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.bino_confirm_batch(uuid, uuid, jsonb, boolean)");
     expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.bino_undo_batch(jsonb)");
     expect(sql).toContain("(item ->> 'table') IS NULL");
     expect(sql).toContain("(record ->> 'table') IS NULL");

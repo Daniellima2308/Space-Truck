@@ -276,7 +276,11 @@ function BatchDemo({ initial }: { initial: BinoChatMessage }) {
           setMessage((m) => ({ ...m, proposalStatus: "cancelado" }))
         }
         onDraftsChange={(batchDrafts) =>
-          setMessage((m) => ({ ...m, batchDrafts }))
+          setMessage((m) => ({
+            ...m,
+            batchDrafts,
+            batchDraftsKey: m.batchProposal?.idempotencyKey,
+          }))
         }
         onUndo={() => {
           setUndoing(true);

@@ -433,6 +433,23 @@ describe("orquestrador: lote e simulação", () => {
     expect(parsed.intent.launches).toEqual([]);
   });
 
+  it("valor numérico inválido não vira campo ausente", () => {
+    const parsed = parseStructuredIntent(JSON.stringify({
+      reply: "Montei o lançamento.",
+      intent: {
+        kind: "montar_lancamento",
+        launch: { ...launch(85), value: -85 },
+        launches: [{ ...launch(85), value: -85, liters: "muito" }],
+        simulation: null,
+        question: null,
+      },
+    }));
+    expect(parsed.intent.launches[0].invalidFields).toEqual([
+      "value",
+      "liters",
+    ]);
+  });
+
   it("consulta não promete cartão e prompt manda montar lote e simular", () => {
     const parsed = parseStructuredIntent(JSON.stringify({
       reply: "Suas categorias são pedágio e alimentação. Confere o cartão aí embaixo.",

@@ -184,9 +184,8 @@ function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
   ) {
     invalidFields.push("fullTank");
   }
-  return {
+  const launch: BinoStructuredLaunch = {
     kind,
-    ...(invalidFields.length ? { invalidFields } : {}),
     value: numberField("value", 0, 1_000_000),
     category: cleanText(record.category, 40),
     description: cleanText(record.description, 120),
@@ -198,6 +197,8 @@ function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
     destination: cleanText(record.destination, 80),
     date,
   };
+  if (invalidFields.length) launch.invalidFields = invalidFields;
+  return launch;
 }
 
 function cleanNumberPrecision(

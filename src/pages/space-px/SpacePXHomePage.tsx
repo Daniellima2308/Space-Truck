@@ -126,14 +126,18 @@ const SpacePXHomePage = () => {
       );
       if (activeUserRef.current !== userId || loadSeqRef.current !== seq) return;
       setPosts(feed);
-      try {
-        const alerts = await fetchActiveAlerts(userId);
-        if (activeUserRef.current === userId && loadSeqRef.current === seq) {
-          setUrgent(urgentAlerts(alerts));
+      // Faixa urgente é complemento: buscar em paralelo sem segurar
+      // o feed já carregado atrás do estado de carregamento.
+      void (async () => {
+        try {
+          const alerts = await fetchActiveAlerts(userId);
+          if (activeUserRef.current === userId && loadSeqRef.current === seq) {
+            setUrgent(urgentAlerts(alerts));
+          }
+        } catch {
+          // Sem a faixa urgente, o feed segue normal.
         }
-      } catch {
-        // Faixa urgente é complemento: sem ela o feed segue normal.
-      }
+      })();
     } catch {
       if (activeUserRef.current === userId && loadSeqRef.current === seq) setLoadError(true);
     } finally {

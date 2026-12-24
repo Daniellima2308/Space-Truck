@@ -18,7 +18,8 @@
 CREATE OR REPLACE FUNCTION public.bino_confirm_batch(
   p_batch_id uuid,
   p_trip_id uuid,
-  p_items jsonb
+  p_items jsonb,
+  p_require_existing boolean DEFAULT false
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -42,7 +43,8 @@ BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'nao_autenticado' USING ERRCODE = '42501';
   END IF;
-  IF p_batch_id IS NULL OR p_trip_id IS NULL THEN
+  IF p_batch_id IS NULL OR p_trip_id IS NULL
+     OR p_require_existing IS NULL THEN
     RAISE EXCEPTION 'lote_invalido' USING ERRCODE = '22023';
   END IF;
   IF p_items IS NULL OR jsonb_typeof(p_items) <> 'array'
@@ -334,6 +336,17 @@ BEGIN
     );
   END IF;
 
+  -- Cartão substituído só recupera lote já gravado por inteiro;
+  -- nunca completa item faltando com valor antigo.
+  IF p_require_existing THEN
+    RETURN jsonb_build_object(
+      'outcome', 'conflict',
+      'records', v_records,
+      'batch_id', p_batch_id,
+      'trip_id', p_trip_id
+    );
+  END IF;
+
   -- Insere só os que faltam, na ordem do lote. Frete decide o
   -- status um a um sob a trava: o primeiro trecho em andamento ou
   -- planejado segura os seguintes como planejados.
@@ -438,9 +451,9 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.bino_confirm_batch(uuid, uuid, jsonb)
+REVOKE ALL ON FUNCTION public.bino_confirm_batch(uuid, uuid, jsonb, boolean)
   FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.bino_confirm_batch(uuid, uuid, jsonb)
+GRANT EXECUTE ON FUNCTION public.bino_confirm_batch(uuid, uuid, jsonb, boolean)
   TO authenticated;
 
 CREATE OR REPLACE FUNCTION public.bino_undo_batch(

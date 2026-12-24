@@ -7018,6 +7018,14 @@ describe("cartão de lote do Bino no chat (PR4A)", () => {
       records: freightRecords,
       alreadySaved: false,
     });
+    // Sem needsReprocess do servidor: o recálculo tem de sair do
+    // fallback pelo frete presente no lote.
+    undoBinoBatchMock.mockResolvedValueOnce({
+      removed: 2,
+      alreadyUndone: false,
+      needsReprocess: false,
+      tripId,
+    });
     const card = await sendAndGetBatchCard();
     fireEvent.click(within(card).getByTestId("bino-batch-confirm"));
     expect(

@@ -3475,28 +3475,25 @@ export async function handleConfirmBatch(
   }));
 
   try {
+    // Cartão substituído não grava item novo. Se a confirmação
+    // anterior já tinha gravado o lote inteiro e a resposta se
+    // perdeu, a RPC ainda recupera esse resultado com
+    // p_require_existing, sem completar nada com valor antigo.
+    // Falha ao ler a ação canônica fecha a confirmação para
+    // tentar de novo, em vez de liberar cartão velho.
+    let superseded = false;
     const canonicalDbClient = canonicalDb();
     if (canonicalDbClient) {
       const canonicalAction = await getPendingActionByIdempotencyKey(
         canonicalDbClient,
         userId,
         batch.idempotencyKey,
-      ).catch(() => null);
-      if (
+      );
+      superseded = Boolean(
         canonicalAction &&
-        canonicalAction.status !== "pending" &&
-        canonicalAction.status !== "confirmed"
-      ) {
-        return jsonResponse(
-          {
-            ok: false,
-            reason:
-              "Esse cartão foi substituído por uma versão corrigida. Confirma o cartão mais recente.",
-            reasonCode: "conflito_lote",
-          },
-          409,
-        );
-      }
+          canonicalAction.status !== "pending" &&
+          canonicalAction.status !== "confirmed",
+      );
     }
     const trips = rows<BinoTripRow>(
       await postgrest(
@@ -3524,6 +3521,7 @@ export async function handleConfirmBatch(
       body: {
         p_batch_id: batch.idempotencyKey,
         p_trip_id: batch.tripId,
+        p_require_existing: superseded,
         p_items: batch.items.map((item) => ({
           table: proposalTable(item.kind),
           row: rowForProposal(item, userId, vehicle),
@@ -3571,7 +3569,9 @@ export async function handleConfirmBatch(
       return jsonResponse(
         {
           ok: false,
-          reason: "Esses lançamentos entraram em conflito. Tenta de novo.",
+          reason: superseded
+            ? "Esse cartão foi substituído por uma versão corrigida. Confirma o cartão mais recente."
+            : "Esses lançamentos entraram em conflito. Tenta de novo.",
           reasonCode: "conflito_lote",
         },
         409,

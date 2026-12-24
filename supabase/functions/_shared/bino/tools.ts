@@ -470,10 +470,10 @@ export function parseBatchCorrection(text: string): BatchCorrection | null {
     "(?:item\\s*(\\d{1,2})|(primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta)\\s+item)";
   const patterns = [
     new RegExp(
-      `\\b(?:corrige|corrigir|ajusta|ajustar|muda|mudar|troca|trocar|altera|alterar)\\s+(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:para|pra|por|para\\s+o\\s+valor\\s+de)\\s+${valuePattern}(?![\\d.,])`,
+      `\\b(?:corrige|corrigir|ajusta|ajustar|muda|mudar|troca|trocar|altera|alterar)\\s+(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:para|pra|por|para\\s+o\\s+valor\\s+de)\\s+${valuePattern}(?!(?:\\d|[.,]\\d))`,
     ),
     new RegExp(
-      `\\b(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:e|eh|era|ficou|vale|foi)\\s+${valuePattern}(?![\\d.,])`,
+      `\\b(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:e|eh|era|ficou|vale|foi)\\s+${valuePattern}(?!(?:\\d|[.,]\\d))`,
     ),
   ];
   for (const pattern of patterns) {

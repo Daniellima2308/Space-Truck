@@ -1471,20 +1471,17 @@ export function BinoBatchProposalCard({
   onDraftsChange?: (drafts: BinoBatchItemDraft[]) => void;
 }) {
   const batch = message.batchProposal;
+  const usableDrafts = batch &&
+      message.batchDraftsKey === batch.idempotencyKey &&
+      message.batchDrafts?.length === batch.items.length
+    ? message.batchDrafts
+    : undefined;
   const [drafts, setDrafts] = useState<BinoBatchItemDraft[]>(() =>
-    message.batchDrafts?.length === batch?.items.length
-      ? message.batchDrafts
-      : batch
-        ? batchDraftsFrom(batch)
-        : [],
+    usableDrafts ?? (batch ? batchDraftsFrom(batch) : [])
   );
   useEffect(() => {
     if (batch) {
-      setDrafts(
-        message.batchDrafts?.length === batch.items.length
-          ? message.batchDrafts
-          : batchDraftsFrom(batch),
-      );
+      setDrafts(usableDrafts ?? batchDraftsFrom(batch));
     }
     // Só troca de lote reseta a edição; confirmar o lote editado
     // (version nova, mesma chave) não apaga o que está na tela.
@@ -4169,7 +4166,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     patchCardMessage(
       conversationId,
       message.id,
-      { batchDrafts: drafts },
+      {
+        batchDrafts: drafts,
+        batchDraftsKey: message.batchProposal?.idempotencyKey,
+      },
       message.batchProposal?.idempotencyKey,
     );
   };

@@ -218,6 +218,8 @@ export interface BinoChatMessage {
   batchProposal?: BinoBatchProposal;
   /** Edição ainda não confirmada do cartão de lote, por item. */
   batchDrafts?: BinoBatchItemDraft[];
+  /** Lote ao qual a edição pertence; refazer troca a chave e invalida drafts antigos. */
+  batchDraftsKey?: string;
   /** Resumo visual da viagem nesta resposta. Só leitura, sem estado. */
   summary?: BinoTripSummary;
   proposalStatus?: BinoProposalStatus;
@@ -505,8 +507,9 @@ export function editBinoBatchItem(
 ): BinoBatchProposal | undefined {
   const clean = parseBinoBatchProposal(batch);
   if (!clean) return undefined;
+  const normalizedItemKey = itemIdempotencyKey.toLowerCase();
   const index = clean.items.findIndex(
-    (item) => item.idempotencyKey === itemIdempotencyKey,
+    (item) => item.idempotencyKey === normalizedItemKey,
   );
   if (index < 0) return undefined;
   const current = clean.items[index];
@@ -844,6 +847,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
     delete clean.skillProposal;
     delete clean.batchProposal;
     delete clean.batchDrafts;
+    delete clean.batchDraftsKey;
     delete clean.proposalStatus;
     delete clean.proposalUncertain;
     delete clean.savedRecord;
@@ -853,7 +857,9 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
   }
   const isSkill = Boolean(skillProposal);
   const isBatch = Boolean(batchProposal);
-  const batchDrafts = batchProposal
+  const batchDrafts = batchProposal &&
+      typeof message.batchDraftsKey === "string" &&
+      message.batchDraftsKey.toLowerCase() === batchProposal.idempotencyKey
     ? parseBinoBatchDrafts(message.batchDrafts, batchProposal.items.length)
     : undefined;
   const cardFields: Partial<BinoChatMessage> = {
@@ -861,6 +867,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
     skillProposal,
     batchProposal,
     batchDrafts,
+    batchDraftsKey: batchDrafts ? batchProposal?.idempotencyKey : undefined,
   };
   const parsedRecord = parseBinoSavedRecord(message.savedRecord);
   // Viagem aberta desfaz pelo registro da tabela de viagens;

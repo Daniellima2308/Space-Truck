@@ -2522,6 +2522,13 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
       editBinoBatchItem(batch, batch.items[1].idempotencyKey, { kmCurrent: 1.5 }),
     ).toBeUndefined();
     expect(editBinoBatchItem(batch, "sem-chave", { value: 10 })).toBeUndefined();
+    expect(
+      editBinoBatchItem(
+        batch,
+        batch.items[0].idempotencyKey.toUpperCase(),
+        { value: 95 },
+      )?.items[0].value,
+    ).toBe(95);
   });
 
   it("totais do lote são puros e valor inválido não vira soma parcial", () => {
@@ -2718,6 +2725,7 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
         text: "Montei.",
         createdAt: "2026-12-15T00:01:00.000Z",
         batchProposal: batch,
+        batchDraftsKey: batch.idempotencyKey,
         batchDrafts: [
           { valueText: "90,00", kmText: "" },
           { valueText: "742,80", fullTank: true, kmText: "123456" },
@@ -2759,6 +2767,23 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
         proposalStatus: "pendente",
       },
       {
+        id: "m7",
+        role: "bino",
+        text: "Refiz o lote",
+        createdAt: "2026-12-15T00:06:00.000Z",
+        batchProposal: {
+          ...batch,
+          idempotencyKey: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        },
+        batchDraftsKey: batch.idempotencyKey,
+        batchDrafts: [
+          { valueText: "1,00", kmText: "" },
+          { valueText: "2,00", kmText: "" },
+          { valueText: "3,00", kmText: "" },
+        ],
+        proposalStatus: "pendente",
+      },
+      {
         id: "m6",
         role: "bino",
         text: "Desfeito",
@@ -2792,7 +2817,8 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
     // Um cartão por resposta também no histórico: o único fica.
     expect(saved.messages[4].proposal).toEqual(batch.items[0]);
     expect(saved.messages[4].batchProposal).toBeUndefined();
-    expect(saved.messages[5]).toMatchObject({
+    expect(saved.messages[5].batchDrafts).toBeUndefined();
+    expect(saved.messages[6]).toMatchObject({
       proposalStatus: "desfeito",
       savedRecords: records,
     });

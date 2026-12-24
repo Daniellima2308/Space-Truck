@@ -7146,7 +7146,7 @@ Deno.test("confirmar lote repetido devolve alreadySaved sem duplicar", async () 
   assertEquals((body.records as unknown[]).length, 2);
 });
 
-Deno.test("confirmar lote substituído não chama a RPC", async () => {
+Deno.test("confirmar lote substituído só recupera se já estava gravado", async () => {
   const restoreEnv = setSupabaseEnv();
   const previousServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "chave-servico-teste");
@@ -7163,7 +7163,19 @@ Deno.test("confirmar lote substituído não chama a RPC", async () => {
         expires_at: "2026-12-24T23:59:59.000Z",
         created_at: "2026-12-24T12:00:00.000Z",
       }),
-    "rpc/bino_confirm_batch": () => jsonOk({ outcome: "inserted" }),
+    "rpc/bino_confirm_batch": () => jsonOk({ outcome: "conflict" }),
+    "trips?": () =>
+      jsonOk([{
+        id: BATCH_TRIP_ID,
+        vehicle_id: "33333333-3333-4333-8333-333333333333",
+        status: "open",
+      }]),
+    "vehicles?": () =>
+      jsonOk([{
+        id: "33333333-3333-4333-8333-333333333333",
+        current_km: 100000,
+        default_commission_percent: 17,
+      }]),
   });
   try {
     const response = await handleConfirmBatch("token-de-teste", "11111111-2222-4333-8444-555555555555", {
@@ -7199,10 +7211,10 @@ Deno.test("confirmar lote substituído não chama a RPC", async () => {
     assertEquals(response.status, 409);
     const body = await response.json() as Record<string, unknown>;
     assertEquals(body.reasonCode, "conflito_lote");
-    assertEquals(
-      calls.some((call) => call.url.includes("/rpc/bino_confirm_batch")),
-      false,
+    const rpcCall = calls.find((call) =>
+      call.url.includes("/rpc/bino_confirm_batch")
     );
+    assertEquals(rpcCall?.body.p_require_existing, true);
   } finally {
     restore();
     if (previousServiceKey === undefined) {
