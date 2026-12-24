@@ -2818,7 +2818,7 @@ function proposalSummary(proposal: BinoProposal): string {
     return `despesa ${proposal.categoryLabel ?? proposal.category} ${formatBRL(proposal.value)}`;
   }
   if (proposal.kind === "abastecimento") {
-    return `abastecimento ${formatBRL(proposal.value)}${proposal.station ? ` no posto ${proposal.station}` : ""}${proposal.fullTank ? " (tanque cheio)" : " (parcial)"}`;
+    return `abastecimento ${formatBRL(proposal.value)}${proposal.station ? ` ${stationPlacePhrase(proposal.station)}` : ""}${proposal.fullTank ? " (tanque cheio)" : " (parcial)"}`;
   }
   return `frete ${proposal.origin} → ${proposal.destination} ${formatBRL(proposal.value)}`;
 }

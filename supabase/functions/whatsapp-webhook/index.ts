@@ -10,22 +10,22 @@ import { applyProposalCorrection,buildButtonsPayload,extractLinkCode,MAX_WHATSAP
 // conferidos. Segredos: WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET,
 // WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID.
 const env=(k:string)=>Deno.env.get(k)?.trim()||"";
-async function send(to:string,body:string):Promise<boolean>{
+async function send(to:string,body:string,hasCard=false):Promise<boolean>{
   const token=env("WHATSAPP_ACCESS_TOKEN"), id=env("WHATSAPP_PHONE_NUMBER_ID");
   if(!token||!id)return false;
   const r=await fetch(`https://graph.facebook.com/v23.0/${id}/messages`,{method:"POST",
     headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
-    body:JSON.stringify({messaging_product:"whatsapp",to,type:"text",text:{body:cleanCopy(body).slice(0,4000)}})});
+    body:JSON.stringify({messaging_product:"whatsapp",to,type:"text",text:{body:cleanCopy(body,hasCard).slice(0,4000)}})});
   return r.ok;
 }
-async function sendButtons(to:string,body:string,buttons:WhatsAppButton[]):Promise<boolean>{
+async function sendButtons(to:string,body:string,buttons:WhatsAppButton[],hasCard=false):Promise<boolean>{
   const token=env("WHATSAPP_ACCESS_TOKEN"), id=env("WHATSAPP_PHONE_NUMBER_ID");
   if(!token||!id)return false;
   const r=await fetch(`https://graph.facebook.com/v23.0/${id}/messages`,{method:"POST",
     headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
-    body:JSON.stringify(buildButtonsPayload(to,cleanCopy(body),buttons))}).catch(()=>null);
+    body:JSON.stringify(buildButtonsPayload(to,cleanCopy(body,hasCard),buttons))}).catch(()=>null);
   if(r?.ok)return true;
-  return send(to,body+"\n\nResponda: "+buttons.map(b=>b.id.toUpperCase()).join(" ou ")+".");
+  return send(to,body+"\n\nResponda: "+buttons.map(b=>b.id.toUpperCase()).join(" ou ")+".",hasCard);
 }
 const MAX_MEDIA_BYTES=MAX_WHATSAPP_MEDIA_BYTES;
 async function downloadMedia(mediaId:string,kind:"audio"|"image"):Promise<{data:string;mimeType:string}|null>{
@@ -252,7 +252,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
           updated_at:new Date().toISOString()});
         if(upErr)throw upErr;
         await sendButtons(msg.from,proposalSummary(proposal),
-          [{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}]);
+          [{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}],true);
         return;
       }
     }
@@ -280,7 +280,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
           pending_ambiguous_text:null,pending_ambiguous_expires_at:null,updated_at:new Date().toISOString()});
         if(upErr)throw upErr;
         await sendButtons(msg.from,proposalSummary(proposal),
-          [{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}]);
+          [{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}],true);
         return;
       }
     }
@@ -290,7 +290,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
         const {error}=await db.from("whatsapp_sessions").update({pending_proposal:corrected,
           pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),updated_at:new Date().toISOString()}).eq("phone_e164",msg.from);
         if(error)throw error;
-        await sendButtons(msg.from,proposalSummary(corrected),[{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}]);
+        await sendButtons(msg.from,proposalSummary(corrected),[{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}],true);
         return;
       }
     }
@@ -359,7 +359,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
         updated_at:new Date().toISOString()});
       if(upErr)throw upErr;
       await sendButtons(msg.from,proposalSummary(proposal),
-        [{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}]);
+        [{id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}],true);
       return;
     }
     await send(msg.from,supportReply(msg.text));

@@ -133,7 +133,7 @@ describe("chat do Bino", () => {
 
     expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
     expect(
-      screen.getByText(/Opa, e aí\? Sou o Bino, teu copiloto aqui no Space-Truck/i),
+      screen.getByText(/Opa, e aí\? Sou o Bino, seu copiloto aqui no Space-Truck/i),
     ).toBeInTheDocument();
     // A saudação usa "suas contas", nunca "dinheiro" solto.
     expect(screen.getAllByText(/suas contas/i)).toHaveLength(1);
@@ -5408,7 +5408,7 @@ describe("foto e memória do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
     expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: /Ampliar a foto que tu me mandou/i }),
+      screen.getByRole("button", { name: /Ampliar a foto que você me mandou/i }),
     );
     expect(await screen.findByTestId("bino-image-viewer")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("bino-image-viewer-close"));

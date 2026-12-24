@@ -5,7 +5,17 @@
 import { sanitizeText } from "./rules.ts";
 
 const STOP_AFTER_NAME =
-  "(?=\\s+(?:de|por|com|e)\\s+(?:r\\$\\s*)?\\d|\\s+r\\$\\s*\\d|\\s+\\d+(?:[.,]\\d+)?\\s*(?:litros?|l|reais?)\\b|\\s+(?:tanque\\s+cheio|parcial|enchi|completei|km\\b)|\\s+(?:hoje|ontem|anteontem)\\b|\\s+em\\s+\\d{1,2}\\/\\d{1,2}|\\s*$|[,.;])";
+  "(?=\\s+(?:com|no|na|por)\\s+(?:cart[aã]o|pix|dinheiro|boleto|d[eé]bito|cr[eé]dito)\\b|\\s+(?:e|com)\\s+(?:tanque\\s+cheio|parcial)\\b|\\s+(?:de|por|com|e)\\s+(?:r\\$\\s*)?\\d|\\s+r\\$\\s*\\d|\\s+\\d+(?:[.,]\\d+)?\\s*(?:litros?|l|reais?)\\b|\\s+(?:tanque\\s+cheio|parcial|enchi|completei|km\\b)|\\s+(?:hoje|ontem|anteontem)\\b|\\s+em\\s+\\d{1,2}\\/\\d{1,2}|\\s*$|[,.;])";
+
+const KNOWN_STATIONS = new Set([
+  "graal",
+  "rede sim",
+  "ipiranga",
+  "shell",
+  "petrobras",
+  "ale",
+  "br",
+]);
 
 const GENERIC_PLACES = new Set([
   "tanque",
@@ -57,10 +67,12 @@ export function extractStationName(text: string): string | undefined {
   if (!candidate) return undefined;
   // Nome solto precisa parecer nome próprio/rede, não palavra comum da
   // frase ("abasteci no caminho", "diesel na estrada").
+  const normalized = candidate.normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/^(caminho|estrada|rodovia)\b/.test(normalized)) return undefined;
   const words = candidate.split(/\s+/);
-  const looksLikeName = words.some((word) =>
-    /^[A-ZÀ-Ÿ]/.test(word) || /^\d+$/.test(word)
-  ) || words.length >= 2;
+  const looksLikeName = KNOWN_STATIONS.has(normalized) ||
+    words.some((word) => /^[A-ZÀ-Ÿ]/.test(word) || /^\d+$/.test(word));
   return looksLikeName ? candidate : undefined;
 }
 

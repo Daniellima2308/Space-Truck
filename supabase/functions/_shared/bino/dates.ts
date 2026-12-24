@@ -61,27 +61,35 @@ export function saoPauloDayStartIso(dateKey = todaySaoPaulo()): string {
   if (!isDateKey(dateKey)) return new Date(0).toISOString();
   const [year, month, day] = dateKey.split("-").map(Number);
   const utcMidnight = Date.UTC(year, month - 1, day);
-  // Descobre o offset real da zona naquele dia (inclui histórico de
-  // horário de verão), sem fixar -03:00 no código.
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: BINO_TIME_ZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(utcMidnight));
-  const value = Object.fromEntries(parts.map((part) => [part.type, Number(part.value)]));
-  const zonedAsUtc = Date.UTC(
-    value.year,
-    value.month - 1,
-    value.day,
-    value.hour,
-    value.minute,
-    value.second,
-  );
-  const offset = zonedAsUtc - utcMidnight;
-  return new Date(utcMidnight - offset).toISOString();
+  const offsetAt = (instant: number) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: BINO_TIME_ZONE,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(instant));
+    const value = Object.fromEntries(
+      parts.map((part) => [part.type, Number(part.value)]),
+    );
+    return Date.UTC(
+      value.year,
+      value.month - 1,
+      value.day,
+      value.hour,
+      value.minute,
+      value.second,
+    ) - instant;
+  };
+  // Duas passadas: em virada histórica de horário de verão, o offset da
+  // meia-noite UTC pode ser o anterior à transição.
+  let candidate = utcMidnight - offsetAt(utcMidnight);
+  candidate = utcMidnight - offsetAt(candidate);
+  if (saoPauloDateKey(new Date(candidate)) !== dateKey) {
+    candidate += 60 * 60 * 1000;
+  }
+  return new Date(candidate).toISOString();
 }

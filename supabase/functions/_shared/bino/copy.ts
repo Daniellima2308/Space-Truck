@@ -3,7 +3,7 @@
 // promessa de cartão quando nenhum cartão será exibido neste turno.
 
 const FORBIDDEN: Array<[RegExp, string]> = [
-  [/\bpra ti\b/gi, "para você"],
+  [/\b(?:pra|para) ti\b/gi, "para você"],
   [/\bcontigo\b/gi, "com você"],
   [/\bteus\b/gi, "seus"],
   [/\btuas\b/gi, "suas"],
@@ -53,4 +53,4 @@ export function enforceBinoCopy(
 }
 
 export const BINO_FORBIDDEN_COPY_PATTERN =
-  /\b(tu|teu|tua|teus|tuas|contigo)\b|\bpra ti\b|\bnotinha\b/i;
+  /\b(tu|teu|tua|teus|tuas|contigo)\b|\b(?:pra|para) ti\b|\bnotinha\b/i;

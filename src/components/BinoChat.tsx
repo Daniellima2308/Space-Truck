@@ -4704,7 +4704,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         ) {
           showError(
             "Não ouvi fala nesse áudio",
-            "O microfone não captou sua voz e eu não enviei. Grava de novo mais perto ou escreve sua pergunta.",
+            "O microfone não captou sua voz e eu não enviei. Grave de novo mais perto ou escreva sua pergunta.",
           );
         }
         return;
@@ -4716,7 +4716,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         ) {
           showError(
             "Não consegui gravar o áudio",
-            "A gravação veio vazia e não foi enviada. Grava de novo ou escreve sua pergunta.",
+            "A gravação veio vazia e não foi enviada. Grave de novo ou escreva sua pergunta.",
           );
         }
         return;
@@ -4802,7 +4802,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               removeBubble();
               showError(
                 "Não consegui gravar o áudio",
-                "Não consegui ler a gravação neste celular. Grava de novo ou escreve sua pergunta.",
+                "Não consegui ler a gravação neste celular. Grave de novo ou escreva sua pergunta.",
               );
             } finally {
               resolve();
@@ -4993,7 +4993,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         if (!recordingCancelledRef.current) {
           showError(
             "Não consegui gravar o áudio",
-            "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve sua pergunta.",
+            "A gravação parou sozinha e não foi enviada. Grave de novo ou escreva sua pergunta.",
           );
         }
       };
@@ -5002,7 +5002,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       // até o teto, sem captar nada (auditoria 2026-12-19).
       let mutedTimer: number | null = null;
       const failRecording = (
-        message = "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve sua pergunta.",
+        message = "A gravação parou sozinha e não foi enviada. Grave de novo ou escreva sua pergunta.",
       ) => {
         if (mediaRecorderRef.current !== recorder && authorizedRecorderRef.current !== recorder) return;
         if (mutedTimer !== null) window.clearTimeout(mutedTimer);

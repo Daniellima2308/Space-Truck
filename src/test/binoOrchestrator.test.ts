@@ -167,6 +167,7 @@ describe("orquestrador estruturado do Bino", () => {
     });
     expect(parsed.intent.launch).not.toHaveProperty("user_id");
     expect(parsed.intent.launch).not.toHaveProperty("tripId");
+    expect(parsed.reply).toBe("Montei a proposta para você conferir.");
   });
 
   it("prompt proíbe injeção, interrogatório e promessa de gravação", () => {
@@ -287,6 +288,7 @@ describe("correções do núcleo do Bino", () => {
     expect(addDaysToDateKey("2026-12-31", 1)).toBe("2027-01-01");
     expect(addDaysToDateKey("2026-03-01", -1)).toBe("2026-02-28");
     expect(saoPauloDayStartIso("2026-12-23")).toBe("2026-12-23T03:00:00.000Z");
+    expect(saoPauloDateKey(saoPauloDayStartIso("2019-02-17"))).toBe("2019-02-17");
     const snapshot = buildLiveContextSnapshot({
       trip: { id: "trip-noite", status: "open", created_at: "2026-12-24T02:30:00Z" },
       expenses: [{ category: "alimentacao", value: 45, created_at: "2027-01-01T02:30:00Z" }],
@@ -300,6 +302,10 @@ describe("correções do núcleo do Bino", () => {
     expect(extractStationName("abasteci 300 reais no Posto Ipiranga da 116")).toBe("Posto Ipiranga da 116");
     expect(extractStationName("abasteci 300 reais no Graal")).toBe("Graal");
     expect(extractStationName("abasteci 300 reais na Rede Sim")).toBe("Rede Sim");
+    expect(extractStationName("abasteci 300 reais no graal")).toBe("graal");
+    expect(extractStationName("abasteci no Graal com cartão por R$ 480")).toBe("Graal");
+    expect(extractStationName("abasteci no Graal e tanque cheio por R$ 200")).toBe("Graal");
+    expect(extractStationName("abasteci no caminho para casa por R$ 200")).toBeUndefined();
     expect(stationPlacePhrase("Posto Ipiranga da 116")).toBe("no Posto Ipiranga da 116");
     expect(stationPlacePhrase("Graal")).toBe("no posto Graal");
     const whatsapp = parseWhatsAppProposal("abasteci 300 reais na Rede Sim", "trip", "2026-12-23");
@@ -313,7 +319,7 @@ describe("correções do núcleo do Bino", () => {
       .toBe("Foi gasto com o quê?");
     expect(enforceBinoCopy("Sua viagem está aberta. Confere o cartão aí embaixo.", { hasCard: true }))
       .toContain("Confere o cartão");
-    expect(enforceBinoCopy("Tua viagem e teu áudio pra ti")).toBe("Sua viagem e seu áudio para você");
+    expect(enforceBinoCopy("Tua viagem e teu áudio para ti")).toBe("Sua viagem e seu áudio para você");
     expect(supportReply("oi")).not.toMatch(/\b(tu|teu|tua|contigo)\b|pra ti/i);
   });
 

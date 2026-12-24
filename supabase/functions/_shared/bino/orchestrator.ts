@@ -183,14 +183,20 @@ export function parseStructuredIntent(
       )
       ? intentRecord.kind as BinoIntentKind
       : "conversa";
+    const launch = cleanLaunch(intentRecord.launch);
+    const question = cleanText(intentRecord.question, 300);
+    const cleanedReply = enforceBinoCopy(
+      sanitizeText(removeTrailingClosingPhrase(reply)).text.trim(),
+      { hasCard: Boolean(launch) },
+    );
     return {
       // JSON válido sem reply é resposta inválida, nunca o JSON cru.
-      reply: enforceBinoCopy(sanitizeText(removeTrailingClosingPhrase(reply)).text.trim()),
-      intent: {
-        kind,
-        launch: cleanLaunch(intentRecord.launch),
-        question: cleanText(intentRecord.question, 300),
-      },
+      // Lançamento válido não vira erro só porque a fala prometia cartão:
+      // o cartão real é montado e filtrado depois da validação.
+      reply: cleanedReply || (launch
+        ? "Confira os dados antes de confirmar."
+        : question ?? ""),
+      intent: { kind, launch, question },
     };
   } catch {
     return {
