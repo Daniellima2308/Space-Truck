@@ -98,6 +98,7 @@ import {
   mapBinoChatError,
   markBinoAsUsed,
   markPendingBinoMessageManualOnly,
+  calculateBinoBatchTotals,
   parseBinoBatchValueText,
   editBinoBatchItem,
   primeBinoPxBeep,
@@ -116,6 +117,7 @@ import {
   type BinoCompressedImage,
   type BinoImagePayload,
   type BinoConversation,
+  type BinoBatchItemDraft,
   type BinoSkillProposal,
   type BinoSuggestion,
   type BinoTripSummary,
@@ -1431,12 +1433,6 @@ function formatBatchValueText(value: number): string {
   return value.toFixed(2).replace(".", ",");
 }
 
-interface BinoBatchItemDraft {
-  valueText: string;
-  fullTank?: boolean;
-  kmText: string;
-}
-
 function batchDraftsFrom(batch: BinoBatchProposal): BinoBatchItemDraft[] {
   return batch.items.map((item) => ({
     valueText: formatBatchValueText(item.value),
@@ -1464,6 +1460,7 @@ export function BinoBatchProposalCard({
   onConfirm,
   onCancel,
   onUndo,
+  onDraftsChange,
 }: {
   message: BinoChatMessage;
   /** Desfazer em andamento (o estado "salvo" continua na tela). */
@@ -1471,13 +1468,24 @@ export function BinoBatchProposalCard({
   onConfirm: (batchProposal: BinoBatchProposal) => void;
   onCancel: () => void;
   onUndo: () => void;
+  onDraftsChange?: (drafts: BinoBatchItemDraft[]) => void;
 }) {
   const batch = message.batchProposal;
   const [drafts, setDrafts] = useState<BinoBatchItemDraft[]>(() =>
-    batch ? batchDraftsFrom(batch) : [],
+    message.batchDrafts?.length === batch?.items.length
+      ? message.batchDrafts
+      : batch
+        ? batchDraftsFrom(batch)
+        : [],
   );
   useEffect(() => {
-    if (batch) setDrafts(batchDraftsFrom(batch));
+    if (batch) {
+      setDrafts(
+        message.batchDrafts?.length === batch.items.length
+          ? message.batchDrafts
+          : batchDraftsFrom(batch),
+      );
+    }
     // Só troca de lote reseta a edição; confirmar o lote editado
     // (version nova, mesma chave) não apaga o que está na tela.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1519,37 +1527,19 @@ export function BinoBatchProposalCard({
   const totalsValid = itemStates.every(
     (state) => !editable || state.parsedValue !== undefined,
   );
-  const expensesTotal = totalsValid
-    ? Math.round(
-        itemStates
-          .filter((state) => state.item.kind !== "frete")
-          .reduce(
-            (sum, state) =>
-              sum + (editable ? (state.parsedValue ?? 0) : state.item.value),
-            0,
-          ) * 100,
-      ) / 100
-    : null;
-  const freightsTotal = totalsValid
-    ? Math.round(
-        itemStates
-          .filter((state) => state.item.kind === "frete")
-          .reduce(
-            (sum, state) =>
-              sum + (editable ? (state.parsedValue ?? 0) : state.item.value),
-            0,
-          ) * 100,
-      ) / 100
-    : null;
-  const netTotal =
-    expensesTotal !== null && freightsTotal !== null
-      ? Math.round((freightsTotal - expensesTotal) * 100) / 100
-      : null;
-
-  const patchDraft = (index: number, patch: Partial<BinoBatchItemDraft>) => {
-    setDrafts((current) =>
-      current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)),
+  const { expensesTotal, freightsTotal, netTotal } =
+    calculateBinoBatchTotals(
+      itemStates.map((state) => ({
+        kind: state.item.kind,
+        value: editable ? state.parsedValue : state.item.value,
+      })),
     );
+  const patchDraft = (index: number, patch: Partial<BinoBatchItemDraft>) => {
+    const next = drafts.map((draft, i) =>
+      i === index ? { ...draft, ...patch } : draft,
+    );
+    setDrafts(next);
+    onDraftsChange?.(next);
   };
 
   const confirmEditedBatch = () => {
@@ -1633,8 +1623,11 @@ export function BinoBatchProposalCard({
           if (item.kind === "abastecimento") {
             if (item.station) detailParts.push(item.station);
             if (item.liters !== undefined) {
+              const displayedValue = editable ? parsedValue : item.value;
               detailParts.push(
-                `${formatNumber(item.liters)} L · ${formatCurrency(item.value / item.liters)}/L`,
+                displayedValue !== undefined
+                  ? `${formatNumber(item.liters)} L · ${formatCurrency(displayedValue / item.liters)}/L`
+                  : `${formatNumber(item.liters)} L`,
               );
             }
             if (!editable && item.fullTank !== undefined) {
@@ -3010,7 +3003,23 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       };
       updateConversation(conversationId, (chat) => ({
         ...chat,
-        messages: [...chat.messages, reply],
+        messages: [
+          ...chat.messages.map((message) =>
+            (cards?.proposal || cards?.skillProposal || cards?.batchProposal) &&
+            (message.proposal || message.skillProposal || message.batchProposal) &&
+            (message.proposalStatus === "pendente" ||
+              (message.proposalStatus === "erro" &&
+                message.proposalUncertain !== true))
+              ? {
+                  ...message,
+                  proposalStatus: "cancelado" as const,
+                  proposalUncertain: undefined,
+                  proposalError: undefined,
+                }
+              : message,
+          ),
+          reply,
+        ],
       }));
       // A resposta nova aparece digitando; o histórico antigo, não.
       setTypingMessageId(reply.id);
@@ -4152,6 +4161,19 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     }));
   };
 
+  const patchBatchDrafts = (
+    conversationId: string,
+    message: BinoChatMessage,
+    drafts: BinoBatchItemDraft[],
+  ) => {
+    patchCardMessage(
+      conversationId,
+      message.id,
+      { batchDrafts: drafts },
+      message.batchProposal?.idempotencyKey,
+    );
+  };
+
   const confirmCard = async (
     conversationId: string,
     message: BinoChatMessage,
@@ -4428,8 +4450,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     const ownerId = userId;
     setUndoingProposalIds((current) => new Set(current).add(message.id));
     try {
+      let batchUndoResult: Awaited<ReturnType<typeof undoBinoBatch>> | null =
+        null;
       if (message.batchProposal && message.savedRecords?.length) {
-        await undoBinoBatch(message.savedRecords);
+        batchUndoResult = await undoBinoBatch(message.savedRecords);
       } else if (message.skillProposal && message.savedRecord) {
         await undoBinoSkill(message.savedRecord);
       } else if (message.savedRecord) {
@@ -4438,19 +4462,36 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         return;
       }
       if (userIdRef.current !== ownerId) return;
-      const fuelingTripId =
-        message.proposal?.kind === "abastecimento"
-          ? message.proposal.tripId
-          : message.batchProposal?.items.some(
-                (item) => item.kind === "abastecimento",
-              )
-            ? message.batchProposal.tripId
-            : undefined;
-      if (fuelingTripId && ownerId) {
-        await reprocessFuelingsForTrip({
-          userId: ownerId,
-          tripId: fuelingTripId,
-        }).catch(() => undefined);
+      const reprocessTripIds = new Set<string>();
+      if (message.proposal?.kind === "abastecimento") {
+        reprocessTripIds.add(message.proposal.tripId);
+      }
+      if (batchUndoResult?.needsReprocess) {
+        for (const tripId of batchUndoResult.tripIds ??
+          (batchUndoResult.tripId ? [batchUndoResult.tripId] : [])) {
+          reprocessTripIds.add(tripId);
+        }
+        if (reprocessTripIds.size === 0 && message.batchProposal) {
+          reprocessTripIds.add(message.batchProposal.tripId);
+        }
+      } else if (
+        message.batchProposal?.items.some(
+          (item) =>
+            item.kind === "abastecimento" || item.kind === "frete",
+        )
+      ) {
+        // Resposta antiga sem metadados: frete removido também pode
+        // mudar o km inicial usado no rateio.
+        reprocessTripIds.add(message.batchProposal.tripId);
+      }
+      if (ownerId) {
+        await Promise.all(
+          [...reprocessTripIds].map((tripId) =>
+            reprocessFuelingsForTrip({ userId: ownerId, tripId }).catch(
+              () => undefined,
+            ),
+          ),
+        );
       }
       patchCardMessage(
         conversationId,
@@ -6655,6 +6696,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                             onConfirm={(batch) => void confirmCard(miniId, message, undefined, undefined, batch)}
                             onCancel={() => cancelCard(miniId, message)}
                             onUndo={() => void undoCard(miniId, message)}
+                            onDraftsChange={(drafts) =>
+                              patchBatchDrafts(miniId, message, drafts)
+                            }
                           />
                         </div>
                       )}
@@ -7892,6 +7936,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                           onConfirm={(batch) => void confirmCard(active.id, message, undefined, undefined, batch)}
                           onCancel={() => cancelCard(active.id, message)}
                           onUndo={() => void undoCard(active.id, message)}
+                          onDraftsChange={(drafts) =>
+                            patchBatchDrafts(active.id, message, drafts)
+                          }
                         />
                       )}
                       {message.role === "bino" && message.skillProposal && (

@@ -241,9 +241,18 @@ describe("cartão de lote do Bino (PR4A)", () => {
         message={messageWith({
           proposalStatus: "salvo",
           savedRecords: [
-            { table: "expenses", id: "exp-1" },
-            { table: "fuelings", id: "fuel-1" },
-            { table: "freights", id: "freight-1" },
+            {
+              table: "expenses",
+              id: "77777777-7777-4777-8777-777777777777",
+            },
+            {
+              table: "fuelings",
+              id: "88888888-8888-4888-8888-888888888888",
+            },
+            {
+              table: "freights",
+              id: "99999999-9999-4999-8999-999999999999",
+            },
           ],
         })}
         onConfirm={vi.fn()}

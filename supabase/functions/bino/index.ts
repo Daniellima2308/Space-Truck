@@ -888,9 +888,10 @@ function formatBRL(value: number): string {
 interface MoneyCandidate {
   value: number;
   explicit: boolean;
+  invalid?: boolean;
 }
 
-function moneyCandidates(text: string): MoneyCandidate[] {
+function rawMoneyCandidates(text: string): MoneyCandidate[] {
   const tokenPattern =
     /\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+\.\d{2}(?!\d)|\d+(?:,\d{1,2})?/g;
   const candidates: MoneyCandidate[] = [];
@@ -907,7 +908,7 @@ function moneyCandidates(text: string): MoneyCandidate[] {
     // Parte de data ("14/12") ou de km ditado ("km 150000"): não é valor.
     if (/\/\s*$/.test(before) || /^\s*\//.test(after)) continue;
     if (/\bkm\s*$/i.test(before)) continue;
-    const explicit = /r\$\s*$/i.test(before) ||
+    const explicit = /r\$\s*-?\s*$/i.test(before) ||
       /^\s*(reais|real)\b/i.test(after) ||
       token.includes(",") ||
       /^\d{1,3}(?:\.\d{3})+$/.test(token);
@@ -920,19 +921,41 @@ function moneyCandidates(text: string): MoneyCandidate[] {
       value = Number(token);
     }
     const negative = /-\s*$/.test(before) || /\bmenos\s*$/i.test(before);
-    candidates.push({ value: negative ? -value : value, explicit });
+    const signedValue = negative ? -value : value;
+    // Número colado em outro separador/dígito é token torto
+    // ("50,555", "1.2345"): não vale o prefixo que casou.
+    const malformed = /^(?:\d|[.,]\d)/.test(after);
+    candidates.push({
+      value: signedValue,
+      explicit,
+      invalid: malformed || !Number.isFinite(signedValue) ||
+        signedValue <= 0 || signedValue > MAX_PROPOSAL_VALUE ||
+        round2(signedValue) <= 0,
+    });
   }
-  return candidates.filter((candidate) =>
-    Number.isFinite(candidate.value) && candidate.value > 0 &&
-    candidate.value <= MAX_PROPOSAL_VALUE
-  );
+  return candidates;
+}
+
+function moneyCandidates(text: string): MoneyCandidate[] {
+  return rawMoneyCandidates(text).filter((candidate) => !candidate.invalid);
 }
 
 export function parseMoneyValue(text: string): number | null {
-  const candidates = moneyCandidates(text);
-  const chosen = candidates.find((candidate) => candidate.explicit) ??
-    candidates[0];
+  const candidates = rawMoneyCandidates(text);
+  const explicit = candidates.find((candidate) => candidate.explicit);
+  // Valor explícito impossível não é trocado por outro número da
+  // frase (rodovia, km, data): pergunta de novo em vez de lançar
+  // um valor que o motorista não disse.
+  if (explicit) return explicit.invalid ? null : round2(explicit.value);
+  const chosen = candidates.find((candidate) => !candidate.invalid);
   if (!chosen) return null;
+  // Negativo/absurdo antes do primeiro válido também bloqueia a
+  // troca silenciosa por um número posterior.
+  if (candidates.some((candidate) =>
+    candidate.invalid && candidates.indexOf(candidate) < candidates.indexOf(chosen)
+  )) {
+    return null;
+  }
   return round2(chosen.value);
 }
 
@@ -2798,8 +2821,8 @@ export function validateProposalInput(
 
   const proposal: BinoProposal = {
     kind,
-    idempotencyKey,
-    tripId,
+    idempotencyKey: idempotencyKey.toLowerCase(),
+    tripId: tripId.toLowerCase(),
     tripLabel: cleanOptionalText(record.tripLabel, 120) ?? "Viagem aberta",
     value: round2(proposalValue),
     date,
@@ -2946,7 +2969,9 @@ export function validateBatchProposalInput(
   }
   const tripLabel = cleanOptionalText(record.tripLabel, 120) ??
     "Viagem aberta";
-  const seenKeys = new Set<string>([idempotencyKey]);
+  const normalizedBatchKey = idempotencyKey.toLowerCase();
+  const normalizedTripId = tripId.toLowerCase();
+  const seenKeys = new Set<string>([normalizedBatchKey]);
   const items: BinoProposal[] = [];
   for (const rawItem of record.items) {
     // Despesa do lote sem categoria não vira "outros" em silêncio:
@@ -2963,7 +2988,7 @@ export function validateBatchProposalInput(
     const validated = validateProposalInput(rawItem, options);
     if (!validated.ok) return validated;
     const item = validated.proposal;
-    if (item.tripId !== tripId) {
+    if (item.tripId !== normalizedTripId) {
       return invalid(
         "Todos os lançamentos do lote precisam ser da mesma viagem.",
         "proposta_invalida",
@@ -2980,7 +3005,13 @@ export function validateBatchProposalInput(
   }
   return {
     ok: true,
-    batchProposal: { idempotencyKey, tripId, tripLabel, version, items },
+    batchProposal: {
+      idempotencyKey: normalizedBatchKey,
+      tripId: normalizedTripId,
+      tripLabel,
+      version,
+      items,
+    },
   };
 }
 
@@ -3021,10 +3052,11 @@ export function validateBatchRecordsInput(
     if (typeof id !== "string" || !UUID_PATTERN.test(id)) {
       return invalid("Registro inválido pra desfazer.");
     }
-    const key = `${table}:${id}`;
+    const normalizedId = id.toLowerCase();
+    const key = `${table}:${normalizedId}`;
     if (seen.has(key)) return invalid("Registro repetido pra desfazer.");
     seen.add(key);
-    records.push({ table, id });
+    records.push({ table, id: normalizedId });
   }
   return { ok: true, records };
 }
@@ -3443,6 +3475,29 @@ export async function handleConfirmBatch(
   }));
 
   try {
+    const canonicalDbClient = canonicalDb();
+    if (canonicalDbClient) {
+      const canonicalAction = await getPendingActionByIdempotencyKey(
+        canonicalDbClient,
+        userId,
+        batch.idempotencyKey,
+      ).catch(() => null);
+      if (
+        canonicalAction &&
+        canonicalAction.status !== "pending" &&
+        canonicalAction.status !== "confirmed"
+      ) {
+        return jsonResponse(
+          {
+            ok: false,
+            reason:
+              "Esse cartão foi substituído por uma versão corrigida. Confirma o cartão mais recente.",
+            reasonCode: "conflito_lote",
+          },
+          409,
+        );
+      }
+    }
     const trips = rows<BinoTripRow>(
       await postgrest(
         `trips?select=id,vehicle_id,status&id=eq.${encodeURIComponent(batch.tripId)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
@@ -3517,7 +3572,7 @@ export async function handleConfirmBatch(
         {
           ok: false,
           reason: "Esses lançamentos entraram em conflito. Tenta de novo.",
-          reasonCode: "conflito_lancamento",
+          reasonCode: "conflito_lote",
         },
         409,
       );
@@ -3632,13 +3687,18 @@ export async function handleUndoBatch(
     }
     const removed = data.removed;
     const removedRecords = Array.isArray(data.removed_records)
-      ? data.removed_records.filter((record): record is BinoSavedRecord =>
-        Boolean(record) && typeof record === "object" &&
-        ((record as BinoSavedRecord).table === "expenses" ||
-          (record as BinoSavedRecord).table === "fuelings" ||
-          (record as BinoSavedRecord).table === "freights") &&
-        typeof (record as BinoSavedRecord).id === "string"
-      )
+      ? data.removed_records.flatMap((record): BinoSavedRecord[] => {
+        if (!record || typeof record !== "object") return [];
+        const { table, id } = record as Record<string, unknown>;
+        if (
+          (table !== "expenses" && table !== "fuelings" &&
+            table !== "freights") ||
+          typeof id !== "string" || !UUID_PATTERN.test(id)
+        ) {
+          return [];
+        }
+        return [{ table, id: id.toLowerCase() }];
+      })
       : [];
     await Promise.all(removedRecords.map((record) =>
       logActionBestEffort(token, {
@@ -6349,11 +6409,34 @@ export function structuredExpenseCategoryQuestion(
 export function structuredLaunchQuestion(
   intent: BinoStructuredIntent,
 ): string | null {
-  const categoryQuestion = structuredExpenseCategoryQuestion(intent);
-  if (categoryQuestion) return categoryQuestion;
   if (intent.kind !== "montar_lancamento") return null;
   const launches = structuredLaunches(intent);
   if (launches.length === 0) return null;
+  if (launches.length > 5) {
+    return `Você pediu ${launches.length} lançamentos de uma vez e eu monto no máximo 5 por lote. Me manda os 5 primeiros e depois o restante, sem eu descartar nenhum.`;
+  }
+  const invalidLabels: Record<string, string> = {
+    value: "o valor",
+    liters: "a quantidade de litros",
+    kmCurrent: "o km do painel",
+    fullTank: "se foi tanque cheio ou parcial",
+    date: "a data",
+  };
+  const invalid = launches.flatMap((launch, index) =>
+    (launch.invalidFields ?? []).map((field) =>
+      `${invalidLabels[field] ?? "um campo"}${
+        launches.length > 1 ? ` do item ${index + 1}` : ""
+      }`
+    )
+  );
+  if (invalid.length > 0) {
+    const invalidList = invalid.length === 1
+      ? invalid[0]
+      : `${invalid.slice(0, -1).join(", ")} e ${invalid[invalid.length - 1]}`;
+    return `Não consegui usar ${invalidList} do jeito que veio. Confere e me fala de novo, porque eu não vou trocar por outro número.`;
+  }
+  const categoryQuestion = structuredExpenseCategoryQuestion(intent);
+  if (categoryQuestion) return categoryQuestion;
   const missing: string[] = [];
   launches.forEach((launch, index) => {
     const item = launches.length > 1 ? ` do item ${index + 1}` : "";
@@ -6388,7 +6471,12 @@ function proposalFromStructuredLaunch(
   context: ProposalContext,
   idempotencyKey: string,
 ): BinoProposal | null {
-  if (!launch.kind || launch.value === null || launch.value <= 0) return null;
+  if (
+    !launch.kind || launch.value === null || launch.value <= 0 ||
+    launch.invalidFields?.length
+  ) {
+    return null;
+  }
   const base = {
     idempotencyKey,
     tripId: context.tripId,
@@ -6502,7 +6590,8 @@ export function simulationReplyFromIntent(
 ): string | null {
   if (intent.kind !== "simular_frete") return null;
   const resolved = resolveFreightSimulation(intent.simulation, {
-    averageKmPerLiter: context?.trip?.averageKmPerLiter ?? null,
+    averageKmPerLiter: context?.vehicle?.averageKmPerLiter ??
+      context?.trip?.averageKmPerLiter ?? null,
     commissionPercent: context?.operation.commissionPercent ?? null,
   });
   return resolved.ok ? resolved.reply : resolved.question;

@@ -57,7 +57,7 @@ function Demo({ initial }: { initial: BinoChatMessage }) {
                 setMessage((m) => ({
                   ...m,
                   proposalStatus: "salvo",
-                  savedRecord: { table: "expenses", id: "exp-1" },
+                  savedRecord: { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
                   proposalError: undefined,
                 })),
               900,
@@ -138,7 +138,7 @@ export const Lancado: Story = {
       ...baseMessage,
       id: "story-cartao-4",
       proposalStatus: "salvo",
-      savedRecord: { table: "expenses", id: "exp-1" },
+      savedRecord: { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
     },
   },
 };
@@ -263,9 +263,9 @@ function BatchDemo({ initial }: { initial: BinoChatMessage }) {
                 ...m,
                 proposalStatus: "salvo",
                 savedRecords: [
-                  { table: "expenses", id: "exp-1" },
-                  { table: "fuelings", id: "fuel-1" },
-                  { table: "freights", id: "freight-1" },
+                  { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
+                  { table: "fuelings", id: "88888888-8888-4888-8888-888888888888" },
+                  { table: "freights", id: "99999999-9999-4999-8999-999999999999" },
                 ],
                 proposalError: undefined,
               })),
@@ -274,6 +274,9 @@ function BatchDemo({ initial }: { initial: BinoChatMessage }) {
         }}
         onCancel={() =>
           setMessage((m) => ({ ...m, proposalStatus: "cancelado" }))
+        }
+        onDraftsChange={(batchDrafts) =>
+          setMessage((m) => ({ ...m, batchDrafts }))
         }
         onUndo={() => {
           setUndoing(true);
@@ -288,24 +291,22 @@ function BatchDemo({ initial }: { initial: BinoChatMessage }) {
 }
 
 export const Lote: Story = {
-  args: { initial: baseMessage },
-  render: () => <BatchDemo initial={batchMessage} />,
+  args: { initial: batchMessage },
+  render: (args) => <BatchDemo initial={args.initial} />,
 };
 
 export const LoteLancado: Story = {
-  args: { initial: baseMessage },
-  render: () => (
-    <BatchDemo
-      initial={{
-        ...batchMessage,
-        id: "story-lote-2",
-        proposalStatus: "salvo",
-        savedRecords: [
-          { table: "expenses", id: "exp-1" },
-          { table: "fuelings", id: "fuel-1" },
-          { table: "freights", id: "freight-1" },
-        ],
-      }}
-    />
-  ),
+  args: {
+    initial: {
+      ...batchMessage,
+      id: "story-lote-2",
+      proposalStatus: "salvo",
+      savedRecords: [
+        { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
+        { table: "fuelings", id: "88888888-8888-4888-8888-888888888888" },
+        { table: "freights", id: "99999999-9999-4999-8999-999999999999" },
+      ],
+    },
+  },
+  render: (args) => <BatchDemo initial={args.initial} />,
 };

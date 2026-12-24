@@ -849,7 +849,11 @@ function stubFetch(handlers: Record<string, FetchHandler>): {
     input: string | URL | Request,
     init?: RequestInit,
   ) => {
-    const url = typeof input === "string" ? input : input.toString();
+    const url = typeof input === "string"
+      ? input
+      : input instanceof Request
+        ? input.url
+        : input.toString();
     const body = init?.body
       ? JSON.parse(init.body as string) as Record<string, unknown>
       : {};
@@ -2128,6 +2132,12 @@ Deno.test("valor: formatos aceitos e unidade não vira valor", () => {
   assertEquals(parseMoneyValue("120 L"), null);
   assertEquals(parseMoneyValue("120L"), null);
   assertEquals(parseMoneyValue("rodei 800 km hoje"), null);
+  // Valor explícito impossível não é trocado pela rodovia da frase.
+  assertEquals(parseMoneyValue("paguei -50 reais na BR 116"), null);
+  assertEquals(parseMoneyValue("paguei R$ -50 na BR 116"), null);
+  assertEquals(parseMoneyValue("paguei 50,555 reais na BR 116"), null);
+  assertEquals(parseMoneyValue("paguei 1.2345 reais na BR 116"), null);
+  assertEquals(parseMoneyValue("foi R$ 650, não 700"), 650);
 });
 
 Deno.test("resumo: sem dados diz que não há viagem e orienta abrir", () => {
@@ -6711,6 +6721,38 @@ Deno.test("lote: despesa sem categoria pergunta preservando os valores", () => {
   assertEquals(structuredLaunchQuestion(intent), question);
 });
 
+Deno.test("lote: excesso e campo inválido perguntam sem montar parcial", () => {
+  const context = {
+    tripId: BATCH_TRIP_ID,
+    tripLabel: "Viagem aberta",
+    today: "2026-12-24",
+  };
+  const excess = batchIntent(
+    Array.from({ length: 6 }, (_, index) =>
+      structuredLaunch({ value: 10 + index * 10 })
+    ),
+  );
+  assertEquals(proposalsFromStructuredIntent(excess, context), null);
+  assert(structuredLaunchQuestion(excess)?.includes("6 lançamentos"));
+  assert(structuredLaunchQuestion(excess)?.includes("máximo 5"));
+
+  const invalid = batchIntent([
+    structuredLaunch(),
+    structuredLaunch({
+      kind: "abastecimento",
+      value: 650,
+      category: null,
+      liters: null,
+      invalidFields: ["liters", "date"],
+      date: null,
+    }),
+  ]);
+  assertEquals(proposalsFromStructuredIntent(invalid, context), null);
+  const question = structuredLaunchQuestion(invalid);
+  assert(question?.includes("a quantidade de litros do item 2"));
+  assert(question?.includes("a data do item 2"));
+});
+
 Deno.test("lote: correção conversacional substitui o cartão pendente", () => {
   const pending = {
     action_type: "montar_lancamentos",
@@ -6826,6 +6868,28 @@ Deno.test("lote: validação exige mesma viagem, chaves únicas e versão", () =
     }).ok,
     false,
   );
+  const upperBatch = validateBatchProposalInput({
+    ...valid,
+    idempotencyKey: BATCH_ID.toUpperCase(),
+    tripId: BATCH_TRIP_ID.toUpperCase(),
+    items: [
+      item(BATCH_ITEM_1.toUpperCase(), BATCH_TRIP_ID.toUpperCase()),
+      item(BATCH_ITEM_2),
+    ],
+  });
+  assert(upperBatch.ok);
+  if (upperBatch.ok) {
+    assertEquals(upperBatch.batchProposal.idempotencyKey, BATCH_ID);
+    assertEquals(upperBatch.batchProposal.tripId, BATCH_TRIP_ID);
+    assertEquals(upperBatch.batchProposal.items[0].idempotencyKey, BATCH_ITEM_1);
+  }
+  assertEquals(
+    validateBatchProposalInput({
+      ...valid,
+      items: [item(BATCH_ITEM_1), item(BATCH_ITEM_1.toUpperCase())],
+    }).ok,
+    false,
+  );
   // Abastecimento sem tanque/km não confirma: o cartão pergunta antes.
   assertEquals(
     validateBatchProposalInput({
@@ -6929,6 +6993,43 @@ Deno.test("simulação: conta por código com média e comissão reais", () => {
   assert(reply.includes("pedágio informado por você"));
   assert(reply.includes("Sobram R$ 5.600,00"));
   assert(reply.includes("nada foi lançado"));
+
+  const semViagem = buildLiveContextSnapshot({
+    vehicle: {
+      brand: "Mercedes-Benz",
+      model: "Atego 2425",
+      default_commission_percent: 17,
+    },
+    trip: null,
+    vehicleFuelings: [{
+      total_value: 1200,
+      liters: 200,
+      average: 2.5,
+      full_tank: true,
+      km_current: 100000,
+    }],
+  });
+  assertEquals(semViagem.trip, null);
+  assertEquals(semViagem.vehicle?.averageKmPerLiter, 2.5);
+  const replySemViagem = simulationReplyFromIntent(
+    {
+      kind: "simular_frete",
+      launch: null,
+      launches: [],
+      simulation: {
+        freightValue: 10000,
+        distanceKm: 1000,
+        tollValue: 300,
+        dieselPrice: 6,
+        averageKmPerLiter: null,
+        commissionPercent: null,
+      },
+      question: null,
+    },
+    semViagem,
+  );
+  assert(replySemViagem?.includes("sua média real calculada"));
+  assert(replySemViagem?.includes("Sobram R$ 5.600,00"));
 
   const missing = simulationReplyFromIntent(
     {
@@ -7043,6 +7144,74 @@ Deno.test("confirmar lote repetido devolve alreadySaved sem duplicar", async () 
   assertEquals(body.ok, true);
   assertEquals(body.alreadySaved, true);
   assertEquals((body.records as unknown[]).length, 2);
+});
+
+Deno.test("confirmar lote substituído não chama a RPC", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const previousServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "chave-servico-teste");
+  const { calls, restore } = stubFetch({
+    "bino_pending_actions": () =>
+      jsonOk({
+        id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        user_id: "11111111-2222-4333-8444-555555555555",
+        conversation_id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        action_type: "montar_lancamentos",
+        status: "cancelled",
+        idempotency_key: BATCH_ID,
+        payload: {},
+        expires_at: "2026-12-24T23:59:59.000Z",
+        created_at: "2026-12-24T12:00:00.000Z",
+      }),
+    "rpc/bino_confirm_batch": () => jsonOk({ outcome: "inserted" }),
+  });
+  try {
+    const response = await handleConfirmBatch("token-de-teste", "11111111-2222-4333-8444-555555555555", {
+      batchProposal: {
+        idempotencyKey: BATCH_ID,
+        tripId: BATCH_TRIP_ID,
+        tripLabel: "Viagem aberta",
+        version: 1,
+        items: [
+          {
+            kind: "despesa",
+            idempotencyKey: BATCH_ITEM_1,
+            tripId: BATCH_TRIP_ID,
+            tripLabel: "Viagem aberta",
+            value: 50,
+            category: "pedagio",
+            description: "Pedágio",
+            date: "2026-12-24",
+          },
+          {
+            kind: "despesa",
+            idempotencyKey: BATCH_ITEM_2,
+            tripId: BATCH_TRIP_ID,
+            tripLabel: "Viagem aberta",
+            value: 80,
+            category: "alimentacao",
+            description: "Alimentação",
+            date: "2026-12-24",
+          },
+        ],
+      },
+    });
+    assertEquals(response.status, 409);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.reasonCode, "conflito_lote");
+    assertEquals(
+      calls.some((call) => call.url.includes("/rpc/bino_confirm_batch")),
+      false,
+    );
+  } finally {
+    restore();
+    if (previousServiceKey === undefined) {
+      Deno.env.delete("SUPABASE_SERVICE_ROLE_KEY");
+    } else {
+      Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", previousServiceKey);
+    }
+    restoreEnv();
+  }
 });
 
 Deno.test("desfazer lote: resiliente, com recálculo e viagem do lote", async () => {

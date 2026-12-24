@@ -6851,8 +6851,8 @@ describe("cartão de lote do Bino no chat (PR4A)", () => {
     ],
   };
   const records = [
-    { table: "expenses", id: "exp-1" },
-    { table: "fuelings", id: "fuel-1" },
+    { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
+    { table: "fuelings", id: "88888888-8888-4888-8888-888888888888" },
   ];
 
   const sendAndGetBatchCard = async () => {
@@ -6879,7 +6879,12 @@ describe("cartão de lote do Bino no chat (PR4A)", () => {
     confirmBinoBatchMock.mockReset();
     confirmBinoBatchMock.mockResolvedValue({ records, alreadySaved: false });
     undoBinoBatchMock.mockReset();
-    undoBinoBatchMock.mockResolvedValue({ removed: 2, alreadyUndone: false });
+    undoBinoBatchMock.mockResolvedValue({
+      removed: 2,
+      alreadyUndone: false,
+      needsReprocess: true,
+      tripId,
+    });
     cancelBinoProposalMock.mockReset();
     cancelBinoProposalMock.mockResolvedValue(undefined);
     reprocessFuelingsMock.mockReset();
@@ -6935,6 +6940,96 @@ describe("cartão de lote do Bino no chat (PR4A)", () => {
       batchProposal.idempotencyKey,
     );
     expect(confirmBinoBatchMock).not.toHaveBeenCalled();
+  });
+
+  it("cartão corrigido substitui o pendente anterior", async () => {
+    const first = await sendAndGetBatchCard();
+    const corrected = {
+      ...batchProposal,
+      idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      version: 2,
+      items: [
+        { ...batchProposal.items[0], value: 95 },
+        batchProposal.items[1],
+      ],
+    };
+    callBinoChatWithProposalMock.mockResolvedValueOnce({
+      reply: "Corrigi o item 1. Confere o cartão novo:",
+      batchProposal: corrected,
+    });
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "corrige o item 1 para 95" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    expect(
+      await screen.findByText(/Corrigi o item 1/),
+    ).toBeInTheDocument();
+    const cards = screen.getAllByTestId("bino-batch-card");
+    expect(cards).toHaveLength(2);
+    expect(within(cards[0]).getByText("Cancelado")).toBeInTheDocument();
+    expect(
+      within(cards[0]).queryByTestId("bino-batch-confirm"),
+    ).not.toBeInTheDocument();
+    expect(within(cards[1]).getByTestId("bino-batch-confirm")).toBeInTheDocument();
+    expect(first).toBe(cards[0]);
+  });
+
+  it("edição do lote fica guardada e preço por litro acompanha o valor", async () => {
+    const card = await sendAndGetBatchCard();
+    fireEvent.change(within(card).getByTestId("bino-batch-value-2"), {
+      target: { value: "600,00" },
+    });
+    expect(within(card).getByText(/120 L · R\$ 5,00\/L/)).toBeInTheDocument();
+    const stored = Object.values(localStorage)
+      .join("\n");
+    expect(stored).toContain('"valueText":"600,00"');
+    fireEvent.change(within(card).getByTestId("bino-batch-value-2"), {
+      target: { value: "abc" },
+    });
+    expect(within(card).queryByText(/\/L/)).not.toBeInTheDocument();
+  });
+
+  it("desfazer lote só com frete também recalcula o rateio", async () => {
+    const freightBatch = {
+      ...batchProposal,
+      items: [
+        batchProposal.items[0],
+        {
+          kind: "frete" as const,
+          idempotencyKey: "99999999-9999-4999-8999-999999999999",
+          tripId,
+          tripLabel: "Osório → São Paulo",
+          value: 4500,
+          origin: "Osório, RS",
+          destination: "São Paulo, SP",
+          date: "2026-12-15",
+        },
+      ],
+    };
+    const freightRecords = [
+      records[0],
+      { table: "freights", id: "99999999-9999-4999-8999-999999999999" },
+    ];
+    callBinoChatWithProposalMock.mockResolvedValueOnce({
+      reply: "Montei os lançamentos para você. Confere aí embaixo:",
+      batchProposal: freightBatch,
+    });
+    confirmBinoBatchMock.mockResolvedValueOnce({
+      records: freightRecords,
+      alreadySaved: false,
+    });
+    const card = await sendAndGetBatchCard();
+    fireEvent.click(within(card).getByTestId("bino-batch-confirm"));
+    expect(
+      await within(card).findByText("Lançados na viagem"),
+    ).toBeInTheDocument();
+    reprocessFuelingsMock.mockClear();
+    fireEvent.click(within(card).getByTestId("bino-batch-undo"));
+    expect(await within(card).findByText("Desfeito")).toBeInTheDocument();
+    expect(reprocessFuelingsMock).toHaveBeenCalledWith({
+      userId: "conta-a",
+      tripId,
+    });
   });
 
   it("erro incerto ao confirmar mantém o lote sem cancelar", async () => {

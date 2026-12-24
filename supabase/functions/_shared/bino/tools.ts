@@ -18,6 +18,8 @@ export interface BinoStructuredSimulation {
   dieselPrice: number | null;
   averageKmPerLiter: number | null;
   commissionPercent: number | null;
+  /** Campo presente, mas impossível; nunca substituído por padrão. */
+  invalidFields?: string[];
 }
 
 export interface SimulateFreightInput {
@@ -281,6 +283,24 @@ export function resolveFreightSimulation(
     commissionPercent: null,
   };
 
+  if (informed.invalidFields?.length) {
+    const labels: Record<string, string> = {
+      freightValue: "o valor do frete",
+      distanceKm: "a distância em km",
+      tollValue: "o valor do pedágio",
+      dieselPrice: "o preço do diesel por litro",
+      averageKmPerLiter: "a média do caminhão em km/L",
+      commissionPercent: "o percentual de comissão",
+    };
+    const invalid = informed.invalidFields.map((field) =>
+      labels[field] ?? "um número da simulação"
+    );
+    return {
+      ok: false,
+      missing: [],
+      question: `Não consegui usar ${joinLabels(invalid)} do jeito que veio. Confere esse número e me fala de novo, porque eu não vou trocar por outro valor.`,
+    };
+  }
   const averageKmPerLiter = informed.averageKmPerLiter ??
     defaults.averageKmPerLiter ?? null;
   const missing: SimulationMissingField[] = [];
@@ -302,6 +322,19 @@ export function resolveFreightSimulation(
     };
   }
 
+  if (
+    informed.commissionPercent === null &&
+    defaults.commissionPercent !== null &&
+    defaults.commissionPercent !== undefined &&
+    !isNonNegative(defaults.commissionPercent, 100)
+  ) {
+    return {
+      ok: false,
+      missing: [],
+      question:
+        "A comissão padrão cadastrada está fora do limite que eu consigo usar. Confere esse percentual e me fala quanto devo usar nesta simulação.",
+    };
+  }
   const commissionPercent = informed.commissionPercent ??
     defaults.commissionPercent ?? null;
   const result = simulateFreight({
@@ -437,10 +470,10 @@ export function parseBatchCorrection(text: string): BatchCorrection | null {
     "(?:item\\s*(\\d{1,2})|(primeiro|primeira|segundo|segunda|terceiro|terceira|quarto|quarta|quinto|quinta)\\s+item)";
   const patterns = [
     new RegExp(
-      `\\b(?:corrige|corrigir|ajusta|ajustar|muda|mudar|troca|trocar|altera|alterar)\\s+(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:para|pra|por|para\\s+o\\s+valor\\s+de)\\s+${valuePattern}\\b`,
+      `\\b(?:corrige|corrigir|ajusta|ajustar|muda|mudar|troca|trocar|altera|alterar)\\s+(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:para|pra|por|para\\s+o\\s+valor\\s+de)\\s+${valuePattern}(?![\\d.,])`,
     ),
     new RegExp(
-      `\\b(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:e|eh|era|ficou|vale|foi)\\s+${valuePattern}\\b`,
+      `\\b(?:o\\s+|a\\s+)?${itemPattern}\\s+(?:e|eh|era|ficou|vale|foi)\\s+${valuePattern}(?![\\d.,])`,
     ),
   ];
   for (const pattern of patterns) {

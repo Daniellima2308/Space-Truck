@@ -100,7 +100,11 @@ export interface LiveContextSnapshot {
     driverBond: string | null;
     commissionPercent: number | null;
   };
-  vehicle: { label: string; currentKm: number | null } | null;
+  vehicle: {
+    label: string;
+    currentKm: number | null;
+    averageKmPerLiter: number | null;
+  } | null;
   multipleVehicles: boolean;
   trip: {
     label: string;
@@ -276,6 +280,9 @@ export function buildLiveContextSnapshot(
       currentKm: num(input.vehicle.current_km) > 0
         ? Math.round(num(input.vehicle.current_km))
         : null,
+      averageKmPerLiter: weightedAverage(
+        input.vehicleFuelings ?? fuelings,
+      ),
     }
     : null;
 
@@ -407,6 +414,12 @@ export function formatLiveContext(snapshot: LiveContextSnapshot): string {
     );
   } else if (snapshot.multipleVehicles) {
     lines.push("- Há mais de um veículo e nenhum foi escolhido para este contexto.");
+  }
+  if (!snapshot.trip && snapshot.vehicle?.averageKmPerLiter !== null &&
+    snapshot.vehicle?.averageKmPerLiter !== undefined) {
+    lines.push(
+      `- Média válida do veículo: ${snapshot.vehicle.averageKmPerLiter.toLocaleString("pt-BR")} km/L.`,
+    );
   }
   if (!snapshot.trip) {
     lines.push("- Nenhuma viagem aberta neste contexto.");

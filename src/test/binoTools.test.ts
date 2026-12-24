@@ -127,6 +127,43 @@ describe("simulação de frete do Bino", () => {
     expect(resolved.question).not.toContain("comissão");
   });
 
+  it("campo inválido não cai para média, comissão ou pedágio padrão", () => {
+    const resolved = resolveFreightSimulation(
+      {
+        freightValue: 10000,
+        distanceKm: 1000,
+        tollValue: null,
+        dieselPrice: 6,
+        averageKmPerLiter: null,
+        commissionPercent: null,
+        invalidFields: ["tollValue", "commissionPercent"],
+      },
+      { averageKmPerLiter: 2.5, commissionPercent: 17 },
+    );
+    expect(resolved.ok).toBe(false);
+    if (resolved.ok) return;
+    expect(resolved.question).toContain("o valor do pedágio");
+    expect(resolved.question).toContain("o percentual de comissão");
+    expect(resolved.question).toContain("não vou trocar por outro valor");
+  });
+
+  it("comissão padrão impossível pergunta em vez de assumir zero", () => {
+    const resolved = resolveFreightSimulation(
+      {
+        freightValue: 10000,
+        distanceKm: 1000,
+        tollValue: 0,
+        dieselPrice: 6,
+        averageKmPerLiter: 2.5,
+        commissionPercent: null,
+      },
+      { averageKmPerLiter: null, commissionPercent: 120 },
+    );
+    expect(resolved.ok).toBe(false);
+    if (resolved.ok) return;
+    expect(resolved.question).toContain("comissão padrão cadastrada");
+  });
+
   it("entrada impossível não vira conta chutada", () => {
     expect(simulateFreight({
       freightValue: 0,
@@ -225,6 +262,8 @@ describe("lote de lançamentos do Bino", () => {
     expect(parseBatchCorrection("lança 50 de pedágio")).toBeNull();
     expect(parseBatchCorrection("item 2 é -50")).toBeNull();
     expect(parseBatchCorrection("corrige o item 0 para 50")).toBeNull();
+    expect(parseBatchCorrection("corrige o item 2 para 50,555")).toBeNull();
+    expect(parseBatchCorrection("item 2 é 1.2345")).toBeNull();
   });
 });
 
@@ -242,6 +281,12 @@ describe("migration do lote atômico", () => {
     expect(sql).not.toContain("SECURITY DEFINER");
     expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.bino_confirm_batch(uuid, uuid, jsonb)");
     expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.bino_undo_batch(jsonb)");
+    expect(sql).toContain("(item ->> 'table') IS NULL");
+    expect(sql).toContain("(record ->> 'table') IS NULL");
+    expect(sql).toContain("lower(item -> 'row' ->> 'id')");
+    expect(sql).toContain("lower(record ->> 'id')");
+    expect(sql).toContain("pg_catalog.make_date");
+    expect(sql).toContain("Mesmo id com valor diferente");
   });
 
   it("confirmar trava a viagem, reconhece repetição e completa o que falta", () => {

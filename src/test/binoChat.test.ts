@@ -15,6 +15,7 @@ import {
   compressBinoImage,
   isValidBinoImagePayload,
   scaledImageDimensions,
+  calculateBinoBatchTotals,
   callBinoChatWithProposal,
   confirmBinoBatch,
   confirmBinoProposal,
@@ -2406,9 +2407,9 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
     ],
   };
   const records = [
-    { table: "expenses", id: "exp-1" },
-    { table: "fuelings", id: "fuel-1" },
-    { table: "freights", id: "freight-1" },
+    { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
+    { table: "fuelings", id: "88888888-8888-4888-8888-888888888888" },
+    { table: "freights", id: "99999999-9999-4999-8999-999999999999" },
   ];
 
   beforeEach(() => {
@@ -2523,6 +2524,50 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
     expect(editBinoBatchItem(batch, "sem-chave", { value: 10 })).toBeUndefined();
   });
 
+  it("totais do lote são puros e valor inválido não vira soma parcial", () => {
+    expect(calculateBinoBatchTotals([
+      { kind: "despesa", value: 85 },
+      { kind: "abastecimento", value: 742.8 },
+      { kind: "frete", value: 4500 },
+    ])).toEqual({
+      expensesTotal: 827.8,
+      freightsTotal: 4500,
+      netTotal: 3672.2,
+    });
+    expect(calculateBinoBatchTotals([
+      { kind: "despesa", value: undefined },
+      { kind: "frete", value: 4500 },
+    ])).toEqual({
+      expensesTotal: null,
+      freightsTotal: null,
+      netTotal: null,
+    });
+  });
+
+  it("UUID do lote normaliza caixa e duplicidade lógica é recusada", () => {
+    const parsed = parseBinoBatchProposal({
+      ...batch,
+      idempotencyKey: batch.idempotencyKey.toUpperCase(),
+      tripId: batch.tripId.toUpperCase(),
+      items: batch.items.map((item) => ({
+        ...item,
+        idempotencyKey: item.idempotencyKey.toUpperCase(),
+        tripId: item.tripId.toUpperCase(),
+      })),
+    });
+    expect(parsed).toEqual(batch);
+    expect(parseBinoBatchProposal({
+      ...batch,
+      items: [
+        batch.items[0],
+        {
+          ...batch.items[1],
+          idempotencyKey: batch.items[0].idempotencyKey.toUpperCase(),
+        },
+      ],
+    })).toBeUndefined();
+  });
+
   it("resposta traz o lote; com cartão único ou habilidade, o lote sai", async () => {
     invokeMock.mockResolvedValue({
       data: { ok: true, reply: "Montei os lançamentos.", batchProposal: batch },
@@ -2614,12 +2659,21 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
 
   it("desfazer chama desfazer_lote com os registros guardados", async () => {
     invokeMock.mockResolvedValue({
-      data: { ok: true, removed: 3 },
+      data: {
+        ok: true,
+        removed: 3,
+        needsReprocess: true,
+        tripId: tripId.toUpperCase(),
+        vehicleId: "22222222-2222-4222-8222-222222222222",
+      },
       error: null,
     });
     await expect(undoBinoBatch(records)).resolves.toEqual({
       removed: 3,
       alreadyUndone: false,
+      needsReprocess: true,
+      tripId,
+      vehicleId: "22222222-2222-4222-8222-222222222222",
     });
     expect(invokeMock).toHaveBeenCalledWith("bino", {
       body: { action: "desfazer_lote", records },
@@ -2632,6 +2686,7 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
     await expect(undoBinoBatch(records)).resolves.toEqual({
       removed: 0,
       alreadyUndone: true,
+      needsReprocess: false,
     });
 
     // Resposta fora do contrato não finge que desfez.
@@ -2663,6 +2718,11 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
         text: "Montei.",
         createdAt: "2026-12-15T00:01:00.000Z",
         batchProposal: batch,
+        batchDrafts: [
+          { valueText: "90,00", kmText: "" },
+          { valueText: "742,80", fullTank: true, kmText: "123456" },
+          { valueText: "4500,00", kmText: "" },
+        ],
         proposalStatus: "salvo",
         savedRecords: records,
       },
@@ -2715,6 +2775,11 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
     const [saved] = listBinoConversations("conta-a");
     expect(saved.messages[1]).toMatchObject({
       batchProposal: batch,
+      batchDrafts: [
+        { valueText: "90,00", kmText: "" },
+        { valueText: "742,80", fullTank: true, kmText: "123456" },
+        { valueText: "4500,00", kmText: "" },
+      ],
       proposalStatus: "salvo",
       savedRecords: records,
     });

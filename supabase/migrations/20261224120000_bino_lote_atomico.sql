@@ -58,6 +58,7 @@ BEGIN
     SELECT 1
     FROM jsonb_array_elements(p_items) AS item
     WHERE jsonb_typeof(item) <> 'object'
+       OR (item ->> 'table') IS NULL
        OR (item ->> 'table') NOT IN ('expenses', 'fuelings', 'freights')
        OR jsonb_typeof(item -> 'row') <> 'object'
        OR (item -> 'row' ->> 'id') !~
@@ -74,7 +75,7 @@ BEGIN
     RAISE EXCEPTION 'lote_invalido' USING ERRCODE = '22023';
   END IF;
   IF (
-    SELECT count(DISTINCT (item -> 'row' ->> 'id'))
+    SELECT count(DISTINCT lower(item -> 'row' ->> 'id'))
     FROM jsonb_array_elements(p_items) AS item
   ) <> jsonb_array_length(p_items) THEN
     RAISE EXCEPTION 'lote_invalido' USING ERRCODE = '22023';
@@ -93,7 +94,19 @@ BEGIN
          OR jsonb_typeof(v_row -> 'value') <> 'number'
          OR (v_row ->> 'value')::double precision <= 0
          OR (v_row ->> 'value')::double precision > 1000000
-         OR (v_row ->> 'date') !~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
+         OR CASE
+            WHEN (v_row ->> 'date') ~
+              '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
+            THEN substring(v_row ->> 'date' from 9 for 2)::integer >
+              extract(day FROM (
+                pg_catalog.make_date(
+                  substring(v_row ->> 'date' from 1 for 4)::integer,
+                  substring(v_row ->> 'date' from 6 for 2)::integer,
+                  1
+                ) + interval '1 month' - interval '1 day'
+              ))::integer
+            ELSE true
+          END
       THEN
         RAISE EXCEPTION 'lote_invalido' USING ERRCODE = '22023';
       END IF;
@@ -113,7 +126,19 @@ BEGIN
          OR jsonb_typeof(v_row -> 'full_tank') <> 'boolean'
          OR jsonb_typeof(v_row -> 'average') <> 'number'
          OR (v_row ->> 'average')::double precision < 0
-         OR (v_row ->> 'date') !~ '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
+         OR CASE
+            WHEN (v_row ->> 'date') ~
+              '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
+            THEN substring(v_row ->> 'date' from 9 for 2)::integer >
+              extract(day FROM (
+                pg_catalog.make_date(
+                  substring(v_row ->> 'date' from 1 for 4)::integer,
+                  substring(v_row ->> 'date' from 6 for 2)::integer,
+                  1
+                ) + interval '1 month' - interval '1 day'
+              ))::integer
+            ELSE true
+          END
       THEN
         RAISE EXCEPTION 'lote_invalido' USING ERRCODE = '22023';
       END IF;
@@ -183,6 +208,58 @@ BEGIN
       WHERE id = v_id AND user_id = v_uid
         AND (v_table <> 'freights' OR trip_id <> p_trip_id)
     ) THEN
+      RETURN jsonb_build_object(
+        'outcome', 'conflict',
+        'records', v_records,
+        'batch_id', p_batch_id,
+        'trip_id', p_trip_id
+      );
+    END IF;
+    -- Mesmo id com valor diferente não é repetição idempotente:
+    -- é cartão antigo/corrigido disputando o mesmo item. Recusa
+    -- antes de inserir qualquer outro item do lote.
+    IF (v_table = 'expenses' AND EXISTS (
+          SELECT 1 FROM public.expenses AS e
+          WHERE e.id = v_id AND e.user_id = v_uid
+            AND e.trip_id = p_trip_id
+            AND (
+              e.category IS DISTINCT FROM (v_item -> 'row' ->> 'category')
+              OR e.description IS DISTINCT FROM
+                (v_item -> 'row' ->> 'description')
+              OR e.value IS DISTINCT FROM
+                (v_item -> 'row' ->> 'value')::double precision
+              OR e.date IS DISTINCT FROM (v_item -> 'row' ->> 'date')
+            )
+        ))
+       OR (v_table = 'fuelings' AND EXISTS (
+          SELECT 1 FROM public.fuelings AS f
+          WHERE f.id = v_id AND f.user_id = v_uid
+            AND f.trip_id = p_trip_id
+            AND (
+              f.station IS DISTINCT FROM (v_item -> 'row' ->> 'station')
+              OR f.total_value IS DISTINCT FROM
+                (v_item -> 'row' ->> 'total_value')::double precision
+              OR f.liters IS DISTINCT FROM
+                (v_item -> 'row' ->> 'liters')::double precision
+              OR f.km_current IS DISTINCT FROM
+                (v_item -> 'row' ->> 'km_current')::double precision
+              OR f.full_tank IS DISTINCT FROM
+                (v_item -> 'row' ->> 'full_tank')::boolean
+              OR f.date IS DISTINCT FROM (v_item -> 'row' ->> 'date')
+            )
+        ))
+       OR (v_table = 'freights' AND EXISTS (
+          SELECT 1 FROM public.freights AS fr
+          WHERE fr.id = v_id AND fr.user_id = v_uid
+            AND fr.trip_id = p_trip_id
+            AND (
+              fr.origin IS DISTINCT FROM (v_item -> 'row' ->> 'origin')
+              OR fr.destination IS DISTINCT FROM
+                (v_item -> 'row' ->> 'destination')
+              OR fr.gross_value IS DISTINCT FROM
+                (v_item -> 'row' ->> 'gross_value')::double precision
+            )
+        )) THEN
       RETURN jsonb_build_object(
         'outcome', 'conflict',
         'records', v_records,
@@ -399,6 +476,7 @@ BEGIN
     SELECT 1
     FROM jsonb_array_elements(p_records) AS record
     WHERE jsonb_typeof(record) <> 'object'
+       OR (record ->> 'table') IS NULL
        OR (record ->> 'table') NOT IN ('expenses', 'fuelings', 'freights')
        OR (record ->> 'id') !~
             '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
@@ -406,7 +484,9 @@ BEGIN
     RAISE EXCEPTION 'registro_invalido' USING ERRCODE = '22023';
   END IF;
   IF (
-    SELECT count(DISTINCT (record ->> 'table') || ':' || (record ->> 'id'))
+    SELECT count(
+      DISTINCT (record ->> 'table') || ':' || lower(record ->> 'id')
+    )
     FROM jsonb_array_elements(p_records) AS record
   ) <> jsonb_array_length(p_records) THEN
     RAISE EXCEPTION 'registro_invalido' USING ERRCODE = '22023';
@@ -446,7 +526,7 @@ BEGIN
   -- trava. Registro ausente, removido na mão ou de outra conta é
   -- ignorado; registro alterado continua sendo item do lote e sai
   -- pelo id.
-  SELECT coalesce(jsonb_agg(existing ORDER BY existing ->> 'ord'), '[]'::jsonb)
+  SELECT coalesce(jsonb_agg(existing ORDER BY (existing ->> 'ord')::integer), '[]'::jsonb)
   INTO v_existing
   FROM (
     SELECT jsonb_build_object(

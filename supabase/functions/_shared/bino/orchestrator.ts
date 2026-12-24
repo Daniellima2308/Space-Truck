@@ -39,6 +39,8 @@ export type BinoIntentKind = (typeof BINO_INTENT_KINDS)[number];
 
 export interface BinoStructuredLaunch {
   kind: "despesa" | "abastecimento" | "frete" | null;
+  /** Campo presente, mas impossível de lançar; nunca vira ausência. */
+  invalidFields?: string[];
   value: number | null;
   category: string | null;
   description: string | null;
@@ -139,6 +141,18 @@ function cleanNumber(
   return rounded > minExclusive ? rounded : null;
 }
 
+function isRealCalendarDate(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() === month - 1 &&
+    parsed.getUTCDate() === day;
+}
+
 function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
@@ -146,19 +160,40 @@ function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
       record.kind === "abastecimento" || record.kind === "frete"
     ? record.kind
     : null;
-  const date = typeof record.date === "string" &&
-      /^\d{4}-\d{2}-\d{2}$/.test(record.date)
+  const invalidFields: string[] = [];
+  const numberField = (
+    field: string,
+    minExclusive: number,
+    max: number,
+  ): number | null => {
+    const raw = record[field];
+    if (raw === null || raw === undefined) return null;
+    const cleaned = cleanNumber(raw, minExclusive, max);
+    if (cleaned === null) invalidFields.push(field);
+    return cleaned;
+  };
+  const date = typeof record.date === "string" && isRealCalendarDate(record.date)
     ? record.date
     : null;
+  if (record.date !== null && record.date !== undefined && date === null) {
+    invalidFields.push("date");
+  }
+  if (
+    record.fullTank !== null && record.fullTank !== undefined &&
+    typeof record.fullTank !== "boolean"
+  ) {
+    invalidFields.push("fullTank");
+  }
   return {
     kind,
-    value: cleanNumber(record.value, 0, 1_000_000),
+    ...(invalidFields.length ? { invalidFields } : {}),
+    value: numberField("value", 0, 1_000_000),
     category: cleanText(record.category, 40),
     description: cleanText(record.description, 120),
     station: cleanText(record.station, 80),
-    liters: cleanNumber(record.liters, 0, 10_000),
+    liters: numberField("liters", 0, 10_000),
     fullTank: typeof record.fullTank === "boolean" ? record.fullTank : null,
-    kmCurrent: cleanNumber(record.kmCurrent, 0, 9_999_999),
+    kmCurrent: numberField("kmCurrent", 0, 9_999_999),
     origin: cleanText(record.origin, 80),
     destination: cleanText(record.destination, 80),
     date,
@@ -192,13 +227,13 @@ function cleanNumberInRange(
 function cleanLaunches(value: unknown): BinoStructuredLaunch[] {
   if (!Array.isArray(value)) return [];
   const launches: BinoStructuredLaunch[] = [];
-  for (const item of value) {
-    if (launches.length >= BINO_BATCH_MAX_ITEMS) break;
+  for (const item of value.slice(0, 20)) {
     const launch = cleanLaunch(item);
-    // Item válido é o que tem tipo reconhecido; campo faltando
-    // (valor, categoria, rota) continua no item para o código
-    // perguntar preservando o resto — nunca some em silêncio.
-    if (launch?.kind) launches.push(launch);
+    // Item estruturado incompleto continua presente para o código
+    // perguntar o que falta. Descartar um item transformaria o
+    // lote pedido em outro lançamento, menor e errado. Excesso
+    // acima de cinco também fica visível para a validação recusar.
+    if (launch) launches.push(launch);
   }
   return launches;
 }
@@ -208,16 +243,49 @@ function cleanSimulation(value: unknown): BinoStructuredSimulation | null {
     return null;
   }
   const record = value as Record<string, unknown>;
-  return {
-    freightValue: cleanNumber(record.freightValue, 0, 1_000_000),
-    distanceKm: cleanNumber(record.distanceKm, 0, 100_000),
-    // Zero informado é informação ("sem pedágio", "sem comissão"):
-    // preserva o zero; ausência continua null.
-    tollValue: cleanNumberInRange(record.tollValue, 0, 1_000_000),
-    dieselPrice: cleanNumberPrecision(record.dieselPrice, 0, 100, 3),
-    averageKmPerLiter: cleanNumberPrecision(record.averageKmPerLiter, 0, 20, 3),
-    commissionPercent: cleanNumberInRange(record.commissionPercent, 0, 100),
+  const invalidFields: string[] = [];
+  const field = <T extends number | null>(
+    name: string,
+    cleaned: T,
+  ): T => {
+    if (
+      record[name] !== null && record[name] !== undefined && cleaned === null
+    ) {
+      invalidFields.push(name);
+    }
+    return cleaned;
   };
+  const simulation: BinoStructuredSimulation = {
+    freightValue: field(
+      "freightValue",
+      cleanNumber(record.freightValue, 0, 1_000_000),
+    ),
+    distanceKm: field(
+      "distanceKm",
+      cleanNumber(record.distanceKm, 0, 100_000),
+    ),
+    // Zero informado é informação ("sem pedágio", "sem comissão"):
+    // preserva o zero; ausência continua null e valor impossível
+    // continua marcado como inválido, sem virar premissa padrão.
+    tollValue: field(
+      "tollValue",
+      cleanNumberInRange(record.tollValue, 0, 1_000_000),
+    ),
+    dieselPrice: field(
+      "dieselPrice",
+      cleanNumberPrecision(record.dieselPrice, 0, 100, 3),
+    ),
+    averageKmPerLiter: field(
+      "averageKmPerLiter",
+      cleanNumberPrecision(record.averageKmPerLiter, 0, 20, 3),
+    ),
+    commissionPercent: field(
+      "commissionPercent",
+      cleanNumberInRange(record.commissionPercent, 0, 100),
+    ),
+  };
+  if (invalidFields.length) simulation.invalidFields = invalidFields;
+  return simulation;
 }
 
 export function parseStructuredIntent(
@@ -266,7 +334,7 @@ export function parseStructuredIntent(
       : null;
     if (launches.length > 0) {
       launch = launches[0];
-    } else if (launch?.kind) {
+    } else if (launch) {
       launches = [launch];
     }
     const simulation = kind === "simular_frete"

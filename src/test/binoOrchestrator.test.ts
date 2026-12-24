@@ -358,7 +358,7 @@ describe("orquestrador: lote e simulação", () => {
     date: null,
   });
 
-  it("mantém só os 5 primeiros lançamentos válidos e launch compatível", () => {
+  it("preserva item incompleto e excesso para o código recusar sem descartar", () => {
     const parsed = parseStructuredIntent(JSON.stringify({
       reply: "Montei os lançamentos para você conferir.",
       intent: {
@@ -379,10 +379,11 @@ describe("orquestrador: lote e simulação", () => {
       },
     }));
     expect(parsed.intent.launches.map((item) => item.value)).toEqual([
-      10, 20, 30, 40, 50,
+      10, 10, 20, 30, 40, 50, 60, 70,
     ]);
+    expect(parsed.intent.launches[0].kind).toBeNull();
     // Despesa sem categoria continua no lote para o código perguntar.
-    expect(parsed.intent.launches[1].category).toBeNull();
+    expect(parsed.intent.launches[2].category).toBeNull();
     expect(parsed.intent.launch).toEqual(parsed.intent.launches[0]);
   });
 

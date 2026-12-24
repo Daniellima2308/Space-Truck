@@ -137,6 +137,12 @@ export interface BinoTripSummary {
   personalExpensesTotal?: number;
 }
 
+export interface BinoBatchItemDraft {
+  valueText: string;
+  fullTank?: boolean;
+  kmText: string;
+}
+
 export interface BinoChatMessage {
   id: string;
   role: BinoChatRole;
@@ -210,6 +216,8 @@ export interface BinoChatMessage {
    * único e sem habilidade.
    */
   batchProposal?: BinoBatchProposal;
+  /** Edição ainda não confirmada do cartão de lote, por item. */
+  batchDrafts?: BinoBatchItemDraft[];
   /** Resumo visual da viagem nesta resposta. Só leitura, sem estado. */
   summary?: BinoTripSummary;
   proposalStatus?: BinoProposalStatus;
@@ -351,8 +359,8 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   const destination = cleanProposalText(data.destination, 160);
   return {
     kind: data.kind as BinoProposalKind,
-    idempotencyKey,
-    tripId,
+    idempotencyKey: idempotencyKey.toLowerCase(),
+    tripId: tripId.toLowerCase(),
     tripLabel,
     value,
     ...(category ? { category } : {}),
@@ -410,13 +418,15 @@ export function parseBinoBatchProposal(
   ) {
     return undefined;
   }
+  const normalizedBatchKey = idempotencyKey.toLowerCase();
+  const normalizedTripId = tripId.toLowerCase();
   const items: BinoProposal[] = [];
-  const seenKeys = new Set<string>([idempotencyKey]);
+  const seenKeys = new Set<string>([normalizedBatchKey]);
   for (const rawItem of data.items) {
     const item = parseBinoProposal(rawItem);
     if (
       !item ||
-      item.tripId !== tripId ||
+      item.tripId !== normalizedTripId ||
       seenKeys.has(item.idempotencyKey)
     ) {
       return undefined;
@@ -426,7 +436,13 @@ export function parseBinoBatchProposal(
     // nome só, e o que confirma é exatamente o que ele mostrou.
     items.push({ ...item, tripLabel });
   }
-  return { idempotencyKey, tripId, tripLabel, version, items };
+  return {
+    idempotencyKey: normalizedBatchKey,
+    tripId: normalizedTripId,
+    tripLabel,
+    version,
+    items,
+  };
 }
 
 /**
@@ -529,6 +545,41 @@ export function editBinoBatchItem(
     i === index ? { ...parsedItem, tripLabel: clean.tripLabel } : item,
   );
   return { ...clean, version: clean.version + 1, items };
+}
+
+export interface BinoBatchTotals {
+  expensesTotal: number | null;
+  freightsTotal: number | null;
+  netTotal: number | null;
+}
+
+/**
+ * Totais do lote exibido. Valor ainda inválido em edição devolve
+ * total nulo, nunca uma soma parcial com cara de certa.
+ */
+export function calculateBinoBatchTotals(
+  items: Array<{ kind: BinoProposalKind; value: number | undefined }>,
+): BinoBatchTotals {
+  if (items.some((item) =>
+    item.value === undefined || !Number.isFinite(item.value)
+  )) {
+    return { expensesTotal: null, freightsTotal: null, netTotal: null };
+  }
+  const sum = (kind: "frete" | "saida") =>
+    Math.round(
+      items
+        .filter((item) =>
+          kind === "frete" ? item.kind === "frete" : item.kind !== "frete"
+        )
+        .reduce((total, item) => total + (item.value ?? 0), 0) * 100,
+    ) / 100;
+  const expensesTotal = sum("saida");
+  const freightsTotal = sum("frete");
+  return {
+    expensesTotal,
+    freightsTotal,
+    netTotal: Math.round((freightsTotal - expensesTotal) * 100) / 100,
+  };
 }
 
 /**
@@ -701,14 +752,52 @@ function parseBinoSavedRecords(
   const records: BinoSavedRecord[] = [];
   const seen = new Set<string>();
   for (const entry of raw) {
-    const record = parseBinoSavedRecord(entry);
-    if (!record) return undefined;
-    const identity = `${record.table}:${String(record.id)}`;
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const data = entry as Record<string, unknown>;
+    const table = data.table;
+    const id = data.id;
+    if (
+      (table !== "expenses" && table !== "fuelings" &&
+        table !== "freights") ||
+      typeof id !== "string" ||
+      !BINO_PROPOSAL_UUID_PATTERN.test(id)
+    ) {
+      return undefined;
+    }
+    const normalizedId = id.toLowerCase();
+    const identity = `${table}:${normalizedId}`;
     if (seen.has(identity)) return undefined;
     seen.add(identity);
-    records.push(record);
+    records.push({ table, id: normalizedId });
   }
   return records;
+}
+
+function parseBinoBatchDrafts(
+  raw: unknown,
+  expectedCount: number,
+): BinoBatchItemDraft[] | undefined {
+  if (!Array.isArray(raw) || raw.length !== expectedCount) return undefined;
+  const drafts: BinoBatchItemDraft[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const data = entry as Record<string, unknown>;
+    if (
+      typeof data.valueText !== "string" || data.valueText.length > 32 ||
+      typeof data.kmText !== "string" || data.kmText.length > 16 ||
+      (data.fullTank !== undefined && typeof data.fullTank !== "boolean")
+    ) {
+      return undefined;
+    }
+    drafts.push({
+      valueText: data.valueText,
+      ...(typeof data.fullTank === "boolean"
+        ? { fullTank: data.fullTank }
+        : {}),
+      kmText: data.kmText,
+    });
+  }
+  return drafts;
 }
 
 /**
@@ -754,6 +843,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
     delete clean.proposal;
     delete clean.skillProposal;
     delete clean.batchProposal;
+    delete clean.batchDrafts;
     delete clean.proposalStatus;
     delete clean.proposalUncertain;
     delete clean.savedRecord;
@@ -763,10 +853,14 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
   }
   const isSkill = Boolean(skillProposal);
   const isBatch = Boolean(batchProposal);
+  const batchDrafts = batchProposal
+    ? parseBinoBatchDrafts(message.batchDrafts, batchProposal.items.length)
+    : undefined;
   const cardFields: Partial<BinoChatMessage> = {
     proposal,
     skillProposal,
     batchProposal,
+    batchDrafts,
   };
   const parsedRecord = parseBinoSavedRecord(message.savedRecord);
   // Viagem aberta desfaz pelo registro da tabela de viagens;
@@ -1831,6 +1925,11 @@ interface BinoChatResponse {
   alreadySaved?: boolean;
   /** Desfazer de registro que já não existia: já estava desfeito. */
   alreadyUndone?: boolean;
+  needsReprocess?: unknown;
+  tripId?: unknown;
+  vehicleId?: unknown;
+  tripIds?: unknown;
+  vehicleIds?: unknown;
   voiceAudio?: unknown;
   voiceFallback?: boolean;
   voiceFallbackReasonCode?: unknown;
@@ -2602,7 +2701,9 @@ function mapBinoProposalError(
       // dados_invalidos serve pros dois cartões: no lançamento a
       // frase não pode falar de abrir viagem.
       const message =
-        error_.reasonCode === "dados_invalidos" && kind === "lancamento"
+        error_.reasonCode === "conflito_lancamento" && kind === "lote"
+          ? BINO_PROPOSAL_DEFINITIVE_ERRORS.conflito_lote
+          : error_.reasonCode === "dados_invalidos" && kind === "lancamento"
           ? "Não consegui salvar esse lançamento com esses dados, então não lancei nada. Confere os dados e me pede de novo."
           : error_.reasonCode === "dados_invalidos" && kind === "lote"
             ? "Não consegui salvar esses lançamentos com esses dados, então não lancei nada. Confere os dados e me pede de novo."
@@ -2745,6 +2846,11 @@ export interface BinoBatchUndoResult {
   removed: number;
   /** Já estava desfeito (desfazer repetido não quebra nada). */
   alreadyUndone: boolean;
+  needsReprocess: boolean;
+  tripId?: string;
+  vehicleId?: string;
+  tripIds?: string[];
+  vehicleIds?: string[];
 }
 
 /**
@@ -2774,7 +2880,7 @@ export async function undoBinoBatch(
       error_ instanceof BinoChatError &&
       error_.reasonCode === "registro_nao_encontrado"
     ) {
-      return { removed: 0, alreadyUndone: true };
+      return { removed: 0, alreadyUndone: true, needsReprocess: false };
     }
     throw mapBinoProposalError(error_, "desfazer", "lote");
   }
@@ -2790,7 +2896,30 @@ export async function undoBinoBatch(
       "Não sei se desfiz esses lançamentos agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     );
   }
-  return { removed, alreadyUndone: data.alreadyUndone === true };
+  const uuid = (value: unknown) =>
+    typeof value === "string" && BINO_PROPOSAL_UUID_PATTERN.test(value)
+      ? value.toLowerCase()
+      : undefined;
+  const uuidList = (value: unknown) =>
+    Array.isArray(value)
+      ? value.flatMap((entry) => {
+        const parsed = uuid(entry);
+        return parsed ? [parsed] : [];
+      })
+      : [];
+  return {
+    removed,
+    alreadyUndone: data.alreadyUndone === true,
+    needsReprocess: data.needsReprocess === true,
+    ...(uuid(data.tripId) ? { tripId: uuid(data.tripId) } : {}),
+    ...(uuid(data.vehicleId) ? { vehicleId: uuid(data.vehicleId) } : {}),
+    ...(uuidList(data.tripIds).length > 1
+      ? { tripIds: uuidList(data.tripIds) }
+      : {}),
+    ...(uuidList(data.vehicleIds).length > 1
+      ? { vehicleIds: uuidList(data.vehicleIds) }
+      : {}),
+  };
 }
 
 /**
