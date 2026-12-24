@@ -2,6 +2,7 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSummary,sanitizeText,transcribeAudio } from "../bino/index.ts";
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
+import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { applyProposalCorrection,buildButtonsPayload,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalSummary,validateMediaMeta,isCancel,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -14,7 +15,7 @@ async function send(to:string,body:string):Promise<boolean>{
   if(!token||!id)return false;
   const r=await fetch(`https://graph.facebook.com/v23.0/${id}/messages`,{method:"POST",
     headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
-    body:JSON.stringify({messaging_product:"whatsapp",to,type:"text",text:{body:body.slice(0,4000)}})});
+    body:JSON.stringify({messaging_product:"whatsapp",to,type:"text",text:{body:cleanCopy(body).slice(0,4000)}})});
   return r.ok;
 }
 async function sendButtons(to:string,body:string,buttons:WhatsAppButton[]):Promise<boolean>{
@@ -22,7 +23,7 @@ async function sendButtons(to:string,body:string,buttons:WhatsAppButton[]):Promi
   if(!token||!id)return false;
   const r=await fetch(`https://graph.facebook.com/v23.0/${id}/messages`,{method:"POST",
     headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},
-    body:JSON.stringify(buildButtonsPayload(to,body,buttons))}).catch(()=>null);
+    body:JSON.stringify(buildButtonsPayload(to,cleanCopy(body),buttons))}).catch(()=>null);
   if(r?.ok)return true;
   return send(to,body+"\n\nResponda: "+buttons.map(b=>b.id.toUpperCase()).join(" ou ")+".");
 }
@@ -131,19 +132,16 @@ Deno.serve(async(req)=>{
   }
   return new Response("ok",{status:200});
 });
-function cleanCopy(text:string):string{
-  return text.replace(/\bnotinha\b/gi,"comprovante").replace(/\bBora lançar\b/g,"Vamos lançar")
-    .replace(/\bcontigo\b/gi,"com você").replace(/\bpra ti\b/gi,"para você")
-    .replace(/\bteu\b/gi,"seu").replace(/\btua\b/gi,"sua").replace(/\btu\b/gi,"você");
+function cleanCopy(text:string,hasCard=false):string{
+  return enforceBinoCopy(text.replace(/\bBora lançar\b/g,"Vamos lançar"),{hasCard});
 }
-function todaySaoPaulo():string{return new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());}
 function proposalFromOptionalDraft(draft:ReturnType<typeof draftFromReceipt>,tripId:string):WhatsAppProposal|null{
   if(!draft?.kind||typeof draft.value!=="number"||draft.uncertainValue!==undefined)return null;
   const base={idempotencyKey:crypto.randomUUID(),tripId,tripLabel:"Viagem aberta",value:draft.value,
-    date:draft.date??(()=>{const d=new Date(`${todaySaoPaulo()}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+(draft.dateOffsetDays??0));return d.toISOString().slice(0,10);})()};
+    date:draft.date??addDaysToDateKey(todaySaoPaulo(),draft.dateOffsetDays??0)};
   if(draft.kind==="abastecimento")return {...base,kind:"abastecimento",station:draft.station,liters:draft.liters,
     kmCurrent:draft.kmCurrent??0,fullTank:draft.fullTank??false,
-    informed:{liters:draft.liters!==undefined,kmCurrent:draft.kmCurrent!==undefined,fullTank:draft.fullTank!==undefined}};
+    informed:{station:Boolean(draft.station),liters:draft.liters!==undefined,kmCurrent:draft.kmCurrent!==undefined,fullTank:draft.fullTank!==undefined}};
   if(draft.kind==="frete")return {...base,kind:"frete",origin:draft.origin??"Não informado",
     destination:draft.destination??"Não informado",informed:{origin:Boolean(draft.origin),destination:Boolean(draft.destination)}};
   const labels:Record<string,string>={pedagio:"Pedágio",estacionamento:"Estacionamento",alimentacao:"Alimentação",hospedagem:"Hospedagem",multa:"Multa",manutencao:"Manutenção",outros:"Outros"};
@@ -178,7 +176,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
     const ctx=Array.isArray(ctxRows)?ctxRows[0]:ctxRows;
     const linkedCommand=Boolean(ctx?.user_id&&ctx?.plan==="command");
     if(!linkedCommand&&!(msg.text.trim().toLowerCase()==="bino"&&ctx?.human_until&&new Date(ctx.human_until)>new Date())&&routeIntent(msg.text,false)!=="human"){
-      const dayStart=new Date(`${todaySaoPaulo()}T00:00:00-03:00`).toISOString();
+      const dayStart=saoPauloDayStartIso(todaySaoPaulo());
       const {count,error:countErr}=await db.from("whatsapp_events").select("message_id",{count:"exact",head:true})
         .eq("phone_hash",phoneHash).gte("created_at",dayStart);
       if(countErr)return; if((count??0)>VISITOR_DAILY_LIMIT+1)return;

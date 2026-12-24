@@ -1,3 +1,6 @@
+import { addDaysToDateKey, formatDateKeyBR } from "./bino/dates.ts";
+import { extractStationName, stationPlacePhrase } from "./bino/station.ts";
+import { enforceBinoCopy } from "./bino/copy.ts";
 export type WhatsAppMode = "support" | "bino" | "human" | "ambiguous";
 export interface WhatsAppInbound {
   id: string; from: string; type: string; text: string;
@@ -104,6 +107,9 @@ export async function verifyMetaSignature(raw: string, header: string | null, se
   return diff === 0;
 }
 export function supportReply(text: string): string {
+  return enforceBinoCopy(supportReplyInner(text));
+}
+function supportReplyInner(text: string): string {
   const n = normalizeText(text);
   if (isGreetingOnly(text)) return "Opa, e aí? Sou o Bino, seu copiloto aqui no Space Truck. Posso explicar a fila do acesso antecipado, ajudar você a vincular sua conta ou chamar atendimento. O que você precisa agora?";
   if (/\b(fila|acesso|entrar|liberacao|lote|cadastro|baixar|download)\b/.test(n)) return "Opa. O Space Truck está em acesso antecipado, com liberação em lotes por ordem de chegada. Você entra na fila pelo cadastro em spacetruckapp.com e recebe o aviso quando chegar a sua vez.";
@@ -160,11 +166,11 @@ function money(text: string): number | null {
   return Number.isFinite(v) && v > 0 && v <= 1_000_000 ? Math.round(v * 100) / 100 : null;
 }
 function dateFrom(text: string, today: string): string {
-  const n = normalizeText(text); const d = new Date(`${today}T12:00:00Z`);
-  if (/\banteontem\b/.test(n)) d.setUTCDate(d.getUTCDate() - 2);
-  else if (/\bontem\b/.test(n)) d.setUTCDate(d.getUTCDate() - 1);
-  else if (/\bamanha\b/.test(n)) d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
+  const n = normalizeText(text);
+  if (/\banteontem\b/.test(n)) return addDaysToDateKey(today, -2);
+  if (/\bontem\b/.test(n)) return addDaysToDateKey(today, -1);
+  if (/\bamanha\b/.test(n)) return addDaysToDateKey(today, 1);
+  return today;
 }
 export function parseWhatsAppProposal(text: string, tripId: string, today: string): WhatsAppProposal | null {
   const n = normalizeText(text); const value = money(text);
@@ -174,9 +180,10 @@ export function parseWhatsAppProposal(text: string, tripId: string, today: strin
     const liters = Number(text.match(/(\d+(?:[.,]\d+)?)\s*(?:l|litros?)\b/i)?.[1]?.replace(",", "."));
     const km = Number(text.match(/(?:km(?: atual)?\s*(?:de\s*)?|painel\s*(?:em\s*)?)(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i)?.[1]?.replace(/\./g, ""));
     const fullTank = /parcial|nao encheu|nao completou/.test(n) ? false : /tanque cheio|encheu|completou/.test(n) ? true : undefined;
-    return { ...base, kind: "abastecimento", liters: liters > 0 ? liters : undefined,
+    const station = extractStationName(text);
+    return { ...base, kind: "abastecimento", station, liters: liters > 0 ? liters : undefined,
       kmCurrent: km > 0 && km <= 9_999_999 ? km : 0, fullTank: fullTank ?? false,
-      informed: { liters: liters > 0, kmCurrent: km > 0 && km <= 9_999_999, fullTank: fullTank !== undefined } };
+      informed: { station: Boolean(station), liters: liters > 0, kmCurrent: km > 0 && km <= 9_999_999, fullTank: fullTank !== undefined } };
   }
   if (/\bfrete\b/.test(n)) {
     const route = text.replace(/(?:r\$\s*)?\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|(?:r\$\s*)?\d+(?:[.,]\d{1,2})?/gi," ").match(/\bde\s+(.+?)\s+(?:para|pra|ate)\s+(.+?)(?:[.!?]|$)/i);
@@ -194,7 +201,7 @@ export function parseWhatsAppProposal(text: string, tripId: string, today: strin
 }
 export function proposalSummary(p: WhatsAppProposal): string {
   const value = p.value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-  const date = p.date.split("-").reverse().join("/");
+  const date = formatDateKeyBR(p.date);
   const parts: string[] = [];
   if (p.kind === "despesa") parts.push(`${(p.categoryLabel ?? "Despesa").toLowerCase()} de ${value}`);
   if (p.kind === "abastecimento") {
@@ -202,7 +209,7 @@ export function proposalSummary(p: WhatsAppProposal): string {
     if (p.informed?.liters && p.liters) parts.push(`${String(p.liters).replace(".", ",")} litros`);
     if (p.informed?.fullTank) parts.push(p.fullTank ? "tanque cheio" : "tanque parcial");
     if (p.informed?.kmCurrent && p.kmCurrent) parts.push(`quilômetro ${p.kmCurrent.toLocaleString("pt-BR")}`);
-    if (p.station) parts.push(`no posto ${p.station}`);
+    if (p.station) parts.push(stationPlacePhrase(p.station));
   }
   if (p.kind === "frete") {
     parts.push(`frete de ${value}`);
@@ -211,7 +218,7 @@ export function proposalSummary(p: WhatsAppProposal): string {
     else if (p.informed?.destination) parts.push(`para ${p.destination}`);
   }
   parts.push(`em ${date}`, "na viagem aberta");
-  return `Montei assim: ${parts.join(", ")}. Confirma pra eu salvar?`;
+  return enforceBinoCopy(`Montei assim: ${parts.join(", ")}. Confirma pra eu salvar?`, { hasCard: true });
 }
 export function applyProposalCorrection(p: WhatsAppProposal, text: string, today: string): WhatsAppProposal | null {
   const n = normalizeText(text); const next: WhatsAppProposal = { ...p, informed: { ...(p.informed ?? {}) } };
@@ -230,6 +237,8 @@ export function applyProposalCorrection(p: WhatsAppProposal, text: string, today
   if (/\b(hoje|ontem|anteontem|amanha)\b/.test(n) && /\b(foi|troca|corrige|muda)\b/.test(n)) {
     next.date = dateFrom(text, today); changed = true;
   }
+  const station = extractStationName(text);
+  if (next.kind === "abastecimento" && station) { next.station = station; next.informed!.station = true; changed = true; }
   const liters = Number(text.match(/(\d+(?:[.,]\d+)?)\s*(?:l|litros?)\b/i)?.[1]?.replace(",", "."));
   if (next.kind === "abastecimento" && liters > 0) { next.liters = liters; next.informed!.liters = true; changed = true; }
   const km = Number(text.match(/(?:km(?: atual)?\s*(?:de\s*)?|painel\s*(?:em\s*)?)(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i)?.[1]?.replace(/\./g, ""));

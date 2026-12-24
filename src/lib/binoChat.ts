@@ -13,16 +13,16 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export const BINO_GREETING_FIRST =
-  "Opa, e aí? Sou o Bino, teu copiloto aqui no Space-Truck. Posso te ajudar com frete, rota, tuas contas e com o caminhão. O que tu precisa agora?";
+  "Opa, e aí? Sou o Bino, seu copiloto aqui no Space-Truck. Posso te ajudar com frete, rota, suas contas e com o caminhão. O que você precisa agora?";
 
 export const BINO_GREETING_RETURNING =
-  "Opa, e aí? De volta na estrada? O que tu precisa agora?";
+  "Opa, e aí? De volta na estrada? O que você precisa agora?";
 
 export const BINO_GREETING_OFFLINE =
-  "Opa, e aí? Tô sem internet agora, então vou te ajudar com o básico que eu sei aqui no celular. Quando o sinal voltar, eu busco o resto pra ti.";
+  "Opa, e aí? Tô sem internet agora, então vou te ajudar com o básico que eu sei aqui no celular. Quando o sinal voltar, eu busco o resto para você.";
 
 export const BINO_PENDING_NOTICE =
-  "Sem sinal: tua pergunta ficou guardada e será enviada sozinha quando o sinal voltar.";
+  "Sem sinal: sua pergunta ficou guardada e será enviada sozinha quando o sinal voltar.";
 
 export type BinoChatRole = "user" | "bino";
 
@@ -1506,7 +1506,7 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
   const haystack = `${reasonCode ?? ""} ${message ?? ""}`;
 
   if (/nao_autenticado|token_invalido|\b401\b/.test(haystack)) {
-    return "Entra na tua conta pra falar comigo.";
+    return "Entre na sua conta pra falar comigo.";
   }
   if (/voz_limite/.test(haystack)) {
     return "Minha voz bateu no limite de uso agora. Lê aqui no texto — quando liberar, eu volto a falar.";
@@ -1515,7 +1515,7 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
     return "Já falei bastante hoje. Amanhã eu volto a falar.";
   }
   if (/limite_diario|\b429\b/.test(haystack)) {
-    return "Tu já falou bastante comigo hoje. Amanhã a gente continua.";
+    return "Você já falou bastante comigo hoje. Amanhã a gente continua.";
   }
   if (/audio_sem_fala/.test(haystack)) {
     return "Não ouvi fala nesse áudio. Grava de novo, falando perto do celular.";
@@ -1527,13 +1527,13 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
     return "Não consegui entender esse áudio. Tenta gravar de novo.";
   }
   if (/audio_configuracao/.test(haystack)) {
-    return "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.";
+    return "Não consegui ouvir seu áudio por um problema meu aqui. Tenta digitar a pergunta.";
   }
   if (/voz_/.test(haystack)) {
     return "Minha voz falhou agora.";
   }
   if (/audio_indisponivel/.test(haystack)) {
-    return "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.";
+    return "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.";
   }
   if (/imagem_.*(muito_grande|tamanho|limite|exced)/.test(haystack)) {
     return "Essa foto ficou grande demais pra mim. Manda uma menor ou tira outra.";
@@ -1545,10 +1545,10 @@ export function mapBinoChatError(reasonCode?: string | null, message?: string): 
     return "Só consigo olhar foto aqui na nossa conversa. Manda ela por aqui.";
   }
   if (/imagem_configuracao/.test(haystack)) {
-    return "Não consegui olhar tua foto por um problema meu aqui. Me conta por texto o que tem nela.";
+    return "Não consegui olhar sua foto por um problema meu aqui. Me conta por texto o que tem nela.";
   }
   if (/imagem_indisponivel/.test(haystack)) {
-    return "Não consegui olhar tua foto agora. Tenta de novo em alguns minutos.";
+    return "Não consegui olhar sua foto agora. Tenta de novo em alguns minutos.";
   }
   if (/imagem_/.test(haystack)) {
     return "Não consegui olhar essa foto. Tenta mandar de novo, com ela bem nítida.";
@@ -1736,7 +1736,7 @@ async function invokeBino(
   if (error) {
     if (signal?.aborted) {
       throw new BinoChatError(
-        "Parei por aqui. Tua pergunta tá guardada, é só tentar de novo quando quiser.",
+        "Parei por aqui. Sua pergunta está guardada, é só tentar de novo quando quiser.",
         "cancelado",
       );
     }
@@ -1807,13 +1807,13 @@ function resolveBinoReplyText(
   const reply = typeof data.reply === "string" ? data.reply.trim() : "";
   if (reply) return reply;
   if (cards.proposal) {
-    return "Montei o lançamento pra ti. Confere aí embaixo e confirma se tiver certo.";
+    return "Montei o lançamento para você. Confere aí embaixo e confirma se tiver certo.";
   }
   if (cards.skillProposal) {
-    return "Montei a abertura da viagem pra ti. Confere aí embaixo e confirma se tiver certo.";
+    return "Montei a abertura da viagem para você. Confere aí embaixo e confirma se tiver certo.";
   }
   if (cards.summary) {
-    return "Montei o resumo da viagem pra ti. Confere aí embaixo.";
+    return "Montei o resumo da viagem para você. Confere aí embaixo.";
   }
   throw new BinoChatError(mapBinoChatError());
 }
@@ -2236,7 +2236,7 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
   viagem_encerrada:
     "Essa viagem já foi encerrada, então não lancei nada nela. Abre uma viagem nova e me pede de novo.",
   viagem_nao_encontrada:
-    "Não achei essa viagem na tua conta, então não lancei nada. Abre a viagem e me pede de novo.",
+    "Não achei essa viagem na sua conta, então não lancei nada. Abre a viagem e me pede de novo.",
   valor_invalido:
     "Esse valor não serve pra lançar, então não lancei nada. Me fala o valor certinho de novo.",
   categoria_invalida:
@@ -2255,7 +2255,7 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
   veiculo_com_viagem_aberta:
     "Esse caminhão já tá com uma viagem aberta, então não abri outra nele. Encerra aquela primeiro e me pede de novo.",
   veiculo_nao_encontrado:
-    "Não achei esse caminhão na tua conta, então não abri nada. Confere em Veículos e me pede de novo.",
+    "Não achei esse caminhão na sua conta, então não abri nada. Confere em Veículos e me pede de novo.",
   conflito_habilidade:
     "Esse pedido entrou em conflito com outra abertura, então não abri nada. Me pede de novo pra eu montar outro cartão.",
   habilidade_invalida:
@@ -2334,8 +2334,8 @@ function mapBinoProposalError(
     ) {
       return new BinoChatError(
         kind === "viagem"
-          ? "Entra na tua conta pra eu mexer nas tuas viagens."
-          : "Entra na tua conta pra eu mexer nos teus lançamentos.",
+          ? "Entre na sua conta pra eu mexer nas suas viagens."
+          : "Entre na sua conta pra eu mexer nos seus lançamentos.",
         error_.reasonCode,
       );
     }

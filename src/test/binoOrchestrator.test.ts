@@ -267,3 +267,71 @@ describe("orquestrador estruturado do Bino", () => {
     })).toBe(0);
   });
 });
+
+import { readFileSync } from "node:fs";
+import {
+  addDaysToDateKey,
+  saoPauloDateKey,
+  saoPauloDayStartIso,
+  todaySaoPaulo,
+} from "../../supabase/functions/_shared/bino/dates";
+import { extractStationName, stationPlacePhrase } from "../../supabase/functions/_shared/bino/station";
+import { enforceBinoCopy } from "../../supabase/functions/_shared/bino/copy";
+import { parseWhatsAppProposal, proposalSummary, supportReply } from "../../supabase/functions/_shared/whatsapp";
+
+describe("correções do núcleo do Bino", () => {
+  it("centraliza datas em America/Sao_Paulo após 21h e na virada de mês", () => {
+    expect(todaySaoPaulo(new Date("2026-12-24T02:30:00Z"))).toBe("2026-12-23");
+    expect(todaySaoPaulo(new Date("2027-01-01T02:30:00Z"))).toBe("2026-12-31");
+    expect(saoPauloDateKey("2026-12-31")).toBe("2026-12-31");
+    expect(addDaysToDateKey("2026-12-31", 1)).toBe("2027-01-01");
+    expect(addDaysToDateKey("2026-03-01", -1)).toBe("2026-02-28");
+    expect(saoPauloDayStartIso("2026-12-23")).toBe("2026-12-23T03:00:00.000Z");
+    const snapshot = buildLiveContextSnapshot({
+      trip: { id: "trip-noite", status: "open", created_at: "2026-12-24T02:30:00Z" },
+      expenses: [{ category: "alimentacao", value: 45, created_at: "2027-01-01T02:30:00Z" }],
+    });
+    expect(snapshot.trip?.label).toBe("Viagem aberta desde 23/12");
+    expect(snapshot.lastLaunches[0].date).toBe("2026-12-31");
+  });
+
+  it("preserva nome completo do posto com e sem a palavra posto", () => {
+    expect(extractStationName("abasteci 300 reais no Posto X")).toBe("Posto X");
+    expect(extractStationName("abasteci 300 reais no Posto Ipiranga da 116")).toBe("Posto Ipiranga da 116");
+    expect(extractStationName("abasteci 300 reais no Graal")).toBe("Graal");
+    expect(extractStationName("abasteci 300 reais na Rede Sim")).toBe("Rede Sim");
+    expect(stationPlacePhrase("Posto Ipiranga da 116")).toBe("no Posto Ipiranga da 116");
+    expect(stationPlacePhrase("Graal")).toBe("no posto Graal");
+    const whatsapp = parseWhatsAppProposal("abasteci 300 reais na Rede Sim", "trip", "2026-12-23");
+    expect(whatsapp?.station).toBe("Rede Sim");
+    expect(proposalSummary(whatsapp!)).toContain("na viagem aberta");
+    expect(proposalSummary(whatsapp!)).toContain("no posto Rede Sim");
+  });
+
+  it("trava persona e promessa de cartão inexistente", () => {
+    expect(enforceBinoCopy("Montei pra ti. Confere o cartão aí embaixo. Foi gasto com o quê?"))
+      .toBe("Foi gasto com o quê?");
+    expect(enforceBinoCopy("Sua viagem está aberta. Confere o cartão aí embaixo.", { hasCard: true }))
+      .toContain("Confere o cartão");
+    expect(enforceBinoCopy("Tua viagem e teu áudio pra ti")).toBe("Sua viagem e seu áudio para você");
+    expect(supportReply("oi")).not.toMatch(/\b(tu|teu|tua|contigo)\b|pra ti/i);
+  });
+
+  it("textos determinísticos do aplicativo e do WhatsApp não vazam persona", () => {
+    const files = [
+      "supabase/functions/bino/index.ts",
+      "supabase/functions/_shared/whatsapp.ts",
+      "supabase/functions/whatsapp-webhook/index.ts",
+      "src/lib/binoChat.ts",
+      "src/components/BinoChat.tsx",
+    ];
+    const forbidden = /\b(tu|teu|tua|teus|tuas|contigo)\b|\bpra ti\b/i;
+    for (const file of files) {
+      const lines = readFileSync(file, "utf8").split("\n");
+      const leaks = lines.filter((line) =>
+        forbidden.test(line) && /["'`]/.test(line) && !line.trimStart().startsWith("//")
+      );
+      expect(leaks, file).toEqual([]);
+    }
+  });
+});

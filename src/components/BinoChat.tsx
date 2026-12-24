@@ -2145,7 +2145,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             .map((entry) => entry.messageId ?? entry.queueId)
             .filter((id): id is string => Boolean(id)),
           error:
-            "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
+            "Você já falou bastante comigo hoje. Amanhã a gente continua.",
           manualOnly: true,
         }));
     },
@@ -3890,7 +3890,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     const instruction =
       mode === "mais-curta"
         ? "\n\n(Responde de novo, bem mais curto e direto.)"
-        : "\n\n(Refaz tua resposta, de outro jeito.)";
+        : "\n\n(Refaça sua resposta, de outro jeito.)";
     beginDirectSending();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -4704,7 +4704,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         ) {
           showError(
             "Não ouvi fala nesse áudio",
-            "O microfone não captou tua voz e eu não enviei. Grava de novo mais perto ou escreve tua pergunta.",
+            "O microfone não captou sua voz e eu não enviei. Grava de novo mais perto ou escreve sua pergunta.",
           );
         }
         return;
@@ -4716,7 +4716,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         ) {
           showError(
             "Não consegui gravar o áudio",
-            "A gravação veio vazia e não foi enviada. Grava de novo ou escreve tua pergunta.",
+            "A gravação veio vazia e não foi enviada. Grava de novo ou escreve sua pergunta.",
           );
         }
         return;
@@ -4802,7 +4802,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               removeBubble();
               showError(
                 "Não consegui gravar o áudio",
-                "Não consegui ler a gravação neste celular. Grava de novo ou escreve tua pergunta.",
+                "Não consegui ler a gravação neste celular. Grava de novo ou escreve sua pergunta.",
               );
             } finally {
               resolve();
@@ -4931,7 +4931,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     if (!MediaRecorderCtor || !navigator.mediaDevices?.getUserMedia) {
       // Erro de microfone não é erro de envio: sem "Tentar de novo" e
       // sem o título "Não consegui responder".
-      showError("Não consegui gravar o áudio", "Este aparelho não grava áudio aqui. Escreve tua pergunta que eu respondo.");
+      showError("Não consegui gravar o áudio", "Este aparelho não grava áudio aqui. Escreve sua pergunta que eu respondo.");
       return;
     }
     const conversationId = targetConversationId ?? (active as BinoConversation).id;
@@ -4993,7 +4993,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         if (!recordingCancelledRef.current) {
           showError(
             "Não consegui gravar o áudio",
-            "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve tua pergunta.",
+            "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve sua pergunta.",
           );
         }
       };
@@ -5002,7 +5002,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       // até o teto, sem captar nada (auditoria 2026-12-19).
       let mutedTimer: number | null = null;
       const failRecording = (
-        message = "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve tua pergunta.",
+        message = "A gravação parou sozinha e não foi enviada. Grava de novo ou escreve sua pergunta.",
       ) => {
         if (mediaRecorderRef.current !== recorder && authorizedRecorderRef.current !== recorder) return;
         if (mutedTimer !== null) window.clearTimeout(mutedTimer);
@@ -5733,7 +5733,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           className="flex items-center gap-2 px-2 py-1 text-xs font-semibold text-muted-foreground"
         >
           <FontAwesomeIcon icon={iconLoader2} className="h-4 w-4 animate-spin" aria-hidden="true" />
-          Preparando tua foto…
+          Preparando sua foto…
         </p>
       );
     }
@@ -5754,14 +5754,14 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               setImageViewer({
                 src: attachedImage.originalUrl ?? attachedImage.image.dataUrl,
                 fallbackSrc: attachedImage.image.dataUrl,
-                alt: "Foto que tu vai me mandar",
+                alt: "Foto que você vai me mandar",
               })
             }
             className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl ring-1 ring-border transition active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <img
               src={attachedImage.image.dataUrl}
-              alt="Foto que tu vai me mandar"
+              alt="Foto que você vai me mandar"
               className="h-full w-full object-cover"
             />
             <span className="absolute inset-x-0 bottom-0 bg-black/65 py-0.5 text-[10px] font-black text-white">
@@ -5946,18 +5946,18 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       {message.imageUrl ? (
                         <button
                           type="button"
-                          aria-label="Ampliar a foto que tu me mandou"
+                          aria-label="Ampliar a foto que você me mandou"
                           onClick={() =>
                             setImageViewer({
                               src: message.imageUrl as string,
-                              alt: "Foto que tu me mandou",
+                              alt: "Foto que você me mandou",
                             })
                           }
                           className="mb-1.5 block w-full overflow-hidden rounded-2xl transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                           <img
                             src={message.imageUrl}
-                            alt="Foto que tu me mandou"
+                            alt="Foto que você me mandou"
                             data-testid="bino-chat-image"
                             className="max-h-44 w-full object-cover"
                           />
@@ -6766,7 +6766,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                   <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
                     Hoje eu guardo nossas conversas só neste celular — é daqui
                     que eu lembro do que a gente conversou. Ainda não tenho
-                    memória no servidor: se tu trocar de celular ou apagar
+                    memória no servidor: se você trocar de celular ou apagar
                     aqui, eu não consigo recuperar. Fotos e áudios que
                     couberam ficam junto da conversa, também só neste celular.
                   </p>
@@ -6969,7 +6969,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                 <section className="mt-8 border-t border-border/60 pt-6">
                   <h3 className="text-base font-bold text-foreground">IA offline</h3>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    A IA offline ainda não chegou. Quando chegar, tu escolhe uma vez se quer
+                    A IA offline ainda não chegou. Quando chegar, você escolhe uma vez se quer
                     baixar ou continuar só com a versão online. As opções vão ser:
                   </p>
                   <ul className="mt-2 divide-y divide-border/60">
@@ -7064,7 +7064,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
 
                   {!userId && (
                     <div role="alert" className="rounded-2xl bg-warning/10 px-4 py-3 text-sm font-medium text-foreground">
-                      Entra na tua conta pra falar comigo.
+                      Entre na sua conta pra falar comigo.
                     </div>
                   )}
 
@@ -7115,18 +7115,18 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                             {message.imageUrl ? (
                               <button
                                 type="button"
-                                aria-label="Ampliar a foto que tu me mandou"
+                                aria-label="Ampliar a foto que você me mandou"
                                 onClick={() =>
                                   setImageViewer({
                                     src: message.imageUrl as string,
-                                    alt: "Foto que tu me mandou",
+                                    alt: "Foto que você me mandou",
                                   })
                                 }
                                 className="block w-full overflow-hidden rounded-[1.1rem] transition active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                               >
                                 <img
                                   src={message.imageUrl}
-                                  alt="Foto que tu me mandou"
+                                  alt="Foto que você me mandou"
                                   data-testid="bino-chat-image"
                                   className="max-h-72 w-full object-cover"
                                 />
@@ -7423,7 +7423,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                       </p>
                     </div>
                     <p className="mt-0.5 text-sm font-semibold text-foreground">
-                      O celular está sem espaço — o que tu escrever agora pode
+                      O celular está sem espaço — o que você escrever agora pode
                       se perder ao fechar o app. Libera espaço e tenta de novo.
                     </p>
                     <button
@@ -7497,7 +7497,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                     className="mx-5 mb-3 flex items-center gap-3 rounded-2xl bg-muted/60 px-4 py-3 text-xs font-medium text-muted-foreground"
                   >
                     <span>{flushing
-                      ? "Enviando tuas perguntas guardadas…"
+                      ? "Enviando suas perguntas guardadas…"
                       : online
                         ? `Pergunta guardada — envio assim que der. (${pendingCount} guardada${pendingCount === 1 ? "" : "s"})`
                         : `${BINO_PENDING_NOTICE} (${pendingCount} guardada${pendingCount === 1 ? "" : "s"})`}</span>
@@ -7549,7 +7549,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
 
                 <form onSubmit={handleSubmit} className="bg-background px-4 pb-4 pt-2">
                   <label htmlFor="bino-chat-input" className="sr-only">
-                    Escreva tua pergunta pra mim
+                    Escreva sua pergunta pra mim
                   </label>
                   {recording || recordingPending ? (
                     <BinoRecordingBar

@@ -22,6 +22,10 @@ export default defineConfig({
         "supabase/functions/_shared/bino/conversation.ts",
         "supabase/functions/_shared/bino/context.ts",
         "supabase/functions/_shared/bino/orchestrator.ts",
+        "supabase/functions/_shared/bino/dates.ts",
+        "supabase/functions/_shared/bino/station.ts",
+        "supabase/functions/_shared/bino/copy.ts",
+        "supabase/functions/_shared/whatsapp.ts",
       ],
       exclude: [
         "src/**/*.{test,spec}.{ts,tsx}",

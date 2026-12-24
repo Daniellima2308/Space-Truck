@@ -2024,7 +2024,7 @@ Deno.test("proposta: abastecimento com posto e litros", () => {
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 1240);
-  assertEquals(proposal.station, "Graal");
+  assertEquals(proposal.station, "Posto Graal");
   assertEquals(proposal.liters, 200);
 });
 
@@ -2066,7 +2066,7 @@ Deno.test("proposta: abasteci/abastecer também é verbo de lançamento", () => 
   assert(proposal !== null);
   assertEquals(proposal.kind, "abastecimento");
   assertEquals(proposal.value, 300);
-  assertEquals(proposal.station, "Graal");
+  assertEquals(proposal.station, "Posto Graal");
   const infinitive = parseProposal("abastecer 250 reais de diesel, tanque cheio, km 100900", PROPOSAL_CTX);
   assert(infinitive !== null);
   assertEquals(infinitive.kind, "abastecimento");
@@ -2796,7 +2796,7 @@ Deno.test("coleta: 'lança abastecida pra mim' pergunta o valor e monta o cartã
     assertEquals(proposal.kind, "abastecimento");
     assertEquals(proposal.value, 300);
     assertEquals(proposal.liters, 50);
-    assertEquals(proposal.station, "Graal");
+    assertEquals(proposal.station, "Posto Graal");
     assertEquals(proposal.fullTank, true);
     assertEquals(proposal.kmCurrent, 100900);
     // "amanhã" respeitado: hoje do contexto é 2026-12-15.
@@ -4078,7 +4078,7 @@ Deno.test("notinha handler: falha ao ler viagem não vira 'sem viagem aberta'", 
       proposal?: unknown;
     };
     assertEquals(body.proposal, undefined);
-    assert(body.reply.includes("Não consegui ver tua viagem agora"));
+    assert(body.reply.includes("Não consegui ver sua viagem agora"));
     assert(!body.reply.includes("precisa ter uma viagem aberta"));
   } finally {
     restore();
@@ -4223,7 +4223,7 @@ Deno.test("notinha: negação iniciada por 'isso' e repetir negando não confirm
   assertEquals(comPosto.kind, "complete");
   if (comPosto.kind === "complete") {
     assertEquals(comPosto.draft.value, 650);
-    assertEquals(comPosto.draft.station, "Shell");
+    assertEquals(comPosto.draft.station, "Posto Shell");
   }
 });
 
@@ -4256,7 +4256,7 @@ Deno.test("notinha handler: posto com número e data explícita na legenda", asy
     };
     // 101 é nome do posto, não valor; data da legenda manda.
     assertEquals(body.proposal?.value, 700);
-    assertEquals(body.proposal?.station, "BR 101");
+    assertEquals(body.proposal?.station, "Posto BR 101");
     assertEquals(body.proposal?.date, "2025-12-14");
   } finally {
     restore();
@@ -4456,7 +4456,7 @@ Deno.test("notinha handler: valor depois do posto na legenda é correção", asy
       proposal?: Record<string, unknown>;
     };
     assertEquals(body.proposal?.value, 650);
-    assertEquals(body.proposal?.station, "Graal");
+    assertEquals(body.proposal?.station, "Posto Graal");
   } finally {
     restore();
     restoreSupabase();
@@ -4569,7 +4569,7 @@ Deno.test("notinha handler: valor em reais depois do posto na legenda é correç
       proposal?: Record<string, unknown>;
     };
     assertEquals(body.proposal?.value, 650);
-    assertEquals(body.proposal?.station, "Graal");
+    assertEquals(body.proposal?.station, "Posto Graal");
   } finally {
     restore();
     restoreSupabase();
@@ -4657,7 +4657,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
     };
     assertEquals(bodyAbastecimento.proposal?.kind, "abastecimento");
     assertEquals(bodyAbastecimento.proposal?.liters, 150);
-    assertEquals(bodyAbastecimento.proposal?.station, "Graal");
+    assertEquals(bodyAbastecimento.proposal?.station, "Posto Graal");
     assertEquals(bodyAbastecimento.proposal?.value, 85);
   } finally {
     restore();
@@ -4780,7 +4780,7 @@ Deno.test("notinha handler: nome do posto com palavra de categoria não troca o 
     };
     assertEquals(body.proposal?.kind, "abastecimento");
     assertEquals(body.proposal?.liters, 150);
-    assertEquals(body.proposal?.station, "Café da Estrada");
+    assertEquals(body.proposal?.station, "Posto Café da Estrada");
   } finally {
     restore();
     restoreSupabase();
@@ -5542,7 +5542,7 @@ Deno.test("habilidades handler: 'abre uma viagem' devolve skillProposal no chat"
     assertEquals(body.skillProposal?.name, "abrir_viagem");
     assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_1.id);
     assertEquals(body.skillProposal?.vehicleLabel, "Scania R450 2021");
-    assert(body.reply.includes("nada abre antes do teu toque"));
+    assert(body.reply.includes("nada abre antes do seu toque"));
   } finally {
     restore();
     restoreSupabase();
@@ -5720,7 +5720,7 @@ Deno.test("habilidades handler: legenda de foto não dispara habilidade", async 
     };
     assertEquals(body.skillProposal, undefined);
     assertEquals(body.summary, undefined);
-    assert(body.reply.includes("Vi tua foto"));
+    assert(body.reply.includes("Vi sua foto"));
   } finally {
     restore();
     restoreSupabase();
