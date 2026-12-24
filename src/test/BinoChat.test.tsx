@@ -133,10 +133,10 @@ describe("chat do Bino", () => {
 
     expect(screen.getByRole("dialog", { name: /Chat do Bino/i })).toBeInTheDocument();
     expect(
-      screen.getByText(/Opa, e aí\? Sou o Bino, teu copiloto aqui no Space-Truck/i),
+      screen.getByText(/Opa, e aí\? Sou o Bino, seu copiloto aqui no Space-Truck/i),
     ).toBeInTheDocument();
-    // A saudação usa "tuas contas", nunca "dinheiro" solto.
-    expect(screen.getAllByText(/tuas contas/i)).toHaveLength(1);
+    // A saudação usa "suas contas", nunca "dinheiro" solto.
+    expect(screen.getAllByText(/suas contas/i)).toHaveLength(1);
   });
 
   it("caixa expandida segue o mesmo padrão da caixinha do gesto", () => {
@@ -350,7 +350,7 @@ describe("chat do Bino", () => {
     render(<BinoChat />);
     fireEvent.click(screen.getByRole("button", { name: /Abrir o chat do Bino/i }));
 
-    expect(screen.getByText("Entra na tua conta pra falar comigo.")).toBeInTheDocument();
+    expect(screen.getByText("Entre na sua conta pra falar comigo.")).toBeInTheDocument();
     expect(callBinoChatMock).not.toHaveBeenCalled();
   });
 
@@ -2280,7 +2280,7 @@ describe("cobertura do chat do Bino", () => {
       setupAudio(getUserMedia);
       callBinoAudioMock.mockRejectedValue(
         new BinoChatError(
-          "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.",
+          "Não consegui ouvir seu áudio por um problema meu aqui. Tenta digitar a pergunta.",
           "audio_configuracao",
         ),
       );
@@ -2323,7 +2323,7 @@ describe("cobertura do chat do Bino", () => {
       );
       callBinoAudioMock.mockRejectedValue(
         new BinoChatError(
-          "Não consegui ouvir teu áudio por um problema meu aqui. Tenta digitar a pergunta.",
+          "Não consegui ouvir seu áudio por um problema meu aqui. Tenta digitar a pergunta.",
           "audio_configuracao",
         ),
       );
@@ -3797,7 +3797,7 @@ describe("cobertura do chat do Bino", () => {
       await act(async () => {
         failA(
           new BinoChatError(
-            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
             "audio_indisponivel",
           ),
         );
@@ -3865,7 +3865,7 @@ describe("cobertura do chat do Bino", () => {
         JSON.stringify([{ conversationId: "chat-1", text: "Pergunta legada" }]),
       );
       callBinoChatMock.mockRejectedValueOnce(
-        new BinoChatError("Tu já falou bastante comigo hoje. Amanhã a gente continua.", "limite_diario"),
+        new BinoChatError("Você já falou bastante comigo hoje. Amanhã a gente continua.", "limite_diario"),
       );
       vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
       openChat();
@@ -3929,7 +3929,7 @@ describe("cobertura do chat do Bino", () => {
       await act(async () => {
         failA(
           new BinoChatError(
-            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
             "audio_indisponivel",
           ),
         );
@@ -3997,7 +3997,7 @@ describe("cobertura do chat do Bino", () => {
       await act(async () => {
         failA(
           new BinoChatError(
-            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
             "audio_indisponivel",
           ),
         );
@@ -4030,7 +4030,7 @@ describe("cobertura do chat do Bino", () => {
       await act(async () => {
         failA(
           new BinoChatError(
-            "Não consegui ouvir teu áudio agora. Tenta de novo em alguns minutos.",
+            "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
             "audio_indisponivel",
           ),
         );
@@ -4185,7 +4185,7 @@ describe("cobertura do chat do Bino", () => {
       setupAudio(getUserMedia);
       callBinoChatMock.mockRejectedValue(
         new BinoChatError(
-          "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
+          "Você já falou bastante comigo hoje. Amanhã a gente continua.",
           "limite_diario",
         ),
       );
@@ -4782,7 +4782,7 @@ describe("cobertura do chat do Bino", () => {
           signal?.addEventListener("abort", () =>
             reject(
               new BinoChatError(
-                "Parei por aqui. Tua pergunta tá guardada, é só tentar de novo quando quiser.",
+                "Parei por aqui. Sua pergunta está guardada, é só tentar de novo quando quiser.",
                 "cancelado",
               ),
             ),
@@ -5134,7 +5134,7 @@ describe("cartão de lançamento do Bino", () => {
       )
       .mockRejectedValueOnce(
         new BinoChatError(
-          "Entra na tua conta pra eu mexer nos teus lançamentos.",
+          "Entre na sua conta pra eu mexer nos seus lançamentos.",
           "nao_autenticado",
         ),
       );
@@ -5145,7 +5145,7 @@ describe("cartão de lançamento do Bino", () => {
 
     fireEvent.click(within(card).getByTestId("bino-proposal-confirm"));
     expect(await within(card).findByTestId("bino-proposal-error")).toHaveTextContent(
-      /Entra na tua conta/i,
+      /Entre na sua conta/i,
     );
     // A 1ª tentativa pode ter lançado: continua sem Cancelar.
     expect(within(card).getByText(/Não sei se lançou/i)).toBeInTheDocument();
@@ -5408,7 +5408,7 @@ describe("foto e memória do Bino", () => {
     fireEvent.click(screen.getByTestId("bino-chat-send"));
     expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: /Ampliar a foto que tu me mandou/i }),
+      screen.getByRole("button", { name: /Ampliar a foto que você me mandou/i }),
     );
     expect(await screen.findByTestId("bino-image-viewer")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("bino-image-viewer-close"));
@@ -5509,7 +5509,7 @@ describe("foto e memória do Bino", () => {
     callBinoImageMock
       .mockRejectedValueOnce(
         new BinoChatError(
-          "Não consegui olhar tua foto agora. Tenta de novo em alguns minutos.",
+          "Não consegui olhar sua foto agora. Tenta de novo em alguns minutos.",
           "imagem_indisponivel",
         ),
       )
@@ -6126,7 +6126,7 @@ describe("foto e memória do Bino", () => {
     expect(await screen.findByText("Olhei a foto: é o painel.")).toBeInTheDocument();
     expect(callBinoImageMock).toHaveBeenCalledWith(
       compressed.payload,
-      "(Refaz tua resposta, de outro jeito.)",
+      "(Refaça sua resposta, de outro jeito.)",
       expect.anything(),
       expect.any(AbortSignal),
     );
@@ -6319,7 +6319,7 @@ describe("cartões de habilidade e resumo do Bino", () => {
       )
       .mockRejectedValueOnce(
         new BinoChatError(
-          "Não achei esse caminhão na tua conta, então não abri nada. Confere em Veículos e me pede de novo.",
+          "Não achei esse caminhão na sua conta, então não abri nada. Confere em Veículos e me pede de novo.",
           "veiculo_nao_encontrado",
         ),
       );

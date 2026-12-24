@@ -73,7 +73,7 @@ describe("saudação do Bino", () => {
   it("cumprimenta pela primeira vez, sem a palavra dinheiro solta", () => {
     const greeting = getBinoGreeting({ online: true, hasChattedBefore: false });
     expect(greeting).toBe(BINO_GREETING_FIRST);
-    expect(greeting).toContain("tuas contas");
+    expect(greeting).toContain("suas contas");
     expect(greeting).not.toMatch(/\bdinheiro\b/);
   });
 
@@ -89,7 +89,7 @@ describe("saudação do Bino", () => {
 
 describe("erros do chat do Bino", () => {
   it("traduz os códigos da função para frases simples, sem texto técnico", () => {
-    expect(mapBinoChatError("nao_autenticado")).toBe("Entra na tua conta pra falar comigo.");
+    expect(mapBinoChatError("nao_autenticado")).toBe("Entre na sua conta pra falar comigo.");
     expect(mapBinoChatError("limite_diario")).toContain("já falou bastante comigo hoje");
     expect(mapBinoChatError("ia_indisponivel")).toContain("indisponível no momento");
     expect(mapBinoChatError(undefined, "Failed to fetch")).toContain("Sem sinal");
@@ -103,7 +103,7 @@ describe("erros do chat do Bino", () => {
     expect(mapBinoChatError("imagem_invalida")).toContain("Não consegui olhar essa foto");
     expect(mapBinoChatError("imagem_muito_grande")).toContain("grande demais pra mim");
     expect(mapBinoChatError("imagem_formato_nao_suportado")).toContain("JPG ou PNG");
-    expect(mapBinoChatError("imagem_indisponivel")).toContain("Não consegui olhar tua foto agora");
+    expect(mapBinoChatError("imagem_indisponivel")).toContain("Não consegui olhar sua foto agora");
     expect(mapBinoChatError("imagem_configuracao")).toContain("problema meu aqui");
     expect(mapBinoChatError("imagem_so_no_chat")).toContain("aqui na nossa conversa");
     expect(mapBinoChatError("imagem_qualquer_coisa")).toContain("Não consegui olhar essa foto");
@@ -546,7 +546,7 @@ describe("chamada ao Bino (função bino)", () => {
     });
     await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
       name: "BinoChatError",
-      message: "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
+      message: "Você já falou bastante comigo hoje. Amanhã a gente continua.",
       reasonCode: "limite_diario",
     });
     expect(new BinoChatError("teste", "codigo")).toMatchObject({
@@ -570,7 +570,7 @@ describe("chamada ao Bino (função bino)", () => {
     );
     invokeMock.mockResolvedValue({ data: null, error: authError });
     await expect(callBinoChat("Oi", [])).rejects.toMatchObject({
-      message: "Tu já falou bastante comigo hoje. Amanhã a gente continua.",
+      message: "Você já falou bastante comigo hoje. Amanhã a gente continua.",
       reasonCode: "limite_diario",
     });
   });
@@ -1493,7 +1493,7 @@ describe("foto do Bino (função bino)", () => {
       "Lança isso pra mim",
       [],
     );
-    expect(comCartao.reply).toContain("Montei o lançamento pra ti");
+    expect(comCartao.reply).toContain("Montei o lançamento para você");
     expect(comCartao.proposal).toEqual(proposal);
 
     invokeMock.mockResolvedValueOnce({ data: { ok: true, reply: "   " }, error: null });

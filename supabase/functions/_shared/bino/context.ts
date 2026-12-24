@@ -3,6 +3,7 @@
 // números já fechados aqui; nunca calcula saldo, comissão ou média.
 
 import { sanitizeText } from "./rules.ts";
+import { formatSaoPauloDayMonth, saoPauloDateKey } from "./dates.ts";
 import type { BinoHistoryMessage } from "./persona.ts";
 import type { BinoPendingAction } from "./conversation.ts";
 
@@ -171,8 +172,8 @@ function tripLabel(trip: LiveTripRow, freights: LiveFreightRow[]): string {
   const origin = clean(last?.origin, 60);
   const destination = clean(last?.destination, 60);
   if (origin && destination) return `${origin} → ${destination}`;
-  const created = (trip.created_at ?? "").slice(0, 10).split("-");
-  if (created.length === 3) return `Viagem aberta desde ${created[2]}/${created[1]}`;
+  const created = formatSaoPauloDayMonth(trip.created_at);
+  if (created) return `Viagem aberta desde ${created}`;
   return "Viagem aberta";
 }
 
@@ -245,21 +246,21 @@ export function buildLiveContextSnapshot(
         100,
       ) ?? "Frete",
       value: round2(num(freight.gross_value)),
-      date: freight.date ?? freight.created_at?.slice(0, 10) ?? null,
+      date: saoPauloDateKey(freight.date ?? freight.created_at),
       sortKey: freight.created_at ?? freight.date ?? "",
     })),
     ...expenses.map((expense) => ({
       kind: "despesa" as const,
       label: clean(expense.description, 100) ?? clean(expense.category, 40) ?? "Despesa",
       value: round2(num(expense.value)),
-      date: expense.date ?? expense.created_at?.slice(0, 10) ?? null,
+      date: saoPauloDateKey(expense.date ?? expense.created_at),
       sortKey: expense.created_at ?? expense.date ?? "",
     })),
     ...fuelings.map((fueling) => ({
       kind: "abastecimento" as const,
       label: clean(fueling.station, 100) ?? "Abastecimento",
       value: round2(num(fueling.allocated_value ?? fueling.total_value)),
-      date: fueling.date ?? fueling.created_at?.slice(0, 10) ?? null,
+      date: saoPauloDateKey(fueling.date ?? fueling.created_at),
       sortKey: fueling.created_at ?? fueling.date ?? "",
     })),
   ];

@@ -10,6 +10,7 @@ import { formatLiveContext, type LiveContextSnapshot } from "./context.ts";
 import type { BinoHistoryMessage } from "./persona.ts";
 import { removeTrailingClosingPhrase } from "./persona.ts";
 import { sanitizeText } from "./rules.ts";
+import { enforceBinoCopy } from "./copy.ts";
 import type {
   AiTurnAllowance,
   BinoChannel,
@@ -163,7 +164,7 @@ export function parseStructuredIntent(
   const end = rawText.lastIndexOf("}");
   if (start < 0 || end <= start) {
     return {
-      reply: fallbackReply,
+      reply: enforceBinoCopy(fallbackReply),
       intent: { kind: "conversa", launch: null, question: null },
     };
   }
@@ -182,18 +183,24 @@ export function parseStructuredIntent(
       )
       ? intentRecord.kind as BinoIntentKind
       : "conversa";
+    const launch = cleanLaunch(intentRecord.launch);
+    const question = cleanText(intentRecord.question, 300);
+    const cleanedReply = enforceBinoCopy(
+      sanitizeText(removeTrailingClosingPhrase(reply)).text.trim(),
+      { hasCard: kind === "montar_lancamento" && Boolean(launch) },
+    );
     return {
       // JSON válido sem reply é resposta inválida, nunca o JSON cru.
-      reply: sanitizeText(removeTrailingClosingPhrase(reply)).text.trim(),
-      intent: {
-        kind,
-        launch: cleanLaunch(intentRecord.launch),
-        question: cleanText(intentRecord.question, 300),
-      },
+      // Lançamento válido não vira erro só porque a fala prometia cartão:
+      // o cartão real é montado e filtrado depois da validação.
+      reply: cleanedReply || (launch
+        ? "Confira os dados antes de confirmar."
+        : question ? enforceBinoCopy(question) : ""),
+      intent: { kind, launch, question },
     };
   } catch {
     return {
-      reply: fallbackReply,
+      reply: enforceBinoCopy(fallbackReply),
       intent: { kind: "conversa", launch: null, question: null },
     };
   }
@@ -208,8 +215,8 @@ export function buildOrchestratorPrompt(input: OrchestratorTurnInput): string {
     channelRule,
     "Responda somente com JSON válido neste formato:",
     '{"reply":"resposta curta em português do Brasil, somente com você","intent":{"kind":"conversa|montar_lancamento|corrigir_ou_desfazer|gerir_viagem|consultar_viagem_e_financeiro|simular_frete|atendimento_humano|pergunta","launch":null,"question":null}}',
-    "Quando a intenção for montar_lancamento, launch deve ter kind, value, category, description, station, liters, fullTank, kmCurrent, origin, destination e date. Campo não informado fica null. Nunca use quilômetro histórico, nunca assuma tanque parcial ou cheio e nunca bloqueie a proposta só porque quilômetro, litros ou tipo de tanque faltam; apenas indique de forma curta que ele pode complementar antes de confirmar se quiser.",
-    "Nunca diga que salvou, lançou ou gravou algo. Escrita só acontece depois da confirmação do motorista e da validação do código.",
+    "Quando a intenção for montar_lancamento, launch deve ter kind, value, category, description, station, liters, fullTank, kmCurrent, origin, destination e date. Campo não informado fica null. Em station, preserve o nome completo do posto como o motorista informou, inclusive a palavra Posto e nomes compostos; sem a palavra posto, use o nome informado, como Graal ou Rede Sim. Nunca use quilômetro histórico, nunca assuma tanque parcial ou cheio e nunca bloqueie a proposta só porque quilômetro, litros ou tipo de tanque faltam; apenas indique de forma curta que ele pode complementar antes de confirmar se quiser.",
+    "Nunca prometa cartão, resumo visual ou botão de confirmação na resposta: quem mostra isso é o sistema somente quando a proposta for validada. Nunca diga que salvou, lançou ou gravou algo. Escrita só acontece depois da confirmação do motorista e da validação do código.",
     "Nunca invente número. Para saldo, comissão, média ou total, use somente o contexto vivo calculado pelo sistema.",
     `Mensagem do motorista: ${sanitizeText(input.message).text}`,
   ].join("\n\n");
