@@ -187,7 +187,7 @@ export function parseStructuredIntent(
     const question = cleanText(intentRecord.question, 300);
     const cleanedReply = enforceBinoCopy(
       sanitizeText(removeTrailingClosingPhrase(reply)).text.trim(),
-      { hasCard: Boolean(launch) },
+      { hasCard: kind === "montar_lancamento" && Boolean(launch) },
     );
     return {
       // JSON válido sem reply é resposta inválida, nunca o JSON cru.
@@ -195,7 +195,7 @@ export function parseStructuredIntent(
       // o cartão real é montado e filtrado depois da validação.
       reply: cleanedReply || (launch
         ? "Confira os dados antes de confirmar."
-        : question ?? ""),
+        : question ? enforceBinoCopy(question) : ""),
       intent: { kind, launch, question },
     };
   } catch {

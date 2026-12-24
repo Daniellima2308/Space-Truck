@@ -303,6 +303,7 @@ describe("correções do núcleo do Bino", () => {
     expect(extractStationName("abasteci 300 reais no Graal")).toBe("Graal");
     expect(extractStationName("abasteci 300 reais na Rede Sim")).toBe("Rede Sim");
     expect(extractStationName("abasteci 300 reais no graal")).toBe("graal");
+    expect(extractStationName("abasteci 300 reais no graal da 116")).toBe("graal da 116");
     expect(extractStationName("abasteci no Graal com cartão por R$ 480")).toBe("Graal");
     expect(extractStationName("abasteci no Graal e tanque cheio por R$ 200")).toBe("Graal");
     expect(extractStationName("abasteci no caminho para casa por R$ 200")).toBeUndefined();
@@ -331,7 +332,7 @@ describe("correções do núcleo do Bino", () => {
       "src/lib/binoChat.ts",
       "src/components/BinoChat.tsx",
     ];
-    const forbidden = /\b(tu|teu|tua|teus|tuas|contigo)\b|\bpra ti\b/i;
+    const forbidden = /\b(tu|teu|tua|teus|tuas|contigo)\b|\b(?:pra|para) ti\b/i;
     for (const file of files) {
       const lines = readFileSync(file, "utf8").split("\n");
       const leaks = lines.filter((line) =>

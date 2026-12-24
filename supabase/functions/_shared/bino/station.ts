@@ -71,7 +71,7 @@ export function extractStationName(text: string): string | undefined {
     .replace(/[\u0300-\u036f]/g, "").toLowerCase();
   if (/^(caminho|estrada|rodovia)\b/.test(normalized)) return undefined;
   const words = candidate.split(/\s+/);
-  const looksLikeName = KNOWN_STATIONS.has(normalized) ||
+  const looksLikeName = [...KNOWN_STATIONS].some((known) => normalized === known || normalized.startsWith(`${known} `)) ||
     words.some((word) => /^[A-ZÀ-Ÿ]/.test(word) || /^\d+$/.test(word));
   return looksLikeName ? candidate : undefined;
 }
