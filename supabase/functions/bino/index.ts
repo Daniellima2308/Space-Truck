@@ -135,6 +135,7 @@ import {
   todaySaoPaulo,
   consumeAiTurn,
   createPendingAction,
+  editBatchItem,
   estimateAiCostMicroUsd,
   formatLiveContext,
   geminiUsage,
@@ -142,7 +143,9 @@ import {
   getPendingAction,
   getPendingActionByIdempotencyKey,
   listRecentMessages,
+  parseBatchCorrection,
   recordAiUsage,
+  resolveFreightSimulation,
   refundAiTurn,
   resolvePendingAction,
   runOrchestratorTurn,
@@ -178,13 +181,16 @@ import type {
   BinoDb,
   BinoMediaKind,
   BrainResult,
+  BatchProposal,
   BinoStructuredIntent,
+  BinoStructuredLaunch,
   LiveContextSnapshot,
   RuleDecision,
   RuleDecisionKind,
   SanitizeResult,
 } from "../_shared/bino/index.ts";
 
+export { editBatchItem, parseBatchCorrection };
 export {
   applyRules,
   BINO_APP_MAP,
@@ -856,6 +862,9 @@ export interface BinoProposal {
   date: string;
 }
 
+/** Lote de 2 a 5 propostas da mesma viagem, confirmado de uma vez. */
+export type BinoBatchProposal = BatchProposal<BinoProposal>;
+
 export const MAX_PROPOSAL_VALUE = 1_000_000;
 
 const UUID_PATTERN =
@@ -876,10 +885,15 @@ function formatBRL(value: number): string {
 // "1.240" (milhar com ponto), "1.240,50" ou número puro ("lança 300 de
 // pedágio"). Número seguido de unidade (litros, km, dias...) não é valor.
 // Devolve null sem valor claro, com valor <= 0 ou absurdo (> 1 milhão).
-export function parseMoneyValue(text: string): number | null {
+interface MoneyCandidate {
+  value: number;
+  explicit: boolean;
+}
+
+function moneyCandidates(text: string): MoneyCandidate[] {
   const tokenPattern =
     /\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+\.\d{2}(?!\d)|\d+(?:,\d{1,2})?/g;
-  const candidates: Array<{ value: number; explicit: boolean }> = [];
+  const candidates: MoneyCandidate[] = [];
   let match: RegExpExecArray | null;
   while ((match = tokenPattern.exec(text)) !== null) {
     const token = match[0];
@@ -908,15 +922,17 @@ export function parseMoneyValue(text: string): number | null {
     const negative = /-\s*$/.test(before) || /\bmenos\s*$/i.test(before);
     candidates.push({ value: negative ? -value : value, explicit });
   }
+  return candidates.filter((candidate) =>
+    Number.isFinite(candidate.value) && candidate.value > 0 &&
+    candidate.value <= MAX_PROPOSAL_VALUE
+  );
+}
+
+export function parseMoneyValue(text: string): number | null {
+  const candidates = moneyCandidates(text);
   const chosen = candidates.find((candidate) => candidate.explicit) ??
     candidates[0];
   if (!chosen) return null;
-  if (
-    !Number.isFinite(chosen.value) || chosen.value <= 0 ||
-    chosen.value > MAX_PROPOSAL_VALUE
-  ) {
-    return null;
-  }
   return round2(chosen.value);
 }
 
@@ -1093,6 +1109,11 @@ export interface ProposalContext {
   tripLabel: string;
   today?: string;
   idempotencyKey?: string;
+  /** Chaves dos itens do lote, na ordem; ausência gera chave nova. */
+  idempotencyKeys?: string[];
+  /** Chave do lote; ausência gera chave nova. */
+  batchIdempotencyKey?: string;
+  version?: number;
 }
 
 // Parser conservador: só propõe com verbo de lançamento + valor monetário
@@ -1221,6 +1242,49 @@ export function isLaunchIntent(text: string): boolean {
   // "lança" sozinho sem objeto nenhum não é intenção clara.
   return /\b(despesa|gasto|frete|diesel|combustivel|abastec\w*|pedagio|alimentacao|almoco|janta|cafe|comida|lanche|hospedagem|hotel|pernoite|estacionamento|multa|manutencao|oficina|pneu|oleo|revisao)\b/
     .test(normalized) || parseMoneyValue(text) !== null;
+}
+
+/**
+ * Pedido explícito de simulação: vai ao orquestrador (que extrai as
+ * premissas) e a conta sai por código. Nunca é lançamento.
+ */
+export function isFreightSimulationIntent(text: string): boolean {
+  const normalized = normalizeForRules(text);
+  return /\b(simula|simular|simulacao)\b/.test(normalized) ||
+    /\bquanto\s+(sobra|ganho|lucro|resta|fica)\b/.test(normalized) ||
+    /\bvale a pena\b[^.?!]*\bfrete\b/.test(normalized) ||
+    /\bcalcula\b[^.?!]*\b(frete|sobra|lucro)\b/.test(normalized);
+}
+
+/**
+ * Vários lançamentos de uma vez: a coleta determinística de item
+ * único não pode interceptar e montar só o primeiro. Detectado o
+ * lote, quem extrai os itens é o orquestrador; o código valida e
+ * monta o cartão do lote inteiro ou pergunta o que falta.
+ */
+export function isLikelyBatchLaunch(text: string): boolean {
+  if (isFreightSimulationIntent(text)) return false;
+  const normalized = normalizeForRules(text);
+  // Correção de valor único ("não foi 700, foi 650") não é lote.
+  if (/\b(nao|nunca)\s+(foi|era|e|eh)\b/.test(normalized)) return false;
+  const hasLaunchVerb = LAUNCH_INTENT_PATTERN.test(normalized);
+  const hasListIntro = /\b(despesas|lancamentos|itens)\s*:/.test(normalized) ||
+    /[;\n]/.test(text);
+  if (moneyCandidates(text).length >= 2 && (hasLaunchVerb || hasListIntro)) {
+    return true;
+  }
+  if (!hasLaunchVerb || !/(\be\b|,|;)/.test(normalized)) return false;
+  const stationName = extractStation(text);
+  const withoutStation = stationName
+    ? normalized.replace(normalizeForRules(stationName), " ")
+    : normalized;
+  let mentions = 0;
+  for (const { pattern } of EXPENSE_KEYWORDS) {
+    mentions += [...withoutStation.matchAll(new RegExp(pattern.source, "g"))]
+      .length;
+  }
+  mentions += [...withoutStation.matchAll(/\b(abastec\w*|frete)\b/g)].length;
+  return mentions >= 2;
 }
 
 function draftDateOffset(normalized: string, current: number): number {
@@ -2691,7 +2755,10 @@ function isRealCalendarDate(date: string): boolean {
     parsed.getUTCDate() === day;
 }
 
-export function validateProposalInput(value: unknown): ValidateProposalResult {
+export function validateProposalInput(
+  value: unknown,
+  options: { allowIncompleteFueling?: boolean } = {},
+): ValidateProposalResult {
   const invalid = (reason: string, reasonCode: string): ValidateProposalResult => ({
     ok: false,
     reason,
@@ -2766,26 +2833,40 @@ export function validateProposalInput(value: unknown): ValidateProposalResult {
       proposal.liters = round2(liters);
     }
     // Sem tanque cheio/parcial não grava: assumir qualquer lado
-    // quebra a média. O cartão pergunta antes de confirmar.
+    // quebra a média. O cartão pergunta antes de confirmar. Só a
+    // leitura do cartão pendente (correção conversacional) aceita
+    // o campo ainda vazio; confirmar continua exigindo os dois.
     if (typeof record.fullTank !== "boolean") {
-      return invalid(
-        "Foi tanque cheio ou parcial? Marca no cartão pra eu lançar certo.",
-        "proposta_invalida",
-      );
+      if (
+        !options.allowIncompleteFueling ||
+        (record.fullTank !== undefined && record.fullTank !== null)
+      ) {
+        return invalid(
+          "Foi tanque cheio ou parcial? Marca no cartão pra eu lançar certo.",
+          "proposta_invalida",
+        );
+      }
+    } else {
+      proposal.fullTank = record.fullTank;
     }
-    proposal.fullTank = record.fullTank;
     if (
       typeof record.kmCurrent !== "number" ||
       !Number.isFinite(record.kmCurrent) ||
       record.kmCurrent <= 0 ||
       record.kmCurrent > 9_999_999
     ) {
-      return invalid(
-        "Qual o km do painel? Marca no cartão pra média fechar certo.",
-        "proposta_invalida",
-      );
+      if (
+        !options.allowIncompleteFueling ||
+        (record.kmCurrent !== undefined && record.kmCurrent !== null)
+      ) {
+        return invalid(
+          "Qual o km do painel? Marca no cartão pra média fechar certo.",
+          "proposta_invalida",
+        );
+      }
+    } else {
+      proposal.kmCurrent = Math.round(record.kmCurrent);
     }
-    proposal.kmCurrent = Math.round(record.kmCurrent);
   }
 
   if (kind === "frete") {
@@ -2800,6 +2881,152 @@ export function validateProposalInput(value: unknown): ValidateProposalResult {
   }
 
   return { ok: true, proposal };
+}
+
+export type ValidateBatchProposalResult =
+  | { ok: true; batchProposal: BinoBatchProposal }
+  | { ok: false; reason: string; reasonCode: string; status: number };
+
+/**
+ * Validação completa do lote no servidor: 2 a 5 itens, cada um pela
+ * mesma validação do lançamento único, todos na viagem do lote,
+ * chaves únicas (a do lote inclusive) e versão inteira a partir de
+ * 1. Com allowIncompleteFueling, lê o cartão ainda pendente para
+ * correção conversacional; confirmar nunca usa essa folga.
+ */
+export function validateBatchProposalInput(
+  value: unknown,
+  options: { allowIncompleteFueling?: boolean } = {},
+): ValidateBatchProposalResult {
+  const invalid = (
+    reason: string,
+    reasonCode: string,
+  ): ValidateBatchProposalResult => ({
+    ok: false,
+    reason,
+    reasonCode,
+    status: 400,
+  });
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return invalid(
+      "Não consegui ler esses lançamentos. Tenta de novo.",
+      "proposta_invalida",
+    );
+  }
+  const record = value as Record<string, unknown>;
+  const idempotencyKey = record.idempotencyKey;
+  if (
+    typeof idempotencyKey !== "string" ||
+    !UUID_PATTERN.test(idempotencyKey)
+  ) {
+    return invalid(
+      "Lote sem identificação válida. Tenta de novo.",
+      "proposta_invalida",
+    );
+  }
+  const tripId = record.tripId;
+  if (typeof tripId !== "string" || !UUID_PATTERN.test(tripId)) {
+    return invalid("Viagem inválida para esses lançamentos.", "proposta_invalida");
+  }
+  const version = record.version;
+  if (
+    typeof version !== "number" || !Number.isSafeInteger(version) ||
+    version < 1
+  ) {
+    return invalid("Versão inválida desse lote. Tenta de novo.", "proposta_invalida");
+  }
+  if (
+    !Array.isArray(record.items) || record.items.length < 2 ||
+    record.items.length > 5
+  ) {
+    return invalid(
+      "O lote precisa ter de 2 a 5 lançamentos.",
+      "proposta_invalida",
+    );
+  }
+  const tripLabel = cleanOptionalText(record.tripLabel, 120) ??
+    "Viagem aberta";
+  const seenKeys = new Set<string>([idempotencyKey]);
+  const items: BinoProposal[] = [];
+  for (const rawItem of record.items) {
+    // Despesa do lote sem categoria não vira "outros" em silêncio:
+    // o cartão válido sempre traz a categoria escolhida.
+    if (
+      rawItem && typeof rawItem === "object" && !Array.isArray(rawItem) &&
+      (rawItem as Record<string, unknown>).kind === "despesa" &&
+      !(EXPENSE_CATEGORIES as readonly string[]).includes(
+        String((rawItem as Record<string, unknown>).category),
+      )
+    ) {
+      return invalid("Categoria de despesa inválida.", "categoria_invalida");
+    }
+    const validated = validateProposalInput(rawItem, options);
+    if (!validated.ok) return validated;
+    const item = validated.proposal;
+    if (item.tripId !== tripId) {
+      return invalid(
+        "Todos os lançamentos do lote precisam ser da mesma viagem.",
+        "proposta_invalida",
+      );
+    }
+    if (seenKeys.has(item.idempotencyKey)) {
+      return invalid(
+        "Lote com lançamento repetido. Tenta de novo.",
+        "proposta_invalida",
+      );
+    }
+    seenKeys.add(item.idempotencyKey);
+    items.push({ ...item, tripLabel });
+  }
+  return {
+    ok: true,
+    batchProposal: { idempotencyKey, tripId, tripLabel, version, items },
+  };
+}
+
+export interface BinoSavedRecord {
+  table: "expenses" | "fuelings" | "freights";
+  id: string;
+}
+
+export type ValidateBatchRecordsResult =
+  | { ok: true; records: BinoSavedRecord[] }
+  | { ok: false; reason: string; reasonCode: string; status: number };
+
+/** Registros salvos do lote para desfazer: tabela conhecida, id válido, sem repetição. */
+export function validateBatchRecordsInput(
+  value: unknown,
+): ValidateBatchRecordsResult {
+  const invalid = (reason: string): ValidateBatchRecordsResult => ({
+    ok: false,
+    reason,
+    reasonCode: "registro_invalido",
+    status: 400,
+  });
+  if (!Array.isArray(value) || value.length < 1 || value.length > 5) {
+    return invalid("Não consegui ler o que é pra desfazer.");
+  }
+  const seen = new Set<string>();
+  const records: BinoSavedRecord[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return invalid("Registro inválido pra desfazer.");
+    }
+    const { table, id } = raw as Record<string, unknown>;
+    if (
+      table !== "expenses" && table !== "fuelings" && table !== "freights"
+    ) {
+      return invalid("Tipo de registro inválido.");
+    }
+    if (typeof id !== "string" || !UUID_PATTERN.test(id)) {
+      return invalid("Registro inválido pra desfazer.");
+    }
+    const key = `${table}:${id}`;
+    if (seen.has(key)) return invalid("Registro repetido pra desfazer.");
+    seen.add(key);
+    records.push({ table, id });
+  }
+  return { ok: true, records };
 }
 
 const RECORD_TABLES = ["expenses", "fuelings", "freights"] as const;
@@ -2835,6 +3062,68 @@ export function freightStatusForInsert(
       freight.status === "in_progress" || freight.status === "planned",
   );
   return hasActiveOrPlanned ? "planned" : "in_progress";
+}
+
+/**
+ * Linha de gravação de uma proposta validada — a mesma do lançamento
+ * único e de cada item do lote. O status do frete vai como
+ * placeholder: quem decide é o RPC, com a viagem travada.
+ */
+export function rowForProposal(
+  proposal: BinoProposal,
+  userId: string,
+  vehicle: BinoVehicleRow | null,
+): Record<string, unknown> {
+  const currentKm = num(vehicle?.current_km);
+  // date no formato que o app grava em expenses/fuelings: YYYY-MM-DD
+  // (ExpenseTab/FuelTab usam toISOString().slice(0, 10)).
+  if (proposal.kind === "despesa") {
+    return {
+      id: proposal.idempotencyKey,
+      trip_id: proposal.tripId,
+      user_id: userId,
+      category: proposal.category,
+      description: proposal.description,
+      value: proposal.value,
+      date: proposal.date,
+    };
+  }
+  if (proposal.kind === "abastecimento") {
+    const liters = proposal.liters ?? 0;
+    return {
+      id: proposal.idempotencyKey,
+      trip_id: proposal.tripId,
+      user_id: userId,
+      station: proposal.station ?? "Não informado",
+      total_value: proposal.value,
+      liters,
+      price_per_liter: liters > 0 ? round2(proposal.value / liters) : 0,
+      km_current: proposal.kmCurrent,
+      full_tank: proposal.fullTank,
+      average: 0,
+      date: proposal.date,
+    };
+  }
+  // Comissão padrão vem do perfil do veículo
+  // (default_commission_percent); sem ela, 0 — nunca inventar
+  // percentual.
+  const rawPercent = num(vehicle?.default_commission_percent);
+  const commissionPercent = rawPercent > 0 && rawPercent <= 100
+    ? rawPercent
+    : 0;
+  return {
+    id: proposal.idempotencyKey,
+    trip_id: proposal.tripId,
+    user_id: userId,
+    origin: proposal.origin,
+    destination: proposal.destination,
+    km_initial: currentKm,
+    km_final: 0,
+    gross_value: proposal.value,
+    commission_percent: commissionPercent,
+    commission_value: round2(proposal.value * (commissionPercent / 100)),
+    status: "planned",
+  };
 }
 
 export async function handleConfirmLaunch(
@@ -2917,60 +3206,7 @@ export async function handleConfirmLaunch(
       );
       vehicle = vehicles[0] ?? null;
     }
-    const currentKm = num(vehicle?.current_km);
-
-    // date no formato que o app grava em expenses/fuelings: YYYY-MM-DD
-    // (ExpenseTab/FuelTab usam toISOString().slice(0, 10)).
-    let row: Record<string, unknown>;
-    if (proposal.kind === "despesa") {
-      row = {
-        id: proposal.idempotencyKey,
-        trip_id: proposal.tripId,
-        user_id: userId,
-        category: proposal.category,
-        description: proposal.description,
-        value: proposal.value,
-        date: proposal.date,
-      };
-    } else if (proposal.kind === "abastecimento") {
-      const liters = proposal.liters ?? 0;
-      row = {
-        id: proposal.idempotencyKey,
-        trip_id: proposal.tripId,
-        user_id: userId,
-        station: proposal.station ?? "Não informado",
-        total_value: proposal.value,
-        liters,
-        price_per_liter: liters > 0 ? round2(proposal.value / liters) : 0,
-        km_current: proposal.kmCurrent,
-        full_tank: proposal.fullTank,
-        average: 0,
-        date: proposal.date,
-      };
-    } else {
-      // O status do trecho é calculado dentro do RPC, com a viagem
-      // travada (primeiro vira in_progress, seguintes planned) —
-      // consultar aqui fora abriria corrida entre dois confirms.
-      // Comissão padrão vem do perfil do veículo (default_commission_percent);
-      // sem ela, 0 — nunca inventar percentual.
-      const rawPercent = num(vehicle?.default_commission_percent);
-      const commissionPercent = rawPercent > 0 && rawPercent <= 100
-        ? rawPercent
-        : 0;
-      row = {
-        id: proposal.idempotencyKey,
-        trip_id: proposal.tripId,
-        user_id: userId,
-        origin: proposal.origin,
-        destination: proposal.destination,
-        km_initial: currentKm,
-        km_final: 0,
-        gross_value: proposal.value,
-        commission_percent: commissionPercent,
-        commission_value: round2(proposal.value * (commissionPercent / 100)),
-        status: "planned",
-      };
-    }
+    const row = rowForProposal(proposal, userId, vehicle);
 
     // Gravação transacional (RPC bino_confirm_launch): trava a
     // linha da viagem, confere aberta e insere na mesma transação.
@@ -3169,6 +3405,283 @@ export async function handleUndoLaunch(
       user_id: userId,
       decision: "error",
       reason: "desfazer_lancamento_erro",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+        reasonCode: "falha_ao_desfazer",
+      },
+      502,
+    );
+  }
+}
+
+/**
+ * Confirmar o lote inteiro: valida cada item no servidor e grava
+ * todos numa chamada só ao RPC atômico. Repetir a confirmação não
+ * duplica: item que já existe com a mesma chave é reconhecido, e o
+ * que faltava entra na mesma transação.
+ */
+export async function handleConfirmBatch(
+  token: string,
+  userId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const validated = validateBatchProposalInput(body.batchProposal);
+  if (!validated.ok) {
+    return jsonResponse(
+      { ok: false, reason: validated.reason, reasonCode: validated.reasonCode },
+      validated.status,
+    );
+  }
+  const batch = validated.batchProposal;
+  const records: BinoSavedRecord[] = batch.items.map((item) => ({
+    table: proposalTable(item.kind),
+    id: item.idempotencyKey,
+  }));
+
+  try {
+    const trips = rows<BinoTripRow>(
+      await postgrest(
+        `trips?select=id,vehicle_id,status&id=eq.${encodeURIComponent(batch.tripId)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+        token,
+      ),
+    );
+    const trip = trips[0] ?? null;
+    let vehicle: BinoVehicleRow | null = null;
+    if (trip?.vehicle_id) {
+      const vehicles = rows<BinoVehicleRow>(
+        await postgrest(
+          `vehicles?select=id,current_km,default_commission_percent&id=eq.${encodeURIComponent(trip.vehicle_id)}&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+          token,
+        ),
+      );
+      vehicle = vehicles[0] ?? null;
+    }
+
+    // Viagem encerrada ou sumida ainda passa pelo RPC: se o lote
+    // inteiro já tinha entrado, a repetição recupera o resultado;
+    // se faltava item, o RPC recusa sem gravar nada.
+    const inserted = await postgrest("rpc/bino_confirm_batch", token, {
+      method: "POST",
+      body: {
+        p_batch_id: batch.idempotencyKey,
+        p_trip_id: batch.tripId,
+        p_items: batch.items.map((item) => ({
+          table: proposalTable(item.kind),
+          row: rowForProposal(item, userId, vehicle),
+        })),
+      },
+    });
+    const data = inserted.data as
+      | { outcome?: string; code?: string; message?: string }
+      | null;
+    const outcome = data?.outcome;
+
+    if (outcome === "already_saved") {
+      await resolveCanonicalProposal(userId, batch.idempotencyKey, {
+        records,
+        already_saved: true,
+      });
+      return jsonResponse({ ok: true, records, alreadySaved: true });
+    }
+    if (outcome === "trip_not_found") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Não achei essa viagem na sua conta. Abre a viagem e tenta de novo.",
+          reasonCode: "viagem_nao_encontrada",
+        },
+        404,
+      );
+    }
+    if (outcome === "trip_closed") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Essa viagem já foi encerrada, não dá pra lançar nela.",
+          reasonCode: "viagem_encerrada",
+        },
+        409,
+      );
+    }
+    if (
+      outcome === "conflict" || inserted.status === 409 ||
+      data?.code === "23505" ||
+      (typeof data?.message === "string" &&
+        data.message.includes("conflito_lancamento"))
+    ) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Esses lançamentos entraram em conflito. Tenta de novo.",
+          reasonCode: "conflito_lancamento",
+        },
+        409,
+      );
+    }
+    if (
+      inserted.status < 200 || inserted.status >= 300 ||
+      outcome !== "inserted"
+    ) {
+      logBino({
+        user_id: userId,
+        decision: "error",
+        reason: "confirmar_lote_falhou",
+        status: inserted.status,
+      });
+      const clientError = inserted.status === 400 || inserted.status === 422;
+      return jsonResponse(
+        {
+          ok: false,
+          reason: clientError
+            ? "Não consegui salvar esses lançamentos com esses dados. Confere e tenta de novo."
+            : "Não consegui salvar agora. Tenta de novo em alguns minutos.",
+          reasonCode: clientError ? "dados_invalidos" : "falha_ao_salvar",
+        },
+        clientError ? 422 : 502,
+      );
+    }
+
+    await Promise.all(batch.items.map((item) =>
+      logActionBestEffort(token, {
+        user_id: userId,
+        action: "confirmar_lote",
+        record_table: proposalTable(item.kind),
+        record_id: item.idempotencyKey,
+        summary: proposalSummary(item),
+      })
+    ));
+    await resolveCanonicalProposal(userId, batch.idempotencyKey, { records });
+    logBino({
+      user_id: userId,
+      decision: "allow",
+      reason: "confirmar_lote",
+      items: batch.items.length,
+    });
+    return jsonResponse({ ok: true, records });
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "confirmar_lote_erro",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Não consegui salvar agora. Tenta de novo em alguns minutos.",
+        reasonCode: "falha_ao_salvar",
+      },
+      502,
+    );
+  }
+}
+
+/**
+ * Desfazer o lote inteiro pelo RPC resiliente: apaga só registro do
+ * próprio usuário, ignora o que já sumiu e limpa o rateio ligado
+ * aos abastecimentos removidos. A resposta diz se média e rateio
+ * precisam de recálculo e de qual viagem e veículo.
+ */
+export async function handleUndoBatch(
+  token: string,
+  userId: string,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const validated = validateBatchRecordsInput(body.records);
+  if (!validated.ok) {
+    return jsonResponse(
+      { ok: false, reason: validated.reason, reasonCode: validated.reasonCode },
+      validated.status,
+    );
+  }
+  const records = validated.records;
+
+  try {
+    const deleted = await postgrest("rpc/bino_undo_batch", token, {
+      method: "POST",
+      body: { p_records: records },
+    });
+    const data = deleted.data as Record<string, unknown> | null;
+    if (
+      deleted.status < 200 || deleted.status >= 300 || !data ||
+      typeof data.removed !== "number" ||
+      !Number.isInteger(data.removed) || data.removed < 0 ||
+      data.removed > records.length
+    ) {
+      logBino({
+        user_id: userId,
+        decision: "error",
+        reason: "desfazer_lote_falhou",
+        status: deleted.status,
+      });
+      const clientError = deleted.status === 400 || deleted.status === 422;
+      return jsonResponse(
+        {
+          ok: false,
+          reason: clientError
+            ? "Registro inválido pra desfazer."
+            : "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+          reasonCode: clientError ? "registro_invalido" : "falha_ao_desfazer",
+        },
+        clientError ? 400 : 502,
+      );
+    }
+    const removed = data.removed;
+    const removedRecords = Array.isArray(data.removed_records)
+      ? data.removed_records.filter((record): record is BinoSavedRecord =>
+        Boolean(record) && typeof record === "object" &&
+        ((record as BinoSavedRecord).table === "expenses" ||
+          (record as BinoSavedRecord).table === "fuelings" ||
+          (record as BinoSavedRecord).table === "freights") &&
+        typeof (record as BinoSavedRecord).id === "string"
+      )
+      : [];
+    await Promise.all(removedRecords.map((record) =>
+      logActionBestEffort(token, {
+        user_id: userId,
+        action: "desfazer_lote",
+        record_table: record.table,
+        record_id: record.id,
+        summary: `desfez lançamento em ${record.table}`,
+      })
+    ));
+    logBino({
+      user_id: userId,
+      decision: "allow",
+      reason: "desfazer_lote",
+      removed,
+    });
+    const tripId = typeof data.trip_id === "string" ? data.trip_id : null;
+    const vehicleId = typeof data.vehicle_id === "string"
+      ? data.vehicle_id
+      : null;
+    const tripIds = Array.isArray(data.trip_ids)
+      ? data.trip_ids.filter((id): id is string => typeof id === "string")
+      : [];
+    const vehicleIds = Array.isArray(data.vehicle_ids)
+      ? data.vehicle_ids.filter((id): id is string => typeof id === "string")
+      : [];
+    return jsonResponse({
+      ok: true,
+      removed,
+      ...(removed === 0 || data.already_undone === true
+        ? { alreadyUndone: true }
+        : {}),
+      needsReprocess: data.needs_reprocess === true,
+      ...(tripId ? { tripId } : {}),
+      ...(vehicleId ? { vehicleId } : {}),
+      ...(tripIds.length > 1 ? { tripIds } : {}),
+      ...(vehicleIds.length > 1 ? { vehicleIds } : {}),
+    });
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "desfazer_lote_erro",
       error: error instanceof Error ? error.name : "unknown",
     });
     return jsonResponse(
@@ -5639,12 +6152,15 @@ async function registerCanonicalProposal(
 ): Promise<void> {
   if (!canonical) return;
   const proposal = extra.proposal as BinoProposal | undefined;
+  const batchProposal = extra.batchProposal as BinoBatchProposal | undefined;
   const skillProposal = extra.skillProposal as BinoSkillProposal | undefined;
-  const card = proposal ?? skillProposal;
+  const card = proposal ?? batchProposal ?? skillProposal;
   if (!card?.idempotencyKey) return;
   try {
     const previous = canonical.pendingAction;
     if (previous && previous.idempotency_key !== card.idempotencyKey) {
+      // Cartão novo substitui o pendente: correção de lote chega com
+      // chave nova e versão maior, e o cartão antigo sai de cena.
       await resolvePendingAction(
         canonical.db,
         userId,
@@ -5654,10 +6170,14 @@ async function registerCanonicalProposal(
       );
       canonical.pendingAction = null;
     }
-    await createPendingAction(canonical.db, userId, {
+    canonical.pendingAction = await createPendingAction(canonical.db, userId, {
       conversationId: canonical.conversationId,
       channel: "app",
-      actionType: proposal ? "montar_lancamento" : "gerir_viagem",
+      actionType: proposal
+        ? "montar_lancamento"
+        : batchProposal
+        ? "montar_lancamentos"
+        : "gerir_viagem",
       payload: card as unknown as Record<string, unknown>,
       idempotencyKey: card.idempotencyKey,
     });
@@ -5747,35 +6267,130 @@ async function recordPersistentUsage(
   }
 }
 
+function structuredLaunches(
+  intent: BinoStructuredIntent,
+): BinoStructuredLaunch[] {
+  if (intent.launches?.length) return intent.launches;
+  return intent.launch ? [intent.launch] : [];
+}
+
+function structuredLaunchLabel(
+  launch: BinoStructuredLaunch,
+  index: number,
+): string {
+  const value = launch.value !== null && launch.value > 0
+    ? ` de ${formatBRL(round2(launch.value))}`
+    : " sem valor informado";
+  if (launch.kind === "despesa") {
+    const category = launch.category &&
+        (EXPENSE_CATEGORIES as readonly string[]).includes(launch.category)
+      ? EXPENSE_CATEGORY_LABELS[launch.category as ExpenseCategory]
+        .toLowerCase()
+      : null;
+    return `item ${index + 1}: despesa${category ? ` de ${category}` : ""}${value}`;
+  }
+  if (launch.kind === "abastecimento") {
+    return `item ${index + 1}: abastecimento${
+      launch.station ? ` ${stationPlacePhrase(launch.station)}` : ""
+    }${value}`;
+  }
+  if (launch.kind === "frete") {
+    const route = launch.origin && launch.destination
+      ? ` ${launch.origin} → ${launch.destination}`
+      : "";
+    return `item ${index + 1}: frete${route}${value}`;
+  }
+  return `item ${index + 1}: lançamento${value}`;
+}
+
 export function structuredExpenseCategoryQuestion(
   intent: BinoStructuredIntent,
 ): string | null {
-  if (intent.kind !== "montar_lancamento" || !intent.launch) return null;
-  const launch = intent.launch;
-  if (
-    launch.kind !== "despesa" || launch.value === null ||
-    !Number.isFinite(launch.value) || launch.value <= 0 ||
-    launch.value > MAX_PROPOSAL_VALUE ||
-    (launch.category &&
-      (EXPENSE_CATEGORIES as readonly string[]).includes(launch.category))
-  ) {
-    return null;
+  if (intent.kind !== "montar_lancamento") return null;
+  const launches = structuredLaunches(intent);
+  const missing = launches.flatMap((launch, index) =>
+    launch.kind === "despesa" && launch.value !== null &&
+      Number.isFinite(launch.value) && launch.value > 0 &&
+      launch.value <= MAX_PROPOSAL_VALUE &&
+      !(launch.category &&
+        (EXPENSE_CATEGORIES as readonly string[]).includes(launch.category))
+      ? [index]
+      : []
+  );
+  if (missing.length === 0) return null;
+  if (launches.length === 1) {
+    const launch = launches[0];
+    return `Anotado o valor de ${
+      formatBRL(round2(launch.value as number))
+    }. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?`;
   }
-  return `Anotado o valor de ${formatBRL(round2(launch.value))}. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?`;
+  // Lote incompleto não monta em silêncio: pergunta o motivo
+  // preservando todos os valores e a ordem dos itens.
+  const items = launches.map(structuredLaunchLabel).join("; ");
+  if (missing.length === 1) {
+    return `Anotei os lançamentos: ${items}. O item ${
+      missing[0] + 1
+    } foi gasto com o quê? Pedágio, comida, hotel, manutenção...? Não montei o lote incompleto.`;
+  }
+  const missingNumbers = missing.map((index) => String(index + 1));
+  const missingList = missingNumbers.length === 2
+    ? missingNumbers.join(" e ")
+    : `${missingNumbers.slice(0, -1).join(", ")} e ${
+      missingNumbers[missingNumbers.length - 1]
+    }`;
+  return `Anotei os lançamentos: ${items}. Os itens ${missingList} foram gastos com o quê? Me fala o motivo de cada um, na ordem. Não montei o lote incompleto.`;
 }
 
-// Intenção estruturada validada vira o mesmo cartão determinístico de
-// sempre. Viagem e identidade vêm do servidor; campo ausente continua
-// ausente no cartão, sem quilômetro histórico e sem tanque assumido.
-export function proposalFromStructuredIntent(
+/**
+ * Pergunta determinística do que falta para montar o cartão ou o
+ * lote inteiro. Item incompleto nunca é descartado em silêncio nem
+ * vira valor inventado.
+ */
+export function structuredLaunchQuestion(
   intent: BinoStructuredIntent,
+): string | null {
+  const categoryQuestion = structuredExpenseCategoryQuestion(intent);
+  if (categoryQuestion) return categoryQuestion;
+  if (intent.kind !== "montar_lancamento") return null;
+  const launches = structuredLaunches(intent);
+  if (launches.length === 0) return null;
+  const missing: string[] = [];
+  launches.forEach((launch, index) => {
+    const item = launches.length > 1 ? ` do item ${index + 1}` : "";
+    if (!launch.kind) {
+      missing.push(`o tipo${item} (despesa, abastecimento ou frete)`);
+      return;
+    }
+    if (
+      launch.value === null || !Number.isFinite(launch.value) ||
+      launch.value <= 0 || launch.value > MAX_PROPOSAL_VALUE
+    ) {
+      missing.push(`o valor${item}`);
+    }
+    if (launch.kind === "frete") {
+      if (!launch.origin) missing.push(`a origem${item}`);
+      if (!launch.destination) missing.push(`o destino${item}`);
+    }
+  });
+  if (missing.length === 0) return null;
+  const missingList = missing.length === 1
+    ? missing[0]
+    : `${missing.slice(0, -1).join(", ")} e ${missing[missing.length - 1]}`;
+  if (launches.length === 1) {
+    return `Pra montar esse lançamento sem chutar, me fala ${missingList}.`;
+  }
+  const items = launches.map(structuredLaunchLabel).join("; ");
+  return `Anotei os lançamentos: ${items}. Pra montar o lote inteiro sem descartar item nenhum, me fala ${missingList}.`;
+}
+
+function proposalFromStructuredLaunch(
+  launch: BinoStructuredLaunch,
   context: ProposalContext,
+  idempotencyKey: string,
 ): BinoProposal | null {
-  if (intent.kind !== "montar_lancamento" || !intent.launch) return null;
-  const launch = intent.launch;
   if (!launch.kind || launch.value === null || launch.value <= 0) return null;
   const base = {
-    idempotencyKey: context.idempotencyKey ?? crypto.randomUUID(),
+    idempotencyKey,
     tripId: context.tripId,
     tripLabel: context.tripLabel,
     value: round2(launch.value),
@@ -5816,6 +6431,109 @@ export function proposalFromStructuredIntent(
   const destination = cleanOptionalText(launch.destination ?? undefined, 80);
   if (!origin || !destination) return null;
   return { ...base, kind: "frete", origin, destination };
+}
+
+/**
+ * Intenção estruturada validada vira propostas determinísticas: um
+ * item é o cartão simples de sempre; de 2 a 5, o lote. Qualquer
+ * item incompleto derruba o conjunto inteiro — lote pela metade
+ * nunca monta em silêncio.
+ */
+export function proposalsFromStructuredIntent(
+  intent: BinoStructuredIntent,
+  context: ProposalContext,
+): BinoProposal[] | null {
+  if (intent.kind !== "montar_lancamento") return null;
+  const launches = structuredLaunches(intent);
+  if (launches.length === 0 || launches.length > 5) return null;
+  const proposals: BinoProposal[] = [];
+  for (const [index, launch] of launches.entries()) {
+    const proposal = proposalFromStructuredLaunch(
+      launch,
+      context,
+      context.idempotencyKeys?.[index] ??
+        (index === 0 ? context.idempotencyKey : undefined) ??
+        crypto.randomUUID(),
+    );
+    if (!proposal) return null;
+    proposals.push(proposal);
+  }
+  return proposals;
+}
+
+export function batchFromStructuredIntent(
+  intent: BinoStructuredIntent,
+  context: ProposalContext,
+): BinoBatchProposal | null {
+  const proposals = proposalsFromStructuredIntent(intent, context);
+  if (!proposals || proposals.length < 2) return null;
+  const version = context.version ?? 1;
+  if (!Number.isSafeInteger(version) || version < 1) return null;
+  return {
+    idempotencyKey: context.batchIdempotencyKey ?? crypto.randomUUID(),
+    tripId: context.tripId,
+    tripLabel: context.tripLabel,
+    version,
+    items: proposals,
+  };
+}
+
+// Intenção estruturada validada vira o mesmo cartão determinístico de
+// sempre. Viagem e identidade vêm do servidor; campo ausente continua
+// ausente no cartão, sem quilômetro histórico e sem tanque assumido.
+// Lote nunca vira cartão simples: com mais de um item, devolve null.
+export function proposalFromStructuredIntent(
+  intent: BinoStructuredIntent,
+  context: ProposalContext,
+): BinoProposal | null {
+  const proposals = proposalsFromStructuredIntent(intent, context);
+  return proposals?.length === 1 ? proposals[0] : null;
+}
+
+/**
+ * Simulação determinística: premissa informada manda; média e
+ * comissão reais do contexto vivo só entram onde o motorista não
+ * informou. Faltando premissa sem fonte real, pergunta só o que
+ * falta. Zero gravação e zero cartão.
+ */
+export function simulationReplyFromIntent(
+  intent: BinoStructuredIntent,
+  context: LiveContextSnapshot | null,
+): string | null {
+  if (intent.kind !== "simular_frete") return null;
+  const resolved = resolveFreightSimulation(intent.simulation, {
+    averageKmPerLiter: context?.trip?.averageKmPerLiter ?? null,
+    commissionPercent: context?.operation.commissionPercent ?? null,
+  });
+  return resolved.ok ? resolved.reply : resolved.question;
+}
+
+/**
+ * Correção conversacional do lote pendente: "corrige o item 2 para
+ * 50" gera cartão novo, versão maior e chave nova do lote — os
+ * demais itens e as chaves deles ficam exatamente como estavam.
+ */
+export function correctedBatchProposal(
+  pendingAction: { action_type: string; payload: Record<string, unknown> } | null,
+  text: string,
+  nextBatchIdempotencyKey: string = crypto.randomUUID(),
+): BinoBatchProposal | null {
+  if (!pendingAction || pendingAction.action_type !== "montar_lancamentos") {
+    return null;
+  }
+  const correction = parseBatchCorrection(text);
+  if (!correction) return null;
+  const validated = validateBatchProposalInput(pendingAction.payload, {
+    allowIncompleteFueling: true,
+  });
+  if (!validated.ok) return null;
+  const edited = editBatchItem(
+    validated.batchProposal,
+    correction.index,
+    correction.value,
+  );
+  if (!edited) return null;
+  return { ...edited, idempotencyKey: nextBatchIdempotencyKey };
 }
 
 // ---------------------------------------------------------------------------
@@ -5904,6 +6622,12 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
     if (bodyRecord.action === "desfazer_lancamento") {
       return handleUndoLaunch(token, userId, bodyRecord);
+    }
+    if (bodyRecord.action === "confirmar_lote") {
+      return handleConfirmBatch(token, userId, bodyRecord);
+    }
+    if (bodyRecord.action === "desfazer_lote") {
+      return handleUndoBatch(token, userId, bodyRecord);
     }
     if (bodyRecord.action === "confirmar_habilidade") {
       return handleConfirmSkill(token, userId, bodyRecord);
@@ -6284,6 +7008,7 @@ export async function handleRequest(req: Request): Promise<Response> {
   // Falha na leitura não quebra o chat: segue sem bloco e sem proposta.
   let prompt = sanitized.text;
   let proposal: BinoProposal | null = null;
+  let batchProposal: BinoBatchProposal | null = null;
   // Resumo guardado à parte para a foto: o prompt dela é montado em
   // buildImagePrompt, com o mesmo bloco de dados reais do texto.
   // A proposta da legenda sai da coleta guiada determinística; a da
@@ -6315,7 +7040,10 @@ export async function handleRequest(req: Request): Promise<Response> {
       extra: Record<string, unknown> = {},
     ) => {
       reply = enforceBinoCopy(reply, {
-        hasCard: Boolean(extra.proposal || extra.summary || extra.skillProposal),
+        hasCard: Boolean(
+          extra.proposal || extra.batchProposal || extra.summary ||
+            extra.skillProposal,
+        ),
       });
       if (!audio && !canonical) refundRateLimit(userId, role, rate.day);
       await registerCanonicalProposal(canonical, userId, extra);
@@ -6335,6 +7063,41 @@ export async function handleRequest(req: Request): Promise<Response> {
         ...extra,
       });
     };
+
+    // Correção de item do lote pendente é determinística e vem
+    // antes de qualquer coleta: "corrige o item 2 para 50" não é
+    // lançamento novo nem consome chamada de IA. O cartão corrigido
+    // substitui o pendente no registro canônico.
+    const batchCorrection = !image
+      ? parseBatchCorrection(sanitized.text)
+      : null;
+    if (
+      batchCorrection &&
+      canonical?.pendingAction?.action_type === "montar_lancamentos"
+    ) {
+      const corrected = correctedBatchProposal(
+        canonical.pendingAction,
+        sanitized.text,
+      );
+      if (corrected) {
+        return await deterministic(
+          `Corrigi o item ${batchCorrection.itemNumber} para ${
+            formatBRL(batchCorrection.value)
+          }. Confere o lote atualizado aí embaixo e confirma se estiver certo — nada entra antes do seu toque.`,
+          { batchProposal: corrected },
+        );
+      }
+      const pendingBatch = validateBatchProposalInput(
+        canonical.pendingAction.payload,
+        { allowIncompleteFueling: true },
+      );
+      if (pendingBatch.ok) {
+        return await deterministic(
+          `Esse lote tem ${pendingBatch.batchProposal.items.length} itens, então não achei o item ${batchCorrection.itemNumber}. Me fala o número certo que eu corrijo sem mexer nos demais.`,
+          { batchProposal: pendingBatch.batchProposal },
+        );
+      }
+    }
 
     const commandReply = chatCommandReply(sanitized.text);
     if (commandReply) {
@@ -6415,7 +7178,16 @@ export async function handleRequest(req: Request): Promise<Response> {
     // A legenda atual corrige a notinha via captionDraft abaixo.
     // Pedido de resumo também não é resposta de coleta: pula o fluxo
     // de lançamento e responde com o cartão de resumo mais abaixo.
-    const flow: LaunchFlowResult = commandReply || summaryIntent
+    // Lote e simulação vão ao orquestrador: a coleta de item único
+    // montaria só o primeiro lançamento ou trataria a simulação
+    // como resposta de coleta.
+    const orchestratorToolIntent = Boolean(
+      canonical && !image &&
+        (isLikelyBatchLaunch(sanitized.text) ||
+          isFreightSimulationIntent(sanitized.text)),
+    );
+    const flow: LaunchFlowResult = commandReply || summaryIntent ||
+        orchestratorToolIntent
       ? { kind: "none" }
       : launchFlow(sanitized.text, image ? [] : sanitizedHistory);
     if (flow.kind === "question" || flow.kind === "complete") {
@@ -6764,22 +7536,48 @@ export async function handleRequest(req: Request): Promise<Response> {
         },
       );
       if (turn.ok && !proposal) {
-        if (tripContext) {
-          proposal = proposalFromStructuredIntent(turn.intent, tripContext);
-          if (!proposal) {
-            const categoryQuestion = structuredExpenseCategoryQuestion(
-              turn.intent,
-            );
-            if (categoryQuestion) {
-              // Sem categoria não existe cartão: a pergunta é a resposta
-              // inteira, sem a fala do modelo prometendo conferir cartão.
-              turn.reply = categoryQuestion;
-            }
-          }
+        if (turn.intent.kind === "simular_frete") {
+          // Conta por código, com premissa nomeada: a fala do
+          // modelo não entra no resultado. Zero cartão, zero
+          // gravação — simulação não lança nada.
+          turn.reply = simulationReplyFromIntent(turn.intent, context) ??
+            turn.reply;
         } else if (turn.intent.kind === "montar_lancamento") {
-          deterministicSuffix =
-            "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+          const launchQuestion = structuredLaunchQuestion(turn.intent);
+          if (launchQuestion) {
+            // Item incompleto não monta lote pela metade: a
+            // pergunta preserva os valores e é a resposta inteira,
+            // sem a fala do modelo prometendo conferir cartão.
+            turn.reply = launchQuestion;
+          } else if (tripContext) {
+            const proposals = proposalsFromStructuredIntent(
+              turn.intent,
+              tripContext,
+            );
+            if (proposals?.length === 1) {
+              proposal = proposals[0];
+            } else if (proposals && proposals.length >= 2) {
+              batchProposal = batchFromStructuredIntent(
+                turn.intent,
+                {
+                  ...tripContext,
+                  idempotencyKeys: proposals.map((item) =>
+                    item.idempotencyKey
+                  ),
+                },
+              );
+              if (batchProposal) {
+                turn.reply =
+                  `Montei ${batchProposal.items.length} lançamentos para você. Confere o lote aí embaixo e confirma se estiver certo — nada entra antes do seu toque.`;
+              }
+            }
+          } else {
+            deterministicSuffix =
+              "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+          }
         }
+        // Consulta de categorias e últimos lançamentos responde só
+        // com o contexto vivo: nenhum cartão nasce dela.
       }
       brain = turn.ok
         ? {
@@ -6953,13 +7751,13 @@ export async function handleRequest(req: Request): Promise<Response> {
     deterministicSuffix
       ? `${sanitizedReply.text}\n\n${deterministicSuffix}`
       : sanitizedReply.text,
-    { hasCard: Boolean(proposal) },
+    { hasCard: Boolean(proposal || batchProposal) },
   );
   if (role === "chat") {
     await registerCanonicalProposal(
       canonical,
       userId,
-      proposal ? { proposal } : {},
+      proposal ? { proposal } : batchProposal ? { batchProposal } : {},
     );
     await appendCanonicalMessage(canonical, userId, "bino", "text", finalReply);
   }
@@ -6977,7 +7775,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     model: brain.model,
     provider: brain.provider,
     ...(transcript ? { transcript } : {}),
-    ...(proposal ? { proposal } : {}),
+    ...(proposal ? { proposal } : batchProposal ? { batchProposal } : {}),
   });
 }
 

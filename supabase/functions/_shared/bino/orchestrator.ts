@@ -17,6 +17,12 @@ import type {
   BinoMediaKind,
   RecordAiUsageInput,
 } from "./conversation.ts";
+import {
+  BINO_BATCH_MAX_ITEMS,
+  type BinoStructuredSimulation,
+} from "./tools.ts";
+
+export type { BinoStructuredSimulation } from "./tools.ts";
 
 export const BINO_INTENT_KINDS = [
   "conversa",
@@ -49,7 +55,12 @@ export interface BinoStructuredLaunch {
 
 export interface BinoStructuredIntent {
   kind: BinoIntentKind;
+  /** Compatibilidade: primeiro item de launches, ou o item único. */
   launch: BinoStructuredLaunch | null;
+  /** Lançamentos pedidos de uma vez: no máximo os 5 primeiros válidos. */
+  launches: BinoStructuredLaunch[];
+  /** Premissas da simulação; campo não informado fica null. */
+  simulation: BinoStructuredSimulation | null;
   question: string | null;
 }
 
@@ -154,6 +165,61 @@ function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
   };
 }
 
+function cleanNumberPrecision(
+  value: unknown,
+  minExclusive: number,
+  max: number,
+  digits: number,
+): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value <= minExclusive || value > max) return null;
+  const factor = 10 ** digits;
+  const rounded = Math.round(value * factor) / factor;
+  return rounded > minExclusive ? rounded : null;
+}
+
+function cleanNumberInRange(
+  value: unknown,
+  min: number,
+  max: number,
+): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) return null;
+  if (value < min || value > max) return null;
+  const rounded = Math.round(value * 100) / 100;
+  return rounded >= min && rounded <= max ? rounded : null;
+}
+
+function cleanLaunches(value: unknown): BinoStructuredLaunch[] {
+  if (!Array.isArray(value)) return [];
+  const launches: BinoStructuredLaunch[] = [];
+  for (const item of value) {
+    if (launches.length >= BINO_BATCH_MAX_ITEMS) break;
+    const launch = cleanLaunch(item);
+    // Item válido é o que tem tipo reconhecido; campo faltando
+    // (valor, categoria, rota) continua no item para o código
+    // perguntar preservando o resto — nunca some em silêncio.
+    if (launch?.kind) launches.push(launch);
+  }
+  return launches;
+}
+
+function cleanSimulation(value: unknown): BinoStructuredSimulation | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    freightValue: cleanNumber(record.freightValue, 0, 1_000_000),
+    distanceKm: cleanNumber(record.distanceKm, 0, 100_000),
+    // Zero informado é informação ("sem pedágio", "sem comissão"):
+    // preserva o zero; ausência continua null.
+    tollValue: cleanNumberInRange(record.tollValue, 0, 1_000_000),
+    dieselPrice: cleanNumberPrecision(record.dieselPrice, 0, 100, 3),
+    averageKmPerLiter: cleanNumberPrecision(record.averageKmPerLiter, 0, 20, 3),
+    commissionPercent: cleanNumberInRange(record.commissionPercent, 0, 100),
+  };
+}
+
 export function parseStructuredIntent(
   rawText: string,
 ): { reply: string; intent: BinoStructuredIntent } {
@@ -165,7 +231,13 @@ export function parseStructuredIntent(
   if (start < 0 || end <= start) {
     return {
       reply: enforceBinoCopy(fallbackReply),
-      intent: { kind: "conversa", launch: null, question: null },
+      intent: {
+        kind: "conversa",
+        launch: null,
+        launches: [],
+        simulation: null,
+        question: null,
+      },
     };
   }
   try {
@@ -183,11 +255,27 @@ export function parseStructuredIntent(
       )
       ? intentRecord.kind as BinoIntentKind
       : "conversa";
-    const launch = cleanLaunch(intentRecord.launch);
+    // Lançamento só existe na intenção de montar e simulação só na
+    // de simular: campo solto em outra intenção não vira cartão nem
+    // conta por acidente.
+    let launches = kind === "montar_lancamento"
+      ? cleanLaunches(intentRecord.launches)
+      : [];
+    let launch = kind === "montar_lancamento"
+      ? cleanLaunch(intentRecord.launch)
+      : null;
+    if (launches.length > 0) {
+      launch = launches[0];
+    } else if (launch?.kind) {
+      launches = [launch];
+    }
+    const simulation = kind === "simular_frete"
+      ? cleanSimulation(intentRecord.simulation)
+      : null;
     const question = cleanText(intentRecord.question, 300);
     const cleanedReply = enforceBinoCopy(
       sanitizeText(removeTrailingClosingPhrase(reply)).text.trim(),
-      { hasCard: kind === "montar_lancamento" && Boolean(launch) },
+      { hasCard: kind === "montar_lancamento" && launches.length > 0 },
     );
     return {
       // JSON válido sem reply é resposta inválida, nunca o JSON cru.
@@ -196,12 +284,18 @@ export function parseStructuredIntent(
       reply: cleanedReply || (launch
         ? "Confira os dados antes de confirmar."
         : question ? enforceBinoCopy(question) : ""),
-      intent: { kind, launch, question },
+      intent: { kind, launch, launches, simulation, question },
     };
   } catch {
     return {
       reply: enforceBinoCopy(fallbackReply),
-      intent: { kind: "conversa", launch: null, question: null },
+      intent: {
+        kind: "conversa",
+        launch: null,
+        launches: [],
+        simulation: null,
+        question: null,
+      },
     };
   }
 }
@@ -214,8 +308,10 @@ export function buildOrchestratorPrompt(input: OrchestratorTurnInput): string {
     formatLiveContext(input.context),
     channelRule,
     "Responda somente com JSON válido neste formato:",
-    '{"reply":"resposta curta em português do Brasil, somente com você","intent":{"kind":"conversa|montar_lancamento|corrigir_ou_desfazer|gerir_viagem|consultar_viagem_e_financeiro|simular_frete|atendimento_humano|pergunta","launch":null,"question":null}}',
-    "Quando a intenção for montar_lancamento, launch deve ter kind, value, category, description, station, liters, fullTank, kmCurrent, origin, destination e date. Campo não informado fica null. Em station, preserve o nome completo do posto como o motorista informou, inclusive a palavra Posto e nomes compostos; sem a palavra posto, use o nome informado, como Graal ou Rede Sim. Nunca use quilômetro histórico, nunca assuma tanque parcial ou cheio e nunca bloqueie a proposta só porque quilômetro, litros ou tipo de tanque faltam; apenas indique de forma curta que ele pode complementar antes de confirmar se quiser.",
+    '{"reply":"resposta curta em português do Brasil, somente com você","intent":{"kind":"conversa|montar_lancamento|corrigir_ou_desfazer|gerir_viagem|consultar_viagem_e_financeiro|simular_frete|atendimento_humano|pergunta","launch":null,"launches":[],"simulation":null,"question":null}}',
+    "Quando a intenção for montar_lancamento, preencha launches com todos os lançamentos pedidos de uma vez, de 1 a 5 itens, na ordem falada, e repita o primeiro item em launch. Cada item deve ter kind, value, category, description, station, liters, fullTank, kmCurrent, origin, destination e date. Campo não informado fica null. Categoria de despesa só pode ser manutencao, pedagio, estacionamento, alimentacao, hospedagem, multa ou outros; despesa sem motivo claro fica com category null, nunca invente outros nem descarte o item, porque o sistema pergunta o motivo preservando os valores dos demais itens. Se a pergunta anterior listou itens e o motorista respondeu o que faltava, reemita todos os itens na mesma ordem e com os mesmos valores, só completando o que ele respondeu. Em station, preserve o nome completo do posto como o motorista informou, inclusive a palavra Posto e nomes compostos; sem a palavra posto, use o nome informado, como Graal ou Rede Sim. Nunca use quilômetro histórico, nunca assuma tanque parcial ou cheio e nunca bloqueie a proposta só porque quilômetro, litros ou tipo de tanque faltam; apenas indique de forma curta que ele pode complementar antes de confirmar se quiser.",
+    "Quando a intenção for simular_frete, preencha simulation com freightValue, distanceKm, tollValue, dieselPrice, averageKmPerLiter e commissionPercent somente com o que o motorista informou nesta conversa; campo não informado fica null, e zero só quando ele disser que não tem pedágio ou comissão. Não calcule o resultado na resposta e não copie média nem comissão do contexto vivo para simulation: quem calcula é o código, usando a média e a comissão reais quando o motorista não informar. Simulação não lança nada.",
+    "Consulta de categorias, últimos lançamentos, saldo ou média é consultar_viagem_e_financeiro: responda somente com o contexto vivo, sem prometer cartão, botão ou resumo visual, porque consulta não monta proposta nenhuma.",
     "Nunca prometa cartão, resumo visual ou botão de confirmação na resposta: quem mostra isso é o sistema somente quando a proposta for validada. Nunca diga que salvou, lançou ou gravou algo. Escrita só acontece depois da confirmação do motorista e da validação do código.",
     "Nunca invente número. Para saldo, comissão, média ou total, use somente o contexto vivo calculado pelo sistema.",
     `Mensagem do motorista: ${sanitizeText(input.message).text}`,

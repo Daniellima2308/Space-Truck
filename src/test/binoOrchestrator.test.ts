@@ -342,3 +342,124 @@ describe("correções do núcleo do Bino", () => {
     }
   });
 });
+
+describe("orquestrador: lote e simulação", () => {
+  const launch = (value: number, category: string | null = "pedagio") => ({
+    kind: "despesa",
+    value,
+    category,
+    description: null,
+    station: null,
+    liters: null,
+    fullTank: null,
+    kmCurrent: null,
+    origin: null,
+    destination: null,
+    date: null,
+  });
+
+  it("mantém só os 5 primeiros lançamentos válidos e launch compatível", () => {
+    const parsed = parseStructuredIntent(JSON.stringify({
+      reply: "Montei os lançamentos para você conferir.",
+      intent: {
+        kind: "montar_lancamento",
+        launch: null,
+        launches: [
+          { kind: "pix", value: 10 },
+          launch(10),
+          launch(20, null),
+          launch(30),
+          launch(40),
+          launch(50),
+          launch(60),
+          launch(70),
+        ],
+        simulation: null,
+        question: null,
+      },
+    }));
+    expect(parsed.intent.launches.map((item) => item.value)).toEqual([
+      10, 20, 30, 40, 50,
+    ]);
+    // Despesa sem categoria continua no lote para o código perguntar.
+    expect(parsed.intent.launches[1].category).toBeNull();
+    expect(parsed.intent.launch).toEqual(parsed.intent.launches[0]);
+  });
+
+  it("launch único antigo vira launches de um item", () => {
+    const parsed = parseStructuredIntent(JSON.stringify({
+      reply: "Montei a proposta para você conferir.",
+      intent: {
+        kind: "montar_lancamento",
+        launch: launch(85, "alimentacao"),
+        question: null,
+      },
+    }));
+    expect(parsed.intent.launches).toHaveLength(1);
+    expect(parsed.intent.launches[0].value).toBe(85);
+    expect(parsed.intent.simulation).toBeNull();
+  });
+
+  it("simulação limpa premissas, preserva zero informado e ausência", () => {
+    const parsed = parseStructuredIntent(JSON.stringify({
+      reply: "Vou simular para você.",
+      intent: {
+        kind: "simular_frete",
+        launch: launch(85),
+        launches: [launch(85)],
+        simulation: {
+          freightValue: 10000,
+          distanceKm: 1000,
+          tollValue: 0,
+          dieselPrice: 6.19,
+          averageKmPerLiter: null,
+          commissionPercent: 0,
+          user_id: "outro-usuario",
+        },
+        question: null,
+      },
+    }));
+    expect(parsed.intent.simulation).toEqual({
+      freightValue: 10000,
+      distanceKm: 1000,
+      tollValue: 0,
+      dieselPrice: 6.19,
+      averageKmPerLiter: null,
+      commissionPercent: 0,
+    });
+    // Simulação não carrega lançamento: nenhum cartão nasce dela.
+    expect(parsed.intent.launch).toBeNull();
+    expect(parsed.intent.launches).toEqual([]);
+  });
+
+  it("consulta não promete cartão e prompt manda montar lote e simular", () => {
+    const parsed = parseStructuredIntent(JSON.stringify({
+      reply: "Suas categorias são pedágio e alimentação. Confere o cartão aí embaixo.",
+      intent: {
+        kind: "consultar_viagem_e_financeiro",
+        launch: launch(85),
+        launches: [launch(85)],
+        simulation: null,
+        question: null,
+      },
+    }));
+    expect(parsed.reply).toContain("Suas categorias");
+    expect(parsed.reply).not.toContain("cartão");
+    expect(parsed.intent.launches).toEqual([]);
+
+    const prompt = buildOrchestratorPrompt({
+      channel: "app",
+      mediaKind: "text",
+      message: "lança 50 de pedágio e 80 de almoço",
+      context,
+      eventKey: "evento-lote-1",
+    });
+    expect(prompt).toContain('"launches":[]');
+    expect(prompt).toContain('"simulation":null');
+    expect(prompt).toContain("de 1 a 5 itens");
+    expect(prompt).toContain("nunca invente outros nem descarte o item");
+    expect(prompt).toContain("simular_frete");
+    expect(prompt).toContain("Não calcule o resultado na resposta");
+    expect(prompt).toContain("consulta não monta proposta nenhuma");
+  });
+});

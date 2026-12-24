@@ -26,9 +26,21 @@ const confirmBinoProposalMock = vi.hoisted(() => vi.fn());
 const undoBinoRecordMock = vi.hoisted(() => vi.fn());
 const confirmBinoSkillMock = vi.hoisted(() => vi.fn());
 const undoBinoSkillMock = vi.hoisted(() => vi.fn());
+const confirmBinoBatchMock = vi.hoisted(() => vi.fn());
+const undoBinoBatchMock = vi.hoisted(() => vi.fn());
+const cancelBinoProposalMock = vi.hoisted(() =>
+  vi.fn(async () => undefined),
+);
+const reprocessFuelingsMock = vi.hoisted(() =>
+  vi.fn(async () => undefined),
+);
 
 vi.mock("@/context/auth-context", () => ({
   useAuth: () => ({ user: authMock.user }),
+}));
+
+vi.mock("@/context/mutations/helpers", () => ({
+  reprocessFuelingsForTrip: reprocessFuelingsMock,
 }));
 
 vi.mock("@/lib/binoChat", async (importOriginal) => {
@@ -54,6 +66,9 @@ vi.mock("@/lib/binoChat", async (importOriginal) => {
     undoBinoRecord: undoBinoRecordMock,
     confirmBinoSkill: confirmBinoSkillMock,
     undoBinoSkill: undoBinoSkillMock,
+    confirmBinoBatch: confirmBinoBatchMock,
+    undoBinoBatch: undoBinoBatchMock,
+    cancelBinoProposal: cancelBinoProposalMock,
   };
 });
 
@@ -6801,5 +6816,143 @@ describe("voz do Bino: botão Ouvir", () => {
     expect(onPlayingChange).toHaveBeenLastCalledWith(false);
     expect(playSpy).not.toHaveBeenCalled();
     expect(pauseSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("cartão de lote do Bino no chat (PR4A)", () => {
+  const tripId = "11111111-1111-4111-8111-111111111111";
+  const batchProposal = {
+    idempotencyKey: "66666666-6666-4666-8666-666666666666",
+    tripId,
+    tripLabel: "Osório → São Paulo",
+    version: 1,
+    items: [
+      {
+        kind: "despesa" as const,
+        idempotencyKey: "77777777-7777-4777-8777-777777777777",
+        tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 85,
+        categoryLabel: "Alimentação",
+        date: "2026-12-15",
+      },
+      {
+        kind: "abastecimento" as const,
+        idempotencyKey: "88888888-8888-4888-8888-888888888888",
+        tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 742.8,
+        station: "Posto Renascença",
+        liters: 120,
+        fullTank: true,
+        kmCurrent: 123456,
+        date: "2026-12-15",
+      },
+    ],
+  };
+  const records = [
+    { table: "expenses", id: "exp-1" },
+    { table: "fuelings", id: "fuel-1" },
+  ];
+
+  const sendAndGetBatchCard = async () => {
+    render(<BinoChat />);
+    fireEvent.click(
+      screen.getByRole("button", { name: /Abrir o chat do Bino/i }),
+    );
+    fireEvent.change(screen.getByTestId("bino-chat-input"), {
+      target: { value: "Lança o almoço e o diesel" },
+    });
+    fireEvent.click(screen.getByTestId("bino-chat-send"));
+    return screen.findByTestId("bino-batch-card");
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
+    authMock.user = { id: "conta-a" };
+    callBinoChatWithProposalMock.mockReset();
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei os lançamentos para você. Confere aí embaixo:",
+      batchProposal,
+    });
+    confirmBinoBatchMock.mockReset();
+    confirmBinoBatchMock.mockResolvedValue({ records, alreadySaved: false });
+    undoBinoBatchMock.mockReset();
+    undoBinoBatchMock.mockResolvedValue({ removed: 2, alreadyUndone: false });
+    cancelBinoProposalMock.mockReset();
+    cancelBinoProposalMock.mockResolvedValue(undefined);
+    reprocessFuelingsMock.mockReset();
+    reprocessFuelingsMock.mockResolvedValue(undefined);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    callBinoChatWithProposalMock.mockReset();
+    callBinoChatWithProposalMock.mockImplementation(
+      async (text: string, history: unknown, signal?: AbortSignal) => ({
+        reply: signal
+          ? await callBinoChatMock(text, history, signal)
+          : await callBinoChatMock(text, history),
+      }),
+    );
+    vi.restoreAllMocks();
+    localStorage.clear();
+    localStorage.setItem("space-truck:bino-media-legal-v12", "1");
+  });
+
+  it("confirmar edita, salva o lote, recalcula o abastecimento e desfaz inteiro", async () => {
+    const card = await sendAndGetBatchCard();
+    fireEvent.change(within(card).getByTestId("bino-batch-value-1"), {
+      target: { value: "90,50" },
+    });
+    fireEvent.click(within(card).getByTestId("bino-batch-confirm"));
+
+    expect(
+      await within(card).findByText("Lançados na viagem"),
+    ).toBeInTheDocument();
+    expect(confirmBinoBatchMock).toHaveBeenCalledTimes(1);
+    const sent = confirmBinoBatchMock.mock.calls[0][0];
+    expect(sent.version).toBe(2);
+    expect(sent.items[0].value).toBe(90.5);
+    expect(sent.items[1]).toEqual(batchProposal.items[1]);
+    expect(reprocessFuelingsMock).toHaveBeenCalledWith({
+      userId: "conta-a",
+      tripId,
+    });
+
+    fireEvent.click(within(card).getByTestId("bino-batch-undo"));
+    expect(await within(card).findByText("Desfeito")).toBeInTheDocument();
+    expect(undoBinoBatchMock).toHaveBeenCalledWith(records);
+    expect(reprocessFuelingsMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("cancelar registra a chave do lote e não lança nada", async () => {
+    const card = await sendAndGetBatchCard();
+    fireEvent.click(within(card).getByTestId("bino-batch-cancel"));
+    expect(await within(card).findByText("Cancelado")).toBeInTheDocument();
+    expect(cancelBinoProposalMock).toHaveBeenCalledWith(
+      batchProposal.idempotencyKey,
+    );
+    expect(confirmBinoBatchMock).not.toHaveBeenCalled();
+  });
+
+  it("erro incerto ao confirmar mantém o lote sem cancelar", async () => {
+    confirmBinoBatchMock.mockRejectedValue(
+      new BinoChatError(
+        "Não sei se esses lançamentos chegaram. Toca em tentar de novo — se já tiver lançado, não lança duas vezes.",
+      ),
+    );
+    const card = await sendAndGetBatchCard();
+    fireEvent.click(within(card).getByTestId("bino-batch-confirm"));
+    expect(
+      await within(card).findByTestId("bino-batch-error"),
+    ).toHaveTextContent(/Não sei se esses lançamentos chegaram/);
+    expect(
+      within(card).queryByTestId("bino-batch-cancel"),
+    ).not.toBeInTheDocument();
+    expect(within(card).getByTestId("bino-batch-confirm")).toHaveTextContent(
+      "Tentar de novo",
+    );
   });
 });

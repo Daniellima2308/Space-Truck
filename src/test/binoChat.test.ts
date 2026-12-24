@@ -16,8 +16,10 @@ import {
   isValidBinoImagePayload,
   scaledImageDimensions,
   callBinoChatWithProposal,
+  confirmBinoBatch,
   confirmBinoProposal,
   confirmBinoSkill,
+  editBinoBatchItem,
   clearAllBinoConversations,
   clearPendingBinoMessages,
   clearPendingBinoMessagesForChat,
@@ -42,6 +44,8 @@ import {
   markPendingBinoMessageManualOnly,
   markBinoAsUsed,
   queueBinoMessage,
+  parseBinoBatchProposal,
+  parseBinoBatchValueText,
   parseBinoProposal,
   parseBinoSkillProposal,
   parseBinoTripSummary,
@@ -55,8 +59,10 @@ import {
   saveBinoHistory,
   searchBinoConversations,
   titleFromMessage,
+  undoBinoBatch,
   undoBinoRecord,
   undoBinoSkill,
+  type BinoBatchProposal,
   type BinoChatMessage,
   type BinoProposal,
   type BinoSkillProposal,
@@ -2355,5 +2361,375 @@ describe("voz do Bino: bip e parse nas bordas", () => {
     const fresh = await import("@/lib/binoChat");
     expect(fresh.playBinoPxBeep()).toBe(false);
     expect(() => fresh.primeBinoPxBeep()).not.toThrow();
+  });
+});
+
+describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
+  const tripId = "11111111-1111-4111-8111-111111111111";
+  const batch: BinoBatchProposal = {
+    idempotencyKey: "66666666-6666-4666-8666-666666666666",
+    tripId,
+    tripLabel: "Osório → São Paulo",
+    version: 1,
+    items: [
+      {
+        kind: "despesa",
+        idempotencyKey: "77777777-7777-4777-8777-777777777777",
+        tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 85,
+        category: "alimentacao",
+        categoryLabel: "Alimentação",
+        description: "Almoço no posto",
+        date: "2026-12-15",
+      },
+      {
+        kind: "abastecimento",
+        idempotencyKey: "88888888-8888-4888-8888-888888888888",
+        tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 742.8,
+        station: "Posto Renascença",
+        liters: 120,
+        date: "2026-12-15",
+      },
+      {
+        kind: "frete",
+        idempotencyKey: "99999999-9999-4999-8999-999999999999",
+        tripId,
+        tripLabel: "Osório → São Paulo",
+        value: 4500,
+        origin: "Osório, RS",
+        destination: "São Paulo, SP",
+        date: "2026-12-15",
+      },
+    ],
+  };
+  const records = [
+    { table: "expenses", id: "exp-1" },
+    { table: "fuelings", id: "fuel-1" },
+    { table: "freights", id: "freight-1" },
+  ];
+
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("parse aceita lote válido, tira campo estranho e fixa o nome da viagem do lote", () => {
+    const parsed = parseBinoBatchProposal({
+      ...batch,
+      campoEstranho: "sai fora",
+      items: batch.items.map((item) => ({
+        ...item,
+        tripLabel: "nome torto do item",
+        outroCampo: 1,
+      })),
+    });
+    expect(parsed).toEqual(batch);
+  });
+
+  it("parse recusa lote torto inteiro, nunca pela metade", () => {
+    const item = batch.items[0];
+    const invalidos: unknown[] = [
+      null,
+      "lote",
+      { ...batch, items: [item] },
+      {
+        ...batch,
+        items: [
+          ...batch.items,
+          { ...item, idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" },
+          { ...item, idempotencyKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb" },
+          { ...item, idempotencyKey: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" },
+        ],
+      },
+      { ...batch, version: 0 },
+      { ...batch, version: 1.5 },
+      { ...batch, version: "1" },
+      { ...batch, idempotencyKey: "lote-1" },
+      { ...batch, tripId: "viagem-1" },
+      { ...batch, tripLabel: "  " },
+      { ...batch, items: "itens" },
+      // Item de outra viagem.
+      {
+        ...batch,
+        items: [
+          item,
+          {
+            ...batch.items[1],
+            tripId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+          },
+        ],
+      },
+      // Chave repetida entre itens.
+      { ...batch, items: [item, { ...batch.items[1], idempotencyKey: item.idempotencyKey }] },
+      // Chave do item igual à do lote.
+      {
+        ...batch,
+        items: [item, { ...batch.items[1], idempotencyKey: batch.idempotencyKey }],
+      },
+      // Item inválido por si (valor).
+      { ...batch, items: [item, { ...batch.items[1], value: -1 }] },
+      { ...batch, items: [item, null] },
+    ];
+    for (const invalido of invalidos) {
+      expect(parseBinoBatchProposal(invalido)).toBeUndefined();
+    }
+    // Nos limites 2 e 5 passa.
+    expect(
+      parseBinoBatchProposal({ ...batch, items: batch.items.slice(0, 2) }),
+    ).toBeDefined();
+  });
+
+  it("valor digitado em pt-BR simples vira número; torto bloqueia", () => {
+    expect(parseBinoBatchValueText("85")).toBe(85);
+    expect(parseBinoBatchValueText("85,5")).toBe(85.5);
+    expect(parseBinoBatchValueText("1.234,56")).toBe(1234.56);
+    expect(parseBinoBatchValueText("1.234")).toBe(1234);
+    expect(parseBinoBatchValueText("1234.56")).toBe(1234.56);
+    expect(parseBinoBatchValueText("R$ 85,00")).toBe(85);
+    for (const torto of ["", "abc", "0", "0,00", "-85", "85,123", "1.2.3,4", "1.000.001"]) {
+      expect(parseBinoBatchValueText(torto)).toBeUndefined();
+    }
+  });
+
+  it("editar um item preserva os demais, sobe a version e não toca o original", () => {
+    const edited = editBinoBatchItem(batch, batch.items[1].idempotencyKey, {
+      value: 700,
+      fullTank: true,
+      kmCurrent: 123456,
+    });
+    expect(edited?.version).toBe(2);
+    expect(edited?.items[0]).toEqual(batch.items[0]);
+    expect(edited?.items[2]).toEqual(batch.items[2]);
+    expect(edited?.items[1]).toMatchObject({
+      value: 700,
+      fullTank: true,
+      kmCurrent: 123456,
+    });
+    expect(batch.version).toBe(1);
+    expect(batch.items[1].value).toBe(742.8);
+    // Edição torta não vira lote.
+    expect(
+      editBinoBatchItem(batch, batch.items[0].idempotencyKey, { fullTank: true }),
+    ).toBeUndefined();
+    expect(
+      editBinoBatchItem(batch, batch.items[0].idempotencyKey, { value: 0 }),
+    ).toBeUndefined();
+    expect(
+      editBinoBatchItem(batch, batch.items[1].idempotencyKey, { kmCurrent: 1.5 }),
+    ).toBeUndefined();
+    expect(editBinoBatchItem(batch, "sem-chave", { value: 10 })).toBeUndefined();
+  });
+
+  it("resposta traz o lote; com cartão único ou habilidade, o lote sai", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Montei os lançamentos.", batchProposal: batch },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Lança tudo", [])).resolves.toEqual({
+      reply: "Montei os lançamentos.",
+      batchProposal: batch,
+    });
+
+    const proposal = batch.items[0];
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Um só.", proposal, batchProposal: batch },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Oi", [])).resolves.toEqual({
+      reply: "Um só.",
+      proposal,
+    });
+
+    const skillProposal: BinoSkillProposal = {
+      name: "abrir_viagem",
+      idempotencyKey: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      vehicleId: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      vehicleLabel: "1513 · placa do caminhão",
+    };
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Abre aí.", skillProposal, batchProposal: batch },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Oi", [])).resolves.toEqual({
+      reply: "Abre aí.",
+      skillProposal,
+    });
+  });
+
+  it("áudio e foto também devolvem o lote", async () => {
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        reply: "Montei os lançamentos.",
+        transcript: "Lança tudo",
+        batchProposal: batch,
+      },
+      error: null,
+    });
+    await expect(
+      callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []),
+    ).resolves.toMatchObject({ batchProposal: batch });
+
+    invokeMock.mockResolvedValue({
+      data: { ok: true, reply: "Li a nota.", batchProposal: batch },
+      error: null,
+    });
+    await expect(
+      callBinoImage({ data: "AAAA", mimeType: "image/jpeg" }, "Lança", []),
+    ).resolves.toMatchObject({ batchProposal: batch });
+  });
+
+  it("confirmar chama confirmar_lote com o lote exibido e devolve registros na ordem", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, records, alreadySaved: true },
+      error: null,
+    });
+    await expect(confirmBinoBatch(batch)).resolves.toEqual({
+      records,
+      alreadySaved: true,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: { action: "confirmar_lote", batchProposal: batch },
+    });
+  });
+
+  it("confirmar com registros faltando é resultado desconhecido, nunca salvo pela metade", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, records: records.slice(0, 2) },
+      error: null,
+    });
+    await expect(confirmBinoBatch(batch)).rejects.toMatchObject({
+      message: expect.stringContaining("Não sei se esses lançamentos chegaram"),
+    });
+    // Lote torto nem sai do celular.
+    invokeMock.mockClear();
+    await expect(
+      confirmBinoBatch({ ...batch, version: 0 }),
+    ).rejects.toMatchObject({ reasonCode: "proposta_invalida" });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("desfazer chama desfazer_lote com os registros guardados", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, removed: 3 },
+      error: null,
+    });
+    await expect(undoBinoBatch(records)).resolves.toEqual({
+      removed: 3,
+      alreadyUndone: false,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: { action: "desfazer_lote", records },
+    });
+
+    invokeMock.mockResolvedValue({
+      data: { ok: true, removed: 0, alreadyUndone: true },
+      error: null,
+    });
+    await expect(undoBinoBatch(records)).resolves.toEqual({
+      removed: 0,
+      alreadyUndone: true,
+    });
+
+    // Resposta fora do contrato não finge que desfez.
+    invokeMock.mockResolvedValue({
+      data: { ok: true, removed: 99 },
+      error: null,
+    });
+    await expect(undoBinoBatch(records)).rejects.toMatchObject({
+      message: expect.stringContaining("Não sei se desfiz esses lançamentos"),
+    });
+    invokeMock.mockClear();
+    await expect(undoBinoBatch([records[0]])).rejects.toMatchObject({
+      message: expect.stringContaining("Não achei esses lançamentos"),
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("lote guardado volta da conversa; salvando preso e salvo sem registros viram erro seguro", () => {
+    const chat = createBinoConversation({
+      id: "m1",
+      role: "user",
+      text: "Lança tudo",
+      createdAt: "2026-12-15T00:00:00.000Z",
+    });
+    chat.messages.push(
+      {
+        id: "m2",
+        role: "bino",
+        text: "Montei.",
+        createdAt: "2026-12-15T00:01:00.000Z",
+        batchProposal: batch,
+        proposalStatus: "salvo",
+        savedRecords: records,
+      },
+      {
+        id: "m3",
+        role: "bino",
+        text: "E esse?",
+        createdAt: "2026-12-15T00:02:00.000Z",
+        batchProposal: {
+          ...batch,
+          idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        },
+        proposalStatus: "salvando",
+      },
+      {
+        id: "m4",
+        role: "bino",
+        text: "Salvo sem prova",
+        createdAt: "2026-12-15T00:03:00.000Z",
+        batchProposal: {
+          ...batch,
+          idempotencyKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        },
+        proposalStatus: "salvo",
+        savedRecords: records.slice(0, 1),
+      },
+      {
+        id: "m5",
+        role: "bino",
+        text: "Dois cartões guardados",
+        createdAt: "2026-12-15T00:04:00.000Z",
+        proposal: batch.items[0],
+        batchProposal: batch,
+        proposalStatus: "pendente",
+      },
+      {
+        id: "m6",
+        role: "bino",
+        text: "Desfeito",
+        createdAt: "2026-12-15T00:05:00.000Z",
+        batchProposal: {
+          ...batch,
+          idempotencyKey: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        },
+        proposalStatus: "desfeito",
+        savedRecords: records,
+      },
+    );
+    saveBinoConversations("conta-a", [chat]);
+    const [saved] = listBinoConversations("conta-a");
+    expect(saved.messages[1]).toMatchObject({
+      batchProposal: batch,
+      proposalStatus: "salvo",
+      savedRecords: records,
+    });
+    expect(saved.messages[2].proposalStatus).toBe("erro");
+    expect(saved.messages[2].proposalUncertain).toBe(true);
+    expect(saved.messages[2].proposalError).toContain("não lança duas vezes");
+    expect(saved.messages[3].proposalStatus).toBe("erro");
+    expect(saved.messages[3].proposalUncertain).toBe(true);
+    expect(saved.messages[3].savedRecords).toBeUndefined();
+    // Um cartão por resposta também no histórico: o único fica.
+    expect(saved.messages[4].proposal).toEqual(batch.items[0]);
+    expect(saved.messages[4].batchProposal).toBeUndefined();
+    expect(saved.messages[5]).toMatchObject({
+      proposalStatus: "desfeito",
+      savedRecords: records,
+    });
   });
 });
