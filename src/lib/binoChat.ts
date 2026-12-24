@@ -857,9 +857,14 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
   }
   const isSkill = Boolean(skillProposal);
   const isBatch = Boolean(batchProposal);
+  // Rascunho guardado antes de existir batchDraftsKey continua
+  // valendo (mesma mensagem, mesmo lote); chave presente e de outro
+  // lote é que descarta, para edição não atravessar cartão trocado.
   const batchDrafts = batchProposal &&
-      typeof message.batchDraftsKey === "string" &&
-      message.batchDraftsKey.toLowerCase() === batchProposal.idempotencyKey
+      (message.batchDraftsKey === undefined ||
+        (typeof message.batchDraftsKey === "string" &&
+          message.batchDraftsKey.toLowerCase() ===
+            batchProposal.idempotencyKey))
     ? parseBinoBatchDrafts(message.batchDrafts, batchProposal.items.length)
     : undefined;
   const cardFields: Partial<BinoChatMessage> = {

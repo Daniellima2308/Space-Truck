@@ -1472,7 +1472,8 @@ export function BinoBatchProposalCard({
 }) {
   const batch = message.batchProposal;
   const usableDrafts = batch &&
-      message.batchDraftsKey === batch.idempotencyKey &&
+      (message.batchDraftsKey === undefined ||
+        message.batchDraftsKey === batch.idempotencyKey) &&
       message.batchDrafts?.length === batch.items.length
     ? message.batchDrafts
     : undefined;

@@ -2522,10 +2522,22 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
       editBinoBatchItem(batch, batch.items[1].idempotencyKey, { kmCurrent: 1.5 }),
     ).toBeUndefined();
     expect(editBinoBatchItem(batch, "sem-chave", { value: 10 })).toBeUndefined();
+    // Caixa alta de verdade: chave com letras hexadecimais.
+    const batchComLetras: BinoBatchProposal = {
+      ...batch,
+      items: batch.items.map((item, index) => ({
+        ...item,
+        idempotencyKey: [
+          "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+          "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+          "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        ][index],
+      })),
+    };
     expect(
       editBinoBatchItem(
-        batch,
-        batch.items[0].idempotencyKey.toUpperCase(),
+        batchComLetras,
+        batchComLetras.items[0].idempotencyKey.toUpperCase(),
         { value: 95 },
       )?.items[0].value,
     ).toBe(95);
@@ -2784,6 +2796,24 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
         proposalStatus: "pendente",
       },
       {
+        // Rascunho guardado antes de existir batchDraftsKey: a
+        // edição do motorista não pode sumir na atualização.
+        id: "m8",
+        role: "bino",
+        text: "Editado na versão anterior",
+        createdAt: "2026-12-15T00:07:00.000Z",
+        batchProposal: {
+          ...batch,
+          idempotencyKey: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+        },
+        batchDrafts: [
+          { valueText: "91,00", kmText: "" },
+          { valueText: "700,00", fullTank: false, kmText: "" },
+          { valueText: "4500,00", kmText: "" },
+        ],
+        proposalStatus: "pendente",
+      },
+      {
         id: "m6",
         role: "bino",
         text: "Desfeito",
@@ -2818,7 +2848,15 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
     expect(saved.messages[4].proposal).toEqual(batch.items[0]);
     expect(saved.messages[4].batchProposal).toBeUndefined();
     expect(saved.messages[5].batchDrafts).toBeUndefined();
-    expect(saved.messages[6]).toMatchObject({
+    expect(saved.messages[6].batchDrafts).toEqual([
+      { valueText: "91,00", kmText: "" },
+      { valueText: "700,00", fullTank: false, kmText: "" },
+      { valueText: "4500,00", kmText: "" },
+    ]);
+    expect(saved.messages[6].batchDraftsKey).toBe(
+      "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    );
+    expect(saved.messages[7]).toMatchObject({
       proposalStatus: "desfeito",
       savedRecords: records,
     });
