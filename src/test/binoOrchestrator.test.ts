@@ -387,6 +387,53 @@ describe("orquestrador: lote e simulação", () => {
     expect(parsed.intent.launch).toEqual(parsed.intent.launches[0]);
   });
 
+  it("kind omitido normaliza por categoria, posto e descrição fechada", () => {
+    const parsed = parseStructuredIntent(JSON.stringify({
+      reply: "Montei os lançamentos para você conferir.",
+      intent: {
+        kind: "montar_lancamento",
+        launch: null,
+        launches: [
+          { ...launch(45, "alimentacao"), kind: null },
+          { ...launch(30, "pedagio"), kind: null },
+          { ...launch(300, null), kind: null, station: "Posto Ipiranga da 116" },
+          { ...launch(60, null), kind: null, description: "almoço" },
+          { ...launch(10, null), kind: null, description: "coisa" },
+          { ...launch(500, null), kind: null, liters: 80 },
+          {
+            ...launch(4000, null),
+            kind: null,
+            origin: "Osório",
+            destination: "São Paulo",
+          },
+          { ...launch(60, null), kind: null, description: "não foi almoço, foi pedágio" },
+          { ...launch(300, null), kind: null, description: "óleo diesel" },
+          // Negação bloqueia também o fallback de abastecimento:
+          // "não foi diesel" nunca vira abastecimento pelo diesel negado.
+          { ...launch(45, null), kind: null, description: "não foi diesel, foi pedágio" },
+          { ...launch(345, null), kind: null, description: "diesel e pedágio" },
+        ],
+        simulation: null,
+        question: null,
+      },
+    }));
+    expect(parsed.intent.launches.map((item) => item.kind)).toEqual([
+      "despesa",
+      "despesa",
+      "abastecimento",
+      "despesa",
+      null,
+      "abastecimento",
+      "frete",
+      null,
+      "abastecimento",
+      null,
+      null,
+    ]);
+    expect(parsed.intent.launches[3].category).toBe("alimentacao");
+    expect(parsed.intent.launches[9].category).toBeNull();
+  });
+
   it("launch único antigo vira launches de um item", () => {
     const parsed = parseStructuredIntent(JSON.stringify({
       reply: "Montei a proposta para você conferir.",

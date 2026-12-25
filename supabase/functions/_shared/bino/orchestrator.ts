@@ -197,6 +197,63 @@ function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
     destination: cleanText(record.destination, 80),
     date,
   };
+  // O modelo às vezes omite kind mesmo com o restante inequívoco
+  // (prova real da PR 4A: alimentação e pedágio com categoria, sem
+  // tipo). Normalizar só com sinal fechado: categoria de despesa,
+  // posto/litros de abastecimento ou origem+destino de frete.
+  // Sem sinal fechado, kind continua null e o código pergunta.
+  if (!launch.kind) {
+    const expenseCategories = [
+      "manutencao",
+      "pedagio",
+      "estacionamento",
+      "alimentacao",
+      "hospedagem",
+      "multa",
+      "outros",
+    ];
+    if (launch.category && expenseCategories.includes(launch.category)) {
+      launch.kind = "despesa";
+    } else if (launch.station || launch.liters !== null) {
+      launch.kind = "abastecimento";
+    } else if (launch.origin && launch.destination) {
+      launch.kind = "frete";
+    } else if (launch.description) {
+      const description = launch.description
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+      const categoryByDescription: Array<[RegExp, string]> = [
+        [/\b(almoco|janta|jantar|cafe|comida|alimentacao|marmita|lanche)\b/, "alimentacao"],
+        [/\b(pedagio)\b/, "pedagio"],
+        [/\b(hotel|hospedagem|pernoite|pousada)\b/, "hospedagem"],
+        [/\b(estacionamento)\b/, "estacionamento"],
+        [/\b(multa)\b/, "multa"],
+        [/\b(manutencao|oficina|borracharia|pneu|freio|oleo|peca)\b/, "manutencao"],
+      ];
+      // Negação ou mais de uma categoria na descrição é ambíguo:
+      // não inferir (o código pergunta). "Óleo diesel" é
+      // abastecimento, nunca manutenção por "óleo". A ambiguidade
+      // bloqueia também o fallback de abastecimento: "não foi
+      // diesel, foi pedágio" nunca vira abastecimento pelo "diesel"
+      // negado, e "diesel e pedágio" não escolhe um lado sozinho.
+      const matches = categoryByDescription.filter(([pattern]) =>
+        pattern.test(description.replace(/oleo diesel/g, "diesel"))
+      );
+      const hasNegation = /\b(nao|nunca|sem)\b/.test(description);
+      const hasFuelingWord = /\b(diesel|abastecimento|abasteci)\b/
+        .test(description);
+      const matched = !hasNegation && !hasFuelingWord && matches.length === 1
+        ? matches[0]
+        : undefined;
+      if (matched) {
+        launch.kind = "despesa";
+        launch.category ??= matched[1];
+      } else if (!hasNegation && matches.length === 0 && hasFuelingWord) {
+        launch.kind = "abastecimento";
+      }
+    }
+  }
   if (invalidFields.length) launch.invalidFields = invalidFields;
   return launch;
 }
@@ -378,7 +435,7 @@ export function buildOrchestratorPrompt(input: OrchestratorTurnInput): string {
     channelRule,
     "Responda somente com JSON válido neste formato:",
     '{"reply":"resposta curta em português do Brasil, somente com você","intent":{"kind":"conversa|montar_lancamento|corrigir_ou_desfazer|gerir_viagem|consultar_viagem_e_financeiro|simular_frete|atendimento_humano|pergunta","launch":null,"launches":[],"simulation":null,"question":null}}',
-    "Quando a intenção for montar_lancamento, preencha launches com todos os lançamentos pedidos de uma vez, de 1 a 5 itens, na ordem falada, e repita o primeiro item em launch. Cada item deve ter kind, value, category, description, station, liters, fullTank, kmCurrent, origin, destination e date. Campo não informado fica null. Categoria de despesa só pode ser manutencao, pedagio, estacionamento, alimentacao, hospedagem, multa ou outros; despesa sem motivo claro fica com category null, nunca invente outros nem descarte o item, porque o sistema pergunta o motivo preservando os valores dos demais itens. Se a pergunta anterior listou itens e o motorista respondeu o que faltava, reemita todos os itens na mesma ordem e com os mesmos valores, só completando o que ele respondeu. Em station, preserve o nome completo do posto como o motorista informou, inclusive a palavra Posto e nomes compostos; sem a palavra posto, use o nome informado, como Graal ou Rede Sim. Nunca use quilômetro histórico, nunca assuma tanque parcial ou cheio e nunca bloqueie a proposta só porque quilômetro, litros ou tipo de tanque faltam; apenas indique de forma curta que ele pode complementar antes de confirmar se quiser.",
+    "Quando a intenção for montar_lancamento, preencha launches com todos os lançamentos pedidos de uma vez, de 1 a 5 itens, na ordem falada, e repita o primeiro item em launch. Cada item deve ter kind, value, category, description, station, liters, fullTank, kmCurrent, origin, destination e date. Campo não informado fica null. Categoria de despesa só pode ser manutencao, pedagio, estacionamento, alimentacao, hospedagem, multa ou outros; despesa sem motivo claro fica com category null, nunca invente outros nem descarte o item, porque o sistema pergunta o motivo preservando os valores dos demais itens. Se a pergunta anterior listou itens e o motorista respondeu o que faltava, reemita todos os itens na mesma ordem e com os mesmos valores, só completando o que ele respondeu, preservando exatamente kind, category, description, station, liters, fullTank, kmCurrent, origin, destination e date já informados — km e tanque informados nunca caem na reemissão. Em station, preserve o nome completo do posto como o motorista informou, inclusive a palavra Posto e nomes compostos; sem a palavra posto, use o nome informado, como Graal ou Rede Sim. Nunca use quilômetro histórico, nunca assuma tanque parcial ou cheio e nunca bloqueie a proposta só porque quilômetro, litros ou tipo de tanque faltam; apenas indique de forma curta que ele pode complementar antes de confirmar se quiser.",
     "Quando a intenção for simular_frete, preencha simulation com freightValue, distanceKm, tollValue, dieselPrice, averageKmPerLiter e commissionPercent somente com o que o motorista informou nesta conversa; campo não informado fica null, e zero só quando ele disser que não tem pedágio ou comissão. Não calcule o resultado na resposta e não copie média nem comissão do contexto vivo para simulation: quem calcula é o código, usando a média e a comissão reais quando o motorista não informar. Simulação não lança nada.",
     "Consulta de categorias, últimos lançamentos, saldo ou média é consultar_viagem_e_financeiro: responda somente com o contexto vivo, sem prometer cartão, botão ou resumo visual, porque consulta não monta proposta nenhuma.",
     "Nunca prometa cartão, resumo visual ou botão de confirmação na resposta: quem mostra isso é o sistema somente quando a proposta for validada. Nunca diga que salvou, lançou ou gravou algo. Escrita só acontece depois da confirmação do motorista e da validação do código.",

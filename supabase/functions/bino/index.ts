@@ -6406,6 +6406,147 @@ export function structuredExpenseCategoryQuestion(
  * lote inteiro. Item incompleto nunca é descartado em silêncio nem
  * vira valor inventado.
  */
+/**
+ * Na reemissão depois da pergunta do que falta, o modelo já derrubou
+ * km do abastecimento que o motorista tinha informado (prova real
+ * da PR 4A). Preservação determinística: só quando a última fala do
+ * Bino foi a pergunta de lançamento incompleto, relê a mensagem do
+ * motorista imediatamente anterior a ela e completa km/tanque que
+ * faltarem no único abastecimento do lote. Ambíguo não completa.
+ */
+export function preserveFuelingFieldsFromHistory(
+  intent: BinoStructuredIntent,
+  history: BinoHistoryMessage[],
+  currentMessage = "",
+): void {
+  if (intent.kind !== "montar_lancamento") return;
+  // Continuidade: resposta da pergunta é curta e sem valor novo.
+  // Pedido novo de lançamento (verbo de lançar ou dinheiro na fala)
+  // nunca herda km/tanque do lote abandonado.
+  const current = normalizeForRules(currentMessage);
+  const hasLaunchVerb =
+    /\b(lanca|lancar|abasteci|abastecer|gastei|paguei|registra|anota)\b/
+      .test(current);
+  const launches = structuredLaunches(intent);
+  const allFuelings = launches.filter((launch) =>
+    launch.kind === "abastecimento"
+  );
+  // Ambíguo não completa: com dois abastecimentos, o km da fala
+  // original pode ser de qualquer um deles.
+  if (allFuelings.length !== 1) return;
+  const fueling = allFuelings[0];
+  if (fueling.kmCurrent !== null && fueling.fullTank !== null) return;
+  const isLaunchQuestion = (text: string) =>
+    text.includes("Não montei o lote incompleto") ||
+    text.startsWith("Pra montar") ||
+    (text.startsWith("Anotei os lançamentos:") &&
+      (text.includes("Pra montar o lote inteiro") ||
+        text.includes("foi gasto com o quê?") ||
+        text.includes("foram gastos com o quê?")));
+  let questionIndex = history.map((message) => message.role)
+    .lastIndexOf("bino");
+  if (questionIndex < 1 || !isLaunchQuestion(history[questionIndex].text)) {
+    return;
+  }
+  // Cadeia de perguntas: a mensagem original é a anterior à primeira
+  // pergunta da sequência, não a resposta curta mais recente.
+  // Continuidade pelos valores: se os valores do lote reemitido são
+  // os mesmos citados na pergunta, é resposta dela — mesmo citando
+  // dinheiro ("os 45 reais foram de almoço"). Verbo de lançar com
+  // valores diferentes é pedido novo e não herda nada.
+  const questionValues = [...history[questionIndex].text.matchAll(
+    /R\$\s*([\d.]+,\d{2})/g,
+  )].map((match) =>
+    Number(match[1].replace(/\./g, "").replace(",", "."))
+  );
+  if (questionValues.length === 0) {
+    // Pergunta sem valores citados (item único): os valores da
+    // mensagem original do motorista são a referência de continuidade.
+    const originalUser = [...history.slice(0, questionIndex)].reverse()
+      .find((message) => message.role === "user");
+    for (
+      const match of (originalUser?.text ?? "").matchAll(
+        /\b(\d+(?:\.\d{3})*(?:,\d{2})?)\s*(?:reais|real)\b/gi,
+      )
+    ) {
+      questionValues.push(
+        Number(match[1].replace(/\./g, "").replace(",", ".")),
+      );
+    }
+  }
+  const intentValues = launches.map((launch) => launch.value)
+    .filter((value): value is number => value !== null);
+  const continuesBatch = questionValues.length > 0 &&
+    intentValues.length > 0 &&
+    intentValues.every((value) =>
+      questionValues.some((questionValue) =>
+        Math.abs(questionValue - value) < 0.005
+      )
+    );
+  if (hasLaunchVerb && !continuesBatch) return;
+  const chainUserTexts: string[] = [];
+  let original: BinoHistoryMessage | null = null;
+  while (questionIndex >= 1) {
+    const userIndex = history.slice(0, questionIndex)
+      .map((message) => message.role).lastIndexOf("user");
+    if (userIndex < 0) return;
+    original = history[userIndex];
+    chainUserTexts.push(original.text);
+    const previousBinoIndex = history.slice(0, userIndex)
+      .map((message) => message.role).lastIndexOf("bino");
+    if (
+      previousBinoIndex < 0 ||
+      !isLaunchQuestion(history[previousBinoIndex].text)
+    ) break;
+    questionIndex = previousBinoIndex;
+  }
+  if (!original) return;
+  // Último valor explícito da cadeia manda: correção dita numa
+  // resposta intermediária vence a mensagem original — mas só se a
+  // resposta for claramente do abastecimento (menciona diesel,
+  // abastecimento, tanque ou painel, ou corrige o item dele).
+  // Resposta sobre outro item citando km de rodovia ("item 2 foi
+  // pedágio no km 150 da BR-101") não substitui o km original.
+  // A mensagem original é o pedido em si e continua valendo sempre.
+  const fuelingItemNumber = launches.indexOf(fueling) + 1;
+  const clearlyFueling = (text: string): boolean => {
+    const normalized = normalizeForRules(text);
+    if (/\b(diesel|abastec\w*|tanque|painel)\b/.test(normalized)) {
+      return true;
+    }
+    return new RegExp(
+      `\\b(corrige|correcao|corrigir|muda|troca)\\b[^.]*\\bitem\\s*${fuelingItemNumber}\\b`,
+    ).test(normalized);
+  };
+  const trustedTexts = chainUserTexts.filter((text, index) =>
+    index === chainUserTexts.length - 1 || clearlyFueling(text)
+  );
+  if (fueling.kmCurrent === null) {
+    for (const text of trustedTexts) {
+      // Km de rodovia não é km do painel: remove só esse trecho e
+      // mantém uma correção de odômetro dita na mesma resposta.
+      const withoutRoadMarker = text.replace(
+        /\bkm\s*[\d.]+\s+(?:da|de|na|no)\s+(?:br[- ]?\d+|rodovia|estrada)\b/gi,
+        " ",
+      );
+      const km = extractKmCurrent(withoutRoadMarker);
+      if (km !== undefined) {
+        fueling.kmCurrent = km;
+        break;
+      }
+    }
+  }
+  if (fueling.fullTank === null) {
+    for (const text of trustedTexts) {
+      const fullTank = extractFullTank(normalizeForRules(text));
+      if (fullTank !== undefined) {
+        fueling.fullTank = fullTank;
+        break;
+      }
+    }
+  }
+}
+
 export function structuredLaunchQuestion(
   intent: BinoStructuredIntent,
 ): string | null {
@@ -7632,6 +7773,7 @@ export async function handleRequest(req: Request): Promise<Response> {
           turn.reply = simulationReplyFromIntent(turn.intent, context) ??
             turn.reply;
         } else if (turn.intent.kind === "montar_lancamento") {
+          preserveFuelingFieldsFromHistory(turn.intent, sanitizedHistory, sanitized.text);
           const launchQuestion = structuredLaunchQuestion(turn.intent);
           if (launchQuestion) {
             // Item incompleto não monta lote pela metade: a

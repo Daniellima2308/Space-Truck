@@ -64,6 +64,7 @@ import {
   parseMoneyValue,
   parseTankLevelQuestion,
   proposalFromStructuredIntent,
+  preserveFuelingFieldsFromHistory,
   proposalsFromStructuredIntent,
   simulationReplyFromIntent,
   structuredExpenseCategoryQuestion,
@@ -6691,6 +6692,133 @@ Deno.test("lote: um item é cartão simples, vários viram batchProposal", () =>
     ),
     null,
   );
+});
+
+Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {
+  const intent = batchIntent([
+    structuredLaunch({ value: 45, category: "alimentacao" }),
+    structuredLaunch({
+      kind: "abastecimento",
+      value: 300,
+      category: null,
+      station: "Posto Ipiranga da 116",
+    }),
+  ]);
+  preserveFuelingFieldsFromHistory(intent, [
+    {
+      role: "user",
+      text: "lança 45 de almoço e 300 de diesel no Posto Ipiranga da 116, tanque cheio, km 201900",
+    },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos. O item 1 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+  ]);
+  assertEquals(intent.launches[1].kmCurrent, 201900);
+  assertEquals(intent.launches[1].fullTank, true);
+  // Sem a pergunta anterior, nada é completado por histórico solto.
+  const solto = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(solto, [
+    { role: "user", text: "km 201900 tanque cheio" },
+    { role: "bino", text: "Beleza." },
+  ]);
+  assertEquals(solto.launches[0].kmCurrent, null);
+  assertEquals(solto.launches[0].fullTank, null);
+  // Dois abastecimentos: ambíguo, não herda km do outro item.
+  const dois = batchIntent([
+    structuredLaunch({
+      kind: "abastecimento", value: 300, category: null, kmCurrent: 201900,
+    }),
+    structuredLaunch({ kind: "abastecimento", value: 200, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(dois, [
+    { role: "user", text: "300 de diesel tanque cheio km 201900 e 200 de diesel" },
+    { role: "bino", text: "Anotei os lançamentos: item 1. Pra montar o lote inteiro sem descartar item nenhum, me fala o tipo do item 2." },
+  ], "despesa");
+  assertEquals(dois.launches[1].kmCurrent, null);
+  assertEquals(dois.launches[1].fullTank, null);
+  // Pedido novo não herda do lote abandonado.
+  const novo = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 200, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(novo, [
+    { role: "user", text: "300 de diesel tanque cheio km 201900" },
+    { role: "bino", text: "Não montei o lote incompleto." },
+  ], "lança 200 reais de diesel");
+  assertEquals(novo.launches[0].kmCurrent, null);
+  assertEquals(novo.launches[0].fullTank, null);
+  // Segunda pergunta da cadeia ainda lê a mensagem original.
+  const cadeia = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(cadeia, [
+    { role: "user", text: "45 e 30 e 300 de diesel tanque cheio km 201900" },
+    { role: "bino", text: "Anotei os lançamentos: itens. Os itens 1 e 2 foram gastos com o quê? Não montei o lote incompleto." },
+    { role: "user", text: "almoço" },
+    { role: "bino", text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto." },
+  ], "pedágio");
+  assertEquals(cadeia.launches[0].kmCurrent, 201900);
+  // Correção de odômetro na mesma resposta que cita km de rodovia:
+  // só o trecho da rodovia sai, a correção vale.
+  const mista = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(mista, [
+    { role: "user", text: "45 e 300 de diesel tanque cheio km 201900" },
+    { role: "bino", text: "Anotei os lançamentos: itens. O item 1 foi gasto com o quê? Não montei o lote incompleto." },
+    { role: "user", text: "corrige o diesel pra km 202000, tanque parcial; item 2 foi pedágio no km 150 da BR-101" },
+    { role: "bino", text: "Anotei os lançamentos: itens. O item 1 foi gasto com o quê? Não montei o lote incompleto." },
+  ], "almoço");
+  assertEquals(mista.launches[0].kmCurrent, 202000);
+  assertEquals(mista.launches[0].fullTank, false);
+  assertEquals(cadeia.launches[0].fullTank, true);
+  // Resposta intermediária sobre outro item citando km de rodovia
+  // não substitui o km original do abastecimento.
+  const rodovia = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+    structuredLaunch({ value: 45, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(rodovia, [
+    {
+      role: "user",
+      text: "lança 300 de diesel tanque cheio km 201900 e 45 do item 2",
+    },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+    { role: "user", text: "item 2 foi pedágio no km 150 da BR-101" },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+  ], "pedágio");
+  assertEquals(rodovia.launches[0].kmCurrent, 201900);
+  assertEquals(rodovia.launches[0].fullTank, true);
+  // Correção explícita do abastecimento na cadeia vence o original.
+  const correcao = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+    structuredLaunch({ value: 45, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(correcao, [
+    {
+      role: "user",
+      text: "lança 300 de diesel tanque cheio km 201900 e 45 do item 2",
+    },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+    { role: "user", text: "corrige o diesel pra km 202000, tanque parcial" },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+  ], "pedágio");
+  assertEquals(correcao.launches[0].kmCurrent, 202000);
+  assertEquals(correcao.launches[0].fullTank, false);
 });
 
 Deno.test("lote: despesa sem categoria pergunta preservando os valores", () => {
