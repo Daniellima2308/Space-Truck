@@ -6424,11 +6424,9 @@ export function preserveFuelingFieldsFromHistory(
   // Pedido novo de lançamento (verbo de lançar ou dinheiro na fala)
   // nunca herda km/tanque do lote abandonado.
   const current = normalizeForRules(currentMessage);
-  if (
+  const hasLaunchVerb =
     /\b(lanca|lancar|abasteci|abastecer|gastei|paguei|registra|anota)\b/
-      .test(current) ||
-    /r\$|\b\d+(?:[.,]\d+)?\s*(reais|real)\b/.test(current)
-  ) return;
+      .test(current);
   const launches = structuredLaunches(intent);
   const allFuelings = launches.filter((launch) =>
     launch.kind === "abastecimento"
@@ -6452,12 +6450,33 @@ export function preserveFuelingFieldsFromHistory(
   }
   // Cadeia de perguntas: a mensagem original é a anterior à primeira
   // pergunta da sequência, não a resposta curta mais recente.
+  // Continuidade pelos valores: se os valores do lote reemitido são
+  // os mesmos citados na pergunta, é resposta dela — mesmo citando
+  // dinheiro ("os 45 reais foram de almoço"). Verbo de lançar com
+  // valores diferentes é pedido novo e não herda nada.
+  const questionValues = [...history[questionIndex].text.matchAll(
+    /R\$\s*([\d.]+,\d{2})/g,
+  )].map((match) =>
+    Number(match[1].replace(/\./g, "").replace(",", "."))
+  );
+  const intentValues = launches.map((launch) => launch.value)
+    .filter((value): value is number => value !== null);
+  const continuesBatch = questionValues.length > 0 &&
+    intentValues.length > 0 &&
+    intentValues.every((value) =>
+      questionValues.some((questionValue) =>
+        Math.abs(questionValue - value) < 0.005
+      )
+    );
+  if (hasLaunchVerb && !continuesBatch) return;
+  const chainUserTexts: string[] = [];
   let original: BinoHistoryMessage | null = null;
   while (questionIndex >= 1) {
     const userIndex = history.slice(0, questionIndex)
       .map((message) => message.role).lastIndexOf("user");
     if (userIndex < 0) return;
     original = history[userIndex];
+    chainUserTexts.push(original.text);
     const previousBinoIndex = history.slice(0, userIndex)
       .map((message) => message.role).lastIndexOf("bino");
     if (
@@ -6467,12 +6486,25 @@ export function preserveFuelingFieldsFromHistory(
     questionIndex = previousBinoIndex;
   }
   if (!original) return;
+  // Último valor explícito da cadeia manda: correção dita numa
+  // resposta intermediária vence a mensagem original.
   if (fueling.kmCurrent === null) {
-    fueling.kmCurrent = extractKmCurrent(original.text) ?? null;
+    for (const text of chainUserTexts) {
+      const km = extractKmCurrent(text);
+      if (km !== undefined) {
+        fueling.kmCurrent = km;
+        break;
+      }
+    }
   }
   if (fueling.fullTank === null) {
-    fueling.fullTank =
-      extractFullTank(normalizeForRules(original.text)) ?? null;
+    for (const text of chainUserTexts) {
+      const fullTank = extractFullTank(normalizeForRules(text));
+      if (fullTank !== undefined) {
+        fueling.fullTank = fullTank;
+        break;
+      }
+    }
   }
 }
 

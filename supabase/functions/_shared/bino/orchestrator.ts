@@ -231,9 +231,16 @@ function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
         [/\b(multa)\b/, "multa"],
         [/\b(manutencao|oficina|borracharia|pneu|freio|oleo|peca)\b/, "manutencao"],
       ];
-      const matched = categoryByDescription.find(([pattern]) =>
-        pattern.test(description)
+      // Negação ou mais de uma categoria na descrição é ambíguo:
+      // não inferir (o código pergunta). "Óleo diesel" é
+      // abastecimento, nunca manutenção por "óleo".
+      const matches = categoryByDescription.filter(([pattern]) =>
+        pattern.test(description.replace(/oleo diesel/g, "diesel"))
       );
+      const matched = !/\b(nao|nunca|sem)\b/.test(description) &&
+          matches.length === 1
+        ? matches[0]
+        : undefined;
       if (matched) {
         launch.kind = "despesa";
         launch.category ??= matched[1];
