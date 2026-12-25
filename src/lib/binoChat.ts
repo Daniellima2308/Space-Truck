@@ -78,6 +78,23 @@ export interface BinoSavedRecord {
 }
 
 /**
+ * Lote de lançamentos da mesma viagem (2 a 5 itens) que só entra
+ * no app depois que o motorista confirma o cartão inteiro. A
+ * `idempotencyKey` do lote é a identidade da confirmação; cada
+ * item tem a sua própria chave. `version` sobe quando o motorista
+ * edita algum item antes de confirmar, para o servidor nunca
+ * confundir o lote editado com o lote original.
+ */
+export interface BinoBatchProposal {
+  idempotencyKey: string;
+  tripId: string;
+  /** Nome da viagem como aparece na tela (ex.: "Osório → São Paulo"). */
+  tripLabel: string;
+  version: number;
+  items: BinoProposal[];
+}
+
+/**
  * Habilidade que eu montei a partir da conversa e que só entra no
  * app depois que o motorista confirma no cartão — hoje, abrir uma
  * viagem com o veículo escolhido. Mesmo contrato do lançamento:
@@ -118,6 +135,12 @@ export interface BinoTripSummary {
   distanceSource?: "rodada" | "estimada" | null;
   /** Diário de Gastos da viagem, fora do saldo. */
   personalExpensesTotal?: number;
+}
+
+export interface BinoBatchItemDraft {
+  valueText: string;
+  fullTank?: boolean;
+  kmText: string;
 }
 
 export interface BinoChatMessage {
@@ -186,6 +209,17 @@ export interface BinoChatMessage {
    * um cartão de ação.
    */
   skillProposal?: BinoSkillProposal;
+  /**
+   * Lote de lançamentos proposto nesta resposta, com o mesmo ciclo
+   * de confirmação do lançamento único. Uma resposta traz no
+   * máximo um cartão de ação: lote só aparece sem lançamento
+   * único e sem habilidade.
+   */
+  batchProposal?: BinoBatchProposal;
+  /** Edição ainda não confirmada do cartão de lote, por item. */
+  batchDrafts?: BinoBatchItemDraft[];
+  /** Lote ao qual a edição pertence; refazer troca a chave e invalida drafts antigos. */
+  batchDraftsKey?: string;
   /** Resumo visual da viagem nesta resposta. Só leitura, sem estado. */
   summary?: BinoTripSummary;
   proposalStatus?: BinoProposalStatus;
@@ -198,6 +232,8 @@ export interface BinoChatMessage {
    */
   proposalUncertain?: boolean;
   savedRecord?: BinoSavedRecord;
+  /** Registros do lote já lançado, na mesma ordem dos itens, para desfazer. */
+  savedRecords?: BinoSavedRecord[];
   /** Frase simples do último erro do cartão, para mostrar de novo. */
   proposalError?: string;
 }
@@ -325,8 +361,8 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   const destination = cleanProposalText(data.destination, 160);
   return {
     kind: data.kind as BinoProposalKind,
-    idempotencyKey,
-    tripId,
+    idempotencyKey: idempotencyKey.toLowerCase(),
+    tripId: tripId.toLowerCase(),
     tripLabel,
     value,
     ...(category ? { category } : {}),
@@ -339,6 +375,213 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
     ...(origin ? { origin } : {}),
     ...(destination ? { destination } : {}),
     date,
+  };
+}
+
+/**
+ * Confirmação do lote enviada sem resposta confiável: pode ter
+ * lançado tudo. Mesmo caminho honesto do lançamento único —
+ * tentar de novo, porque a idempotencyKey impede lançar em dobro.
+ */
+export const BINO_BATCH_UNKNOWN_NOTICE =
+  "Não sei se esses lançamentos chegaram. Toca em tentar de novo — se já tiver lançado, não lança duas vezes.";
+
+export const BINO_BATCH_MIN_ITEMS = 2;
+export const BINO_BATCH_MAX_ITEMS = 5;
+
+/**
+ * Confere o lote que veio da função `bino` antes de confiar nele:
+ * 2 a 5 itens, cada um uma proposta válida por si, todos da mesma
+ * viagem do lote, chaves únicas (a do lote inclusive) e `version`
+ * inteira a partir de 1. Lote torto devolve `undefined` e some em
+ * silêncio — nenhum item entra pela metade.
+ */
+export function parseBinoBatchProposal(
+  raw: unknown,
+): BinoBatchProposal | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const data = raw as Record<string, unknown>;
+  const idempotencyKey = cleanProposalText(data.idempotencyKey, 200);
+  const tripId = cleanProposalText(data.tripId, 200);
+  const tripLabel = cleanProposalText(data.tripLabel, 160);
+  const version = data.version;
+  if (
+    !idempotencyKey ||
+    !BINO_PROPOSAL_UUID_PATTERN.test(idempotencyKey) ||
+    !tripId ||
+    !BINO_PROPOSAL_UUID_PATTERN.test(tripId) ||
+    !tripLabel ||
+    typeof version !== "number" ||
+    !Number.isSafeInteger(version) ||
+    version < 1 ||
+    !Array.isArray(data.items) ||
+    data.items.length < BINO_BATCH_MIN_ITEMS ||
+    data.items.length > BINO_BATCH_MAX_ITEMS
+  ) {
+    return undefined;
+  }
+  const normalizedBatchKey = idempotencyKey.toLowerCase();
+  const normalizedTripId = tripId.toLowerCase();
+  const items: BinoProposal[] = [];
+  const seenKeys = new Set<string>([normalizedBatchKey]);
+  for (const rawItem of data.items) {
+    const item = parseBinoProposal(rawItem);
+    if (
+      !item ||
+      item.tripId !== normalizedTripId ||
+      seenKeys.has(item.idempotencyKey)
+    ) {
+      return undefined;
+    }
+    seenKeys.add(item.idempotencyKey);
+    // O nome da viagem que vale é o do lote: o cartão mostra um
+    // nome só, e o que confirma é exatamente o que ele mostrou.
+    items.push({ ...item, tripLabel });
+  }
+  return {
+    idempotencyKey: normalizedBatchKey,
+    tripId: normalizedTripId,
+    tripLabel,
+    version,
+    items,
+  };
+}
+
+/**
+ * Valor digitado no cartão do lote, em pt-BR simples: "85",
+ * "85,5", "1.234,56" (ponto de milhar, vírgula decimal) e também
+ * "1234.56". Devolve o número em reais ou `undefined` quando o
+ * texto não é um valor lançável — o cartão bloqueia o confirmar
+ * em vez de arredondar em silêncio o que o motorista digitou.
+ */
+export function parseBinoBatchValueText(text: string): number | undefined {
+  const clean = text.trim().replace(/^R\$\s*/i, "").replace(/\s+/g, "");
+  if (!clean) return undefined;
+  let normalized: string;
+  if (clean.includes(",")) {
+    // Com vírgula, ponto só pode ser milhar: "1.234,56".
+    if (!/^\d{1,3}(\.\d{3})*(,\d{1,2})?$|^\d+(,\d{1,2})?$/.test(clean)) {
+      return undefined;
+    }
+    normalized = clean.replace(/\./g, "").replace(",", ".");
+  } else if (/^\d{1,3}(\.\d{3})+$/.test(clean)) {
+    // Só ponto de milhar, sem centavos: "1.234" é mil e pouco.
+    normalized = clean.replace(/\./g, "");
+  } else {
+    if (!/^\d+(\.\d{1,2})?$/.test(clean)) return undefined;
+    normalized = clean;
+  }
+  const value = Number(normalized);
+  if (
+    !Number.isFinite(value) ||
+    value <= 0 ||
+    value > BINO_PROPOSAL_MAX_VALUE ||
+    Math.round(value * 100) <= 0
+  ) {
+    return undefined;
+  }
+  // Centavos exatos: o valor confirmado é o valor exibido.
+  return Math.round(value * 100) / 100;
+}
+
+/** Edição de um item do lote antes de confirmar. */
+export interface BinoBatchItemEdit {
+  value?: number;
+  /** Só abastecimento: tanque cheio ou parcial. */
+  fullTank?: boolean;
+  /** Só abastecimento: km do painel. */
+  kmCurrent?: number;
+}
+
+/**
+ * Edita um item do lote sem tocar nos demais: devolve um lote
+ * novo, com `version` uma acima, ou `undefined` quando a edição
+ * não é lançável (valor fora do limite, tanque/km em item que
+ * não é abastecimento, chave que não existe). O lote original
+ * nunca é alterado.
+ */
+export function editBinoBatchItem(
+  batch: BinoBatchProposal,
+  itemIdempotencyKey: string,
+  edit: BinoBatchItemEdit,
+): BinoBatchProposal | undefined {
+  const clean = parseBinoBatchProposal(batch);
+  if (!clean) return undefined;
+  const normalizedItemKey = itemIdempotencyKey.toLowerCase();
+  const index = clean.items.findIndex(
+    (item) => item.idempotencyKey === normalizedItemKey,
+  );
+  if (index < 0) return undefined;
+  const current = clean.items[index];
+  if (
+    (edit.fullTank !== undefined || edit.kmCurrent !== undefined) &&
+    current.kind !== "abastecimento"
+  ) {
+    return undefined;
+  }
+  // Valor editado é centavo exato: fração de centavo não confirma
+  // um número diferente do que o cartão exibiu.
+  if (
+    edit.value !== undefined &&
+    (!Number.isFinite(edit.value) ||
+      Math.abs(edit.value * 100 - Math.round(edit.value * 100)) > 1e-9)
+  ) {
+    return undefined;
+  }
+  const edited: BinoProposal = {
+    ...current,
+    ...(edit.value !== undefined ? { value: edit.value } : {}),
+    ...(edit.fullTank !== undefined ? { fullTank: edit.fullTank } : {}),
+    ...(edit.kmCurrent !== undefined ? { kmCurrent: edit.kmCurrent } : {}),
+  };
+  const parsedItem = parseBinoProposal(edited);
+  if (!parsedItem) return undefined;
+  // Km fracionário o parse arredonda; aqui edição torta bloqueia
+  // em vez de confirmar um km diferente do digitado.
+  if (
+    edit.kmCurrent !== undefined &&
+    (!Number.isInteger(edit.kmCurrent) || edit.kmCurrent <= 0)
+  ) {
+    return undefined;
+  }
+  const items = clean.items.map((item, i) =>
+    i === index ? { ...parsedItem, tripLabel: clean.tripLabel } : item,
+  );
+  return { ...clean, version: clean.version + 1, items };
+}
+
+export interface BinoBatchTotals {
+  expensesTotal: number | null;
+  freightsTotal: number | null;
+  netTotal: number | null;
+}
+
+/**
+ * Totais do lote exibido. Valor ainda inválido em edição devolve
+ * total nulo, nunca uma soma parcial com cara de certa.
+ */
+export function calculateBinoBatchTotals(
+  items: Array<{ kind: BinoProposalKind; value: number | undefined }>,
+): BinoBatchTotals {
+  if (items.some((item) =>
+    item.value === undefined || !Number.isFinite(item.value)
+  )) {
+    return { expensesTotal: null, freightsTotal: null, netTotal: null };
+  }
+  const sum = (kind: "frete" | "saida") =>
+    Math.round(
+      items
+        .filter((item) =>
+          kind === "frete" ? item.kind === "frete" : item.kind !== "frete"
+        )
+        .reduce((total, item) => total + (item.value ?? 0), 0) * 100,
+    ) / 100;
+  const expensesTotal = sum("saida");
+  const freightsTotal = sum("frete");
+  return {
+    expensesTotal,
+    freightsTotal,
+    netTotal: Math.round((freightsTotal - expensesTotal) * 100) / 100,
   };
 }
 
@@ -500,6 +743,67 @@ function parseBinoSavedRecord(raw: unknown): BinoSavedRecord | undefined {
 }
 
 /**
+ * Registros do lote guardados: só valem inteiros, um por item e
+ * sem repetição — registro faltando ou duplicado não prova que o
+ * lote entrou, então o cartão não finge "salvo" com ele.
+ */
+function parseBinoSavedRecords(
+  raw: unknown,
+  expectedCount: number,
+): BinoSavedRecord[] | undefined {
+  if (!Array.isArray(raw) || raw.length !== expectedCount) return undefined;
+  const records: BinoSavedRecord[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const data = entry as Record<string, unknown>;
+    const table = data.table;
+    const id = data.id;
+    if (
+      (table !== "expenses" && table !== "fuelings" &&
+        table !== "freights") ||
+      typeof id !== "string" ||
+      !BINO_PROPOSAL_UUID_PATTERN.test(id)
+    ) {
+      return undefined;
+    }
+    const normalizedId = id.toLowerCase();
+    const identity = `${table}:${normalizedId}`;
+    if (seen.has(identity)) return undefined;
+    seen.add(identity);
+    records.push({ table, id: normalizedId });
+  }
+  return records;
+}
+
+function parseBinoBatchDrafts(
+  raw: unknown,
+  expectedCount: number,
+): BinoBatchItemDraft[] | undefined {
+  if (!Array.isArray(raw) || raw.length !== expectedCount) return undefined;
+  const drafts: BinoBatchItemDraft[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "object" || entry === null) return undefined;
+    const data = entry as Record<string, unknown>;
+    if (
+      typeof data.valueText !== "string" || data.valueText.length > 32 ||
+      typeof data.kmText !== "string" || data.kmText.length > 16 ||
+      (data.fullTank !== undefined && typeof data.fullTank !== "boolean")
+    ) {
+      return undefined;
+    }
+    drafts.push({
+      valueText: data.valueText,
+      ...(typeof data.fullTank === "boolean"
+        ? { fullTank: data.fullTank }
+        : {}),
+      kmText: data.kmText,
+    });
+  }
+  return drafts;
+}
+
+/**
  * Limpa os cartões ao reler a conversa guardada neste celular:
  * proposta/habilidade/resumo inválidos somem (a resposta
  * continua), "salvando" preso de um fechamento no meio vira erro
@@ -511,9 +815,11 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
   if (
     !message.proposal &&
     !message.skillProposal &&
+    !message.batchProposal &&
     !message.summary &&
     !message.proposalStatus &&
-    !message.savedRecord
+    !message.savedRecord &&
+    !message.savedRecords
   ) {
     return message;
   }
@@ -525,38 +831,71 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
     delete base.summary;
   }
   const proposal = parseBinoProposal(message.proposal);
-  // Um cartão de ação por resposta: se os dois vierem guardados,
-  // o lançamento fica e a habilidade sai, nunca dois cartões.
+  // Um cartão de ação por resposta: lançamento único primeiro,
+  // depois habilidade, e o lote só entra sem nenhum dos dois —
+  // nunca dois cartões disputando a mesma bolha.
   const skillProposal = proposal
     ? undefined
     : parseBinoSkillProposal(message.skillProposal);
-  if (!proposal && !skillProposal) {
+  const batchProposal =
+    proposal || skillProposal
+      ? undefined
+      : parseBinoBatchProposal(message.batchProposal);
+  if (!proposal && !skillProposal && !batchProposal) {
     const clean = { ...base };
     delete clean.proposal;
     delete clean.skillProposal;
+    delete clean.batchProposal;
+    delete clean.batchDrafts;
+    delete clean.batchDraftsKey;
     delete clean.proposalStatus;
     delete clean.proposalUncertain;
     delete clean.savedRecord;
+    delete clean.savedRecords;
     delete clean.proposalError;
     return clean;
   }
-  const isSkill = !proposal;
-  const cardFields: Partial<BinoChatMessage> = proposal
-    ? { proposal, skillProposal: undefined }
-    : { proposal: undefined, skillProposal };
+  const isSkill = Boolean(skillProposal);
+  const isBatch = Boolean(batchProposal);
+  // Rascunho guardado antes de existir batchDraftsKey continua
+  // valendo (mesma mensagem, mesmo lote); chave presente e de outro
+  // lote é que descarta, para edição não atravessar cartão trocado.
+  const batchDrafts = batchProposal &&
+      (message.batchDraftsKey === undefined ||
+        (typeof message.batchDraftsKey === "string" &&
+          message.batchDraftsKey.toLowerCase() ===
+            batchProposal.idempotencyKey))
+    ? parseBinoBatchDrafts(message.batchDrafts, batchProposal.items.length)
+    : undefined;
+  const cardFields: Partial<BinoChatMessage> = {
+    proposal,
+    skillProposal,
+    batchProposal,
+    batchDrafts,
+    batchDraftsKey: batchDrafts ? batchProposal?.idempotencyKey : undefined,
+  };
   const parsedRecord = parseBinoSavedRecord(message.savedRecord);
   // Viagem aberta desfaz pelo registro da tabela de viagens;
-  // registro de outra tabela não prova que abriu.
-  const savedRecord =
-    isSkill && parsedRecord?.table !== "trips" ? undefined : parsedRecord;
+  // registro de outra tabela não prova que abriu. Lote desfaz
+  // pelos registros dele, nunca pelo registro único.
+  const savedRecord = isBatch
+    ? undefined
+    : isSkill && parsedRecord?.table !== "trips"
+      ? undefined
+      : parsedRecord;
+  const savedRecords = batchProposal
+    ? parseBinoSavedRecords(message.savedRecords, batchProposal.items.length)
+    : undefined;
+  const hasSavedProof = isBatch ? Boolean(savedRecords) : Boolean(savedRecord);
   const status = message.proposalStatus;
-  if (status === "salvo" && savedRecord) {
+  if (status === "salvo" && hasSavedProof) {
     return {
       ...base,
       ...cardFields,
       proposalStatus: "salvo",
       proposalUncertain: undefined,
       savedRecord,
+      savedRecords,
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
           ? message.proposalError
@@ -570,6 +909,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalStatus: status,
       proposalUncertain: undefined,
       savedRecord: status === "desfeito" ? savedRecord : undefined,
+      savedRecords: status === "desfeito" ? savedRecords : undefined,
       proposalError: undefined,
     };
   }
@@ -580,12 +920,15 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalStatus: "recusado",
       proposalUncertain: undefined,
       savedRecord: undefined,
+      savedRecords: undefined,
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
           ? message.proposalError
           : isSkill
             ? "Não abri essa viagem. Me pede de novo do jeito certo, por favor."
-            : "Não lancei esse registro. Me pede de novo do jeito certo, por favor.",
+            : isBatch
+              ? "Não lancei esses registros. Me pede de novo do jeito certo, por favor."
+              : "Não lancei esse registro. Me pede de novo do jeito certo, por favor.",
     };
   }
   if (status === "erro") {
@@ -597,12 +940,15 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       // reabrir o app: sem Cancelar, só tentar de novo.
       proposalUncertain: message.proposalUncertain === true ? true : undefined,
       savedRecord: undefined,
+      savedRecords: undefined,
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
           ? message.proposalError
           : isSkill
             ? "Não consegui abrir a viagem agora. Tenta de novo."
-            : "Não consegui lançar agora. Tenta de novo.",
+            : isBatch
+              ? "Não consegui lançar esses registros agora. Tenta de novo."
+              : "Não consegui lançar agora. Tenta de novo.",
     };
   }
   if (status === "salvando" || status === "salvo") {
@@ -615,9 +961,12 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalStatus: "erro",
       proposalUncertain: true,
       savedRecord: undefined,
+      savedRecords: undefined,
       proposalError: isSkill
         ? BINO_SKILL_UNKNOWN_NOTICE
-        : BINO_PROPOSAL_UNKNOWN_NOTICE,
+        : isBatch
+          ? BINO_BATCH_UNKNOWN_NOTICE
+          : BINO_PROPOSAL_UNKNOWN_NOTICE,
     };
   }
   return {
@@ -626,6 +975,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
     proposalStatus: "pendente",
     proposalUncertain: undefined,
     savedRecord: undefined,
+    savedRecords: undefined,
     proposalError: undefined,
   };
 }
@@ -1574,13 +1924,24 @@ interface BinoChatResponse {
   proposal?: unknown;
   /** Habilidade proposta junto da resposta; conferida antes de usar. */
   skillProposal?: unknown;
+  /** Lote de lançamentos junto da resposta; conferido antes de usar. */
+  batchProposal?: unknown;
   /** Resumo da viagem junto da resposta; conferido antes de usar. */
   summary?: unknown;
   /** Registro lançado ao confirmar; conferido antes de usar. */
   record?: unknown;
+  /** Registros do lote confirmado, na ordem dos itens; conferidos antes de usar. */
+  records?: unknown;
+  /** Quantos registros o desfazer do lote removeu. */
+  removed?: unknown;
   alreadySaved?: boolean;
   /** Desfazer de registro que já não existia: já estava desfeito. */
   alreadyUndone?: boolean;
+  needsReprocess?: unknown;
+  tripId?: unknown;
+  vehicleId?: unknown;
+  tripIds?: unknown;
+  vehicleIds?: unknown;
   voiceAudio?: unknown;
   voiceFallback?: boolean;
   voiceFallbackReasonCode?: unknown;
@@ -1769,6 +2130,8 @@ export interface BinoChatResult {
   proposal?: BinoProposal;
   /** Habilidade para o motorista confirmar, quando eu montei uma. */
   skillProposal?: BinoSkillProposal;
+  /** Lote de lançamentos para o motorista confirmar, quando eu montei um. */
+  batchProposal?: BinoBatchProposal;
   /** Resumo visual da viagem, quando eu montei um. */
   summary?: BinoTripSummary;
 }
@@ -1777,6 +2140,7 @@ export interface BinoChatResult {
 interface BinoReplyCards {
   proposal?: BinoProposal;
   skillProposal?: BinoSkillProposal;
+  batchProposal?: BinoBatchProposal;
   summary?: BinoTripSummary;
 }
 
@@ -1787,10 +2151,17 @@ function parseBinoReplyCards(data: BinoChatResponse): BinoReplyCards {
   const skillProposal = proposal
     ? undefined
     : parseBinoSkillProposal(data.skillProposal);
+  // Lote só sem lançamento único e sem habilidade: se o servidor
+  // mandar mais de um cartão de ação, o lote é o que sai.
+  const batchProposal =
+    proposal || skillProposal
+      ? undefined
+      : parseBinoBatchProposal(data.batchProposal);
   const summary = parseBinoTripSummary(data.summary);
   return {
     ...(proposal ? { proposal } : {}),
     ...(skillProposal ? { skillProposal } : {}),
+    ...(batchProposal ? { batchProposal } : {}),
     ...(summary ? { summary } : {}),
   };
 }
@@ -1811,6 +2182,9 @@ function resolveBinoReplyText(
   }
   if (cards.skillProposal) {
     return "Montei a abertura da viagem para você. Confere aí embaixo e confirma se tiver certo.";
+  }
+  if (cards.batchProposal) {
+    return "Montei os lançamentos para você. Confere aí embaixo e confirma se tiver certo.";
   }
   if (cards.summary) {
     return "Montei o resumo da viagem para você. Confere aí embaixo.";
@@ -1861,6 +2235,8 @@ export interface BinoAudioResult {
   proposal?: BinoProposal;
   /** Habilidade para o motorista confirmar, quando eu montei uma. */
   skillProposal?: BinoSkillProposal;
+  /** Lote de lançamentos para o motorista confirmar, quando eu montei um. */
+  batchProposal?: BinoBatchProposal;
   /** Resumo visual da viagem, quando eu montei um. */
   summary?: BinoTripSummary;
 }
@@ -2227,6 +2603,10 @@ export const BINO_PROPOSAL_OFFLINE_NOTICE =
 export const BINO_SKILL_OFFLINE_NOTICE =
   "Sem sinal agora, então não abri nada. Confirma de novo quando o sinal voltar.";
 
+/** Idem para o lote, antes do envio: nada foi mandado. */
+export const BINO_BATCH_OFFLINE_NOTICE =
+  "Sem sinal agora, então não lancei nada. Confirma de novo quando o sinal voltar.";
+
 /**
  * Recusas definitivas do servidor: repetir o mesmo lançamento
  * recusaria de novo, então o cartão mostra o motivo em frase
@@ -2243,6 +2623,10 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
     "Essa categoria não existe no app, então não lancei nada. Me pede de novo falando o tipo do gasto.",
   conflito_lancamento:
     "Esse lançamento entrou em conflito, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
+  conflito_lote:
+    "Esses lançamentos entraram em conflito, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
+  lote_invalido:
+    "Esses lançamentos vieram tortos, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
   // Desfazer a abertura de viagem que já tem lançamento: a viagem
   // fica aberta e repetir o desfazer recusa de novo enquanto os
   // lançamentos estiverem lá.
@@ -2297,14 +2681,20 @@ export function isDefinitiveBinoProposalError(error_: unknown): boolean {
 function mapBinoProposalError(
   error_: unknown,
   action: "confirmar" | "desfazer",
-  kind: "lancamento" | "viagem" = "lancamento",
+  kind: "lancamento" | "viagem" | "lote" = "lancamento",
 ): BinoChatError {
   const unknownNotice =
-    kind === "viagem" ? BINO_SKILL_UNKNOWN_NOTICE : BINO_PROPOSAL_UNKNOWN_NOTICE;
+    kind === "viagem"
+      ? BINO_SKILL_UNKNOWN_NOTICE
+      : kind === "lote"
+        ? BINO_BATCH_UNKNOWN_NOTICE
+        : BINO_PROPOSAL_UNKNOWN_NOTICE;
   const unknownUndoNotice =
     kind === "viagem"
       ? "Sem sinal agora e não sei se desfiz a abertura. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada."
-      : "Sem sinal agora e não sei se desfiz. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada.";
+      : kind === "lote"
+        ? "Sem sinal agora e não sei se desfiz esses lançamentos. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada."
+        : "Sem sinal agora e não sei se desfiz. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada.";
   if (error_ instanceof BinoChatError) {
     // Queda de rede no meio da chamada: o invoke traduz para o aviso
     // da fila de perguntas, que aqui seria mentira (nada foi
@@ -2323,9 +2713,13 @@ function mapBinoProposalError(
       // dados_invalidos serve pros dois cartões: no lançamento a
       // frase não pode falar de abrir viagem.
       const message =
-        error_.reasonCode === "dados_invalidos" && kind === "lancamento"
+        error_.reasonCode === "conflito_lancamento" && kind === "lote"
+          ? BINO_PROPOSAL_DEFINITIVE_ERRORS.conflito_lote
+          : error_.reasonCode === "dados_invalidos" && kind === "lancamento"
           ? "Não consegui salvar esse lançamento com esses dados, então não lancei nada. Confere os dados e me pede de novo."
-          : BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode];
+          : error_.reasonCode === "dados_invalidos" && kind === "lote"
+            ? "Não consegui salvar esses lançamentos com esses dados, então não lancei nada. Confere os dados e me pede de novo."
+            : BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode];
       return new BinoChatError(message, error_.reasonCode);
     }
     if (
@@ -2345,7 +2739,9 @@ function mapBinoProposalError(
       ? unknownNotice
       : kind === "viagem"
         ? "Não sei se desfiz a abertura agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada."
-        : "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
+        : kind === "lote"
+          ? "Não sei se desfiz esses lançamentos agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada."
+          : "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     error_ instanceof BinoChatError ? error_.reasonCode : undefined,
   );
 }
@@ -2417,6 +2813,125 @@ export async function undoBinoRecord(record: BinoSavedRecord): Promise<void> {
       "Não sei se desfiz agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     );
   }
+}
+
+export interface BinoBatchConfirmResult {
+  /** Registros lançados, na mesma ordem dos itens do lote. */
+  records: BinoSavedRecord[];
+  /** Já tinha sido lançado antes (mesma idempotencyKey do lote). */
+  alreadySaved: boolean;
+}
+
+/**
+ * Confirma o lote inteiro do cartão. Só é chamado pelo toque do
+ * motorista em "Confirmar" — nunca sozinho, e nunca item a item:
+ * ou entra o lote todo, ou não entra nada. Confirmar de novo o
+ * mesmo lote não lança em dobro: o servidor reconhece a
+ * idempotencyKey do lote e devolve os registros que já existem.
+ * Resposta com quantidade de registros diferente da dos itens
+ * não prova o que entrou, então vira resultado desconhecido.
+ */
+export async function confirmBinoBatch(
+  batchProposal: BinoBatchProposal,
+): Promise<BinoBatchConfirmResult> {
+  const clean = parseBinoBatchProposal(batchProposal);
+  if (!clean) {
+    throw new BinoChatError(
+      "Esses lançamentos vieram tortos e eu não lancei nada. Me pede de novo, por favor.",
+      "proposta_invalida",
+    );
+  }
+  let data: BinoChatResponse;
+  try {
+    data = await invokeBino({ action: "confirmar_lote", batchProposal: clean });
+  } catch (error_) {
+    throw mapBinoProposalError(error_, "confirmar", "lote");
+  }
+  const records = parseBinoSavedRecords(data.records, clean.items.length);
+  if (data.ok !== true || !records) {
+    throw new BinoChatError(BINO_BATCH_UNKNOWN_NOTICE);
+  }
+  return { records, alreadySaved: data.alreadySaved === true };
+}
+
+export interface BinoBatchUndoResult {
+  removed: number;
+  /** Já estava desfeito (desfazer repetido não quebra nada). */
+  alreadyUndone: boolean;
+  needsReprocess: boolean;
+  tripId?: string;
+  vehicleId?: string;
+  tripIds?: string[];
+  vehicleIds?: string[];
+}
+
+/**
+ * Desfaz o lote inteiro pelos registros guardados, na ordem em
+ * que entraram. Repetir o desfazer é seguro: registro que já não
+ * existe já está desfeito, não é erro preso.
+ */
+export async function undoBinoBatch(
+  records: BinoSavedRecord[],
+): Promise<BinoBatchUndoResult> {
+  const clean =
+    Array.isArray(records) &&
+    records.length >= BINO_BATCH_MIN_ITEMS &&
+    records.length <= BINO_BATCH_MAX_ITEMS
+      ? parseBinoSavedRecords(records, records.length)
+      : undefined;
+  if (!clean) {
+    throw new BinoChatError(
+      "Não achei esses lançamentos pra desfazer. Confere eles na viagem, por favor.",
+    );
+  }
+  let data: BinoChatResponse;
+  try {
+    data = await invokeBino({ action: "desfazer_lote", records: clean });
+  } catch (error_) {
+    if (
+      error_ instanceof BinoChatError &&
+      error_.reasonCode === "registro_nao_encontrado"
+    ) {
+      return { removed: 0, alreadyUndone: true, needsReprocess: false };
+    }
+    throw mapBinoProposalError(error_, "desfazer", "lote");
+  }
+  const removed = data.removed;
+  if (
+    data.ok !== true ||
+    typeof removed !== "number" ||
+    !Number.isInteger(removed) ||
+    removed < 0 ||
+    removed > clean.length
+  ) {
+    throw new BinoChatError(
+      "Não sei se desfiz esses lançamentos agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
+    );
+  }
+  const uuid = (value: unknown) =>
+    typeof value === "string" && BINO_PROPOSAL_UUID_PATTERN.test(value)
+      ? value.toLowerCase()
+      : undefined;
+  const uuidList = (value: unknown) =>
+    Array.isArray(value)
+      ? value.flatMap((entry) => {
+        const parsed = uuid(entry);
+        return parsed ? [parsed] : [];
+      })
+      : [];
+  return {
+    removed,
+    alreadyUndone: data.alreadyUndone === true,
+    needsReprocess: data.needsReprocess === true,
+    ...(uuid(data.tripId) ? { tripId: uuid(data.tripId) } : {}),
+    ...(uuid(data.vehicleId) ? { vehicleId: uuid(data.vehicleId) } : {}),
+    ...(uuidList(data.tripIds).length > 1
+      ? { tripIds: uuidList(data.tripIds) }
+      : {}),
+    ...(uuidList(data.vehicleIds).length > 1
+      ? { vehicleIds: uuidList(data.vehicleIds) }
+      : {}),
+  };
 }
 
 /**

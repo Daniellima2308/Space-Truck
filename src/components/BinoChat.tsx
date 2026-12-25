@@ -62,6 +62,8 @@ import {
   iconX,
 } from "@/lib/icons";
 import {
+  BINO_BATCH_OFFLINE_NOTICE,
+  BINO_BATCH_UNKNOWN_NOTICE,
   BINO_PENDING_NOTICE,
   BINO_PROPOSAL_OFFLINE_NOTICE,
   BINO_PROPOSAL_UNKNOWN_NOTICE,
@@ -75,6 +77,7 @@ import {
   callBinoImage,
   compressBinoImage,
   cancelBinoProposal,
+  confirmBinoBatch,
   confirmBinoProposal,
   confirmBinoSkill,
   clearAllBinoConversations,
@@ -95,20 +98,26 @@ import {
   mapBinoChatError,
   markBinoAsUsed,
   markPendingBinoMessageManualOnly,
+  calculateBinoBatchTotals,
+  parseBinoBatchValueText,
+  editBinoBatchItem,
   primeBinoPxBeep,
   queueBinoMessageForChat,
   removePendingBinoMessage,
   renameBinoConversation,
   saveBinoConversations,
   titleFromMessage,
+  undoBinoBatch,
   undoBinoRecord,
   undoBinoSkill,
   type BinoAudioPayload,
+  type BinoBatchProposal,
   type BinoChatMessage,
   type BinoProposal,
   type BinoCompressedImage,
   type BinoImagePayload,
   type BinoConversation,
+  type BinoBatchItemDraft,
   type BinoSkillProposal,
   type BinoSuggestion,
   type BinoTripSummary,
@@ -1414,6 +1423,534 @@ export function BinoProposalCard({
   );
 }
 
+const BINO_BATCH_KIND_LABEL = {
+  despesa: "Despesa",
+  abastecimento: "Abastecimento",
+  frete: "Frete",
+} as const;
+
+function formatBatchValueText(value: number): string {
+  return value.toFixed(2).replace(".", ",");
+}
+
+function batchDraftsFrom(batch: BinoBatchProposal): BinoBatchItemDraft[] {
+  return batch.items.map((item) => ({
+    valueText: formatBatchValueText(item.value),
+    fullTank: item.fullTank,
+    kmText: item.kmCurrent ? String(item.kmCurrent) : "",
+  }));
+}
+
+/**
+ * Cartão de confirmação do lote que eu montei a partir da
+ * conversa: 2 a 5 lançamentos da mesma viagem, numerados, com
+ * total de saídas, total de fretes e líquido bem claros. Antes de
+ * confirmar dá para corrigir o valor de cada item (e, no
+ * abastecimento, tanque cheio/parcial e km do painel) sem mexer
+ * nos demais — o que confirma é exatamente o estado exibido, com
+ * a `version` uma acima quando algo mudou. Mesmo ciclo do cartão
+ * único: nada entra sem o toque em "Confirmar", resultado
+ * desconhecido não oferece Cancelar, e depois de lançado vira
+ * recibo quieto com "Desfazer" do lote inteiro. Serve o chat
+ * cheio e a miniatura.
+ */
+export function BinoBatchProposalCard({
+  message,
+  undoing = false,
+  onConfirm,
+  onCancel,
+  onUndo,
+  onDraftsChange,
+}: {
+  message: BinoChatMessage;
+  /** Desfazer em andamento (o estado "salvo" continua na tela). */
+  undoing?: boolean;
+  onConfirm: (batchProposal: BinoBatchProposal) => void;
+  onCancel: () => void;
+  onUndo: () => void;
+  onDraftsChange?: (drafts: BinoBatchItemDraft[]) => void;
+}) {
+  const batch = message.batchProposal;
+  const usableDrafts = batch &&
+      (message.batchDraftsKey === undefined ||
+        message.batchDraftsKey === batch.idempotencyKey) &&
+      message.batchDrafts?.length === batch.items.length
+    ? message.batchDrafts
+    : undefined;
+  const [drafts, setDrafts] = useState<BinoBatchItemDraft[]>(() =>
+    usableDrafts ?? (batch ? batchDraftsFrom(batch) : [])
+  );
+  useEffect(() => {
+    if (batch) {
+      setDrafts(usableDrafts ?? batchDraftsFrom(batch));
+    }
+    // Só troca de lote reseta a edição; confirmar o lote editado
+    // (version nova, mesma chave) não apaga o que está na tela.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [batch?.idempotencyKey]);
+  if (!batch) return null;
+  const status = message.proposalStatus ?? "pendente";
+  const faded =
+    status === "cancelado" || status === "desfeito" || status === "recusado";
+  // Confirmação enviada sem resposta: pode ter lançado tudo. Sem
+  // Cancelar e sem editar (o lote que chegou pode ser este); só
+  // tentar de novo com o mesmo lote, que a idempotência protege.
+  const uncertain = status === "erro" && message.proposalUncertain === true;
+  const editable =
+    (status === "pendente" || status === "erro" || status === "salvando") &&
+    !uncertain;
+  const inputsDisabled = status === "salvando" || uncertain;
+
+  const itemStates = batch.items.map((item, index) => {
+    const draft = drafts[index] ?? {
+      valueText: formatBatchValueText(item.value),
+      fullTank: item.fullTank,
+      kmText: item.kmCurrent ? String(item.kmCurrent) : "",
+    };
+    const parsedValue = parseBinoBatchValueText(draft.valueText);
+    const kmValue = Number(draft.kmText.replace(/\D/g, ""));
+    const kmValid = kmValue > 0 && kmValue <= 9_999_999;
+    const invalid =
+      editable &&
+      (parsedValue === undefined ||
+        (item.kind === "abastecimento" &&
+          (draft.fullTank === undefined || !kmValid)));
+    return { item, draft, parsedValue, kmValue, kmValid, invalid };
+  });
+  const hasInvalid = itemStates.some((state) => state.invalid);
+
+  // Totais do estado exibido: editando, somam os valores
+  // digitados; valor torto no meio da edição mostra "—" em vez
+  // de um total errado com cara de certo.
+  const totalsValid = itemStates.every(
+    (state) => !editable || state.parsedValue !== undefined,
+  );
+  const { expensesTotal, freightsTotal, netTotal } =
+    calculateBinoBatchTotals(
+      itemStates.map((state) => ({
+        kind: state.item.kind,
+        value: editable ? state.parsedValue : state.item.value,
+      })),
+    );
+  const patchDraft = (index: number, patch: Partial<BinoBatchItemDraft>) => {
+    const next = drafts.map((draft, i) =>
+      i === index ? { ...draft, ...patch } : draft,
+    );
+    setDrafts(next);
+    onDraftsChange?.(next);
+  };
+
+  const confirmEditedBatch = () => {
+    if (hasInvalid) return;
+    let edited = batch;
+    let changed = false;
+    for (const state of itemStates) {
+      const { item, draft, parsedValue, kmValue } = state;
+      if (parsedValue === undefined) return;
+      const patch: {
+        value?: number;
+        fullTank?: boolean;
+        kmCurrent?: number;
+      } = {};
+      if (Math.round(parsedValue * 100) !== Math.round(item.value * 100)) {
+        patch.value = parsedValue;
+      }
+      if (item.kind === "abastecimento") {
+        if (draft.fullTank !== item.fullTank) patch.fullTank = draft.fullTank;
+        if (kmValue !== item.kmCurrent) patch.kmCurrent = kmValue;
+      }
+      if (Object.keys(patch).length === 0) continue;
+      const next = editBinoBatchItem(edited, item.idempotencyKey, patch);
+      if (!next) return;
+      edited = next;
+      changed = true;
+    }
+    // A version sobe uma vez só, mesmo editando vários itens: o
+    // lote confirmado é o exibido, nem um centavo a mais.
+    onConfirm(changed ? { ...edited, version: batch.version + 1 } : batch);
+  };
+
+  return (
+    <div
+      data-testid="bino-batch-card"
+      role="group"
+      aria-label={`Lançar ${batch.items.length} itens em lote na viagem ${batch.tripLabel}`}
+      className={`mt-2 w-full min-w-0 rounded-[20px] border border-border bg-card p-4 shadow-sm transition-opacity duration-200 ${faded ? "opacity-60" : ""}`}
+    >
+      <div className="flex items-center gap-3">
+        <span
+          aria-hidden="true"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary-text"
+        >
+          <FontAwesomeIcon icon={iconReceipt} className="h-[18px] w-[18px]" />
+        </span>
+        <p className="min-w-0 flex-1 text-sm font-black leading-tight text-foreground">
+          Lançar em lote ({batch.items.length} itens)
+          <span className="block truncate text-xs font-semibold text-muted-foreground">
+            {status === "salvo"
+              ? "Já entraram na viagem"
+              : status === "cancelado" || status === "recusado"
+                ? "Não lancei nada"
+                : status === "desfeito"
+                  ? "Tirei da viagem"
+                  : uncertain
+                    ? "Não sei se lançou"
+                    : "Confere antes de eu lançar"}
+          </span>
+        </p>
+      </div>
+
+      <p
+        data-testid="bino-batch-trip"
+        className="mt-3 break-words text-sm font-bold text-foreground"
+      >
+        <span className="text-xs font-semibold text-muted-foreground">
+          Viagem{" "}
+        </span>
+        {batch.tripLabel}
+      </p>
+
+      <ol className="mt-1">
+        {itemStates.map(({ item, draft, parsedValue, kmValid, invalid }, index) => {
+          const number = index + 1;
+          const copy = BINO_PROPOSAL_COPY[item.kind];
+          const detailParts: string[] = [];
+          if (item.kind === "despesa" && item.categoryLabel) {
+            detailParts.push(item.categoryLabel);
+          }
+          if (item.kind === "abastecimento") {
+            if (item.station) detailParts.push(item.station);
+            if (item.liters !== undefined) {
+              const displayedValue = editable ? parsedValue : item.value;
+              detailParts.push(
+                displayedValue !== undefined
+                  ? `${formatNumber(item.liters)} L · ${formatCurrency(displayedValue / item.liters)}/L`
+                  : `${formatNumber(item.liters)} L`,
+              );
+            }
+            if (!editable && item.fullTank !== undefined) {
+              detailParts.push(item.fullTank ? "Tanque cheio" : "Parcial");
+            }
+            if (!editable && item.kmCurrent !== undefined) {
+              detailParts.push(`Km ${item.kmCurrent.toLocaleString("pt-BR")}`);
+            }
+          }
+          if (item.kind === "frete" && (item.origin || item.destination)) {
+            detailParts.push(
+              [item.origin, item.destination].filter(Boolean).join(" → "),
+            );
+          }
+          if (item.description) detailParts.push(item.description);
+          detailParts.push(formatProposalDate(item.date));
+          return (
+            <li
+              key={item.idempotencyKey}
+              data-testid={`bino-batch-item-${number}`}
+              className="border-t border-border/60 py-3 first:border-t-0"
+            >
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/15 text-xs font-black tabular-nums text-primary-text"
+                >
+                  {number}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="flex items-center gap-1.5 text-sm font-black text-foreground">
+                    <FontAwesomeIcon
+                      icon={copy.icon}
+                      className="h-3.5 w-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    {BINO_BATCH_KIND_LABEL[item.kind]}
+                  </p>
+                  <p className="mt-0.5 break-words text-xs font-semibold text-muted-foreground">
+                    {detailParts.join(" · ")}
+                  </p>
+                  {editable ? (
+                    <div className="mt-2">
+                      <label className="flex items-center gap-2 text-sm font-bold text-foreground">
+                        <span aria-hidden="true">{copy.sign} R$</span>
+                        <span className="sr-only">
+                          Valor do item {number} ({BINO_BATCH_KIND_LABEL[item.kind]}) em reais
+                        </span>
+                        <input
+                          data-testid={`bino-batch-value-${number}`}
+                          inputMode="decimal"
+                          value={draft.valueText}
+                          disabled={inputsDisabled}
+                          aria-invalid={parsedValue === undefined}
+                          onChange={(event) =>
+                            patchDraft(index, { valueText: event.target.value })
+                          }
+                          placeholder="Ex.: 85,00"
+                          className="min-h-11 w-32 min-w-0 rounded-xl border border-border bg-background px-3 text-base font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+                        />
+                      </label>
+                      {parsedValue === undefined && (
+                        <p className="mt-1 text-xs font-bold text-foreground">
+                          Confere esse valor pra eu lançar.
+                        </p>
+                      )}
+                      {item.kind === "abastecimento" && (
+                        <div className="mt-2">
+                          <p className="text-sm font-bold text-foreground">
+                            Foi tanque cheio?
+                          </p>
+                          <div
+                            className="mt-1.5 grid grid-cols-2 gap-2"
+                            role="group"
+                            aria-label={`Item ${number}: foi tanque cheio ou parcial?`}
+                          >
+                            {(
+                              [
+                                { value: true, label: "Tanque cheio" },
+                                { value: false, label: "Parcial" },
+                              ] as const
+                            ).map((option) => {
+                              const selected = draft.fullTank === option.value;
+                              return (
+                                <button
+                                  key={option.label}
+                                  type="button"
+                                  data-testid={
+                                    option.value
+                                      ? `bino-batch-tank-full-${number}`
+                                      : `bino-batch-tank-partial-${number}`
+                                  }
+                                  aria-pressed={selected}
+                                  aria-label={`Item ${number}: ${option.label.toLowerCase()}`}
+                                  disabled={inputsDisabled}
+                                  onClick={() =>
+                                    patchDraft(index, { fullTank: option.value })
+                                  }
+                                  className={`flex min-h-11 items-center justify-center rounded-full border px-3 text-sm font-bold transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:pointer-events-none disabled:opacity-50 ${
+                                    selected
+                                      ? "border-primary bg-primary/15 text-foreground"
+                                      : "border-border text-muted-foreground hover:bg-foreground/[0.06]"
+                                  }`}
+                                >
+                                  {option.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {draft.fullTank === undefined && (
+                            <p className="mt-1 text-xs font-bold text-foreground">
+                              Escolhe tanque cheio ou parcial. Isso decide se a média fecha.
+                            </p>
+                          )}
+                          <label className="mt-2 block text-sm font-bold text-foreground">
+                            Km do painel
+                            <input
+                              data-testid={`bino-batch-km-${number}`}
+                              inputMode="numeric"
+                              value={draft.kmText}
+                              disabled={inputsDisabled}
+                              aria-invalid={!kmValid}
+                              aria-label={`Km do painel do item ${number}`}
+                              onChange={(event) =>
+                                patchDraft(index, {
+                                  kmText: event.target.value
+                                    .replace(/\D/g, "")
+                                    .slice(0, 7),
+                                })
+                              }
+                              placeholder="Ex.: 123456"
+                              className="mt-1.5 min-h-11 w-full rounded-xl border border-border bg-background px-3 text-base font-bold tabular-nums text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+                            />
+                          </label>
+                          {!kmValid && (
+                            <p className="mt-1 text-xs font-bold text-foreground">
+                              Informa o km do painel pra eu lançar.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {invalid && <span className="sr-only">Item {number} precisa de correção antes de confirmar.</span>}
+                    </div>
+                  ) : null}
+                </div>
+                {!editable && (
+                  <p
+                    data-testid={`bino-batch-value-label-${number}`}
+                    className={`shrink-0 text-base font-black tabular-nums ${
+                      item.kind === "frete" ? "text-primary-text" : "text-foreground"
+                    }`}
+                  >
+                    {copy.sign} {formatCurrency(item.value)}
+                  </p>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+
+      <dl className="border-t border-border/60 pt-2">
+        <div className="flex items-baseline justify-between gap-4 py-1">
+          <dt className="text-xs font-semibold text-muted-foreground">
+            Despesas e abastecimento
+          </dt>
+          <dd
+            data-testid="bino-batch-total-expenses"
+            className="text-sm font-bold tabular-nums text-foreground"
+          >
+            {expensesTotal === null ? "—" : `− ${formatCurrency(expensesTotal)}`}
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-4 py-1">
+          <dt className="text-xs font-semibold text-muted-foreground">Fretes</dt>
+          <dd
+            data-testid="bino-batch-total-freights"
+            className="text-sm font-bold tabular-nums text-foreground"
+          >
+            {freightsTotal === null ? "—" : `+ ${formatCurrency(freightsTotal)}`}
+          </dd>
+        </div>
+        <div className="flex items-baseline justify-between gap-4 border-t border-border/60 py-1.5">
+          <dt className="text-sm font-black text-foreground">Líquido do lote</dt>
+          <dd
+            data-testid="bino-batch-total-net"
+            className={`text-lg font-black tabular-nums ${
+              netTotal !== null && netTotal > 0
+                ? "text-primary-text"
+                : "text-foreground"
+            }`}
+          >
+            {netTotal === null
+              ? "—"
+              : netTotal > 0
+                ? `+ ${formatCurrency(netTotal)}`
+                : netTotal < 0
+                  ? `− ${formatCurrency(Math.abs(netTotal))}`
+                  : formatCurrency(0)}
+          </dd>
+        </div>
+      </dl>
+      {!totalsValid && editable && (
+        <p className="text-xs font-bold text-muted-foreground">
+          Confere os valores para eu somar o lote.
+        </p>
+      )}
+
+      {(status === "erro" || status === "salvo" || status === "recusado") &&
+        message.proposalError && (
+          <p
+            role="alert"
+            data-testid="bino-batch-error"
+            className="mt-3 flex items-start gap-2 text-sm font-semibold leading-snug text-foreground"
+          >
+            <FontAwesomeIcon
+              icon={iconAlertTriangle}
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-500"
+              aria-hidden="true"
+            />
+            <span>{message.proposalError}</span>
+          </p>
+        )}
+      {(status === "pendente" || status === "salvando" || status === "erro") && (
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            data-testid="bino-batch-confirm"
+            aria-label={
+              status === "erro"
+                ? `Tentar de novo lançar ${batch.items.length} itens em lote`
+                : `Confirmar lançamento de ${batch.items.length} itens em lote`
+            }
+            disabled={status === "salvando" || hasInvalid}
+            onClick={confirmEditedBatch}
+            className={BINO_CARD_PRIMARY_BUTTON}
+          >
+            {status === "salvando" ? (
+              <>
+                <FontAwesomeIcon
+                  icon={iconLoader2}
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+                Lançando…
+              </>
+            ) : status === "erro" ? (
+              "Tentar de novo"
+            ) : (
+              <>
+                <FontAwesomeIcon icon={iconCheck} className="h-4 w-4" aria-hidden="true" />
+                Confirmar lote
+              </>
+            )}
+          </button>
+          {!uncertain && (
+            <button
+              type="button"
+              data-testid="bino-batch-cancel"
+              aria-label="Cancelar lote de lançamentos"
+              disabled={status === "salvando"}
+              onClick={onCancel}
+              className={BINO_CARD_GHOST_BUTTON}
+            >
+              Cancelar
+            </button>
+          )}
+        </div>
+      )}
+
+      {status === "salvo" && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 border-t border-border/60 pt-2">
+          <p
+            role="status"
+            className="mr-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-bold text-primary-text"
+          >
+            <FontAwesomeIcon icon={iconCircleCheck} className="h-4 w-4 shrink-0" aria-hidden="true" />
+            Lançados na viagem
+          </p>
+          <button
+            type="button"
+            data-testid="bino-batch-undo"
+            aria-label="Desfazer lote de lançamentos"
+            disabled={undoing || !message.savedRecords?.length}
+            onClick={onUndo}
+            className={BINO_CARD_UNDO_BUTTON}
+          >
+            {undoing ? (
+              <>
+                <FontAwesomeIcon
+                  icon={iconLoader2}
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+                Desfazendo…
+              </>
+            ) : (
+              "Desfazer"
+            )}
+          </button>
+        </div>
+      )}
+
+      {status === "cancelado" && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
+          <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
+          Cancelado
+        </p>
+      )}
+      {status === "desfeito" && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
+          <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
+          Desfeito
+        </p>
+      )}
+      {status === "recusado" && (
+        <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
+          <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
+          Não lançado
+        </p>
+      )}
+    </div>
+  );
+}
+
 /**
  * Cartão de confirmação da habilidade que eu montei a partir da
  * conversa — abrir viagem com o veículo escolhido. Mesmo padrão
@@ -2430,6 +2967,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       cards?: {
         proposal?: BinoChatMessage["proposal"];
         skillProposal?: BinoSkillProposal;
+        batchProposal?: BinoBatchProposal;
         summary?: BinoTripSummary;
         voiceAudio?: { dataUrl: string; durationSeconds: number };
         voiceFallback?: boolean;
@@ -2442,9 +2980,12 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         ...(cards?.skillProposal
           ? { skillProposal: cards.skillProposal }
           : {}),
+        ...(cards?.batchProposal
+          ? { batchProposal: cards.batchProposal }
+          : {}),
         ...(cards?.summary ? { summary: cards.summary } : {}),
         // Cartão de ação nasce pendente; resumo é só leitura.
-        ...(cards?.proposal || cards?.skillProposal
+        ...(cards?.proposal || cards?.skillProposal || cards?.batchProposal
           ? { proposalStatus: "pendente" as const }
           : {}),
         ...(cards?.voiceAudio
@@ -2460,7 +3001,23 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       };
       updateConversation(conversationId, (chat) => ({
         ...chat,
-        messages: [...chat.messages, reply],
+        messages: [
+          ...chat.messages.map((message) =>
+            (cards?.proposal || cards?.skillProposal || cards?.batchProposal) &&
+            (message.proposal || message.skillProposal || message.batchProposal) &&
+            (message.proposalStatus === "pendente" ||
+              (message.proposalStatus === "erro" &&
+                message.proposalUncertain !== true))
+              ? {
+                  ...message,
+                  proposalStatus: "cancelado" as const,
+                  proposalUncertain: undefined,
+                  proposalError: undefined,
+                }
+              : message,
+          ),
+          reply,
+        ],
       }));
       // A resposta nova aparece digitando; o histórico antigo, não.
       setTypingMessageId(reply.id);
@@ -2828,7 +3385,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       try {
         if (item.image) {
           const caption = item.text === "[Foto]" ? undefined : item.text;
-          const { reply, proposal, skillProposal, summary } =
+          const { reply, proposal, skillProposal, batchProposal, summary } =
             await callBinoImage(
             item.image,
             caption,
@@ -2855,6 +3412,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           const replyId = appendReply(item.conversationId, reply, {
             proposal,
             skillProposal,
+            batchProposal,
             summary,
           });
           rememberDelivery(
@@ -2905,6 +3463,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           const replyId = appendReply(item.conversationId, result.reply, {
             proposal: result.proposal,
             skillProposal: result.skillProposal,
+            batchProposal: result.batchProposal,
             summary: result.summary,
             voiceAudio: result.voiceAudio,
             voiceFallback: result.voiceFallback,
@@ -2918,7 +3477,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             replyId,
           );
         } else {
-          const { reply, proposal, skillProposal, summary } =
+          const { reply, proposal, skillProposal, batchProposal, summary } =
             await callBinoChatWithProposal(
             item.text,
             historyWithDelivered(item.conversationId, ownMessages),
@@ -2946,6 +3505,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           const replyId = appendReply(item.conversationId, reply, {
             proposal,
             skillProposal,
+            batchProposal,
             summary,
           });
           rememberDelivery(
@@ -3401,7 +3961,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     setCanStop(true);
     try {
       // O Bino lembra da conversa: o histórico vai junto.
-      const { reply, proposal, skillProposal, summary } = image
+      const { reply, proposal, skillProposal, batchProposal, summary } = image
         ? await callBinoImage(
             image.payload,
             caption || undefined,
@@ -3416,6 +3976,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       const replyId = appendReply(active.id, reply, {
         proposal,
         skillProposal,
+        batchProposal,
         summary,
       });
       // Pergunta guardada atrás deste envio sai agora, com contexto.
@@ -3571,7 +4132,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     }));
   };
 
-  // Cartão de ação (lançamento ou habilidade): confirmar/cancelar/
+  // Cartão de ação (lançamento, habilidade ou lote): confirmar/cancelar/
   // desfazer mexem só na mensagem dona do cartão, na conversa dela
   // (chat cheio ou miniatura). Cartão nunca entra em fila offline:
   // sem sinal, ele mostra o erro e espera o próximo toque.
@@ -3590,11 +4151,28 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         message.id === messageId &&
         (expectedIdempotencyKey === undefined ||
           message.proposal?.idempotencyKey === expectedIdempotencyKey ||
-          message.skillProposal?.idempotencyKey === expectedIdempotencyKey)
+          message.skillProposal?.idempotencyKey === expectedIdempotencyKey ||
+          message.batchProposal?.idempotencyKey === expectedIdempotencyKey)
           ? { ...message, ...patch }
           : message,
       ),
     }));
+  };
+
+  const patchBatchDrafts = (
+    conversationId: string,
+    message: BinoChatMessage,
+    drafts: BinoBatchItemDraft[],
+  ) => {
+    patchCardMessage(
+      conversationId,
+      message.id,
+      {
+        batchDrafts: drafts,
+        batchDraftsKey: message.batchProposal?.idempotencyKey,
+      },
+      message.batchProposal?.idempotencyKey,
+    );
   };
 
   const confirmCard = async (
@@ -3602,9 +4180,31 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     message: BinoChatMessage,
     fullTankChoice?: boolean,
     kmCurrentChoice?: number,
+    // Lote já editado no cartão (valores/tanque/km exibidos): é
+    // exatamente este lote que vai pro servidor.
+    batchChoice?: BinoBatchProposal,
   ) => {
     const skill = message.skillProposal;
-    if (!message.proposal && !skill) return;
+    const batch = message.batchProposal
+      ? (batchChoice ?? message.batchProposal)
+      : undefined;
+    if (!message.proposal && !skill && !batch) return;
+    // Lote editado de outro cartão nunca confirma neste.
+    if (
+      batch &&
+      batch.idempotencyKey !== message.batchProposal?.idempotencyKey
+    ) {
+      return;
+    }
+    if (
+      batch?.items.some(
+        (item) =>
+          item.kind === "abastecimento" &&
+          (item.fullTank === undefined || !item.kmCurrent),
+      )
+    ) {
+      return;
+    }
     // Escolha do cartão (tanque cheio/parcial e km do painel) entra
     // na proposta que vai pro servidor e fica guardada no cartão.
     const proposal: BinoProposal | undefined = message.proposal
@@ -3626,13 +4226,17 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     ) {
       return;
     }
-    const cardKey = (proposal ?? skill)?.idempotencyKey;
+    const cardKey = (proposal ?? skill ?? batch)?.idempotencyKey;
     const unknownNotice = skill
       ? BINO_SKILL_UNKNOWN_NOTICE
-      : BINO_PROPOSAL_UNKNOWN_NOTICE;
+      : batch
+        ? BINO_BATCH_UNKNOWN_NOTICE
+        : BINO_PROPOSAL_UNKNOWN_NOTICE;
     const offlineNotice = skill
       ? BINO_SKILL_OFFLINE_NOTICE
-      : BINO_PROPOSAL_OFFLINE_NOTICE;
+      : batch
+        ? BINO_BATCH_OFFLINE_NOTICE
+        : BINO_PROPOSAL_OFFLINE_NOTICE;
     if (
       message.proposalStatus === "salvando" ||
       message.proposalStatus === "salvo" ||
@@ -3651,11 +4255,15 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         message.id,
         message.proposalUncertain
           ? {
+              // O lote editado fica guardado no cartão mesmo sem
+              // sinal: reabrir o app não perde a correção.
+              ...(batch ? { batchProposal: batch } : {}),
               proposalStatus: "erro",
               proposalUncertain: true,
               proposalError: unknownNotice,
             }
           : {
+              ...(batch ? { batchProposal: batch } : {}),
               proposalStatus: "erro",
               proposalUncertain: undefined,
               proposalError: offlineNotice,
@@ -3670,15 +4278,25 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       message.id,
       {
         proposal,
+        ...(batch ? { batchProposal: batch } : {}),
         proposalStatus: "salvando",
         proposalError: undefined,
       },
       cardKey,
     );
     try {
-      const { record } = proposal
-        ? await confirmBinoProposal(proposal)
-        : await confirmBinoSkill(skill as BinoSkillProposal);
+      const savedPatch: Partial<BinoChatMessage> = batch
+        ? {
+            savedRecord: undefined,
+            savedRecords: (await confirmBinoBatch(batch)).records,
+          }
+        : {
+            savedRecord: (
+              proposal
+                ? await confirmBinoProposal(proposal)
+                : await confirmBinoSkill(skill as BinoSkillProposal)
+            ).record,
+          };
       // Trocou de conta no meio: a ação foi da conta que confirmou,
       // mas o cartão dela não entra na conversa da nova.
       if (userIdRef.current !== ownerId) return;
@@ -3688,16 +4306,22 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         {
           proposalStatus: "salvo",
           proposalUncertain: undefined,
-          savedRecord: record,
+          ...savedPatch,
           proposalError: undefined,
         },
         cardKey,
       );
-      if (proposal?.kind === "abastecimento" && ownerId) {
+      const fuelingTripId =
+        proposal?.kind === "abastecimento"
+          ? proposal.tripId
+          : batch?.items.some((item) => item.kind === "abastecimento")
+            ? batch.tripId
+            : undefined;
+      if (fuelingTripId && ownerId) {
         // Média/rateio recalculam já, sem esperar outra tela.
         await reprocessFuelingsForTrip({
           userId: ownerId,
-          tripId: proposal.tripId,
+          tripId: fuelingTripId,
         }).catch(() => undefined);
       }
       refreshAppData();
@@ -3733,7 +4357,12 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         reasonCode === "veiculo_nao_encontrado" ||
         reasonCode === "conflito_habilidade" ||
         reasonCode === "dados_invalidos" ||
-        reasonCode === "habilidade_invalida";
+        reasonCode === "habilidade_invalida" ||
+        // Lote: mesma lógica — recusa definitiva só vem quando
+        // nada do lote gravou (se tivesse gravado, a repetição
+        // devolveria already_saved com os registros).
+        reasonCode === "conflito_lote" ||
+        reasonCode === "lote_invalido";
       const stillUncertain =
         isUncertainBinoProposalError(error_) ||
         (message.proposalUncertain === true && !provesNothingSaved);
@@ -3766,7 +4395,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       return;
     }
     const cancelKey =
-      message.proposal?.idempotencyKey ?? message.skillProposal?.idempotencyKey;
+      message.proposal?.idempotencyKey ??
+      message.skillProposal?.idempotencyKey ??
+      message.batchProposal?.idempotencyKey;
     if (cancelKey) {
       void cancelBinoProposal(cancelKey).catch(() => {
         // Cancelamento local já vale na tela; a proposta canônica
@@ -3781,7 +4412,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         proposalUncertain: undefined,
         proposalError: undefined,
       },
-      message.proposal?.idempotencyKey ?? message.skillProposal?.idempotencyKey,
+      cancelKey,
     );
   };
 
@@ -3789,9 +4420,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     conversationId: string,
     message: BinoChatMessage,
   ) => {
+    const cardKey =
+      message.proposal?.idempotencyKey ??
+      message.skillProposal?.idempotencyKey ??
+      message.batchProposal?.idempotencyKey;
     if (
       message.proposalStatus !== "salvo" ||
-      !message.savedRecord ||
+      (!message.savedRecord && !message.savedRecords?.length) ||
       undoingProposalIds.has(message.id)
     ) {
       return;
@@ -3805,26 +4440,59 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         {
           proposalError: message.skillProposal
             ? "Sem sinal agora, então não desfiz a abertura. Tenta de novo quando o sinal voltar."
-            : "Sem sinal agora, então não desfiz nada. Tenta de novo quando o sinal voltar.",
+            : message.batchProposal
+              ? "Sem sinal agora, então não desfiz esses lançamentos. Tenta de novo quando o sinal voltar."
+              : "Sem sinal agora, então não desfiz nada. Tenta de novo quando o sinal voltar.",
         },
-        message.proposal?.idempotencyKey ?? message.skillProposal?.idempotencyKey,
+        cardKey,
       );
       return;
     }
     const ownerId = userId;
     setUndoingProposalIds((current) => new Set(current).add(message.id));
     try {
-      if (message.skillProposal) {
+      let batchUndoResult: Awaited<ReturnType<typeof undoBinoBatch>> | null =
+        null;
+      if (message.batchProposal && message.savedRecords?.length) {
+        batchUndoResult = await undoBinoBatch(message.savedRecords);
+      } else if (message.skillProposal && message.savedRecord) {
         await undoBinoSkill(message.savedRecord);
-      } else {
+      } else if (message.savedRecord) {
         await undoBinoRecord(message.savedRecord);
+      } else {
+        return;
       }
       if (userIdRef.current !== ownerId) return;
-      if (message.proposal?.kind === "abastecimento" && ownerId) {
-        await reprocessFuelingsForTrip({
-          userId: ownerId,
-          tripId: message.proposal.tripId,
-        }).catch(() => undefined);
+      const reprocessTripIds = new Set<string>();
+      if (message.proposal?.kind === "abastecimento") {
+        reprocessTripIds.add(message.proposal.tripId);
+      }
+      if (batchUndoResult?.needsReprocess) {
+        for (const tripId of batchUndoResult.tripIds ??
+          (batchUndoResult.tripId ? [batchUndoResult.tripId] : [])) {
+          reprocessTripIds.add(tripId);
+        }
+        if (reprocessTripIds.size === 0 && message.batchProposal) {
+          reprocessTripIds.add(message.batchProposal.tripId);
+        }
+      } else if (
+        message.batchProposal?.items.some(
+          (item) =>
+            item.kind === "abastecimento" || item.kind === "frete",
+        )
+      ) {
+        // Resposta antiga sem metadados: frete removido também pode
+        // mudar o km inicial usado no rateio.
+        reprocessTripIds.add(message.batchProposal.tripId);
+      }
+      if (ownerId) {
+        await Promise.all(
+          [...reprocessTripIds].map((tripId) =>
+            reprocessFuelingsForTrip({ userId: ownerId, tripId }).catch(
+              () => undefined,
+            ),
+          ),
+        );
       }
       patchCardMessage(
         conversationId,
@@ -3834,7 +4502,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           proposalUncertain: undefined,
           proposalError: undefined,
         },
-        message.proposal?.idempotencyKey ?? message.skillProposal?.idempotencyKey,
+        cardKey,
       );
       refreshAppData();
     } catch (error_) {
@@ -3849,7 +4517,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         {
           proposalError: friendlyBinoError(error_),
         },
-        message.proposal?.idempotencyKey ?? message.skillProposal?.idempotencyKey,
+        cardKey,
       );
     } finally {
       setUndoingProposalIds((current) => {
@@ -3900,7 +4568,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         question.text === "[Foto]" && question.imageAttached
           ? ""
           : question.text;
-      const { reply, proposal, skillProposal, summary } = questionImage
+      const { reply, proposal, skillProposal, batchProposal, summary } = questionImage
         ? await callBinoImage(
             questionImage,
             `${questionCaption}${instruction}`.trim(),
@@ -3937,24 +4605,28 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
             summary,
             ...(keepCard
               ? {}
-              : proposal || skillProposal
+              : proposal || skillProposal || batchProposal
                 ? {
                     // A resposta refeita pode trazer cartão novo
-                    // (lançamento ou habilidade): ele entra pendente
-                    // no lugar do anterior.
+                    // (lançamento, habilidade ou lote): ele entra
+                    // pendente no lugar do anterior.
                     proposal,
                     skillProposal,
+                    batchProposal,
                     proposalStatus: "pendente" as const,
                     proposalUncertain: undefined,
                     savedRecord: undefined,
+                    savedRecords: undefined,
                     proposalError: undefined,
                   }
                 : {
                     proposal: undefined,
                     skillProposal: undefined,
+                    batchProposal: undefined,
                     proposalStatus: undefined,
                     proposalUncertain: undefined,
                     savedRecord: undefined,
+                    savedRecords: undefined,
                     proposalError: undefined,
                   }),
           };
@@ -4160,7 +4832,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
     try {
       let seed: DeliveredSeed;
       if (failedSend.image) {
-        const { reply, proposal, skillProposal, summary } =
+        const { reply, proposal, skillProposal, batchProposal, summary } =
           await callBinoImage(
           failedSend.image,
           failedSend.text === "[Foto]" ? undefined : failedSend.text,
@@ -4170,6 +4842,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         const replyId = appendReply(failedSend.conversationId, reply, {
           proposal,
           skillProposal,
+          batchProposal,
           summary,
         });
         seed = {
@@ -4186,6 +4859,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         const replyId = appendReply(failedSend.conversationId, result.reply, {
           proposal: result.proposal,
           skillProposal: result.skillProposal,
+          batchProposal: result.batchProposal,
           summary: result.summary,
           voiceAudio: result.voiceAudio,
           voiceFallback: result.voiceFallback,
@@ -4199,7 +4873,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           replyId,
         };
       } else {
-        const { reply, proposal, skillProposal, summary } =
+        const { reply, proposal, skillProposal, batchProposal, summary } =
           await callBinoChatWithProposal(
           failedSend.text,
           retryHistory,
@@ -4208,6 +4882,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         const replyId = appendReply(failedSend.conversationId, reply, {
           proposal,
           skillProposal,
+          batchProposal,
           summary,
         });
         seed = {
@@ -4568,6 +5243,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         const replyId = appendReply(conversationId, result.reply, {
           proposal: result.proposal,
           skillProposal: result.skillProposal,
+          batchProposal: result.batchProposal,
           summary: result.summary,
           voiceAudio: result.voiceAudio,
           voiceFallback: result.voiceFallback,
@@ -6013,6 +6689,20 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                           />
                         </div>
                       )}
+                      {message.batchProposal && miniId && (
+                        <div className="w-[92%]">
+                          <BinoBatchProposalCard
+                            message={message}
+                            undoing={undoingProposalIds.has(message.id)}
+                            onConfirm={(batch) => void confirmCard(miniId, message, undefined, undefined, batch)}
+                            onCancel={() => cancelCard(miniId, message)}
+                            onUndo={() => void undoCard(miniId, message)}
+                            onDraftsChange={(drafts) =>
+                              patchBatchDrafts(miniId, message, drafts)
+                            }
+                          />
+                        </div>
+                      )}
                       {message.skillProposal && miniId && (
                         <div className="w-[92%]">
                           <BinoSkillCard
@@ -7238,6 +7928,18 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
                           onConfirm={(fullTank, km) => void confirmCard(active.id, message, fullTank, km)}
                           onCancel={() => cancelCard(active.id, message)}
                           onUndo={() => void undoCard(active.id, message)}
+                        />
+                      )}
+                      {message.role === "bino" && message.batchProposal && (
+                        <BinoBatchProposalCard
+                          message={message}
+                          undoing={undoingProposalIds.has(message.id)}
+                          onConfirm={(batch) => void confirmCard(active.id, message, undefined, undefined, batch)}
+                          onCancel={() => cancelCard(active.id, message)}
+                          onUndo={() => void undoCard(active.id, message)}
+                          onDraftsChange={(drafts) =>
+                            patchBatchDrafts(active.id, message, drafts)
+                          }
                         />
                       )}
                       {message.role === "bino" && message.skillProposal && (

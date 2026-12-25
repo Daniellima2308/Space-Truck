@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { BinoProposalCard } from "@/components/BinoChat";
+import { BinoBatchProposalCard, BinoProposalCard } from "@/components/BinoChat";
 import type { BinoChatMessage } from "@/lib/binoChat";
 
 const baseMessage: BinoChatMessage = {
@@ -57,7 +57,7 @@ function Demo({ initial }: { initial: BinoChatMessage }) {
                 setMessage((m) => ({
                   ...m,
                   proposalStatus: "salvo",
-                  savedRecord: { table: "expenses", id: "exp-1" },
+                  savedRecord: { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
                   proposalError: undefined,
                 })),
               900,
@@ -138,7 +138,7 @@ export const Lancado: Story = {
       ...baseMessage,
       id: "story-cartao-4",
       proposalStatus: "salvo",
-      savedRecord: { table: "expenses", id: "exp-1" },
+      savedRecord: { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
     },
   },
 };
@@ -198,4 +198,119 @@ export const NotinhaAbastecimento: Story = {
       },
     },
   },
+};
+
+const batchMessage: BinoChatMessage = {
+  id: "story-lote-1",
+  role: "bino",
+  text: "Montei os lançamentos para você. Confere aí embaixo e confirma se tiver certo.",
+  createdAt: new Date().toISOString(),
+  batchProposal: {
+    idempotencyKey: "66666666-6666-4666-8666-666666666666",
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Osório → São Paulo",
+    version: 1,
+    items: [
+      {
+        kind: "despesa",
+        idempotencyKey: "77777777-7777-4777-8777-777777777777",
+        tripId: "11111111-1111-4111-8111-111111111111",
+        tripLabel: "Osório → São Paulo",
+        value: 85,
+        category: "alimentacao",
+        categoryLabel: "Alimentação",
+        description: "Almoço no posto",
+        date: "2026-12-15",
+      },
+      {
+        kind: "abastecimento",
+        idempotencyKey: "88888888-8888-4888-8888-888888888888",
+        tripId: "11111111-1111-4111-8111-111111111111",
+        tripLabel: "Osório → São Paulo",
+        value: 742.8,
+        station: "Posto Renascença",
+        liters: 120,
+        date: "2026-12-15",
+      },
+      {
+        kind: "frete",
+        idempotencyKey: "99999999-9999-4999-8999-999999999999",
+        tripId: "11111111-1111-4111-8111-111111111111",
+        tripLabel: "Osório → São Paulo",
+        value: 4500,
+        origin: "Osório, RS",
+        destination: "São Paulo, SP",
+        date: "2026-12-15",
+      },
+    ],
+  },
+  proposalStatus: "pendente",
+};
+
+function BatchDemo({ initial }: { initial: BinoChatMessage }) {
+  const [message, setMessage] = useState(initial);
+  const [undoing, setUndoing] = useState(false);
+  return (
+    <div className="flex w-full max-w-md flex-col">
+      <BinoBatchProposalCard
+        message={message}
+        undoing={undoing}
+        onConfirm={(batchProposal) => {
+          setMessage((m) => ({ ...m, batchProposal, proposalStatus: "salvando" }));
+          window.setTimeout(
+            () =>
+              setMessage((m) => ({
+                ...m,
+                proposalStatus: "salvo",
+                savedRecords: [
+                  { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
+                  { table: "fuelings", id: "88888888-8888-4888-8888-888888888888" },
+                  { table: "freights", id: "99999999-9999-4999-8999-999999999999" },
+                ],
+                proposalError: undefined,
+              })),
+            900,
+          );
+        }}
+        onCancel={() =>
+          setMessage((m) => ({ ...m, proposalStatus: "cancelado" }))
+        }
+        onDraftsChange={(batchDrafts) =>
+          setMessage((m) => ({
+            ...m,
+            batchDrafts,
+            batchDraftsKey: m.batchProposal?.idempotencyKey,
+          }))
+        }
+        onUndo={() => {
+          setUndoing(true);
+          window.setTimeout(() => {
+            setUndoing(false);
+            setMessage((m) => ({ ...m, proposalStatus: "desfeito" }));
+          }, 900);
+        }}
+      />
+    </div>
+  );
+}
+
+export const Lote: Story = {
+  args: { initial: batchMessage },
+  render: (args) => <BatchDemo initial={args.initial} />,
+};
+
+export const LoteLancado: Story = {
+  args: {
+    initial: {
+      ...batchMessage,
+      id: "story-lote-2",
+      proposalStatus: "salvo",
+      savedRecords: [
+        { table: "expenses", id: "77777777-7777-4777-8777-777777777777" },
+        { table: "fuelings", id: "88888888-8888-4888-8888-888888888888" },
+        { table: "freights", id: "99999999-9999-4999-8999-999999999999" },
+      ],
+    },
+  },
+  render: (args) => <BatchDemo initial={args.initial} />,
 };
