@@ -6487,9 +6487,32 @@ export function preserveFuelingFieldsFromHistory(
   }
   if (!original) return;
   // Último valor explícito da cadeia manda: correção dita numa
-  // resposta intermediária vence a mensagem original.
+  // resposta intermediária vence a mensagem original — mas só se a
+  // resposta for claramente do abastecimento (menciona diesel,
+  // abastecimento, tanque ou painel, ou corrige o item dele).
+  // Resposta sobre outro item citando km de rodovia ("item 2 foi
+  // pedágio no km 150 da BR-101") não substitui o km original.
+  // A mensagem original é o pedido em si e continua valendo sempre.
+  const fuelingItemNumber = launches.indexOf(fueling) + 1;
+  const clearlyFueling = (text: string): boolean => {
+    const normalized = normalizeForRules(text);
+    if (/\b(diesel|abastec\w*|tanque|painel)\b/.test(normalized)) {
+      return true;
+    }
+    return new RegExp(
+      `\\b(corrige|correcao|corrigir|muda|troca)\\b[^.]*\\bitem\\s*${fuelingItemNumber}\\b`,
+    ).test(normalized);
+  };
+  const trustedTexts = chainUserTexts.filter((text, index) =>
+    index === chainUserTexts.length - 1 || clearlyFueling(text)
+  );
   if (fueling.kmCurrent === null) {
-    for (const text of chainUserTexts) {
+    for (const text of trustedTexts) {
+      // Km de rodovia não é km do painel, mesmo numa resposta que
+      // também fale do abastecimento.
+      if (/\bkm\s*[\d.]+\s+(da|de|na|no)\s+(br|rodovia|estrada)\b/i.test(text)) {
+        continue;
+      }
       const km = extractKmCurrent(text);
       if (km !== undefined) {
         fueling.kmCurrent = km;
@@ -6498,7 +6521,7 @@ export function preserveFuelingFieldsFromHistory(
     }
   }
   if (fueling.fullTank === null) {
-    for (const text of chainUserTexts) {
+    for (const text of trustedTexts) {
       const fullTank = extractFullTank(normalizeForRules(text));
       if (fullTank !== undefined) {
         fueling.fullTank = fullTank;

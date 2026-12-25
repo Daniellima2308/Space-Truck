@@ -6734,10 +6734,11 @@ Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {
     structuredLaunch({ kind: "abastecimento", value: 200, category: null }),
   ]);
   preserveFuelingFieldsFromHistory(dois, [
-    { role: "user", text: "300 de diesel km 201900 e 200 de diesel" },
+    { role: "user", text: "300 de diesel tanque cheio km 201900 e 200 de diesel" },
     { role: "bino", text: "Anotei os lançamentos: item 1. Pra montar o lote inteiro sem descartar item nenhum, me fala o tipo do item 2." },
   ], "despesa");
   assertEquals(dois.launches[1].kmCurrent, null);
+  assertEquals(dois.launches[1].fullTank, null);
   // Pedido novo não herda do lote abandonado.
   const novo = batchIntent([
     structuredLaunch({ kind: "abastecimento", value: 200, category: null }),
@@ -6747,6 +6748,7 @@ Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {
     { role: "bino", text: "Não montei o lote incompleto." },
   ], "lança 200 reais de diesel");
   assertEquals(novo.launches[0].kmCurrent, null);
+  assertEquals(novo.launches[0].fullTank, null);
   // Segunda pergunta da cadeia ainda lê a mensagem original.
   const cadeia = batchIntent([
     structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
@@ -6759,6 +6761,51 @@ Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {
   ], "pedágio");
   assertEquals(cadeia.launches[0].kmCurrent, 201900);
   assertEquals(cadeia.launches[0].fullTank, true);
+  // Resposta intermediária sobre outro item citando km de rodovia
+  // não substitui o km original do abastecimento.
+  const rodovia = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+    structuredLaunch({ value: 45, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(rodovia, [
+    {
+      role: "user",
+      text: "lança 300 de diesel tanque cheio km 201900 e 45 do item 2",
+    },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+    { role: "user", text: "item 2 foi pedágio no km 150 da BR-101" },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+  ], "pedágio");
+  assertEquals(rodovia.launches[0].kmCurrent, 201900);
+  assertEquals(rodovia.launches[0].fullTank, true);
+  // Correção explícita do abastecimento na cadeia vence o original.
+  const correcao = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+    structuredLaunch({ value: 45, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(correcao, [
+    {
+      role: "user",
+      text: "lança 300 de diesel tanque cheio km 201900 e 45 do item 2",
+    },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+    { role: "user", text: "corrige o diesel pra km 202000, tanque parcial" },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+  ], "pedágio");
+  assertEquals(correcao.launches[0].kmCurrent, 202000);
+  assertEquals(correcao.launches[0].fullTank, false);
 });
 
 Deno.test("lote: despesa sem categoria pergunta preservando os valores", () => {

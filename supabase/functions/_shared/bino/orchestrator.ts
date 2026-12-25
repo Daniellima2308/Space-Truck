@@ -233,18 +233,23 @@ function cleanLaunch(value: unknown): BinoStructuredLaunch | null {
       ];
       // Negação ou mais de uma categoria na descrição é ambíguo:
       // não inferir (o código pergunta). "Óleo diesel" é
-      // abastecimento, nunca manutenção por "óleo".
+      // abastecimento, nunca manutenção por "óleo". A ambiguidade
+      // bloqueia também o fallback de abastecimento: "não foi
+      // diesel, foi pedágio" nunca vira abastecimento pelo "diesel"
+      // negado, e "diesel e pedágio" não escolhe um lado sozinho.
       const matches = categoryByDescription.filter(([pattern]) =>
         pattern.test(description.replace(/oleo diesel/g, "diesel"))
       );
-      const matched = !/\b(nao|nunca|sem)\b/.test(description) &&
-          matches.length === 1
+      const hasNegation = /\b(nao|nunca|sem)\b/.test(description);
+      const hasFuelingWord = /\b(diesel|abastecimento|abasteci)\b/
+        .test(description);
+      const matched = !hasNegation && !hasFuelingWord && matches.length === 1
         ? matches[0]
         : undefined;
       if (matched) {
         launch.kind = "despesa";
         launch.category ??= matched[1];
-      } else if (/\b(diesel|abastecimento|abasteci)\b/.test(description)) {
+      } else if (!hasNegation && matches.length === 0 && hasFuelingWord) {
         launch.kind = "abastecimento";
       }
     }

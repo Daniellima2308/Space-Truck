@@ -408,6 +408,10 @@ describe("orquestrador: lote e simulação", () => {
           },
           { ...launch(60, null), kind: null, description: "não foi almoço, foi pedágio" },
           { ...launch(300, null), kind: null, description: "óleo diesel" },
+          // Negação bloqueia também o fallback de abastecimento:
+          // "não foi diesel" nunca vira abastecimento pelo diesel negado.
+          { ...launch(45, null), kind: null, description: "não foi diesel, foi pedágio" },
+          { ...launch(345, null), kind: null, description: "diesel e pedágio" },
         ],
         simulation: null,
         question: null,
@@ -423,8 +427,11 @@ describe("orquestrador: lote e simulação", () => {
       "frete",
       null,
       "abastecimento",
+      null,
+      null,
     ]);
     expect(parsed.intent.launches[3].category).toBe("alimentacao");
+    expect(parsed.intent.launches[9].category).toBeNull();
   });
 
   it("launch único antigo vira launches de um item", () => {
