@@ -65,12 +65,12 @@ BEGIN
        OR jsonb_typeof(item -> 'row') <> 'object'
        OR (item -> 'row' ->> 'id') !~
             '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
-       OR CASE
+       OR (CASE
               WHEN (item -> 'row' ->> 'id') ~
                 '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
               THEN (item -> 'row' ->> 'id')::uuid = p_batch_id
               ELSE false
-            END
+            END)
        OR lower(item -> 'row' ->> 'trip_id') IS DISTINCT FROM p_trip_id::text
        OR lower(item -> 'row' ->> 'user_id') IS DISTINCT FROM v_uid::text
   ) THEN
@@ -96,7 +96,7 @@ BEGIN
          OR jsonb_typeof(v_row -> 'value') <> 'number'
          OR (v_row ->> 'value')::double precision <= 0
          OR (v_row ->> 'value')::double precision > 1000000
-         OR CASE
+         OR (CASE
             WHEN (v_row ->> 'date') ~
               '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
             THEN substring(v_row ->> 'date' from 9 for 2)::integer >
@@ -108,7 +108,7 @@ BEGIN
                 ) + interval '1 month' - interval '1 day'
               ))::integer
             ELSE true
-          END
+          END)
       THEN
         RAISE EXCEPTION 'lote_invalido' USING ERRCODE = '22023';
       END IF;
@@ -128,7 +128,7 @@ BEGIN
          OR jsonb_typeof(v_row -> 'full_tank') <> 'boolean'
          OR jsonb_typeof(v_row -> 'average') <> 'number'
          OR (v_row ->> 'average')::double precision < 0
-         OR CASE
+         OR (CASE
             WHEN (v_row ->> 'date') ~
               '^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$'
             THEN substring(v_row ->> 'date' from 9 for 2)::integer >
@@ -140,7 +140,7 @@ BEGIN
                 ) + interval '1 month' - interval '1 day'
               ))::integer
             ELSE true
-          END
+          END)
       THEN
         RAISE EXCEPTION 'lote_invalido' USING ERRCODE = '22023';
       END IF;

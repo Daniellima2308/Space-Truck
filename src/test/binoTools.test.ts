@@ -293,6 +293,10 @@ describe("migration do lote atômico", () => {
     expect(sql).toContain("lower(record ->> 'id')");
     expect(sql).toContain("pg_catalog.make_date");
     expect(sql).toContain("Mesmo id com valor diferente");
+    // CASE dentro de IF sem parênteses quebra o parser do plpgsql
+    // na criação da função (provado em produção): sempre "OR (CASE".
+    expect(sql.match(/OR \(CASE/g)).toHaveLength(3);
+    expect(sql).not.toMatch(/OR CASE\n/);
   });
 
   it("confirmar trava a viagem, reconhece repetição e completa o que falta", () => {
