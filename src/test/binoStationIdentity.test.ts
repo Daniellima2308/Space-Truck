@@ -5,6 +5,7 @@ import { sanitizeText } from "../../supabase/functions/_shared/bino/rules";
 import {
   attachStationIdentityToProposals,
   cleanReceiptIssuedAt,
+  cleanStationCapture,
   cleanStationCnpj,
   cleanStationLocation,
   extractManualStationCnpj,
@@ -243,6 +244,10 @@ describe("cleanStationLocation", () => {
     }
     // Sem fuso legível, a janela não libera.
     expect(cleanReceiptIssuedAt("2026-12-25T11:50:00", now)).toBeNull();
+    // Round trip: a forma normalizada com fração de segundo
+    // precisa passar na revalidação da confirmação.
+    expect(cleanReceiptIssuedAt("2026-12-25T14:50:00.000Z", now))
+      .toBe("2026-12-25T14:50:00.000Z");
   });
 
   it("meia-noite: emissão antes da virada e captura depois casam", () => {
@@ -334,6 +339,8 @@ describe("frase explícita de abastecer agora", () => {
     expect(hasExplicitFuelingNow("abasteci hoje de manhã")).toBe(false);
     expect(hasExplicitFuelingNow("abasteci no posto ontem")).toBe(false);
     expect(hasExplicitFuelingNow("lança 500 de diesel")).toBe(false);
+    expect(hasExplicitFuelingNow("não abasteci agora")).toBe(false);
+    expect(hasExplicitFuelingNow("não estou no posto")).toBe(false);
   });
 });
 
@@ -437,6 +444,8 @@ describe("CNPJ e GPS fora de contexto, histórico e logs", () => {
     expect(clean.text).not.toContain("11.222.333/0001-81");
     expect(clean.text).not.toContain(key);
     expect(clean.removed).toContain("CNPJ");
+    const bare = sanitizeText(`cnpj do posto ${VALID_CNPJ} obrigado`);
+    expect(bare.text).not.toContain(VALID_CNPJ);
   });
 
   it("contexto vivo e intenção não carregam identidade do posto", () => {
@@ -504,6 +513,20 @@ describe("contrato da migration", () => {
     }
     expect(migration).toContain("SECURITY DEFINER");
     expect(migration).toContain("SET search_path = pg_catalog");
+    for (
+      const fn of [
+        "bino_record_station_identity",
+        "bino_delete_station_locations",
+        "bino_revoke_station_sharing",
+      ]
+    ) {
+      const block = migration.slice(
+        migration.indexOf(`CREATE OR REPLACE FUNCTION public.${fn}`),
+        migration.indexOf("$$;", migration.indexOf(fn)),
+      );
+      expect(block).toContain("SECURITY DEFINER");
+      expect(block).toContain("SET search_path = pg_catalog");
+    }
     expect(migration).toContain("FROM PUBLIC, anon, authenticated, service_role");
     expect(migration).toContain("station_mapping_enabled boolean");
     expect(migration).toContain("NOT NULL DEFAULT false");
@@ -557,5 +580,105 @@ describe("captura no aparelho sem atrito", () => {
       .resolves.toBeUndefined();
     expect(getCurrentPosition).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("captura com sucesso no aparelho", () => {
+  it("devolve a captura congelada com velocidade e precisão", async () => {
+    profileMock.enabled = true;
+    vi.stubGlobal("navigator", {
+      geolocation: {
+        getCurrentPosition: (ok: (position: unknown) => void) =>
+          ok({
+            coords: {
+              latitude: -29.9006,
+              longitude: -50.2221,
+              heading: 180,
+              speed: 8,
+              accuracy: 12,
+            },
+            timestamp: Date.now(),
+          }),
+      },
+    });
+    const capture = await captureStationLocationAtFlowStart(true);
+    expect(capture?.latitude).toBe(-29.9006);
+    expect(capture?.speedMps).toBe(8);
+    expect(capture?.accuracyMeters).toBe(12);
+    vi.unstubAllGlobals();
+  });
+
+  it("precisão pior que 50 m no aparelho devolve undefined", async () => {
+    profileMock.enabled = true;
+    vi.stubGlobal("navigator", {
+      geolocation: {
+        getCurrentPosition: (ok: (position: unknown) => void) =>
+          ok({
+            coords: {
+              latitude: -29.9006,
+              longitude: -50.2221,
+              heading: null,
+              speed: null,
+              accuracy: 90,
+            },
+            timestamp: Date.now(),
+          }),
+      },
+    });
+    await expect(captureStationLocationAtFlowStart(true))
+      .resolves.toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("captura reduzida e congelada", () => {
+  it("precisão, rumo e velocidade são reduzidos antes de guardar", () => {
+    const reduced = cleanStationCapture({
+      latitude: -29.90063812,
+      longitude: -50.22208634,
+      heading: 181.6,
+      speedMps: 8.4,
+      accuracyMeters: 12,
+      capturedAt: "2026-12-25T14:58:00.000Z",
+    });
+    expect(reduced).toEqual({
+      latitude: -29.9006,
+      longitude: -50.2221,
+      heading: 180,
+      speedMps: 1.4,
+      accuracyMeters: 25,
+      capturedAt: "2026-12-25T14:58:00.000Z",
+    });
+  });
+
+  it("correção não move o posto: a captura congelada manda", () => {
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+    }).format(new Date());
+    const frozen = {
+      latitude: -29.9006,
+      longitude: -50.2221,
+      heading: null,
+      speedMps: null,
+      accuracyMeters: 25,
+      capturedAt: new Date().toISOString(),
+    };
+    const freshElsewhere = {
+      ...frozen,
+      latitude: -30.1006,
+      longitude: -51.2221,
+    };
+    const [proposal] = attachStationIdentityToProposals(
+      [{
+        kind: "abastecimento",
+        date: today,
+        explicitNow: true,
+        stationLocation: frozen,
+      }],
+      freshElsewhere,
+      {},
+      today,
+    );
+    expect(proposal.stationLocation).toEqual(frozen);
   });
 });

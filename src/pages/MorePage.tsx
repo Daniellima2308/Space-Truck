@@ -64,16 +64,23 @@ export default function MorePage() {
     if (!user || stationActionBusy) return;
     setStationActionBusy(true);
     setProfile((current) => ({ ...current, station_mapping_enabled: enabled }));
-    // Desligar revoga o compartilhamento no servidor: interrompe
-    // os próximos registros e tira os anteriores da base de
-    // postos. Ligar é só o opt-in no perfil.
-    const { error } = enabled
-      ? await supabase
-        .from("profiles")
-        .update({ station_mapping_enabled: true })
-        .eq("user_id", user.id)
-      : await supabase.rpc("bino_revoke_station_sharing");
-    setStationActionBusy(false);
+    let error: unknown = null;
+    try {
+      // Desligar revoga o compartilhamento no servidor: interrompe
+      // os próximos registros e tira os anteriores da base de
+      // postos. Ligar é só o opt-in no perfil.
+      const result = enabled
+        ? await supabase
+          .from("profiles")
+          .update({ station_mapping_enabled: true })
+          .eq("user_id", user.id)
+        : await supabase.rpc("bino_revoke_station_sharing");
+      error = result.error;
+    } catch (caught) {
+      error = caught;
+    } finally {
+      setStationActionBusy(false);
+    }
     if (error) {
       setProfile((current) => ({ ...current, station_mapping_enabled: !enabled }));
       toast({
@@ -86,9 +93,23 @@ export default function MorePage() {
 
   const handleDeleteStationLocations = async () => {
     if (!user || stationActionBusy) return;
+    if (
+      !window.confirm(
+        "Você quer apagar a localização guardada de todos os postos?",
+      )
+    ) {
+      return;
+    }
     setStationActionBusy(true);
-    const { error } = await supabase.rpc("bino_delete_station_locations");
-    setStationActionBusy(false);
+    let error: unknown = null;
+    try {
+      const result = await supabase.rpc("bino_delete_station_locations");
+      error = result.error;
+    } catch (caught) {
+      error = caught;
+    } finally {
+      setStationActionBusy(false);
+    }
     toast(
       error
         ? {
@@ -222,7 +243,7 @@ export default function MorePage() {
             <div className="flex-1 min-w-0">
               <p className="text-sm font-medium">Ajudar a mapear postos e preços de forma anônima</p>
               <p className="text-[10px] text-muted-foreground/70 mt-0.5 leading-tight">
-                Quando você confirma um abastecimento, o aplicativo guarda o CNPJ do comprovante e a localização aproximada do posto para melhorar os preços da estrada para todo mundo. Você pode desligar quando quiser.
+                Quando você confirma um abastecimento, o aplicativo guarda o CNPJ do comprovante e a localização aproximada do posto na sua conta, para você poder apagar ou revogar depois. A base de postos usa esses registros de forma agregada, sem identificar você.
               </p>
             </div>
             <Switch

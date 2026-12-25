@@ -3485,16 +3485,28 @@ export async function applyStationIdentityBestEffort(
     const canonical = await canonicalStationProposals(userId, fuelings, pendingKey);
     const merged = fuelings.map((fueling) => {
       const registered = canonical.get(fueling.idempotencyKey);
-      if (!registered) return fueling;
+      // Sem registro canônico, a proveniência do GPS e do CNPJ
+      // não é confiável: fail-closed no metadado, sem travar o
+      // lançamento que já gravou.
+      if (!registered) {
+        return {
+          ...fueling,
+          stationCnpj: undefined,
+          cnpjSource: undefined,
+          receiptIssuedAt: undefined,
+          fuelType: undefined,
+          explicitNow: undefined,
+          stationLocation: undefined,
+        };
+      }
       return {
         ...fueling,
         stationCnpj: registered.stationCnpj,
         cnpjSource: registered.cnpjSource,
         receiptIssuedAt: registered.receiptIssuedAt,
-        fuelType: registered.fuelType ?? fueling.fuelType,
+        fuelType: registered.fuelType,
         explicitNow: registered.explicitNow,
-        stationLocation: registered.stationLocation ??
-          fueling.stationLocation,
+        stationLocation: registered.stationLocation,
       };
     });
     const withLocation = merged.filter((item) => item.stationLocation);
@@ -3538,6 +3550,41 @@ export async function applyStationIdentityBestEffort(
   }
 }
 
+
+/**
+ * Identidade do posto fora da resposta pública: o cartão que volta
+ * para a tela não carrega CNPJ nem GPS. O registro canônico
+ * guarda o metadado e a confirmação o lê de lá.
+ */
+export function stripStationIdentity<T extends BinoProposal>(
+  proposal: T,
+): T {
+  const next = { ...proposal };
+  delete next.stationCnpj;
+  delete next.cnpjSource;
+  delete next.receiptIssuedAt;
+  delete next.fuelType;
+  delete next.explicitNow;
+  delete next.stationLocation;
+  return next;
+}
+
+function stripStationIdentityExtra(
+  extra: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...extra };
+  if (next.proposal) {
+    next.proposal = stripStationIdentity(next.proposal as BinoProposal);
+  }
+  if (next.batchProposal) {
+    const batch = next.batchProposal as BinoBatchProposal;
+    next.batchProposal = {
+      ...batch,
+      items: batch.items.map((item) => stripStationIdentity(item)),
+    };
+  }
+  return next;
+}
 
 /** Anexo da captura congelada com o hoje de São Paulo do servidor. */
 export function attachStationIdentityToProposals(
@@ -6112,9 +6159,18 @@ export async function handleConfirmSkill(
       ok: true,
       record: { table: "trips", id: proposal.idempotencyKey },
       ...(alreadySaved ? { alreadySaved: true } : {}),
-      ...(materialized?.proposal ? { proposal: materialized.proposal } : {}),
+      ...(materialized?.proposal
+        ? { proposal: stripStationIdentity(materialized.proposal) }
+        : {}),
       ...(materialized?.batchProposal
-        ? { batchProposal: materialized.batchProposal }
+        ? {
+          batchProposal: {
+            ...materialized.batchProposal,
+            items: materialized.batchProposal.items.map((item) =>
+              stripStationIdentity(item)
+            ),
+          },
+        }
         : {}),
       ...(preservedRead.invalid || preservedExpired
         ? { preservedLost: true }
@@ -9169,9 +9225,69 @@ export async function handleRequest(req: Request): Promise<Response> {
   const stationCapture = role === "chat"
     ? cleanStationCapture(bodyRecord.stationLocation)
     : null;
-  const attachStationIdentity = (
+  // Consentimento conferido antes de reter qualquer identidade:
+  // sem opt-in, CNPJ e GPS nem entram na proposta pendente.
+  let stationConsent: boolean | null = null;
+  const stationMappingEnabled = async (): Promise<boolean> => {
+    if (stationConsent !== null) return stationConsent;
+    try {
+      const profiles = await postgrest(
+        `profiles?select=station_mapping_enabled&user_id=eq.${
+          encodeURIComponent(userId)
+        }&limit=1`,
+        token,
+      );
+      stationConsent = Array.isArray(profiles.data) &&
+        (profiles.data[0] as { station_mapping_enabled?: unknown } | undefined)
+          ?.station_mapping_enabled === true;
+    } catch {
+      stationConsent = false;
+    }
+    return stationConsent;
+  };
+  const attachStationIdentity = async (
     extra: Record<string, unknown>,
-  ): Record<string, unknown> => {
+  ): Promise<Record<string, unknown>> => {
+    const identityIn = (value: unknown): boolean => {
+      if (!value || typeof value !== "object") return false;
+      const record = value as Record<string, unknown>;
+      return Boolean(
+        record.stationCnpj || record.stationLocation ||
+          (Array.isArray(record.items) &&
+            record.items.some((item) => identityIn(item))),
+      );
+    };
+    const hasIdentityCandidate = Boolean(
+      stationCapture || spokenStationIdentity.stationCnpj || image ||
+        identityIn(extra.proposal) || identityIn(extra.batchProposal) ||
+        identityIn(
+          (extra.preservedLaunch as BinoPreservedLaunch | undefined)
+            ?.proposal,
+        ) ||
+        identityIn(
+          (extra.preservedLaunch as BinoPreservedLaunch | undefined)
+            ?.batchProposal,
+        ),
+    );
+    if (hasIdentityCandidate && !(await stationMappingEnabled())) {
+      const stripped = stripStationIdentityExtra(extra);
+      if (stripped.preservedLaunch) {
+        const preserved = stripped.preservedLaunch as BinoPreservedLaunch;
+        stripped.preservedLaunch = preserved.proposal
+          ? { proposal: stripStationIdentity(preserved.proposal) }
+          : preserved.batchProposal
+          ? {
+            batchProposal: {
+              ...preserved.batchProposal,
+              items: preserved.batchProposal.items.map((item) =>
+                stripStationIdentity(item)
+              ),
+            },
+          }
+          : preserved;
+      }
+      return stripped;
+    }
     const next = { ...extra };
     if (next.proposal) {
       next.proposal = attachStationIdentityToProposals(
@@ -9358,7 +9474,7 @@ export async function handleRequest(req: Request): Promise<Response> {
       reply: string,
       rawExtra: Record<string, unknown> = {},
     ) => {
-      const extra = attachStationIdentity(rawExtra);
+      const extra = await attachStationIdentity(rawExtra);
       reply = enforceBinoCopy(reply, {
         hasCard: Boolean(
           extra.proposal || extra.batchProposal || extra.summary ||
@@ -9379,7 +9495,8 @@ export async function handleRequest(req: Request): Promise<Response> {
           { hasCard: Boolean(extra.skillProposal) },
         );
       }
-      const { preservedLaunch: _preservedLaunch, ...publicExtra } = extra;
+      const { preservedLaunch: _preservedLaunch, ...registeredExtra } = extra;
+      const publicExtra = stripStationIdentityExtra(registeredExtra);
       await appendCanonicalMessage(canonical, userId, "bino", "text", reply);
       logBino({ role, user_id: userId, decision: "allow", deterministic: true });
       // Mandou áudio, recebe áudio — também na coleta guiada e no
@@ -10337,7 +10454,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     { hasCard: Boolean(proposal || batchProposal || skillProposal) },
   );
   if (role === "chat") {
-    const attached = attachStationIdentity(
+    const attached = await attachStationIdentity(
       proposal
         ? { proposal }
         : batchProposal
@@ -10386,9 +10503,16 @@ export async function handleRequest(req: Request): Promise<Response> {
     provider: brain.provider,
     ...(transcript ? { transcript } : {}),
     ...(proposal
-      ? { proposal }
+      ? { proposal: stripStationIdentity(proposal) }
       : batchProposal
-      ? { batchProposal }
+      ? {
+        batchProposal: {
+          ...batchProposal,
+          items: batchProposal.items.map((item) =>
+            stripStationIdentity(item)
+          ),
+        },
+      }
       : skillProposal
       ? { skillProposal }
       : {}),

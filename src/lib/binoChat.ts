@@ -389,63 +389,73 @@ function parseBinoStationLocation(
  */
 export async function captureStationLocationAtFlowStart(
   eligibleCandidate: boolean,
+  signal?: AbortSignal,
 ): Promise<BinoStationLocation | undefined> {
-  try {
-    if (typeof navigator === "undefined" || !navigator.geolocation) {
-      return undefined;
-    }
-    const { data: auth } = await supabase.auth.getUser();
-    if (!auth.user) return undefined;
-    const { data: profile } = await supabase
-      .from("profiles")
-      .select("station_mapping_enabled")
-      .eq("user_id", auth.user.id)
-      .single();
-    if (!profile?.station_mapping_enabled) return undefined;
-    if (!eligibleCandidate) {
-      // Sem candidato elegível, nunca pede permissão: só aproveita
-      // a que o motorista já concedeu.
-      try {
-        const permission = await navigator.permissions?.query({
-          name: "geolocation",
-        });
-        if (permission?.state !== "granted") return undefined;
-      } catch {
+  // Fora de um fluxo de abastecimento elegível, nenhuma captura:
+  // mensagem comum nunca carrega a posição do motorista.
+  if (!eligibleCandidate) return undefined;
+  const capture = (async (): Promise<BinoStationLocation | undefined> => {
+    try {
+      if (typeof navigator === "undefined" || !navigator.geolocation) {
         return undefined;
       }
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) return undefined;
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("station_mapping_enabled")
+        .eq("user_id", auth.user.id)
+        .single();
+      if (!profile?.station_mapping_enabled) return undefined;
+      return await new Promise<BinoStationLocation | undefined>((resolve) => {
+        const timer = setTimeout(() => resolve(undefined), 2500);
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            clearTimeout(timer);
+            resolve(
+              position.coords.accuracy > 50
+                ? undefined
+                : {
+                  latitude: position.coords.latitude,
+                  longitude: position.coords.longitude,
+                  heading: position.coords.heading,
+                  speedMps: position.coords.speed,
+                  accuracyMeters: position.coords.accuracy,
+                  capturedAt: new Date(position.timestamp).toISOString(),
+                },
+            );
+          },
+          () => {
+            clearTimeout(timer);
+            resolve(undefined);
+          },
+          { timeout: 2500, maximumAge: 60_000 },
+        );
+      });
+    } catch {
+      return undefined;
     }
-    return await new Promise<BinoStationLocation | undefined>((resolve) => {
-      const timer = setTimeout(() => resolve(undefined), 2500);
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          clearTimeout(timer);
-          resolve(
-            position.coords.accuracy > 50
-              ? undefined
-              : {
-                latitude: position.coords.latitude,
-                longitude: position.coords.longitude,
-                heading: position.coords.heading,
-                speedMps: position.coords.speed,
-                accuracyMeters: position.coords.accuracy,
-                capturedAt: new Date(position.timestamp).toISOString(),
-              },
-          );
-        },
+  })();
+  // A etapa opcional inteira tem teto: leitura de perfil lenta ou
+  // cancelamento do motorista nunca seguram a mensagem.
+  return Promise.race([
+    capture,
+    new Promise<undefined>((resolve) => {
+      const timer = setTimeout(() => resolve(undefined), 3000);
+      signal?.addEventListener(
+        "abort",
         () => {
           clearTimeout(timer);
           resolve(undefined);
         },
-        { timeout: 2500, maximumAge: 60_000 },
+        { once: true },
       );
-    });
-  } catch {
-    return undefined;
-  }
+    }),
+  ]);
 }
 
 const FUELING_CANDIDATE_PATTERN =
-  /abastec|diesel|posto|notinha|comprovante|tanque|combust[ií]vel/i;
+  /abastec|diesel|gasolina|etanol|gnv|arla|posto|notinha|comprovante|tanque|combust[ií]vel/i;
 
 export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
@@ -2486,6 +2496,7 @@ export async function callBinoChatWithProposal(
 ): Promise<BinoChatResult> {
   const stationLocation = await captureStationLocationAtFlowStart(
     FUELING_CANDIDATE_PATTERN.test(text),
+    signal,
   );
   const data = await invokeBino(
     {
@@ -2680,7 +2691,10 @@ export async function callBinoImage(
     );
   }
   const cleanCaption = caption?.trim();
-  const stationLocation = await captureStationLocationAtFlowStart(true);
+  const stationLocation = await captureStationLocationAtFlowStart(
+    !cleanCaption || FUELING_CANDIDATE_PATTERN.test(cleanCaption),
+    signal,
+  );
   const data = await invokeBino(
     {
       role: "chat",

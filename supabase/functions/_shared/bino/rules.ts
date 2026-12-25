@@ -153,6 +153,7 @@ const CPF_FORMATADO = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g;
 // extração determinística acontece antes da sanitização.
 const CNPJ_FORMATADO = /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g;
 const CNPJ_ROTULADO = /\bcnpj\b[^\d]{0,12}\d{14}\b/gi;
+const CNPJ_SO_DIGITOS = /(?<!\d)\d{14}(?!\d)/g;
 const CHAVE_NFCE = /\b\d{44}\b/g;
 const CHAVE_NFCE_BLOCOS = /\b(?:\d{4} ){10}\d{4}\b/g;
 const PLACA_MERCOSUL = /\b[A-Za-z]{3}-?\d[A-Za-z]\d{2}\b/g;
@@ -292,6 +293,7 @@ export function sanitizeText(text: string): SanitizeResult {
   mask(CHAVE_NFCE, "chave NFC-e", "[chave removida]");
   mask(CNPJ_FORMATADO, "CNPJ", "[CNPJ removido]");
   mask(CNPJ_ROTULADO, "CNPJ", "CNPJ [CNPJ removido]");
+  mask(CNPJ_SO_DIGITOS, "CNPJ", "[CNPJ removido]");
   mask(CPF_FORMATADO, "CPF", "[CPF removido]");
   mask(CPF_SO_DIGITOS, "CPF", "[CPF removido]");
   mask(PLACA_MERCOSUL, "placa", "[placa removida]");

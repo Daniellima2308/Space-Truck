@@ -8660,13 +8660,13 @@ Deno.test("posto: comprovante guarda CNPJ, emissão e combustível", () => {
     value: 500,
     liters: 80,
     stationCnpj: "11222333000181",
-    receiptIssuedAt: "2026-12-25T11:50:00-03:00",
+    receiptIssuedAt: "2026-12-20T11:50:00-03:00",
     fuelType: "diesel_s10",
     uncertainFields: [],
   });
   assertEquals(receipt?.stationCnpj, "11222333000181");
   assertEquals(receipt?.cnpjSource, "receipt_image");
-  assertEquals(receipt?.receiptIssuedAt, "2026-12-25T14:50:00.000Z");
+  assertEquals(receipt?.receiptIssuedAt, "2026-12-20T14:50:00.000Z");
   assertEquals(receipt?.fuelType, "diesel_s10");
 });
 

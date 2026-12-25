@@ -86,6 +86,9 @@ function cnpjCheckDigit(digits: string, weights: number[]): number {
  */
 export function cleanStationCnpj(value: unknown): string | null {
   if (typeof value !== "string") return null;
+  // Só dígitos e a pontuação do CNPJ: texto solto em volta de uma
+  // leitura incerta do modelo descarta, não vira CNPJ guardado.
+  if (!/^[\d.\-/ ]+$/.test(value.trim())) return null;
   const digits = value.replace(/\D/g, "");
   if (digits.length !== 14) return null;
   if (/^(\d)\1{13}$/.test(digits)) return null;
@@ -164,6 +167,14 @@ export function hasExplicitFuelingNow(text: unknown): boolean {
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase();
+  // Negação explícita nunca libera: "não abasteci agora" e "não
+  // estou no posto" são o contrário de abastecer aqui.
+  if (
+    /\b(nao|nunca|nem)\b[^.!?\n]{0,24}\b(abasteci|abastecendo|estou|to)\b/
+      .test(normalized)
+  ) {
+    return false;
+  }
   return /\b(abasteci|abastecendo|completei o tanque|enchi o tanque)\b[^.!?\n]{0,40}\b(agora|aqui|nesse posto|neste posto|agorinha)\b/
     .test(normalized) ||
     /\b(agora|aqui)\b[^.!?\n]{0,30}\b(abasteci|abastecendo)\b/.test(
@@ -187,7 +198,7 @@ export function cleanReceiptIssuedAt(
   if (typeof value !== "string") return null;
   const text = value.trim();
   if (
-    !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?([+-]\d{2}:?\d{2}|Z)$/i
+    !/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?([+-]\d{2}:?\d{2}|Z)$/i
       .test(text)
   ) {
     return null;
@@ -352,18 +363,18 @@ export function cleanStationCapture(
   ) {
     return null;
   }
+  // A proposta pendente guarda só o reduzido: precisão vira o
+  // teto da faixa, rumo vira o centro do setor e velocidade vira
+  // só "em movimento ou parado". Telemetria bruta não fica
+  // guardada esperando confirmação.
+  const bucket = stationAccuracyBucket(accuracyMeters);
+  const sector = stationHeadingSector(heading, speedMps);
   return {
     latitude: roundStationCoordinate(latitude),
     longitude: roundStationCoordinate(longitude),
-    heading: typeof heading === "number" && Number.isFinite(heading) &&
-        heading >= 0 && heading < 360
-      ? heading
-      : null,
-    speedMps: typeof speedMps === "number" && Number.isFinite(speedMps) &&
-        speedMps >= 0
-      ? speedMps
-      : null,
-    accuracyMeters: accuracyMeters as number,
+    heading: sector === null ? null : sector * 22.5,
+    speedMps: sector === null ? 0 : STATION_HEADING_MIN_SPEED_MPS,
+    accuracyMeters: bucket === "le_10" ? 10 : bucket === "11_25" ? 25 : 50,
     capturedAt: new Date(capturedAt).toISOString(),
   };
 }
@@ -411,7 +422,7 @@ export function attachStationIdentityToProposals<
       next.cnpjSource = spoken.cnpjSource ?? "manual";
     }
     if (spoken.explicitNow) next.explicitNow = true;
-    const candidate = capture ?? next.stationLocation ?? null;
+    const candidate = next.stationLocation ?? capture ?? null;
     delete next.stationLocation;
     if (candidate && fuelings.length === 1) {
       const eligible = cleanStationLocation(candidate, {

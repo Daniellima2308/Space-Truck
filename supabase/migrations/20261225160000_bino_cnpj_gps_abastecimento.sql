@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS public.fueling_station_identity (
       AND captured_at IS NULL
       AND location_eligibility = 'ineligible'
     )
-  ),
+  )
   -- Linha sem CNPJ e sem GPS é a lápide do apagar localização:
   -- ela impede a confirmação repetida de ressuscitar o metadado.
 );
@@ -146,6 +146,29 @@ GRANT SELECT (user_id, station_mapping_enabled)
 GRANT UPDATE (station_mapping_enabled)
   ON TABLE public.profiles TO st_station_writer;
 
+-- As policies antigas de profiles e fuelings valem para PUBLIC e
+-- chamam auth.uid(): a role restrita não tem acesso ao schema
+-- auth e quebraria nelas. Restringe a authenticated, como a 4B
+-- fez com as policies de leitura, sem mudar o predicado.
+DO $$
+DECLARE
+  v_policy record;
+BEGIN
+  FOR v_policy IN
+    SELECT policyname, tablename
+    FROM pg_catalog.pg_policies
+    WHERE schemaname = 'public'
+      AND tablename IN ('profiles', 'fuelings')
+      AND roles @> ARRAY['public']::name[]
+  LOOP
+    EXECUTE pg_catalog.format(
+      'ALTER POLICY %I ON public.%I TO authenticated',
+      v_policy.policyname, v_policy.tablename
+    );
+  END LOOP;
+END
+$$;
+
 DROP POLICY IF EXISTS "station_writer_select_identity"
   ON public.fueling_station_identity;
 CREATE POLICY "station_writer_select_identity"
@@ -190,6 +213,43 @@ CREATE POLICY "station_writer_update_profiles"
 -- linha, então metadado apagado nunca ressuscita numa
 -- confirmação repetida. Qualquer recusa é outcome, nunca erro
 -- que derrube o lançamento já gravado.
+-- Dígitos verificadores do CNPJ reaplicados no limite do banco:
+-- a RPC é executável por authenticated e não confia só no
+-- TypeScript do fluxo normal.
+CREATE OR REPLACE FUNCTION public.bino_cnpj_check_digits_ok(p_cnpj text)
+RETURNS boolean
+LANGUAGE sql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $$
+  SELECT p_cnpj ~ '^[0-9]{14}$'
+    AND (
+      SELECT CASE WHEN rest < 2 THEN 0 ELSE 11 - rest END
+      FROM (
+        SELECT pg_catalog.sum(
+          pg_catalog.substr(p_cnpj, i, 1)::integer
+          * (ARRAY[5,4,3,2,9,8,7,6,5,4,3,2])[i]
+        ) % 11 AS rest
+        FROM pg_catalog.generate_series(1, 12) AS i
+      ) AS first_digit
+    ) = pg_catalog.substr(p_cnpj, 13, 1)::integer
+    AND (
+      SELECT CASE WHEN rest < 2 THEN 0 ELSE 11 - rest END
+      FROM (
+        SELECT pg_catalog.sum(
+          pg_catalog.substr(p_cnpj, i, 1)::integer
+          * (ARRAY[6,5,4,3,2,9,8,7,6,5,4,3,2])[i]
+        ) % 11 AS rest
+        FROM pg_catalog.generate_series(1, 13) AS i
+      ) AS second_digit
+    ) = pg_catalog.substr(p_cnpj, 14, 1)::integer
+$$;
+
+REVOKE ALL ON FUNCTION public.bino_cnpj_check_digits_ok(text)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.bino_cnpj_check_digits_ok(text)
+  TO st_station_writer;
+
 CREATE OR REPLACE FUNCTION public.bino_record_station_identity(
   p_fueling_id uuid,
   p_identity jsonb
@@ -205,13 +265,13 @@ DECLARE
   v_fueling record;
   v_cnpj text := p_identity ->> 'station_cnpj';
   v_source text := p_identity ->> 'cnpj_source';
-  v_receipt timestamptz := NULLIF(p_identity ->> 'receipt_issued_at', '')::timestamptz;
+  v_receipt timestamptz;
   v_fuel text := p_identity ->> 'fuel_type';
-  v_lat numeric := NULLIF(p_identity ->> 'latitude', '')::numeric;
-  v_lon numeric := NULLIF(p_identity ->> 'longitude', '')::numeric;
-  v_heading smallint := NULLIF(p_identity ->> 'heading_sector', '')::smallint;
+  v_lat numeric;
+  v_lon numeric;
+  v_heading smallint;
   v_bucket text := p_identity ->> 'accuracy_bucket';
-  v_captured timestamptz := NULLIF(p_identity ->> 'captured_at', '')::timestamptz;
+  v_captured timestamptz;
   v_eligibility text := COALESCE(p_identity ->> 'location_eligibility', 'ineligible');
   v_today text := pg_catalog.to_char(
     pg_catalog.now() AT TIME ZONE 'America/Sao_Paulo', 'YYYY-MM-DD'
@@ -225,9 +285,25 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('outcome', 'invalid');
   END IF;
 
+  -- Cast protegido: valor malformado vira ausência em silêncio,
+  -- nunca erro de cast vazando pelo PostgREST.
+  BEGIN
+    v_receipt := NULLIF(p_identity ->> 'receipt_issued_at', '')::timestamptz;
+  EXCEPTION WHEN OTHERS THEN v_receipt := NULL;
+  END;
+  BEGIN
+    v_lat := NULLIF(p_identity ->> 'latitude', '')::numeric;
+    v_lon := NULLIF(p_identity ->> 'longitude', '')::numeric;
+    v_heading := NULLIF(p_identity ->> 'heading_sector', '')::smallint;
+    v_captured := NULLIF(p_identity ->> 'captured_at', '')::timestamptz;
+  EXCEPTION WHEN OTHERS THEN
+    v_lat := NULL; v_lon := NULL; v_heading := NULL; v_captured := NULL;
+  END;
+
   SELECT pr.station_mapping_enabled INTO v_enabled
   FROM public.profiles AS pr
-  WHERE pr.user_id = v_uid;
+  WHERE pr.user_id = v_uid
+  FOR UPDATE;
   IF v_enabled IS DISTINCT FROM true THEN
     RETURN pg_catalog.jsonb_build_object('outcome', 'opt_in_off');
   END IF;
@@ -241,11 +317,13 @@ BEGIN
 
   -- CNPJ inválido ou origem desconhecida cai em silêncio; o GPS
   -- elegível ainda pode gravar sozinho, e vice-versa.
-  IF v_cnpj IS NOT NULL AND (
-    v_cnpj !~ '^[0-9]{14}$'
+  IF v_cnpj IS NULL THEN
+    v_source := NULL;
+  ELSIF v_cnpj !~ '^[0-9]{14}$'
     OR v_cnpj ~ '^([0-9])\1{13}$'
     OR v_source NOT IN ('nfce_qr', 'receipt_image', 'manual')
-  ) THEN
+    OR NOT public.bino_cnpj_check_digits_ok(v_cnpj)
+  THEN
     v_cnpj := NULL;
     v_source := NULL;
   END IF;
@@ -267,7 +345,7 @@ BEGIN
      OR (v_lat = 0 AND v_lon = 0)
      OR v_bucket NOT IN ('le_10', '11_25', '26_50')
      OR v_captured IS NULL
-     OR v_fueling.date IS DISTINCT FROM v_today
+     OR v_fueling.date::text IS DISTINCT FROM v_today
      OR v_captured < pg_catalog.now() - pg_catalog.make_interval(mins => 30)
      OR v_captured > pg_catalog.now() + pg_catalog.make_interval(mins => 1)
      OR v_eligibility NOT IN ('receipt_window', 'explicit_now')
@@ -371,6 +449,10 @@ BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'nao_autenticado' USING ERRCODE = '42501';
   END IF;
+  -- Trava a linha do perfil antes de desligar: gravação que já
+  -- leu o opt-in ligado espera aqui e enxerga o desligado ao
+  -- reler, sem inserir linha compartilhada depois da revogação.
+  PERFORM 1 FROM public.profiles WHERE user_id = v_uid FOR UPDATE;
   UPDATE public.profiles
   SET station_mapping_enabled = false
   WHERE user_id = v_uid;
