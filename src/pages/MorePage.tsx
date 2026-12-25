@@ -8,6 +8,7 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { CommandFreeMonthCard } from "@/components/CommandFreeMonthCard";
 import { WhatsAppLinkCard } from "@/components/WhatsAppLinkCard";
+import { Switch } from "@/components/ui/switch";
 import { FontAwesomeIcon, IconDefinition, iconUser, iconLock, iconBell, iconMessageCircle, iconLightbulb, iconLogOut, iconSun, iconMoon, iconMonitor, iconChevronRight, iconShield, iconHelpCircle, iconFileText, iconInfo, iconBug } from "@/lib/icons";
 
 export default function MorePage() {
@@ -19,7 +20,8 @@ export default function MorePage() {
     display_name: string | null;
     avatar_url: string | null;
     role: string | null;
-  }>({ display_name: null, avatar_url: null, role: null });
+    station_mapping_enabled: boolean;
+  }>({ display_name: null, avatar_url: null, role: null, station_mapping_enabled: false });
 
   const [showPassword, setShowPassword] = useState(false);
   const [showSupport, setShowSupport] = useState(false);
@@ -35,9 +37,43 @@ export default function MorePage() {
       .eq("user_id", user.id)
       .single()
       .then(({ data }) => {
-        if (data) setProfile(data);
+        if (data) {
+          setProfile((current) => ({ ...current, ...data }));
+        }
+      });
+    // Consulta separada: antes da migration da coluna, a falha aqui
+    // não derruba o restante das Configurações.
+    supabase
+      .from("profiles")
+      .select("station_mapping_enabled")
+      .eq("user_id", user.id)
+      .single()
+      .then(({ data }) => {
+        if (data) {
+          setProfile((current) => ({
+            ...current,
+            station_mapping_enabled: data.station_mapping_enabled,
+          }));
+        }
       });
   }, [user]);
+
+  const handleStationMappingToggle = async (enabled: boolean) => {
+    if (!user) return;
+    setProfile((current) => ({ ...current, station_mapping_enabled: enabled }));
+    const { error } = await supabase
+      .from("profiles")
+      .update({ station_mapping_enabled: enabled })
+      .eq("user_id", user.id);
+    if (error) {
+      setProfile((current) => ({ ...current, station_mapping_enabled: !enabled }));
+      toast({
+        title: "Não consegui salvar agora",
+        description: "Tenta de novo em alguns minutos.",
+        variant: "destructive",
+      });
+    }
+  };
 
   const handleChangePassword = async () => {
     if (!newPassword || newPassword.length < 6) {
@@ -153,6 +189,19 @@ export default function MorePage() {
         {/* Preferências */}
         <SectionBlock title="Preferências">
           <MenuItem icon={iconBell} label="Notificações" subtitle="Gerencie seus alertas" disabled />
+          <div className="px-4 py-3.5 flex items-center gap-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium">Ajudar a mapear postos e preços de forma anônima</p>
+              <p className="text-[10px] text-muted-foreground/70 mt-0.5 leading-tight">
+                Quando você confirma um abastecimento, o aplicativo guarda o CNPJ do comprovante e a localização aproximada do posto para melhorar os preços da estrada para todo mundo. Você pode desligar quando quiser.
+              </p>
+            </div>
+            <Switch
+              checked={profile.station_mapping_enabled}
+              onCheckedChange={handleStationMappingToggle}
+              aria-label="Ajudar a mapear postos e preços de forma anônima"
+            />
+          </div>
         </SectionBlock>
 
         {/* Suporte e Ajuda */}

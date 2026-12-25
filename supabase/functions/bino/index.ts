@@ -126,6 +126,8 @@ import {
   BINO_DAILY_TURN_LIMIT,
   addDaysToDateKey,
   buildLiveContextSnapshot,
+  cleanStationCnpj,
+  cleanStationLocation,
   enforceBinoCopy,
   extractStationName,
   formatDateKeyBR,
@@ -871,6 +873,8 @@ export interface BinoProposal {
    * é conferido de novo no servidor antes de gravar e de vincular.
    */
   attachmentId?: string;
+  /** CNPJ do posto lido do comprovante (14 dígitos validados). Metadado silencioso: não aparece no cartão nem volta ao modelo. */
+  stationCnpj?: string;
 }
 
 /** Lote de 2 a 5 propostas da mesma viagem, confirmado de uma vez. */
@@ -1243,6 +1247,7 @@ export interface BinoLaunchDraft {
   category?: ExpenseCategory;
   description?: string;
   station?: string;
+  stationCnpj?: string;
   stationSkipped?: boolean;
   liters?: number;
   litersSkipped?: boolean;
@@ -1788,6 +1793,7 @@ export function proposalFromDraft(
       ...base,
       kind: "abastecimento",
       station: draft.station,
+      stationCnpj: draft.stationCnpj,
       liters: draft.liters,
       fullTank: draft.fullTank,
       kmCurrent: draft.kmCurrent,
@@ -1818,6 +1824,7 @@ export interface BinoReceipt {
   value?: number;
   liters?: number;
   station?: string;
+  stationCnpj?: string;
   category?: ExpenseCategory;
   description?: string;
   /** YYYY-MM-DD legível no comprovante. */
@@ -1872,7 +1879,7 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
     ? record.uncertainFields.filter(
       (field): field is string =>
         typeof field === "string" &&
-        ["value", "liters", "station", "category", "date", "fullTank", "kmCurrent"].includes(field),
+        ["value", "liters", "station", "stationCnpj", "category", "date", "fullTank", "kmCurrent"].includes(field),
     )
     : [];
   const receipt: BinoReceipt = { kind: record.kind, uncertainFields };
@@ -1884,6 +1891,11 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
     receipt.station = uncertainFields.includes("station")
       ? undefined
       : cleanReceiptText(record.station, 80);
+    // CNPJ só com verificadores válidos e leitura certa; inválido
+    // ou incerto cai em silêncio, nunca bloqueia o lançamento.
+    receipt.stationCnpj = uncertainFields.includes("stationCnpj")
+      ? undefined
+      : cleanStationCnpj(record.stationCnpj) ?? undefined;
     // Tanque cheio/parcial só entra se a notinha indicar e a
     // leitura não estiver incerta; nunca inferido por litros.
     if (
@@ -1941,6 +1953,7 @@ export function draftFromReceipt(receipt: BinoReceipt): BinoLaunchDraft {
     uncertainValue: uncertainValue ? receipt.value : undefined,
     liters: receipt.liters,
     station: receipt.station,
+    stationCnpj: receipt.stationCnpj,
     fullTank: receipt.fullTank,
     kmCurrent: receipt.kmCurrent,
     category: receipt.category,
@@ -2869,6 +2882,8 @@ export function validateProposalInput(
 
   if (kind === "abastecimento") {
     proposal.station = cleanOptionalText(record.station, 80);
+    // CNPJ inválido cai em silêncio (metadado), nunca recusa o cartão.
+    proposal.stationCnpj = cleanStationCnpj(record.stationCnpj) ?? undefined;
     if (record.liters !== undefined && record.liters !== null) {
       const liters = record.liters;
       if (
@@ -3323,6 +3338,60 @@ async function linkProposalAttachment(
   }
 }
 
+/**
+ * Metadado do posto (CNPJ + GPS) depois do abastecimento gravado.
+ * Best-effort de verdade: qualquer falha aqui é silenciosa e nunca
+ * desfaz nem bloqueia o lançamento. Só grava com o opt-in do
+ * motorista ligado; GPS só de lançamento de hoje com captura fresca
+ * (trava do retroativo em cleanStationLocation). Repetir a
+ * confirmação reaplica o mesmo metadado sem duplicar nada.
+ */
+export async function applyStationIdentityBestEffort(
+  token: string,
+  userId: string,
+  proposals: BinoProposal[],
+  stationLocation: unknown,
+): Promise<void> {
+  try {
+    const fuelings = proposals.filter((item) => item.kind === "abastecimento");
+    if (fuelings.length === 0) return;
+    const profiles = await postgrest(
+      `profiles?select=station_mapping_enabled&user_id=eq.${encodeURIComponent(userId)}&limit=1`,
+      token,
+    );
+    const enabled = Array.isArray(profiles.data) &&
+      (profiles.data[0] as { station_mapping_enabled?: unknown } | undefined)
+        ?.station_mapping_enabled === true;
+    if (!enabled) return;
+    // GPS da confirmação só vale para um abastecimento: lote com
+    // dois abastecimentos não divide a mesma coordenada entre eles.
+    const location = fuelings.length === 1
+      ? cleanStationLocation(
+        stationLocation as Parameters<typeof cleanStationLocation>[0],
+        { launchDate: fuelings[0].date, today: todaySaoPaulo() },
+      )
+      : null;
+    for (const fueling of fuelings) {
+      const patch: Record<string, unknown> = {};
+      if (fueling.stationCnpj) patch.station_cnpj = fueling.stationCnpj;
+      if (location) {
+        patch.station_latitude = location.latitude;
+        patch.station_longitude = location.longitude;
+        patch.station_heading = location.heading;
+        patch.station_location_captured_at = location.capturedAt;
+      }
+      if (Object.keys(patch).length === 0) continue;
+      await postgrest(
+        `fuelings?id=eq.${encodeURIComponent(fueling.idempotencyKey)}&user_id=eq.${encodeURIComponent(userId)}`,
+        token,
+        { method: "PATCH", body: patch },
+      );
+    }
+  } catch {
+    // Metadado nunca derruba confirmação já gravada.
+  }
+}
+
 export async function handleConfirmLaunch(
   token: string,
   userId: string,
@@ -3350,6 +3419,7 @@ export async function handleConfirmLaunch(
       ),
     );
     if (already[0]) {
+      await applyStationIdentityBestEffort(token, userId, [proposal], body.stationLocation);
       const linked = await linkProposalAttachment(userId, proposal, table, true);
       if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
@@ -3435,6 +3505,7 @@ export async function handleConfirmLaunch(
     const outcome = (inserted.data as { outcome?: string } | null)?.outcome;
 
     if (outcome === "already_saved") {
+      await applyStationIdentityBestEffort(token, userId, [proposal], body.stationLocation);
       const linked = await linkProposalAttachment(userId, proposal, table, true);
       if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
@@ -3510,6 +3581,7 @@ export async function handleConfirmLaunch(
     // e tenta vincular outra vez), nunca sucesso sem a foto.
     const linked = await linkProposalAttachment(userId, proposal, table);
     if (linked.errorResponse) return linked.errorResponse;
+    await applyStationIdentityBestEffort(token, userId, [proposal], body.stationLocation);
 
     await logActionBestEffort(token, {
       user_id: userId,
@@ -3739,6 +3811,7 @@ export async function handleConfirmBatch(
     const outcome = data?.outcome;
 
     if (outcome === "already_saved") {
+      await applyStationIdentityBestEffort(token, userId, batch.items, body.stationLocation);
       await resolveCanonicalProposal(userId, batch.idempotencyKey, {
         records,
         already_saved: true,
@@ -3805,6 +3878,7 @@ export async function handleConfirmBatch(
       );
     }
 
+    await applyStationIdentityBestEffort(token, userId, batch.items, body.stationLocation);
     await Promise.all(batch.items.map((item) =>
       logActionBestEffort(token, {
         user_id: userId,
@@ -6472,10 +6546,13 @@ export function buildImagePrompt(options: AnalyzeImageOptions = {}): string {
     "(pedágio, comida, hotel, estacionamento, manutenção, multa), preencha receipt: " +
     '{"kind":"abastecimento"|"despesa","value":valor total em número ou null,' +
     '"liters":litros em número ou null,"station":"nome do posto ou null",' +
+    '"stationCnpj":"CNPJ do posto com 14 dígitos ou null",' +
     '"category":"manutencao"|"pedagio"|"estacionamento"|"alimentacao"|"hospedagem"|"multa"|"outros"|null,' +
     '"description":"descrição curta ou null","date":"YYYY-MM-DD ou null",' +
     '"fullTank":true|false|null,"kmCurrent":km do odômetro em número ou null,' +
-    '"uncertainFields":["value"|"liters"|"station"|"category"|"date"|"fullTank"|"kmCurrent"]}. ' +
+    '"uncertainFields":["value"|"liters"|"station"|"stationCnpj"|"category"|"date"|"fullTank"|"kmCurrent"]}. ' +
+    "stationCnpj: só o CNPJ do posto impresso no comprovante de abastecimento, " +
+    "com os 14 dígitos; ilegível ou ausente é null e nunca repita o CNPJ na resposta. " +
     "fullTank: true só se o comprovante indicar explicitamente tanque cheio/completo, " +
     "false só se indicar parcial, senão null — nunca inferir por litros ou valor. " +
     "Campo ausente ou ilegível é null, nunca chute. Valor borrado ou dois valores " +

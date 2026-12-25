@@ -63,6 +63,8 @@ export interface BinoProposal {
    * remove a foto guardada.
    */
   attachmentId?: string;
+  /** CNPJ do posto lido do comprovante. Metadado silencioso: não aparece no cartão. */
+  stationCnpj?: string;
 }
 
 export type BinoProposalStatus =
@@ -389,6 +391,10 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   const categoryLabel = cleanProposalText(data.categoryLabel, 80);
   const description = cleanProposalText(data.description, 240);
   const station = cleanProposalText(data.station, 160);
+  const stationCnpjRaw = cleanProposalText(data.stationCnpj, 20)?.replace(/\D/g, "");
+  const stationCnpj = stationCnpjRaw && /^\d{14}$/.test(stationCnpjRaw)
+    ? stationCnpjRaw
+    : undefined;
   const origin = cleanProposalText(data.origin, 160);
   const destination = cleanProposalText(data.destination, 160);
   let attachmentId: string | undefined;
@@ -409,6 +415,7 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
     ...(categoryLabel ? { categoryLabel } : {}),
     ...(description ? { description } : {}),
     ...(station ? { station } : {}),
+    ...(stationCnpj ? { stationCnpj } : {}),
     ...(liters !== undefined ? { liters } : {}),
     ...(fullTank !== undefined ? { fullTank } : {}),
     ...(kmCurrent !== undefined ? { kmCurrent } : {}),
@@ -2945,6 +2952,70 @@ export interface BinoSkillConfirmResult extends BinoConfirmResult {
  * mesma proposta não lança em dobro: o servidor reconhece a
  * idempotencyKey e devolve o registro que já existe.
  */
+
+export interface BinoStationLocation {
+  latitude: number;
+  longitude: number;
+  heading: number | null;
+  accuracyMeters: number;
+  capturedAt: string;
+}
+
+/**
+ * GPS do posto na confirmação, sem atrito: só captura com o opt-in
+ * de mapeamento ligado, com timeout curto e falha sempre silenciosa.
+ * Sem sinal, sem permissão ou desligado, devolve undefined e o
+ * abastecimento confirma do mesmo jeito. O servidor ainda confere
+ * opt-in, data do lançamento e frescor da captura antes de gravar.
+ */
+export async function captureStationLocation(
+  proposals: BinoProposal[],
+): Promise<BinoStationLocation | undefined> {
+  try {
+    const fuelings = proposals.filter((item) => item.kind === "abastecimento");
+    if (fuelings.length !== 1) return undefined;
+    // Lançamento de outro dia nunca captura GPS (trava do retroativo
+    // também no aparelho: nem pede permissão à toa).
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+    }).format(new Date());
+    if (fuelings[0].date !== today) return undefined;
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      return undefined;
+    }
+    const { data: auth } = await supabase.auth.getUser();
+    if (!auth.user) return undefined;
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("station_mapping_enabled")
+      .eq("user_id", auth.user.id)
+      .single();
+    if (!profile?.station_mapping_enabled) return undefined;
+    return await new Promise<BinoStationLocation | undefined>((resolve) => {
+      const timer = setTimeout(() => resolve(undefined), 2500);
+      navigator.geolocation.getCurrentPosition(
+        (position) => {
+          clearTimeout(timer);
+          resolve({
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            heading: position.coords.heading,
+            accuracyMeters: position.coords.accuracy,
+            capturedAt: new Date(position.timestamp).toISOString(),
+          });
+        },
+        () => {
+          clearTimeout(timer);
+          resolve(undefined);
+        },
+        { timeout: 2500, maximumAge: 60_000 },
+      );
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 export async function confirmBinoProposal(
   proposal: BinoProposal,
 ): Promise<BinoConfirmResult> {
@@ -2957,7 +3028,15 @@ export async function confirmBinoProposal(
   }
   let data: BinoChatResponse;
   try {
-    data = await invokeBino({ action: "confirmar_lancamento", proposal: clean });
+    const stationLocation = await Promise.race([
+      captureStationLocation([clean]),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000)),
+    ]);
+    data = await invokeBino({
+      action: "confirmar_lancamento",
+      proposal: clean,
+      ...(stationLocation ? { stationLocation } : {}),
+    });
   } catch (error_) {
     throw mapBinoProposalError(error_, "confirmar");
   }
@@ -3036,7 +3115,15 @@ export async function confirmBinoBatch(
   }
   let data: BinoChatResponse;
   try {
-    data = await invokeBino({ action: "confirmar_lote", batchProposal: clean });
+    const stationLocation = await Promise.race([
+      captureStationLocation(clean.items),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 3000)),
+    ]);
+    data = await invokeBino({
+      action: "confirmar_lote",
+      batchProposal: clean,
+      ...(stationLocation ? { stationLocation } : {}),
+    });
   } catch (error_) {
     throw mapBinoProposalError(error_, "confirmar", "lote");
   }

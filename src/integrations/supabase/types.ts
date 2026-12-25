@@ -164,6 +164,11 @@ export type Database = {
           price_per_liter: number
           receipt_url: string | null
           station: string
+          station_cnpj: string | null
+          station_heading: number | null
+          station_latitude: number | null
+          station_location_captured_at: string | null
+          station_longitude: number | null
           total_value: number
           trip_id: string
           user_id: string
@@ -181,6 +186,11 @@ export type Database = {
           price_per_liter?: number
           receipt_url?: string | null
           station?: string
+          station_cnpj?: string | null
+          station_heading?: number | null
+          station_latitude?: number | null
+          station_location_captured_at?: string | null
+          station_longitude?: number | null
           total_value?: number
           trip_id: string
           user_id: string
@@ -198,6 +208,11 @@ export type Database = {
           price_per_liter?: number
           receipt_url?: string | null
           station?: string
+          station_cnpj?: string | null
+          station_heading?: number | null
+          station_latitude?: number | null
+          station_location_captured_at?: string | null
+          station_longitude?: number | null
           total_value?: number
           trip_id?: string
           user_id?: string
@@ -358,6 +373,7 @@ export type Database = {
           has_seen_tutorial: boolean
           id: string
           personal_expenses_enabled: boolean
+          station_mapping_enabled: boolean
           phone: string | null
           updated_at: string
           user_id: string
@@ -369,6 +385,7 @@ export type Database = {
           has_seen_tutorial?: boolean
           id?: string
           personal_expenses_enabled?: boolean
+          station_mapping_enabled?: boolean
           phone?: string | null
           updated_at?: string
           user_id: string
@@ -380,6 +397,7 @@ export type Database = {
           has_seen_tutorial?: boolean
           id?: string
           personal_expenses_enabled?: boolean
+          station_mapping_enabled?: boolean
           phone?: string | null
           updated_at?: string
           user_id?: string
