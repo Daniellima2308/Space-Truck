@@ -57,6 +57,12 @@ export interface BinoProposal {
   destination?: string;
   /** Data do lançamento, só `AAAA-MM-DD` (mesmo formato do servidor). */
   date: string;
+  /**
+   * Comprovante temporário guardado no servidor a partir da foto.
+   * Só fica vinculado ao lançamento se o cartão confirmar; cancelar
+   * remove a foto guardada.
+   */
+  attachmentId?: string;
 }
 
 export type BinoProposalStatus =
@@ -96,20 +102,46 @@ export interface BinoBatchProposal {
 
 /**
  * Habilidade que eu montei a partir da conversa e que só entra no
- * app depois que o motorista confirma no cartão — hoje, abrir uma
- * viagem com o veículo escolhido. Mesmo contrato do lançamento:
- * a `idempotencyKey` é a identidade da ação, confirmar duas vezes
- * nunca abre duas viagens, e o estado do cartão reaproveita
+ * app depois que o motorista confirma no cartão: abrir uma viagem
+ * com o veículo escolhido ou fechar a viagem aberta com o resumo
+ * final conferido. Mesmo contrato do lançamento: a
+ * `idempotencyKey` é a identidade da ação, confirmar duas vezes
+ * nunca abre nem fecha em dobro, e o estado do cartão reaproveita
  * `proposalStatus`/`savedRecord`/`proposalError`/
  * `proposalUncertain` da mensagem (um cartão por resposta).
  */
-export interface BinoSkillProposal {
+export interface BinoOpenTripProposal {
   name: "abrir_viagem";
   idempotencyKey: string;
   vehicleId: string;
-  /** Veículo como aparece na tela (ex.: "1513 · placa do caminhão"). */
+  /** Veículo como aparece na tela (ex.: "Scania R450 2021"). */
   vehicleLabel: string;
 }
+
+export interface BinoPlannedFreightRef {
+  id: string;
+  label: string;
+}
+
+export interface BinoCloseTripProposal {
+  name: "fechar_viagem";
+  idempotencyKey: string;
+  tripId: string;
+  tripLabel: string;
+  vehicleLabel?: string;
+  /** Km de chegada falado pelo motorista, quando ele falou. */
+  arrivalKm?: number;
+  /**
+   * Fretes planejados pendentes nomeados no cartão: confirmar deixa
+   * esses trechos fora do consolidado final, sem apagar nada. Se a
+   * lista mudar até o toque, o servidor recusa e pede cartão novo.
+   */
+  plannedFreights: BinoPlannedFreightRef[];
+  /** Frete em andamento que conclui junto, quando houver. */
+  activeFreightLabel?: string;
+}
+
+export type BinoSkillProposal = BinoOpenTripProposal | BinoCloseTripProposal;
 
 /**
  * Resumo visual da viagem que eu montei com os dados reais do
@@ -359,6 +391,14 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   const station = cleanProposalText(data.station, 160);
   const origin = cleanProposalText(data.origin, 160);
   const destination = cleanProposalText(data.destination, 160);
+  let attachmentId: string | undefined;
+  if (data.attachmentId !== undefined && data.attachmentId !== null) {
+    const cleanAttachment = cleanProposalText(data.attachmentId, 200);
+    if (!cleanAttachment || !BINO_PROPOSAL_UUID_PATTERN.test(cleanAttachment)) {
+      return undefined;
+    }
+    attachmentId = cleanAttachment.toLowerCase();
+  }
   return {
     kind: data.kind as BinoProposalKind,
     idempotencyKey: idempotencyKey.toLowerCase(),
@@ -374,6 +414,7 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
     ...(kmCurrent !== undefined ? { kmCurrent } : {}),
     ...(origin ? { origin } : {}),
     ...(destination ? { destination } : {}),
+    ...(attachmentId ? { attachmentId } : {}),
     date,
   };
 }
@@ -428,6 +469,8 @@ export function parseBinoBatchProposal(
     const item = parseBinoProposal(rawItem);
     if (
       !item ||
+      // Comprovante de foto só vincula lançamento único.
+      item.attachmentId ||
       item.tripId !== normalizedTripId ||
       seenKeys.has(item.idempotencyKey)
     ) {
@@ -593,6 +636,9 @@ export function calculateBinoBatchTotals(
 export const BINO_SKILL_UNKNOWN_NOTICE =
   "Não sei se abri essa viagem. Toca em tentar de novo — se já tiver aberto, não abre duas vezes.";
 
+export const BINO_CLOSE_SKILL_UNKNOWN_NOTICE =
+  "Não sei se fechei essa viagem. Toca em tentar de novo — se já tiver fechado, não fecha duas vezes.";
+
 /**
  * Confere a habilidade que veio da função `bino` antes de confiar
  * nela: nome conhecido, UUIDs de verdade e veículo com nome.
@@ -604,20 +650,90 @@ export function parseBinoSkillProposal(
 ): BinoSkillProposal | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const data = raw as Record<string, unknown>;
-  if (data.name !== "abrir_viagem") return undefined;
   const idempotencyKey = cleanProposalText(data.idempotencyKey, 200);
-  const vehicleId = cleanProposalText(data.vehicleId, 200);
-  const vehicleLabel = cleanProposalText(data.vehicleLabel, 160);
-  if (
-    !idempotencyKey ||
-    !BINO_PROPOSAL_UUID_PATTERN.test(idempotencyKey) ||
-    !vehicleId ||
-    !BINO_PROPOSAL_UUID_PATTERN.test(vehicleId) ||
-    !vehicleLabel
-  ) {
+  if (!idempotencyKey || !BINO_PROPOSAL_UUID_PATTERN.test(idempotencyKey)) {
     return undefined;
   }
-  return { name: "abrir_viagem", idempotencyKey, vehicleId, vehicleLabel };
+  if (data.name === "abrir_viagem") {
+    const vehicleId = cleanProposalText(data.vehicleId, 200);
+    const vehicleLabel = cleanProposalText(data.vehicleLabel, 160);
+    if (
+      !vehicleId ||
+      !BINO_PROPOSAL_UUID_PATTERN.test(vehicleId) ||
+      !vehicleLabel
+    ) {
+      return undefined;
+    }
+    return {
+      name: "abrir_viagem",
+      idempotencyKey: idempotencyKey.toLowerCase(),
+      vehicleId: vehicleId.toLowerCase(),
+      vehicleLabel,
+    };
+  }
+  if (data.name === "fechar_viagem") {
+    const tripId = cleanProposalText(data.tripId, 200);
+    const tripLabel = cleanProposalText(data.tripLabel, 160);
+    if (!tripId || !BINO_PROPOSAL_UUID_PATTERN.test(tripId) || !tripLabel) {
+      return undefined;
+    }
+    let vehicleLabel: string | undefined;
+    if (data.vehicleLabel !== undefined && data.vehicleLabel !== null) {
+      vehicleLabel = cleanProposalText(data.vehicleLabel, 160);
+      if (!vehicleLabel) return undefined;
+    }
+    let arrivalKm: number | undefined;
+    if (data.arrivalKm !== undefined && data.arrivalKm !== null) {
+      if (
+        typeof data.arrivalKm !== "number" ||
+        !Number.isInteger(data.arrivalKm) ||
+        data.arrivalKm <= 0 ||
+        data.arrivalKm > 9_999_999
+      ) {
+        return undefined;
+      }
+      arrivalKm = data.arrivalKm;
+    }
+    if (!Array.isArray(data.plannedFreights) || data.plannedFreights.length > 200) {
+      return undefined;
+    }
+    const plannedFreights: BinoPlannedFreightRef[] = [];
+    const seenPlanned = new Set<string>();
+    for (const rawPlanned of data.plannedFreights) {
+      if (typeof rawPlanned !== "object" || rawPlanned === null) {
+        return undefined;
+      }
+      const planned = rawPlanned as Record<string, unknown>;
+      const plannedId = cleanProposalText(planned.id, 200);
+      const plannedLabel = cleanProposalText(planned.label, 160);
+      if (
+        !plannedId ||
+        !BINO_PROPOSAL_UUID_PATTERN.test(plannedId) ||
+        !plannedLabel ||
+        seenPlanned.has(plannedId.toLowerCase())
+      ) {
+        return undefined;
+      }
+      seenPlanned.add(plannedId.toLowerCase());
+      plannedFreights.push({ id: plannedId.toLowerCase(), label: plannedLabel });
+    }
+    let activeFreightLabel: string | undefined;
+    if (data.activeFreightLabel !== undefined && data.activeFreightLabel !== null) {
+      activeFreightLabel = cleanProposalText(data.activeFreightLabel, 160);
+      if (!activeFreightLabel) return undefined;
+    }
+    return {
+      name: "fechar_viagem",
+      idempotencyKey: idempotencyKey.toLowerCase(),
+      tripId: tripId.toLowerCase(),
+      tripLabel,
+      ...(vehicleLabel ? { vehicleLabel } : {}),
+      ...(arrivalKm !== undefined ? { arrivalKm } : {}),
+      plannedFreights,
+      ...(activeFreightLabel ? { activeFreightLabel } : {}),
+    };
+  }
+  return undefined;
 }
 
 // Tetos sãos do resumo: acima disso não foi conta de viagem de
@@ -856,6 +972,7 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
     return clean;
   }
   const isSkill = Boolean(skillProposal);
+  const isCloseSkill = skillProposal?.name === "fechar_viagem";
   const isBatch = Boolean(batchProposal);
   // Rascunho guardado antes de existir batchDraftsKey continua
   // valendo (mesma mensagem, mesmo lote); chave presente e de outro
@@ -924,7 +1041,9 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
           ? message.proposalError
-          : isSkill
+          : isCloseSkill
+            ? "Não fechei essa viagem. Me pede de novo do jeito certo, por favor."
+            : isSkill
             ? "Não abri essa viagem. Me pede de novo do jeito certo, por favor."
             : isBatch
               ? "Não lancei esses registros. Me pede de novo do jeito certo, por favor."
@@ -944,7 +1063,9 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalError:
         typeof message.proposalError === "string" && message.proposalError
           ? message.proposalError
-          : isSkill
+          : isCloseSkill
+            ? "Não consegui fechar a viagem agora. Tenta de novo."
+            : isSkill
             ? "Não consegui abrir a viagem agora. Tenta de novo."
             : isBatch
               ? "Não consegui lançar esses registros agora. Tenta de novo."
@@ -962,7 +1083,9 @@ function sanitizeBinoProposalFields(message: BinoChatMessage): BinoChatMessage {
       proposalUncertain: true,
       savedRecord: undefined,
       savedRecords: undefined,
-      proposalError: isSkill
+      proposalError: isCloseSkill
+        ? BINO_CLOSE_SKILL_UNKNOWN_NOTICE
+        : isSkill
         ? BINO_SKILL_UNKNOWN_NOTICE
         : isBatch
           ? BINO_BATCH_UNKNOWN_NOTICE
@@ -1935,6 +2058,10 @@ interface BinoChatResponse {
   /** Quantos registros o desfazer do lote removeu. */
   removed?: unknown;
   alreadySaved?: boolean;
+  /** Comprovante da foto vinculado ao lançamento confirmado. */
+  attachmentLinked?: unknown;
+  /** Lançamento guardado que não deu para recuperar na abertura. */
+  preservedLost?: unknown;
   /** Desfazer de registro que já não existia: já estava desfeito. */
   alreadyUndone?: boolean;
   needsReprocess?: unknown;
@@ -2603,6 +2730,10 @@ export const BINO_PROPOSAL_OFFLINE_NOTICE =
 export const BINO_SKILL_OFFLINE_NOTICE =
   "Sem sinal agora, então não abri nada. Confirma de novo quando o sinal voltar.";
 
+/** Idem para fechar viagem, antes do envio: nada foi mandado. */
+export const BINO_CLOSE_SKILL_OFFLINE_NOTICE =
+  "Sem sinal agora, então não fechei nada. Confirma de novo quando o sinal voltar.";
+
 /** Idem para o lote, antes do envio: nada foi mandado. */
 export const BINO_BATCH_OFFLINE_NOTICE =
   "Sem sinal agora, então não lancei nada. Confirma de novo quando o sinal voltar.";
@@ -2644,6 +2775,30 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
     "Esse pedido entrou em conflito com outra abertura, então não abri nada. Me pede de novo pra eu montar outro cartão.",
   habilidade_invalida:
     "Esse pedido de abertura veio torto, então não abri nada. Me pede de novo pra eu montar outro cartão.",
+  // Fechar viagem: recusas definitivas do servidor, sem fechar
+  // nada. Repetir o mesmo cartão recusaria de novo; o caminho é
+  // pedir cartão novo com o estado atual da viagem.
+  planejados_mudaram:
+    "Os fretes planejados mudaram desde que montei esse cartão, então não fechei nada. Me pede pra fechar de novo que eu monto outro cartão com a lista atual.",
+  km_chegada_menor:
+    "Esse km de chegada é menor que o maior km já registrado na viagem, então não fechei nada. Confere o painel e me fala o km certo.",
+  viagem_sem_frete:
+    "Essa viagem ainda não tem frete lançado, então não fechei nada. Lança o frete primeiro e depois me pede pra fechar.",
+  frete_ativo_conflito:
+    "Essa viagem está com mais de um frete em andamento, então não fechei nada. Confere os fretes na tela da viagem e me pede de novo.",
+  fechamento_desfeito:
+    "Esse fechamento já foi desfeito, então não fechei de novo por esse cartão. Me pede pra fechar que eu monto outro cartão.",
+  viagem_mudou:
+    "A viagem mudou desde que montei esse cartão, então não fechei nada. Me pede pra fechar de novo que eu monto outro cartão com o estado atual.",
+  fechamento_sem_snapshot:
+    "Não achei o registro desse fechamento pra desfazer. Confere a viagem na tela de viagens, por favor.",
+  desfazer_fechamento_conflito:
+    "A viagem mudou depois do fechamento, então não desfiz nada pra não bagunçar os números. Confere ela na tela de viagens, por favor.",
+  // Comprovante indisponível: o lançamento não entra sem a foto em
+  // silêncio. Falha ao vincular depois de lançar não é definitiva
+  // (tentar de novo vincula sem lançar em dobro).
+  comprovante_indisponivel:
+    "Não consegui recuperar a foto guardada desse comprovante, então não lancei nada sem ela. Me manda a foto de novo que eu monto outro cartão.",
   // Compartilhado com o lançamento: a frase muda por tipo em
   // mapBinoProposalError; esta é a da abertura de viagem.
   dados_invalidos:
@@ -2681,16 +2836,20 @@ export function isDefinitiveBinoProposalError(error_: unknown): boolean {
 function mapBinoProposalError(
   error_: unknown,
   action: "confirmar" | "desfazer",
-  kind: "lancamento" | "viagem" | "lote" = "lancamento",
+  kind: "lancamento" | "viagem" | "fechar_viagem" | "lote" = "lancamento",
 ): BinoChatError {
   const unknownNotice =
-    kind === "viagem"
+    kind === "fechar_viagem"
+      ? BINO_CLOSE_SKILL_UNKNOWN_NOTICE
+      : kind === "viagem"
       ? BINO_SKILL_UNKNOWN_NOTICE
       : kind === "lote"
         ? BINO_BATCH_UNKNOWN_NOTICE
         : BINO_PROPOSAL_UNKNOWN_NOTICE;
   const unknownUndoNotice =
-    kind === "viagem"
+    kind === "fechar_viagem"
+      ? "Sem sinal agora e não sei se desfiz o fechamento. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada."
+      : kind === "viagem"
       ? "Sem sinal agora e não sei se desfiz a abertura. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada."
       : kind === "lote"
         ? "Sem sinal agora e não sei se desfiz esses lançamentos. Tenta de novo quando o sinal voltar — desfazer de novo não quebra nada."
@@ -2719,6 +2878,14 @@ function mapBinoProposalError(
           ? "Não consegui salvar esse lançamento com esses dados, então não lancei nada. Confere os dados e me pede de novo."
           : error_.reasonCode === "dados_invalidos" && kind === "lote"
             ? "Não consegui salvar esses lançamentos com esses dados, então não lancei nada. Confere os dados e me pede de novo."
+            : error_.reasonCode === "dados_invalidos" && kind === "fechar_viagem"
+            ? "Não consegui fechar essa viagem com esses dados, então não fechei nada. Me pede de novo pra eu montar outro cartão."
+            : error_.reasonCode === "habilidade_invalida" && kind === "fechar_viagem"
+            ? "Esse pedido de fechamento veio torto, então não fechei nada. Me pede de novo pra eu montar outro cartão."
+            : error_.reasonCode === "conflito_habilidade" && kind === "fechar_viagem"
+            ? "Esse pedido entrou em conflito com outro fechamento, então não fechei nada. Me pede de novo pra eu montar outro cartão."
+            : error_.reasonCode === "veiculo_com_viagem_aberta" && kind === "fechar_viagem"
+            ? "Esse caminhão já está com outra viagem aberta, então não desfiz o fechamento. Encerra aquela primeiro e tenta de novo."
             : BINO_PROPOSAL_DEFINITIVE_ERRORS[error_.reasonCode];
       return new BinoChatError(message, error_.reasonCode);
     }
@@ -2727,7 +2894,7 @@ function mapBinoProposalError(
       error_.reasonCode === "token_invalido"
     ) {
       return new BinoChatError(
-        kind === "viagem"
+        kind === "viagem" || kind === "fechar_viagem"
           ? "Entre na sua conta pra eu mexer nas suas viagens."
           : "Entre na sua conta pra eu mexer nos seus lançamentos.",
         error_.reasonCode,
@@ -2737,7 +2904,9 @@ function mapBinoProposalError(
   return new BinoChatError(
     action === "confirmar"
       ? unknownNotice
-      : kind === "viagem"
+      : kind === "fechar_viagem"
+        ? "Não sei se desfiz o fechamento agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada."
+        : kind === "viagem"
         ? "Não sei se desfiz a abertura agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada."
         : kind === "lote"
           ? "Não sei se desfiz esses lançamentos agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada."
@@ -2750,6 +2919,24 @@ export interface BinoConfirmResult {
   record: BinoSavedRecord;
   /** Já tinha sido lançado antes (mesma idempotencyKey). */
   alreadySaved: boolean;
+  /**
+   * Comprovante da foto: true vinculado ao lançamento, false quando
+   * o lançamento entrou mas a foto guardada não vinculou. Ausente
+   * quando o cartão não tinha foto.
+   */
+  attachmentLinked?: boolean;
+}
+
+export interface BinoSkillConfirmResult extends BinoConfirmResult {
+  /**
+   * Lançamento que estava guardado esperando a viagem abrir: volta
+   * como cartão novo, já na viagem nova, para o segundo toque.
+   * Nada dele entrou ainda.
+   */
+  proposal?: BinoProposal;
+  batchProposal?: BinoBatchProposal;
+  /** Havia lançamento guardado, mas não deu para recuperar. */
+  preservedLost?: boolean;
 }
 
 /**
@@ -2778,7 +2965,13 @@ export async function confirmBinoProposal(
   if (data.ok !== true || !record) {
     throw new BinoChatError(BINO_PROPOSAL_UNKNOWN_NOTICE);
   }
-  return { record, alreadySaved: data.alreadySaved === true };
+  return {
+    record,
+    alreadySaved: data.alreadySaved === true,
+    ...(typeof data.attachmentLinked === "boolean"
+      ? { attachmentLinked: data.attachmentLinked }
+      : {}),
+  };
 }
 
 /** Registra o cancelamento do cartão na conversa canônica. */
@@ -2943,14 +3136,17 @@ export async function undoBinoBatch(
  */
 export async function confirmBinoSkill(
   skillProposal: BinoSkillProposal,
-): Promise<BinoConfirmResult> {
+): Promise<BinoSkillConfirmResult> {
   const clean = parseBinoSkillProposal(skillProposal);
   if (!clean) {
     throw new BinoChatError(
-      "Essa abertura de viagem veio torta e eu não abri nada. Me pede de novo, por favor.",
+      skillProposal?.name === "fechar_viagem"
+        ? "Esse fechamento de viagem veio torto e eu não fechei nada. Me pede de novo, por favor."
+        : "Essa abertura de viagem veio torta e eu não abri nada. Me pede de novo, por favor.",
       "proposta_invalida",
     );
   }
+  const kind = clean.name === "fechar_viagem" ? "fechar_viagem" : "viagem";
   let data: BinoChatResponse;
   try {
     data = await invokeBino({
@@ -2958,13 +3154,27 @@ export async function confirmBinoSkill(
       skillProposal: clean,
     });
   } catch (error_) {
-    throw mapBinoProposalError(error_, "confirmar", "viagem");
+    throw mapBinoProposalError(error_, "confirmar", kind);
   }
   const record = parseBinoSavedRecord(data.record);
   if (data.ok !== true || !record || record.table !== "trips") {
-    throw new BinoChatError(BINO_SKILL_UNKNOWN_NOTICE);
+    throw new BinoChatError(
+      clean.name === "fechar_viagem"
+        ? BINO_CLOSE_SKILL_UNKNOWN_NOTICE
+        : BINO_SKILL_UNKNOWN_NOTICE,
+    );
   }
-  return { record, alreadySaved: data.alreadySaved === true };
+  const proposal = parseBinoProposal(data.proposal);
+  const batchProposal = proposal
+    ? undefined
+    : parseBinoBatchProposal(data.batchProposal);
+  return {
+    record,
+    alreadySaved: data.alreadySaved === true,
+    ...(proposal ? { proposal } : {}),
+    ...(batchProposal ? { batchProposal } : {}),
+    ...(data.preservedLost === true ? { preservedLost: true } : {}),
+  };
 }
 
 /**
@@ -2973,30 +3183,48 @@ export async function confirmBinoSkill(
  * (`viagem_com_lancamentos`): a viagem fica aberta e o cartão
  * mostra o motivo em frase simples.
  */
-export async function undoBinoSkill(record: BinoSavedRecord): Promise<void> {
+export async function undoBinoSkill(
+  record: BinoSavedRecord,
+  skillName: BinoSkillProposal["name"] = "abrir_viagem",
+): Promise<void> {
   const clean = parseBinoSavedRecord(record);
+  const closing = skillName === "fechar_viagem";
   if (!clean || clean.table !== "trips") {
     throw new BinoChatError(
-      "Não achei essa viagem pra desfazer a abertura. Confere ela na tela de viagens, por favor.",
+      closing
+        ? "Não achei esse fechamento pra desfazer. Confere a viagem na tela de viagens, por favor."
+        : "Não achei essa viagem pra desfazer a abertura. Confere ela na tela de viagens, por favor.",
     );
   }
   let data: BinoChatResponse;
   try {
-    data = await invokeBino({ action: "desfazer_habilidade", record: clean });
+    data = await invokeBino({
+      action: "desfazer_habilidade",
+      record: clean,
+      skill: skillName,
+    });
   } catch (error_) {
     // Idempotente também no cliente: viagem que já não existe já
-    // está desfeita, não é erro preso.
+    // está desfeita, não é erro preso. No fechamento, snapshot
+    // ausente é recusa definitiva com frase própria.
     if (
+      !closing &&
       error_ instanceof BinoChatError &&
       error_.reasonCode === "registro_nao_encontrado"
     ) {
       return;
     }
-    throw mapBinoProposalError(error_, "desfazer", "viagem");
+    throw mapBinoProposalError(
+      error_,
+      "desfazer",
+      closing ? "fechar_viagem" : "viagem",
+    );
   }
   if (data.ok !== true) {
     throw new BinoChatError(
-      "Não sei se desfiz a abertura agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
+      closing
+        ? "Não sei se desfiz o fechamento agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada."
+        : "Não sei se desfiz a abertura agora. Tenta de novo em alguns minutos — desfazer de novo não quebra nada.",
     );
   }
 }

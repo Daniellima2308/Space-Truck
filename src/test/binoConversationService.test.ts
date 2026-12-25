@@ -18,6 +18,7 @@ import {
   recordWhatsAppMessage,
   registerTemporaryAttachment,
   resolvePendingAction,
+  uploadTemporaryAttachment,
   type BinoDb,
 } from "../../supabase/functions/_shared/bino/conversation";
 
@@ -100,6 +101,26 @@ function fakeDb(responses: Record<string, unknown[]> = {}) {
     storage: {
       from(bucket: string) {
         return {
+          async upload(
+            path: string,
+            bytes: Uint8Array,
+            options: Record<string, unknown>,
+          ) {
+            calls.push({
+              operation: "storage.upload",
+              table: bucket,
+              values: { path, size: bytes.length, ...options },
+              filters: [],
+              orders: [],
+            });
+            const value = next(`storage:${bucket}`) as
+              | { __error?: string }
+              | null;
+            if (value && typeof value === "object" && "__error" in value) {
+              return { data: null, error: { message: value.__error } };
+            }
+            return { data: { path }, error: null };
+          },
           async remove(paths: string[]) {
             calls.push({
               operation: "storage.remove",
@@ -445,5 +466,136 @@ describe("migration da conversa canônica", () => {
     expect(sql).toContain("a.status = 'expired'");
     expect(sql).toContain("p_status <> 'expired' AND a.expires_at > now()");
     expect(sql).toContain("a.user_id = p_user_id");
+  });
+});
+
+describe("comprovante privado e migration da PR 4B", () => {
+  it("upload sobe na pasta do dono e registra anexo temporário", async () => {
+    const attachment = {
+      id: "323e4567-e89b-42d3-a456-426614174002",
+      user_id: USER_ID,
+      status: "temporary",
+    };
+    const { db, calls } = fakeDb({
+      bino_conversations: [{ id: CONVERSATION_ID }],
+      bino_attachments: [attachment],
+    });
+    const saved = await uploadTemporaryAttachment(db, USER_ID, {
+      conversationId: CONVERSATION_ID,
+      bytes: new Uint8Array([137, 80, 78, 71]),
+      mimeType: "image/png",
+      sha256: "abc",
+    });
+    expect(saved).toEqual(attachment);
+    const upload = calls.find((call) => call.operation === "storage.upload");
+    expect(upload?.table).toBe("receipts");
+    expect(String(upload?.values?.path)).toMatch(
+      new RegExp(`^${USER_ID}/[0-9a-f-]+\\.png$`),
+    );
+    expect(upload?.values?.upsert).toBe(false);
+    const insert = calls.find(
+      (call) => call.table === "bino_attachments" && call.operation === "insert",
+    );
+    expect(insert?.values).toMatchObject({
+      user_id: USER_ID,
+      storage_bucket: "receipts",
+      status: "temporary",
+    });
+  });
+
+  it("registro falhando depois do upload remove o objeto", async () => {
+    const { db, calls } = fakeDb({
+      bino_attachments: [{ __error: "insert falhou" }],
+    });
+    await expect(
+      uploadTemporaryAttachment(db, USER_ID, {
+        bytes: new Uint8Array([1, 2, 3]),
+        mimeType: "image/jpeg",
+      }),
+    ).rejects.toThrow();
+    const removals = calls.filter(
+      (call) => call.operation === "storage.remove",
+    );
+    expect(removals.length).toBeGreaterThan(0);
+    expect(String(removals[0].values?.paths)).toContain(`${USER_ID}/`);
+  });
+
+  it("vincular de novo ao mesmo registro é idempotente", async () => {
+    const linked = {
+      id: "323e4567-e89b-42d3-a456-426614174002",
+      user_id: USER_ID,
+      status: "linked",
+      linked_table: "expenses",
+      linked_id: "423e4567-e89b-42d3-a456-426614174003",
+    };
+    const { db } = fakeDb({
+      // Update não acha temporário; a releitura mostra já vinculado.
+      bino_attachments: [[], linked],
+    });
+    await expect(
+      linkAttachment(
+        db,
+        USER_ID,
+        linked.id,
+        "expenses",
+        linked.linked_id,
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  const sql = readFileSync(
+    "supabase/migrations/20261225120000_bino_viagem_comprovante_4b.sql",
+    "utf8",
+  );
+
+  it("snapshot tem RLS rígido e cliente não forja valores", () => {
+    expect(sql).toContain(
+      "CREATE TABLE IF NOT EXISTS public.bino_trip_close_snapshots",
+    );
+    expect(sql).toContain(
+      "ALTER TABLE public.bino_trip_close_snapshots ENABLE ROW LEVEL SECURITY",
+    );
+    expect(sql).toContain(
+      "REVOKE ALL ON TABLE public.bino_trip_close_snapshots",
+    );
+    expect(sql).toContain(
+      "GRANT UPDATE (reopened_at, updated_at)",
+    );
+    expect(sql).not.toMatch(
+      /GRANT (INSERT|DELETE)[^;]*bino_trip_close_snapshots[^;]*authenticated/,
+    );
+    expect(sql).toContain("PRIMARY KEY (user_id, operation_id)");
+  });
+
+  it("reabertura é invoker, só authenticated, sem security definer", () => {
+    expect(sql).toContain("CREATE OR REPLACE FUNCTION public.bino_reopen_trip");
+    const reopen = sql.slice(sql.indexOf("public.bino_reopen_trip"));
+    expect(reopen).toContain("SECURITY INVOKER");
+    expect(reopen).not.toContain("SECURITY DEFINER");
+    expect(sql).toContain("SET search_path = ''");
+    expect(sql).toContain(
+      "GRANT EXECUTE ON FUNCTION public.bino_reopen_trip(uuid) TO authenticated",
+    );
+    expect(sql).toContain(
+      "REVOKE ALL ON FUNCTION public.bino_reopen_trip(uuid)",
+    );
+    for (const outcome of [
+      "snapshot_not_found",
+      "already_undone",
+      "vehicle_busy",
+      "conflict",
+      "undone",
+    ]) {
+      expect(sql).toContain(`'${outcome}'`);
+    }
+  });
+
+  it("exceção dos triggers é escopada à transação da reabertura", () => {
+    expect(sql).toContain("bino.reopen_trip_id");
+    expect(sql).toContain("bino.reopen_vehicle_id");
+    expect(sql).toContain("trip_finish_requires_rpc");
+    expect(sql).toContain("odometer_update_requires_rpc");
+    // Lição da PR #401: nada de OR CASE sem parênteses em plpgsql.
+    expect(sql).not.toMatch(/\bOR\s+CASE\b/);
   });
 });

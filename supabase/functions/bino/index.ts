@@ -136,12 +136,15 @@ import {
   consumeAiTurn,
   createPendingAction,
   editBatchItem,
+  expireStale,
+  getAttachment,
   estimateAiCostMicroUsd,
   formatLiveContext,
   geminiUsage,
   getOrCreateActiveConversation,
   getPendingAction,
   getPendingActionByIdempotencyKey,
+  linkAttachment,
   listRecentMessages,
   parseBatchCorrection,
   recordAiUsage,
@@ -149,6 +152,7 @@ import {
   refundAiTurn,
   resolvePendingAction,
   runOrchestratorTurn,
+  uploadTemporaryAttachment,
   BINO_ESTILO_PX,
   BINO_PERSONA_BASE,
   type BinoHistoryMessage,
@@ -860,6 +864,13 @@ export interface BinoProposal {
   destination?: string;
   /** YYYY-MM-DD (hoje em America/Sao_Paulo) — mesmo formato que o app grava. */
   date: string;
+  /**
+   * Comprovante temporário guardado no bucket privado a partir da
+   * foto que gerou o cartão. Só vira vínculo permanente quando o
+   * lançamento confirma; cancelar ou vencer remove o objeto. O dono
+   * é conferido de novo no servidor antes de gravar e de vincular.
+   */
+  attachmentId?: string;
 }
 
 /** Lote de 2 a 5 propostas da mesma viagem, confirmado de uma vez. */
@@ -2104,9 +2115,12 @@ export interface BinoTripRow {
   status?: string;
   estimated_distance?: number | string | null;
   created_at?: string | null;
+  finished_at?: string | null;
+  st245_revision?: number | string | null;
 }
 
 export interface BinoFreightRow {
+  id?: string | null;
   status?: string | null;
   date?: string | null;
   created_at?: string | null;
@@ -2148,6 +2162,7 @@ export interface BinoVehicleRow {
   model?: string | null;
   year?: number | string | null;
   current_km?: number | string | null;
+  st245_revision?: number | string | null;
   default_commission_percent?: number | string | null;
   operation_profile?: string | null;
   driver_bond?: string | null;
@@ -2660,7 +2675,7 @@ export async function fetchUserData(
       ).catch(() => [] as Array<{ display_name?: string | null }>),
       trip
         ? postgrest(
-          `freights?select=status,origin,destination,km_initial,km_final,gross_value,commission_value,created_at&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
+          `freights?select=id,status,origin,destination,km_initial,km_final,gross_value,commission_value,created_at&trip_id=eq.${encodeURIComponent(trip.id)}&user_id=eq.${uid}&order=created_at.asc`,
           token,
         ).then((result) => rows<BinoFreightRow>(result))
         : Promise.resolve([] as BinoFreightRow[]),
@@ -2827,6 +2842,15 @@ export function validateProposalInput(
     value: round2(proposalValue),
     date,
   };
+  if (record.attachmentId !== undefined && record.attachmentId !== null) {
+    if (
+      typeof record.attachmentId !== "string" ||
+      !UUID_PATTERN.test(record.attachmentId)
+    ) {
+      return invalid("Comprovante inválido para esse lançamento.", "proposta_invalida");
+    }
+    proposal.attachmentId = record.attachmentId.toLowerCase();
+  }
 
   if (kind === "despesa") {
     const category = record.category ?? "outros";
@@ -2988,6 +3012,15 @@ export function validateBatchProposalInput(
     const validated = validateProposalInput(rawItem, options);
     if (!validated.ok) return validated;
     const item = validated.proposal;
+    // Comprovante de foto vincula um lançamento só. Dentro de lote ele
+    // ficaria sem vínculo definido, então o lote inteiro é recusado em
+    // vez de confirmar descartando a foto em silêncio.
+    if (item.attachmentId) {
+      return invalid(
+        "Comprovante de foto só entra em lançamento único.",
+        "proposta_invalida",
+      );
+    }
     if (item.tripId !== normalizedTripId) {
       return invalid(
         "Todos os lançamentos do lote precisam ser da mesma viagem.",
@@ -3158,6 +3191,138 @@ export function rowForProposal(
   };
 }
 
+/**
+ * Comprovante do cartão conferido antes de gravar: precisa existir,
+ * ser do próprio usuário e ainda estar temporário dentro da validade
+ * (ou já vinculado a este mesmo registro, na repetição). Sem isso o
+ * lançamento NÃO grava sem a foto em silêncio: recusa definitiva e o
+ * motorista manda a foto de novo.
+ */
+async function checkProposalAttachment(
+  userId: string,
+  proposal: BinoProposal,
+  table: RecordTable,
+): Promise<{ ok: true } | { ok: false; response: Response }> {
+  if (!proposal.attachmentId) return { ok: true };
+  const db = canonicalDb();
+  if (!db) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          ok: false,
+          reason: "Não consegui conferir o comprovante agora. Tenta de novo em alguns minutos.",
+          reasonCode: "falha_ao_salvar",
+        },
+        502,
+      ),
+    };
+  }
+  try {
+    const attachment = await getAttachment(db, userId, proposal.attachmentId);
+    const alreadyLinked = attachment?.status === "linked" &&
+      attachment.linked_table === table &&
+      attachment.linked_id === proposal.idempotencyKey;
+    const temporaryValid = attachment?.status === "temporary" &&
+      attachment.expires_at !== null &&
+      new Date(attachment.expires_at).getTime() > Date.now();
+    if (!attachment || (!alreadyLinked && !temporaryValid)) {
+      return {
+        ok: false,
+        response: jsonResponse(
+          {
+            ok: false,
+            reason: "Esse comprovante não está mais guardado, então não lancei nada. Me manda a foto de novo que eu monto outro cartão.",
+            reasonCode: "comprovante_indisponivel",
+          },
+          409,
+        ),
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "comprovante_conferencia_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return {
+      ok: false,
+      response: jsonResponse(
+        {
+          ok: false,
+          reason: "Não consegui conferir o comprovante agora. Tenta de novo em alguns minutos.",
+          reasonCode: "falha_ao_salvar",
+        },
+        502,
+      ),
+    };
+  }
+}
+
+/**
+ * Vincula o comprovante ao registro já gravado. Falha aqui NÃO vira
+ * sucesso fingindo que guardou: devolve erro tratável e o toque em
+ * "Tentar de novo" cai no caminho idempotente, que tenta vincular de
+ * novo sem lançar em dobro.
+ */
+async function linkProposalAttachment(
+  userId: string,
+  proposal: BinoProposal,
+  table: RecordTable,
+  alreadySaved = false,
+): Promise<{ errorResponse: Response | null; attachmentLinked: boolean }> {
+  if (!proposal.attachmentId) {
+    return { errorResponse: null, attachmentLinked: false };
+  }
+  const db = canonicalDb();
+  const failure = {
+    errorResponse: jsonResponse(
+      {
+        ok: false,
+        reason: "O lançamento pode ter entrado, mas não consegui vincular o comprovante. Toca em tentar de novo que eu confiro sem lançar em dobro.",
+        reasonCode: "falha_vincular_comprovante",
+      },
+      502,
+    ),
+    attachmentLinked: false,
+  };
+  if (!db) return failure;
+  try {
+    await linkAttachment(
+      db,
+      userId,
+      proposal.attachmentId,
+      table,
+      proposal.idempotencyKey,
+    );
+    return { errorResponse: null, attachmentLinked: true };
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "comprovante_vinculo_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    if (alreadySaved) {
+      // O registro já existia antes desta tentativa e o comprovante
+      // venceu ou sumiu depois: repetir nunca vincula. Devolve o
+      // sucesso já gravado dizendo que a foto NÃO ficou vinculada,
+      // em vez de prender o cartão num tentar de novo infinito.
+      try {
+        const attachment = await getAttachment(db, userId, proposal.attachmentId);
+        if (!attachment || attachment.status !== "temporary") {
+          return { errorResponse: null, attachmentLinked: false };
+        }
+      } catch {
+        // Leitura falhou: mantém o erro tratável abaixo.
+      }
+    }
+    return failure;
+  }
+}
+
 export async function handleConfirmLaunch(
   token: string,
   userId: string,
@@ -3185,17 +3350,34 @@ export async function handleConfirmLaunch(
       ),
     );
     if (already[0]) {
+      const linked = await linkProposalAttachment(userId, proposal, table, true);
+      if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
         table,
         record_id: already[0].id,
         already_saved: true,
+        ...(proposal.attachmentId
+          ? { attachment_linked: linked.attachmentLinked }
+          : {}),
       });
       return jsonResponse({
         ok: true,
         record: { table, id: already[0].id },
         alreadySaved: true,
+        ...(proposal.attachmentId
+          ? { attachmentLinked: linked.attachmentLinked }
+          : {}),
       });
     }
+
+    // Comprovante conferido antes de gravar: foto vencida, de outro
+    // dono ou sumida recusa aqui, sem lançar sem ela em silêncio.
+    const attachmentCheck = await checkProposalAttachment(
+      userId,
+      proposal,
+      table,
+    );
+    if (!attachmentCheck.ok) return attachmentCheck.response;
 
     // A viagem precisa existir, ser do usuário e estar aberta. A inserção
     // com o JWT já impõe a RLS, mas conferir antes dá erro claro e barra
@@ -3253,15 +3435,23 @@ export async function handleConfirmLaunch(
     const outcome = (inserted.data as { outcome?: string } | null)?.outcome;
 
     if (outcome === "already_saved") {
+      const linked = await linkProposalAttachment(userId, proposal, table, true);
+      if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
         table,
         record_id: proposal.idempotencyKey,
         already_saved: true,
+        ...(proposal.attachmentId
+          ? { attachment_linked: linked.attachmentLinked }
+          : {}),
       });
       return jsonResponse({
         ok: true,
         record: { table, id: proposal.idempotencyKey },
         alreadySaved: true,
+        ...(proposal.attachmentId
+          ? { attachmentLinked: linked.attachmentLinked }
+          : {}),
       });
     }
     if (outcome === "trip_not_found") {
@@ -3315,6 +3505,12 @@ export async function handleConfirmLaunch(
       );
     }
 
+    // Registro gravado: o comprovante temporário vira vínculo dele.
+    // Falha aqui devolve erro tratável (tentar de novo é idempotente
+    // e tenta vincular outra vez), nunca sucesso sem a foto.
+    const linked = await linkProposalAttachment(userId, proposal, table);
+    if (linked.errorResponse) return linked.errorResponse;
+
     await logActionBestEffort(token, {
       user_id: userId,
       action: "confirmar_lancamento",
@@ -3325,6 +3521,9 @@ export async function handleConfirmLaunch(
     await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
       table,
       record_id: proposal.idempotencyKey,
+      ...(proposal.attachmentId
+        ? { attachment_linked: linked.attachmentLinked }
+        : {}),
     });
     logBino({
       user_id: userId,
@@ -3335,6 +3534,9 @@ export async function handleConfirmLaunch(
     return jsonResponse({
       ok: true,
       record: { table, id: proposal.idempotencyKey },
+      ...(proposal.attachmentId
+        ? { attachmentLinked: linked.attachmentLinked }
+        : {}),
     });
   } catch (error) {
     logBino({
@@ -3412,6 +3614,9 @@ export async function handleUndoLaunch(
       );
     }
     const removed = Array.isArray(deleted.data) ? deleted.data : [];
+    // Comprovante vinculado a este lançamento não sobrevive ao
+    // desfazer: vence e o objeto sai do bucket privado.
+    await expireLinkedAttachment(userId, table as RecordTable, id);
     if (removed.length === 0) {
       // Desfazer é idempotente: registro que já não existe para o
       // usuário (apagado na viagem, ou desfazer repetido) já está
@@ -3833,8 +4038,8 @@ export const BINO_SKILLS: BinoSkill[] = [
     description: "Encerrar a viagem aberta, mostrando o resumo final antes de confirmar.",
     kind: "escrita",
     requiresConfirmation: true,
-    params: ["tripId"],
-    status: "depois",
+    params: ["tripId", "arrivalKm", "plannedFreightIds"],
+    status: "ativa",
     risk: "alto",
   },
   {
@@ -3875,13 +4080,42 @@ export const BINO_SKILLS: BinoSkill[] = [
   },
 ];
 
-/** Cartão de habilidade de escrita que o chat devolve pro app confirmar. */
-export interface BinoSkillProposal {
+/** Cartão de abrir viagem que o chat devolve pro app confirmar. */
+export interface BinoOpenTripProposal {
   name: "abrir_viagem";
   idempotencyKey: string;
   vehicleId: string;
   vehicleLabel: string;
 }
+
+/** Frete planejado pendente mostrado no cartão de fechar viagem. */
+export interface BinoPlannedFreightRef {
+  id: string;
+  label: string;
+}
+
+/**
+ * Cartão de fechar viagem: a viagem é a que o servidor leu, o km de
+ * chegada só entra quando o motorista falou, e os fretes planejados
+ * pendentes vão nomeados no cartão — confirmar deixa esses trechos
+ * fora do consolidado final, sem apagar lançamento nenhum. Se a
+ * lista de planejados mudar até o toque, o servidor recusa e pede
+ * um cartão novo.
+ */
+export interface BinoCloseTripProposal {
+  name: "fechar_viagem";
+  idempotencyKey: string;
+  tripId: string;
+  tripLabel: string;
+  vehicleLabel?: string;
+  arrivalKm?: number;
+  plannedFreights: BinoPlannedFreightRef[];
+  /** Frete em andamento que conclui junto, quando houver. */
+  activeFreightLabel?: string;
+}
+
+/** Cartão de habilidade de escrita que o chat devolve pro app confirmar. */
+export type BinoSkillProposal = BinoOpenTripProposal | BinoCloseTripProposal;
 
 /** Resumo visual da viagem aberta, calculado só de dado real lido. */
 export interface BinoTripSummary {
@@ -3928,6 +4162,78 @@ export function isOpenTripIntent(text: string): boolean {
     .test(normalized) ||
     /\b(quero|preciso)\s+(de\s+)?(uma\s+)?(viagem\s+nova|nova\s+viagem)\b/
       .test(normalized);
+}
+
+// "Fecha a viagem", "encerra essa viagem", "quero finalizar a
+// viagem", "pode fechar minha viagem com 123456 km" — pedido de
+// encerrar a viagem aberta. Pergunta de como fazer ("como fecho a
+// viagem?", "dá pra fechar?"), negação ("não fecha ainda") e
+// condicional ("quando eu fechar a viagem...") NÃO disparam: quem
+// responde é o cérebro, sem cartão.
+export function isCloseTripIntent(text: string): boolean {
+  const normalized = normalizeForRules(text);
+  if (/^(como|onde|quando|qual|quais|por ?que|porque|se)\b/.test(normalized)) {
+    return false;
+  }
+  if (
+    /\b(como|tem como|da pra|dá pra|posso|consigo)\b[^?]*\b(fech\w*|encerr\w*|finaliz\w*|termin\w*|conclu\w*)\b/
+      .test(normalized)
+  ) {
+    return false;
+  }
+  if (
+    /\b(nao|nunca|nem)\s+(quero\s+|preciso\s+|precisa\s+|vai\s+|vou\s+)?(fecha|fechar|feche|encerra|encerrar|encerre|finaliza|finalizar|finalize|termina|terminar|conclui|concluir)\b/
+      .test(normalized) ||
+    /\bsem\s+(fechar|encerrar|finalizar|terminar|concluir)\b/.test(normalized) ||
+    /\bnao\s+quero\s+(fechar|encerrar|finalizar)\b/.test(normalized)
+  ) {
+    return false;
+  }
+  return /\b(fecha|feche|fechar|encerra|encerre|encerrar|finaliza|finalize|finalizar|termina|termine|terminar|conclui|conclua|concluir)\s+(a\s+|essa\s+|esta\s+|minha\s+)?viagem\b/
+      .test(normalized) ||
+    /\b(quero|preciso|pode|bora|vamos)\s+(fechar|encerrar|finalizar|terminar|concluir)\s+(a\s+|essa\s+|esta\s+|minha\s+)?viagem\b/
+      .test(normalized) ||
+    /\bviagem\s+(fechada|encerrada|finalizada)\b/.test(normalized) &&
+      /\b(quero|pode|bora|fecha|encerra)\b/.test(normalized);
+}
+
+export interface ArrivalKmExtraction {
+  km?: number;
+  /** Dois km de chegada diferentes na mesma fala: perguntar, nunca chutar. */
+  ambiguous?: boolean;
+}
+
+/**
+ * Km de chegada falado junto do pedido de fechar: só entra com
+ * marca explícita de odômetro/chegada ("km de chegada 123456",
+ * "cheguei com 123.456 km", "painel marcando 123456", "fecha a
+ * viagem, km 123456"). Distância rodada ("rodei 800 km") e valor
+ * em dinheiro nunca viram km de chegada.
+ */
+export function extractArrivalKm(text: string): ArrivalKmExtraction {
+  const normalized = normalizeForRules(text);
+  const candidates = new Set<number>();
+  const patterns = [
+    /\bkm\s+(?:de\s+)?chegada\s*(?:e|eh|foi|com|:)?\s*([\d.]+)\b/g,
+    /\bchegada\s+(?:com|no|em|foi|:)\s*(?:km\s*)?([\d.]+)(?:\s*km)?\b/g,
+    /\b(?:cheguei|chegando|fechei|encerrando|terminei)\s+com\s+([\d.]+)\s*km\b/g,
+    /\b(?:odometro|painel)\s+(?:marcando|em|com|ta|esta|:)?\s*([\d.]+)(?:\s*km)?\b/g,
+    /\bkm\s+(?:final|atual)\s*(?:e|eh|foi|:)?\s*([\d.]+)\b/g,
+    /\bcom\s+([\d.]+)\s*km\s+(?:de\s+chegada|no\s+painel|no\s+odometro)\b/g,
+    /,\s*km\s+([\d.]+)\b/g,
+    /\bviagem\s+(?:com|no)\s+km\s+([\d.]+)\b/g,
+  ];
+  for (const pattern of patterns) {
+    for (const match of normalized.matchAll(pattern)) {
+      const value = Number(match[1].replace(/\./g, ""));
+      if (Number.isInteger(value) && value > 0 && value <= 9_999_999) {
+        candidates.add(value);
+      }
+    }
+  }
+  if (candidates.size === 0) return {};
+  if (candidates.size > 1) return { ambiguous: true };
+  return { km: [...candidates][0] };
 }
 
 // "Como tá indo", "resumo da viagem", "quanto já gastei", "saldo da
@@ -4209,7 +4515,7 @@ export type OpenTripFlowResult =
   | { kind: "info"; reply: string }
   | { kind: "question"; reply: string }
   | { kind: "cancelled"; reply: string }
-  | { kind: "proposal"; reply: string; skillProposal: BinoSkillProposal };
+  | { kind: "proposal"; reply: string; skillProposal: BinoOpenTripProposal };
 
 /**
  * Fluxo determinístico de abrir viagem: pedido novo ou resposta da
@@ -4366,6 +4672,251 @@ export function openTripFlow(
   return askChoice();
 }
 
+export type CloseTripFlowResult =
+  | { kind: "none" }
+  | { kind: "info"; reply: string }
+  | { kind: "question"; reply: string }
+  | {
+    kind: "proposal";
+    reply: string;
+    skillProposal: BinoCloseTripProposal;
+    summary: BinoTripSummary;
+  };
+
+/**
+ * Km inicial e maior km real da viagem, nas mesmas fontes e filtros
+ * do aplicativo (getTripStartKm/getTripMaxRealKm) e do RPC
+ * finish_trip: km dos abastecimentos e km inicial dos fretes em
+ * andamento ou concluídos, com o odômetro do veículo no maior.
+ */
+export function tripKmCheckpoints(
+  freights: BinoFreightRow[],
+  fuelings: BinoFuelingRow[],
+  vehicleKm: number,
+): { startKm: number | null; maxKm: number } {
+  const checkpoints = [
+    ...fuelings.map((fueling) => num(fueling.km_current)),
+    ...freights
+      .filter((freight) =>
+        freight.status === "in_progress" || freight.status === "completed"
+      )
+      .map((freight) => num(freight.km_initial)),
+  ].filter((km) => Number.isFinite(km) && km >= 0);
+  return {
+    startKm: checkpoints.length > 0 ? Math.min(...checkpoints) : null,
+    maxKm: Math.max(vehicleKm, ...checkpoints, 0),
+  };
+}
+
+function freightRouteLabel(freight: BinoFreightRow): string {
+  const origin = sanitizeText(String(freight.origin ?? "")).text.trim();
+  const destination = sanitizeText(String(freight.destination ?? "")).text
+    .trim();
+  if (origin && destination) return `${origin} → ${destination}`;
+  return "Trecho planejado";
+}
+
+/**
+ * Fluxo determinístico de fechar viagem a partir dos dados já lidos
+ * do servidor: resumo final junto do cartão, planejados pendentes
+ * nomeados e fora do consolidado de forma explícita, frete em
+ * andamento concluindo junto. Sem frete, com dois fretes em
+ * andamento ou com km de chegada abaixo do maior km lançado, não
+ * monta cartão que o servidor recusaria depois.
+ */
+export function closeTripFlow(
+  text: string,
+  data: BinoUserData,
+  vehicle: BinoVehicleRow | null,
+  idempotencyKey?: string,
+): CloseTripFlowResult {
+  if (!isCloseTripIntent(text)) return { kind: "none" };
+  const arrival = extractArrivalKm(text);
+  if (arrival.ambiguous) {
+    return {
+      kind: "question",
+      reply:
+        "Você me passou dois km de chegada diferentes e eu não vou chutar qual vale. Me fala o km certo do painel que eu monto o fechamento.",
+    };
+  }
+  if (!data.trip) {
+    return {
+      kind: "info",
+      reply:
+        "Não achei viagem aberta pra fechar. Se quiser começar uma, me fala \"abre uma viagem\" que eu monto o cartão aqui mesmo.",
+    };
+  }
+  if (data.freights.length === 0) {
+    return {
+      kind: "info",
+      reply:
+        "Essa viagem ainda não tem frete lançado, então não dá pra fechar ela por aqui. Lança o frete primeiro que eu fecho com você depois.",
+    };
+  }
+  const activeFreights = data.freights.filter(
+    (freight) => freight.status === "in_progress",
+  );
+  if (activeFreights.length > 1) {
+    return {
+      kind: "info",
+      reply:
+        "Essa viagem tem mais de um frete em andamento ao mesmo tempo, então não fecho ela pela conversa pra não concluir o trecho errado. Confere os trechos na tela da viagem e me chama de novo.",
+    };
+  }
+  const vehicleKm = num(vehicle?.current_km);
+  const { maxKm } = tripKmCheckpoints(data.freights, data.fuelings, vehicleKm);
+  if (arrival.km !== undefined && arrival.km < maxKm) {
+    return {
+      kind: "info",
+      reply: `O km de chegada que você falou (${arrival.km.toLocaleString("pt-BR")} km) ficou abaixo do maior km já lançado nessa viagem (${maxKm.toLocaleString("pt-BR")} km), então não montei o fechamento. Confere o painel e me fala o km certo.`,
+    };
+  }
+  const summary = buildTripSummary(data);
+  if (!summary) {
+    return {
+      kind: "info",
+      reply:
+        "Não consegui montar o resumo final dessa viagem agora. Tenta de novo em alguns minutos que eu fecho com você.",
+    };
+  }
+  const plannedFreights = data.freights
+    .filter((freight) => freight.status === "planned" && freight.id)
+    .map((freight) => ({
+      id: String(freight.id).toLowerCase(),
+      label: freightRouteLabel(freight),
+    }))
+    .sort((a, b) => a.id.localeCompare(b.id, "en"));
+  const activeFreight = activeFreights[0];
+  const tripLabel = summary.tripLabel;
+  const skillProposal: BinoCloseTripProposal = {
+    name: "fechar_viagem",
+    idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+    tripId: data.trip.id,
+    tripLabel,
+    ...(vehicle ? { vehicleLabel: vehicleLabel(vehicle) } : {}),
+    ...(arrival.km !== undefined ? { arrivalKm: arrival.km } : {}),
+    plannedFreights,
+    ...(activeFreight
+      ? { activeFreightLabel: freightRouteLabel(activeFreight) }
+      : {}),
+  };
+  const plannedNote = plannedFreights.length === 1
+    ? " Tem 1 frete planejado pendente: se confirmar, ele fica fora do consolidado final e continua lançado na viagem, sem apagar nada."
+    : plannedFreights.length > 1
+    ? ` Tem ${plannedFreights.length} fretes planejados pendentes: se confirmar, eles ficam fora do consolidado final e continuam lançados na viagem, sem apagar nada.`
+    : "";
+  const activeNote = activeFreight
+    ? ` O frete em andamento (${freightRouteLabel(activeFreight)}) conclui junto com a viagem.`
+    : "";
+  const arrivalNote = arrival.km !== undefined
+    ? ` O km de chegada fica ${arrival.km.toLocaleString("pt-BR")} km.`
+    : "";
+  return {
+    kind: "proposal",
+    reply:
+      `Montei o resumo final da viagem ${tripLabel} aí embaixo.${arrivalNote}${activeNote}${plannedNote} Confere os números e o cartão de fechamento: nada fecha antes do seu toque.`,
+    skillProposal,
+    summary,
+  };
+}
+
+/**
+ * Dados da viagem que vai fechar, lidos com o JWT do usuário:
+ * viagens abertas e caminhões para escolher sem chutar quando há
+ * mais de uma aberta, e os lançamentos da escolhida para o resumo
+ * final e os planejados pendentes.
+ */
+export async function fetchCloseTripData(
+  token: string,
+  userId: string,
+  text: string,
+): Promise<
+  | { kind: "data"; data: BinoUserData; vehicle: BinoVehicleRow | null }
+  | { kind: "question"; reply: string }
+> {
+  const uid = encodeURIComponent(userId);
+  const [openTrips, vehicles] = await Promise.all([
+    postgrest(
+      `trips?select=id,vehicle_id,status,estimated_distance,created_at&status=eq.open&user_id=eq.${uid}&order=created_at.desc&limit=20`,
+      token,
+    ).then((result) => rows<BinoTripRow>(result)),
+    postgrest(
+      `vehicles?select=id,brand,model,year,current_km&user_id=eq.${uid}&order=created_at.asc&limit=20`,
+      token,
+    ).then((result) => rows<BinoVehicleRow>(result)),
+  ]);
+  if (openTrips.length === 0) {
+    return {
+      kind: "data",
+      data: {
+        trip: null,
+        freights: [],
+        expenses: [],
+        fuelings: [],
+        vehicle: null,
+        maintenance: [],
+      },
+      vehicle: null,
+    };
+  }
+  let trip = openTrips[0];
+  if (openTrips.length > 1) {
+    const openVehicles = vehicles.filter((vehicle) =>
+      openTrips.some((open) => open.vehicle_id === vehicle.id)
+    );
+    const mentioned = mentionedVehicle(text, openVehicles);
+    const chosen = mentioned
+      ? openTrips.filter((open) => open.vehicle_id === mentioned.id)
+      : [];
+    if (chosen.length !== 1) {
+      const list = openTrips.map((open, index) => {
+        const vehicle = vehicles.find((item) => item.id === open.vehicle_id);
+        return `${index + 1}) ${vehicle ? vehicleLabel(vehicle) : "Caminhão cadastrado"}`;
+      }).join("\n");
+      return {
+        kind: "question",
+        reply:
+          `Você tem ${openTrips.length} viagens abertas e eu não vou fechar a errada. Qual caminhão é o da viagem que você quer fechar? Me fala o nome dele:\n${list}`,
+      };
+    }
+    trip = chosen[0];
+  }
+  const vehicle = vehicles.find((item) => item.id === trip.vehicle_id) ?? null;
+  const tripId = encodeURIComponent(trip.id);
+  const [freights, expenses, fuelings, personalExpenses] = await Promise.all([
+    postgrest(
+      `freights?select=id,status,origin,destination,km_initial,km_final,gross_value,commission_value,created_at&trip_id=eq.${tripId}&user_id=eq.${uid}&order=created_at.asc`,
+      token,
+    ).then((result) => rows<BinoFreightRow>(result)),
+    postgrest(
+      `expenses?select=category,description,value,date,created_at&trip_id=eq.${tripId}&user_id=eq.${uid}&order=created_at.asc`,
+      token,
+    ).then((result) => rows<BinoExpenseRow>(result)),
+    postgrest(
+      `fuelings?select=id,station,total_value,allocated_value,liters,average,full_tank,km_current,date,created_at&trip_id=eq.${tripId}&user_id=eq.${uid}&order=created_at.asc`,
+      token,
+    ).then((result) => rows<BinoFuelingRow>(result)),
+    postgrest(
+      `personal_expenses?select=value&trip_id=eq.${tripId}&user_id=eq.${uid}`,
+      token,
+    ).then((result) => rows<BinoPersonalExpenseRow>(result))
+      .catch(() => [] as BinoPersonalExpenseRow[]),
+  ]);
+  return {
+    kind: "data",
+    data: {
+      trip,
+      freights,
+      expenses,
+      fuelings,
+      personalExpenses,
+      vehicle,
+      maintenance: [],
+    },
+    vehicle,
+  };
+}
+
 /**
  * Veículos (sem placa, limite 20) e viagens abertas do usuário, com o
  * JWT dele — a leitura própria da habilidade abrir_viagem.
@@ -4412,13 +4963,6 @@ export function validateSkillProposalInput(
     );
   }
   const record = value as Record<string, unknown>;
-  const allowed = ["name", "idempotencyKey", "vehicleId", "vehicleLabel"];
-  if (Object.keys(record).some((key) => !allowed.includes(key))) {
-    return invalid("Pedido com campo que eu não conheço. Tenta de novo.", "habilidade_invalida");
-  }
-  if (record.name !== "abrir_viagem") {
-    return invalid("Essa habilidade eu ainda não faço por aqui.", "habilidade_invalida");
-  }
   if (
     typeof record.idempotencyKey !== "string" ||
     !UUID_PATTERN.test(record.idempotencyKey)
@@ -4428,30 +4972,627 @@ export function validateSkillProposalInput(
       "habilidade_invalida",
     );
   }
-  if (
-    typeof record.vehicleId !== "string" ||
-    !UUID_PATTERN.test(record.vehicleId)
-  ) {
-    return invalid("Caminhão inválido pra abrir a viagem.", "habilidade_invalida");
-  }
-  const label = typeof record.vehicleLabel === "string"
-    ? record.vehicleLabel.trim()
-    : "";
-  if (
-    label.length === 0 || label.length > 120 ||
-    sanitizeText(label).removed.length > 0
-  ) {
-    return invalid("Nome do caminhão inválido nesse pedido.", "habilidade_invalida");
-  }
-  return {
-    ok: true,
-    skillProposal: {
-      name: "abrir_viagem",
-      idempotencyKey: record.idempotencyKey,
-      vehicleId: record.vehicleId,
-      vehicleLabel: label,
-    },
+  const idempotencyKey = record.idempotencyKey.toLowerCase();
+  const cleanLabel = (raw: unknown, max: number): string | null => {
+    const label = typeof raw === "string" ? raw.trim() : "";
+    if (
+      label.length === 0 || label.length > max ||
+      sanitizeText(label).removed.length > 0
+    ) {
+      return null;
+    }
+    return label;
   };
+
+  if (record.name === "abrir_viagem") {
+    const allowed = ["name", "idempotencyKey", "vehicleId", "vehicleLabel"];
+    if (Object.keys(record).some((key) => !allowed.includes(key))) {
+      return invalid("Pedido com campo que eu não conheço. Tenta de novo.", "habilidade_invalida");
+    }
+    if (
+      typeof record.vehicleId !== "string" ||
+      !UUID_PATTERN.test(record.vehicleId)
+    ) {
+      return invalid("Caminhão inválido pra abrir a viagem.", "habilidade_invalida");
+    }
+    const label = cleanLabel(record.vehicleLabel, 120);
+    if (!label) {
+      return invalid("Nome do caminhão inválido nesse pedido.", "habilidade_invalida");
+    }
+    return {
+      ok: true,
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey,
+        vehicleId: record.vehicleId.toLowerCase(),
+        vehicleLabel: label,
+      },
+    };
+  }
+
+  if (record.name === "fechar_viagem") {
+    const allowed = [
+      "name",
+      "idempotencyKey",
+      "tripId",
+      "tripLabel",
+      "vehicleLabel",
+      "arrivalKm",
+      "plannedFreights",
+      "activeFreightLabel",
+    ];
+    if (Object.keys(record).some((key) => !allowed.includes(key))) {
+      return invalid("Pedido com campo que eu não conheço. Tenta de novo.", "habilidade_invalida");
+    }
+    if (
+      typeof record.tripId !== "string" ||
+      !UUID_PATTERN.test(record.tripId)
+    ) {
+      return invalid("Viagem inválida pra fechar.", "habilidade_invalida");
+    }
+    const tripLabel = cleanLabel(record.tripLabel, 160);
+    if (!tripLabel) {
+      return invalid("Nome da viagem inválido nesse pedido.", "habilidade_invalida");
+    }
+    let vehicleLabel: string | undefined;
+    if (record.vehicleLabel !== undefined && record.vehicleLabel !== null) {
+      vehicleLabel = cleanLabel(record.vehicleLabel, 120) ?? undefined;
+      if (!vehicleLabel) {
+        return invalid("Nome do caminhão inválido nesse pedido.", "habilidade_invalida");
+      }
+    }
+    let arrivalKm: number | undefined;
+    if (record.arrivalKm !== undefined && record.arrivalKm !== null) {
+      if (
+        typeof record.arrivalKm !== "number" ||
+        !Number.isInteger(record.arrivalKm) ||
+        record.arrivalKm <= 0 ||
+        record.arrivalKm > 9_999_999
+      ) {
+        return invalid("Km de chegada inválido pra fechar a viagem.", "habilidade_invalida");
+      }
+      arrivalKm = record.arrivalKm;
+    }
+    if (
+      !Array.isArray(record.plannedFreights) ||
+      record.plannedFreights.length > 200
+    ) {
+      return invalid("Lista de fretes planejados inválida nesse pedido.", "habilidade_invalida");
+    }
+    const plannedFreights: BinoPlannedFreightRef[] = [];
+    const seenPlanned = new Set<string>();
+    for (const raw of record.plannedFreights) {
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return invalid("Frete planejado inválido nesse pedido.", "habilidade_invalida");
+      }
+      const planned = raw as Record<string, unknown>;
+      if (Object.keys(planned).some((key) => key !== "id" && key !== "label")) {
+        return invalid("Frete planejado com campo que eu não conheço.", "habilidade_invalida");
+      }
+      if (typeof planned.id !== "string" || !UUID_PATTERN.test(planned.id)) {
+        return invalid("Frete planejado inválido nesse pedido.", "habilidade_invalida");
+      }
+      const plannedLabel = cleanLabel(planned.label, 160);
+      if (!plannedLabel) {
+        return invalid("Frete planejado inválido nesse pedido.", "habilidade_invalida");
+      }
+      const plannedId = planned.id.toLowerCase();
+      if (seenPlanned.has(plannedId)) {
+        return invalid("Frete planejado repetido nesse pedido.", "habilidade_invalida");
+      }
+      seenPlanned.add(plannedId);
+      plannedFreights.push({ id: plannedId, label: plannedLabel });
+    }
+    let activeFreightLabel: string | undefined;
+    if (
+      record.activeFreightLabel !== undefined &&
+      record.activeFreightLabel !== null
+    ) {
+      activeFreightLabel = cleanLabel(record.activeFreightLabel, 160) ??
+        undefined;
+      if (!activeFreightLabel) {
+        return invalid("Frete em andamento inválido nesse pedido.", "habilidade_invalida");
+      }
+    }
+    return {
+      ok: true,
+      skillProposal: {
+        name: "fechar_viagem",
+        idempotencyKey,
+        tripId: record.tripId.toLowerCase(),
+        tripLabel,
+        ...(vehicleLabel ? { vehicleLabel } : {}),
+        ...(arrivalKm !== undefined ? { arrivalKm } : {}),
+        plannedFreights,
+        ...(activeFreightLabel ? { activeFreightLabel } : {}),
+      },
+    };
+  }
+
+  return invalid("Essa habilidade eu ainda não faço por aqui.", "habilidade_invalida");
+}
+
+/**
+ * Lançamento preservado ligado ao cartão de abertura: lê a proposta
+ * canônica do cartão (pendente ou já confirmada, na repetição cuja
+ * resposta se perdeu) e devolve o cartão final já na viagem nova,
+ * registrando ele como pendente para o segundo toque. Nada grava
+ * aqui: quem grava é a confirmação do cartão devolvido.
+ */
+async function preservedLaunchForOpenCard(
+  userId: string,
+  proposal: BinoOpenTripProposal,
+): Promise<{ preserved: BinoPreservedLaunch | null; invalid: boolean }> {
+  const db = canonicalDb();
+  if (!db) return { preserved: null, invalid: false };
+  try {
+    const pending = await getPendingActionByIdempotencyKey(
+      db,
+      userId,
+      proposal.idempotencyKey,
+    );
+    if (!pending) return { preserved: null, invalid: false };
+    const fromPayload = readPreservedLaunch(pending.payload);
+    const result = (pending as unknown as { result?: Record<string, unknown> })
+      .result;
+    const fromResult = result ? readPreservedLaunch(result) : null;
+    const preserved = fromPayload ?? fromResult;
+    const hadPreserved = Boolean(
+      pending.payload?.preservedLaunch || result?.preservedLaunch,
+    );
+    if (!preserved) return { preserved: null, invalid: hadPreserved };
+    if (pending.status !== "pending" && pending.status !== "confirmed") {
+      // Cartão de abertura cancelado ou vencido não ressuscita o
+      // lançamento preservado numa confirmação velha de outra aba.
+      return { preserved: null, invalid: false };
+    }
+    return { preserved, invalid: false };
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "lancamento_preservado_leitura_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return { preserved: null, invalid: true };
+  }
+}
+
+async function registerMaterializedPreserved(
+  userId: string,
+  materialized: BinoPreservedLaunch,
+): Promise<void> {
+  const db = canonicalDb();
+  if (!db) return;
+  try {
+    const conversation = await getOrCreateActiveConversation(db, userId, "app");
+    const card = materialized.proposal ?? materialized.batchProposal;
+    if (!card) return;
+    const existing = await getPendingActionByIdempotencyKey(
+      db,
+      userId,
+      card.idempotencyKey,
+    );
+    if (existing) return;
+    await createPendingAction(db, userId, {
+      conversationId: conversation.id,
+      channel: "app",
+      actionType: materialized.proposal
+        ? "montar_lancamento"
+        : "montar_lancamentos",
+      payload: card as unknown as Record<string, unknown>,
+      idempotencyKey: card.idempotencyKey,
+      attachmentId: preservedAttachmentId(materialized) ?? null,
+    });
+  } catch (error) {
+    // O cartão devolvido continua confirmável pelo toque; o registro
+    // canônico é contexto e validade do anexo. Falha fica registrada.
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "lancamento_preservado_registro_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+interface CloseTripSnapshot {
+  user_id: string;
+  operation_id: string;
+  trip_id: string;
+  vehicle_id: string;
+  previous_vehicle_km: number;
+  arrival_km: number | null;
+  previous_trip_distance: number;
+  final_trip_distance: number;
+  active_freight_id: string | null;
+  planned_freight_ids: string[];
+  expected_trip_revision: number;
+  expected_vehicle_revision: number;
+  expected_start_km: number | null;
+  expected_max_km: number;
+  finished_at: string;
+  reopened_at: string | null;
+}
+
+async function readCloseSnapshot(
+  db: BinoDb,
+  userId: string,
+  operationId: string,
+): Promise<CloseTripSnapshot | null> {
+  const result = await db
+    .from("bino_trip_close_snapshots")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("operation_id", operationId)
+    .limit(1)
+    .maybeSingle();
+  if (result.error) {
+    throw new Error(`ler snapshot do fechamento: ${result.error.message}`);
+  }
+  return (result.data as CloseTripSnapshot | null) ?? null;
+}
+
+async function deleteCloseSnapshot(
+  db: BinoDb,
+  userId: string,
+  operationId: string,
+): Promise<void> {
+  // Falha definitiva do finish_trip (transação desfeita): o snapshot
+  // sai para um cartão novo reler o estado real, em vez de repetir
+  // para sempre um fechamento que o banco já recusou.
+  try {
+    await db
+      .from("bino_trip_close_snapshots")
+      .delete()
+      .eq("user_id", userId)
+      .eq("operation_id", operationId);
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "snapshot_fechamento_limpeza_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+function finishTripBody(snapshot: CloseTripSnapshot): Record<string, unknown> {
+  return {
+    p_operation_id: snapshot.operation_id,
+    p_trip_id: snapshot.trip_id,
+    p_expected_trip_revision: Number(snapshot.expected_trip_revision),
+    p_expected_vehicle_revision: Number(snapshot.expected_vehicle_revision),
+    p_expected_vehicle_km: Number(snapshot.previous_vehicle_km),
+    p_expected_trip_distance: Number(snapshot.previous_trip_distance),
+    p_final_trip_distance: Number(snapshot.final_trip_distance),
+    p_finished_at: snapshot.finished_at,
+    p_expected_start_km: snapshot.expected_start_km === null
+      ? null
+      : Number(snapshot.expected_start_km),
+    p_expected_max_km: Number(snapshot.expected_max_km),
+    p_arrival_km: snapshot.arrival_km === null
+      ? null
+      : Number(snapshot.arrival_km),
+    p_active_freight_id: snapshot.active_freight_id,
+    p_planned_freight_ids: snapshot.planned_freight_ids,
+  };
+}
+
+/**
+ * Confirmar o fechamento: snapshot lido no servidor (revisões, km
+ * inicial e maior km iguais ao aplicativo, frete ativo e planejados
+ * conferidos contra o cartão), gravado antes do finish_trip para o
+ * desfazer restaurar exatamente o estado anterior e para a repetição
+ * idempotente repetir a mesma chamada. Planejado que mudou desde o
+ * cartão recusa e pede cartão novo: nunca fecha em silêncio com
+ * lista diferente da que o motorista conferiu.
+ */
+async function handleConfirmCloseTrip(
+  token: string,
+  userId: string,
+  proposal: BinoCloseTripProposal,
+): Promise<Response> {
+  const db = canonicalDb();
+  if (!db) {
+    // Sem snapshot não há desfazer garantido: não fecha.
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Não consegui preparar o fechamento com desfazer agora. Tenta de novo em alguns minutos.",
+        reasonCode: "falha_ao_salvar",
+      },
+      502,
+    );
+  }
+  const uid = encodeURIComponent(userId);
+  const plannedCardIds = proposal.plannedFreights.map((planned) => planned.id)
+    .sort((a, b) => a.localeCompare(b, "en"));
+
+  let snapshot = await readCloseSnapshot(db, userId, proposal.idempotencyKey);
+  if (snapshot) {
+    const snapshotPlanned = [...snapshot.planned_freight_ids]
+      .map((id) => String(id).toLowerCase())
+      .sort((a, b) => a.localeCompare(b, "en"));
+    if (
+      snapshot.trip_id !== proposal.tripId ||
+      (snapshot.arrival_km === null
+        ? proposal.arrivalKm !== undefined
+        : Number(snapshot.arrival_km) !== proposal.arrivalKm) ||
+      JSON.stringify(snapshotPlanned) !== JSON.stringify(plannedCardIds)
+    ) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Esse cartão de fechamento entrou em conflito com um fechamento anterior. Me pede pra fechar de novo que eu monto outro cartão.",
+          reasonCode: "conflito_habilidade",
+        },
+        409,
+      );
+    }
+    if (snapshot.reopened_at) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Esse fechamento já foi desfeito, então não fechei de novo com o cartão antigo. Me pede pra fechar que eu monto um cartão novo.",
+          reasonCode: "fechamento_desfeito",
+        },
+        409,
+      );
+    }
+  } else {
+    const trips = rows<BinoTripRow>(
+      await postgrest(
+        `trips?select=id,vehicle_id,status,estimated_distance,finished_at,st245_revision&id=eq.${encodeURIComponent(proposal.tripId)}&user_id=eq.${uid}&limit=1`,
+        token,
+      ),
+    );
+    const trip = trips[0];
+    if (!trip) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Não achei essa viagem na sua conta. Confere na tela de viagens e me pede de novo.",
+          reasonCode: "viagem_nao_encontrada",
+        },
+        404,
+      );
+    }
+    if (trip.status !== "open") {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Essa viagem já foi encerrada, então não fechei nada de novo.",
+          reasonCode: "viagem_encerrada",
+        },
+        409,
+      );
+    }
+    if (!trip.vehicle_id) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Não achei o caminhão dessa viagem, então não fechei nada. Confere a viagem na tela dela.",
+          reasonCode: "veiculo_nao_encontrado",
+        },
+        404,
+      );
+    }
+    const [vehicles, freights, fuelings] = await Promise.all([
+      postgrest(
+        `vehicles?select=id,brand,model,year,current_km,st245_revision&id=eq.${encodeURIComponent(trip.vehicle_id)}&user_id=eq.${uid}&limit=1`,
+        token,
+      ).then((result) => rows<BinoVehicleRow>(result)),
+      postgrest(
+        `freights?select=id,status,km_initial&trip_id=eq.${encodeURIComponent(proposal.tripId)}&user_id=eq.${uid}`,
+        token,
+      ).then((result) => rows<BinoFreightRow>(result)),
+      postgrest(
+        `fuelings?select=id,km_current&trip_id=eq.${encodeURIComponent(proposal.tripId)}&user_id=eq.${uid}`,
+        token,
+      ).then((result) => rows<BinoFuelingRow>(result)),
+    ]);
+    const vehicle = vehicles[0];
+    if (!vehicle?.id) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Não achei o caminhão dessa viagem, então não fechei nada. Confere a viagem na tela dela.",
+          reasonCode: "veiculo_nao_encontrado",
+        },
+        404,
+      );
+    }
+    if (freights.length === 0) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Essa viagem ainda não tem frete lançado, então não fechei nada. Lança o frete primeiro que eu fecho com você depois.",
+          reasonCode: "viagem_sem_frete",
+        },
+        409,
+      );
+    }
+    const plannedActualIds = freights
+      .filter((freight) => freight.status === "planned" && freight.id)
+      .map((freight) => String(freight.id).toLowerCase())
+      .sort((a, b) => a.localeCompare(b, "en"));
+    if (JSON.stringify(plannedActualIds) !== JSON.stringify(plannedCardIds)) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Os fretes planejados dessa viagem mudaram desde o cartão, então não fechei nada. Me fala \"fecha a viagem\" de novo que eu monto um cartão com a lista atual pra você conferir.",
+          reasonCode: "planejados_mudaram",
+        },
+        409,
+      );
+    }
+    const activeFreights = freights.filter(
+      (freight) => freight.status === "in_progress" && freight.id,
+    );
+    if (activeFreights.length > 1) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: "Essa viagem tem mais de um frete em andamento ao mesmo tempo, então não fechei nada. Confere os trechos na tela da viagem e me chama de novo.",
+          reasonCode: "frete_ativo_conflito",
+        },
+        409,
+      );
+    }
+    const vehicleKm = num(vehicle.current_km);
+    const { startKm, maxKm } = tripKmCheckpoints(freights, fuelings, vehicleKm);
+    if (proposal.arrivalKm !== undefined && proposal.arrivalKm < maxKm) {
+      return jsonResponse(
+        {
+          ok: false,
+          reason: `O km de chegada do cartão (${proposal.arrivalKm.toLocaleString("pt-BR")} km) ficou abaixo do maior km já lançado nessa viagem (${maxKm.toLocaleString("pt-BR")} km), então não fechei nada. Confere o painel e me pede de novo com o km certo.`,
+          reasonCode: "km_chegada_menor",
+        },
+        422,
+      );
+    }
+    const previousDistance = num(trip.estimated_distance);
+    snapshot = {
+      user_id: userId,
+      operation_id: proposal.idempotencyKey,
+      trip_id: proposal.tripId,
+      vehicle_id: vehicle.id,
+      previous_vehicle_km: vehicleKm,
+      arrival_km: proposal.arrivalKm ?? null,
+      previous_trip_distance: previousDistance,
+      final_trip_distance: proposal.arrivalKm !== undefined && startKm !== null
+        ? Math.max(proposal.arrivalKm - startKm, 0)
+        : previousDistance,
+      active_freight_id: activeFreights[0]?.id
+        ? String(activeFreights[0].id).toLowerCase()
+        : null,
+      planned_freight_ids: plannedActualIds,
+      expected_trip_revision: num(trip.st245_revision),
+      expected_vehicle_revision: num(vehicle.st245_revision),
+      expected_start_km: startKm,
+      expected_max_km: maxKm,
+      finished_at: new Date().toISOString(),
+      reopened_at: null,
+    };
+    const inserted = await db
+      .from("bino_trip_close_snapshots")
+      .insert(snapshot as unknown as Record<string, unknown>)
+      .select("*")
+      .single();
+    if (inserted.error) {
+      // Corrida com a mesma confirmação: relê o snapshot que a outra
+      // gravou e repete o finish_trip com a entrada dele.
+      const raced = await readCloseSnapshot(db, userId, proposal.idempotencyKey);
+      if (!raced) {
+        throw new Error(`gravar snapshot do fechamento: ${inserted.error.message}`);
+      }
+      snapshot = raced;
+    }
+  }
+
+  const finished = await postgrest("rpc/finish_trip", token, {
+    method: "POST",
+    body: finishTripBody(snapshot),
+  });
+  const result = finished.data as
+    | { status?: string; code?: string; message?: string }
+    | null;
+  if (
+    finished.status >= 200 && finished.status < 300 &&
+    result?.status === "applied"
+  ) {
+    await logActionBestEffort(token, {
+      user_id: userId,
+      action: "fechar_viagem",
+      record_table: "trips",
+      record_id: proposal.tripId,
+      summary: `fechou viagem ${proposal.tripLabel}`,
+    });
+    await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
+      table: "trips",
+      record_id: proposal.tripId,
+      operation_id: proposal.idempotencyKey,
+    });
+    logBino({
+      user_id: userId,
+      decision: "allow",
+      reason: "confirmar_habilidade",
+      skill: proposal.name,
+    });
+    return jsonResponse({
+      ok: true,
+      record: { table: "trips", id: proposal.idempotencyKey },
+      tripId: proposal.tripId,
+    });
+  }
+
+  const message = typeof result?.message === "string" ? result.message : "";
+  logBino({
+    user_id: userId,
+    decision: "error",
+    reason: "fechar_viagem_falhou",
+    status: finished.status,
+    code: result?.code ?? null,
+  });
+  const definitive: Array<[string, string, string, number]> = [
+    [
+      "planned_freight_conflict",
+      "Os fretes planejados dessa viagem mudaram desde o cartão, então não fechei nada. Me fala \"fecha a viagem\" de novo que eu monto um cartão com a lista atual pra você conferir.",
+      "planejados_mudaram",
+      409,
+    ],
+    [
+      "active_freight_conflict",
+      "O frete em andamento dessa viagem mudou desde o cartão, então não fechei nada. Me fala \"fecha a viagem\" de novo que eu monto um cartão atual pra você conferir.",
+      "frete_ativo_conflito",
+      409,
+    ],
+    [
+      "revision_conflict",
+      "Essa viagem mudou desde o cartão, então não fechei nada. Me fala \"fecha a viagem\" de novo que eu monto um cartão atual pra você conferir.",
+      "viagem_mudou",
+      409,
+    ],
+    [
+      "invalid_odometer",
+      "O km de chegada não bate com os lançamentos atuais dessa viagem, então não fechei nada. Confere o painel e me pede de novo com o km certo.",
+      "km_chegada_menor",
+      422,
+    ],
+    [
+      "trip_has_no_freights",
+      "Essa viagem ainda não tem frete lançado, então não fechei nada. Lança o frete primeiro que eu fecho com você depois.",
+      "viagem_sem_frete",
+      409,
+    ],
+  ];
+  for (const [needle, reason, reasonCode, status] of definitive) {
+    if (message.includes(needle)) {
+      await deleteCloseSnapshot(db, userId, proposal.idempotencyKey);
+      return jsonResponse({ ok: false, reason, reasonCode }, status);
+    }
+  }
+  if (message.includes("operation_conflict")) {
+    return jsonResponse(
+      {
+        ok: false,
+        reason: "Esse fechamento entrou em conflito com uma tentativa anterior. Confere a viagem na tela dela antes de me pedir de novo.",
+        reasonCode: "conflito_habilidade",
+      },
+      409,
+    );
+  }
+  // Falha sem recusa definitiva conhecida: o snapshot fica guardado
+  // para o tentar de novo repetir exatamente o mesmo fechamento.
+  return jsonResponse(
+    {
+      ok: false,
+      reason: "Não consegui fechar a viagem agora. Toca em tentar de novo que eu confiro sem fechar em dobro.",
+      reasonCode: "falha_ao_salvar",
+    },
+    502,
+  );
 }
 
 export async function handleConfirmSkill(
@@ -4470,6 +5611,12 @@ export async function handleConfirmSkill(
   const uid = encodeURIComponent(userId);
 
   try {
+    if (proposal.name === "fechar_viagem") {
+      return await handleConfirmCloseTrip(token, userId, proposal);
+    }
+    // Lançamento preservado esperando esta abertura, lido antes de
+    // resolver o pendente: ele volta como cartão novo na resposta.
+    const preservedRead = await preservedLaunchForOpenCard(userId, proposal);
     // Gravação transacional (RPC bino_open_trip): serializa
     // confirmações do mesmo veículo, confere repetição idempotente,
     // posse do caminhão e ausência de viagem aberta e insere na
@@ -4484,18 +5631,6 @@ export async function handleConfirmSkill(
     });
     const outcome = (opened.data as { outcome?: string } | null)?.outcome;
 
-    if (outcome === "already_saved") {
-      await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
-        table: "trips",
-        record_id: proposal.idempotencyKey,
-        already_saved: true,
-      });
-      return jsonResponse({
-        ok: true,
-        record: { table: "trips", id: proposal.idempotencyKey },
-        alreadySaved: true,
-      });
-    }
     if (outcome === "vehicle_not_found") {
       return jsonResponse(
         {
@@ -4526,7 +5661,10 @@ export async function handleConfirmSkill(
         409,
       );
     }
-    if (opened.status < 200 || opened.status >= 300 || outcome !== "inserted") {
+    if (
+      opened.status < 200 || opened.status >= 300 ||
+      (outcome !== "inserted" && outcome !== "already_saved")
+    ) {
       logBino({
         user_id: userId,
         decision: "error",
@@ -4547,10 +5685,12 @@ export async function handleConfirmSkill(
       );
     }
 
+    const alreadySaved = outcome === "already_saved";
     // A viagem já abriu: o rótulo do log sai da linha real do
     // veículo (nunca do cartão), mas falha nessa leitura não pode
     // transformar sucesso gravado em erro — cai no resumo genérico.
     let summary = "abriu viagem";
+    let tripLabel = proposal.vehicleLabel;
     try {
       const vehicles = rows<BinoVehicleRow>(
         await postgrest(
@@ -4558,21 +5698,40 @@ export async function handleConfirmSkill(
           token,
         ),
       );
-      if (vehicles[0]) summary = `abriu viagem no ${vehicleLabel(vehicles[0])}`;
+      if (vehicles[0]) {
+        tripLabel = vehicleLabel(vehicles[0]);
+        summary = `abriu viagem no ${tripLabel}`;
+      }
     } catch {
       // Log é best effort; a abertura já está gravada.
     }
-    await logActionBestEffort(token, {
-      user_id: userId,
-      action: "abrir_viagem",
-      record_table: "trips",
-      record_id: proposal.idempotencyKey,
-      summary,
-    });
+    if (!alreadySaved) {
+      await logActionBestEffort(token, {
+        user_id: userId,
+        action: "abrir_viagem",
+        record_table: "trips",
+        record_id: proposal.idempotencyKey,
+        summary,
+      });
+    }
     await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
       table: "trips",
       record_id: proposal.idempotencyKey,
+      ...(alreadySaved ? { already_saved: true } : {}),
+      ...(preservedRead.preserved
+        ? { preservedLaunch: preservedRead.preserved }
+        : {}),
     });
+    const materialized = preservedRead.preserved
+      ? materializePreservedLaunch(
+        preservedRead.preserved,
+        proposal.idempotencyKey,
+        tripLabel,
+      )
+      : null;
+    if (materialized) {
+      await registerMaterializedPreserved(userId, materialized);
+    }
     logBino({
       user_id: userId,
       decision: "allow",
@@ -4582,6 +5741,12 @@ export async function handleConfirmSkill(
     return jsonResponse({
       ok: true,
       record: { table: "trips", id: proposal.idempotencyKey },
+      ...(alreadySaved ? { alreadySaved: true } : {}),
+      ...(materialized?.proposal ? { proposal: materialized.proposal } : {}),
+      ...(materialized?.batchProposal
+        ? { batchProposal: materialized.batchProposal }
+        : {}),
+      ...(preservedRead.invalid ? { preservedLost: true } : {}),
     });
   } catch (error) {
     logBino({
@@ -4593,7 +5758,9 @@ export async function handleConfirmSkill(
     return jsonResponse(
       {
         ok: false,
-        reason: "Não consegui abrir a viagem agora. Tenta de novo em alguns minutos.",
+        reason: proposal.name === "fechar_viagem"
+          ? "Não consegui fechar a viagem agora. Toca em tentar de novo que eu confiro sem fechar em dobro."
+          : "Não consegui abrir a viagem agora. Tenta de novo em alguns minutos.",
         reasonCode: "falha_ao_salvar",
       },
       502,
@@ -4630,8 +5797,97 @@ export async function handleUndoSkill(
       400,
     );
   }
+  // Abrir e fechar desfazem por caminhos diferentes: abrir apaga a
+  // viagem vazia; fechar reabre a viagem pelo snapshot. Cartão
+  // antigo sem o nome da habilidade é abertura, como sempre foi.
+  const skill = body.skill === undefined ? "abrir_viagem" : body.skill;
+  if (skill !== "abrir_viagem" && skill !== "fechar_viagem") {
+    return jsonResponse(
+      { ok: false, reason: "Habilidade inválida pra desfazer.", reasonCode: "registro_invalido" },
+      400,
+    );
+  }
 
   try {
+    if (skill === "fechar_viagem") {
+      // Reabertura transacional (RPC bino_reopen_trip): restaura
+      // viagem aberta, km anterior do veículo, distância anterior e
+      // frete ativo a partir do snapshot do fechamento, conferindo
+      // que nada mudou desde então. Idempotente pela operação.
+      const reopened = await postgrest("rpc/bino_reopen_trip", token, {
+        method: "POST",
+        body: { p_operation_id: id.toLowerCase() },
+      });
+      const outcome = (reopened.data as { outcome?: string } | null)?.outcome;
+      if (outcome === "already_undone") {
+        return jsonResponse({ ok: true, alreadyUndone: true });
+      }
+      if (outcome === "snapshot_not_found") {
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Não achei o registro desse fechamento pra desfazer. A viagem continua como está.",
+            reasonCode: "fechamento_sem_snapshot",
+          },
+          409,
+        );
+      }
+      if (outcome === "vehicle_busy") {
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Esse caminhão já tá com outra viagem aberta, então não reabri essa. Encerra a outra primeiro se quiser voltar pra esta.",
+            reasonCode: "veiculo_com_viagem_aberta",
+          },
+          409,
+        );
+      }
+      if (outcome === "conflict") {
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Essa viagem ou o odômetro mudou depois do fechamento, então não desfiz pra não bagunçar os números. Confere a viagem na tela dela.",
+            reasonCode: "desfazer_fechamento_conflito",
+          },
+          409,
+        );
+      }
+      if (
+        reopened.status < 200 || reopened.status >= 300 ||
+        outcome !== "undone"
+      ) {
+        logBino({
+          user_id: userId,
+          decision: "error",
+          reason: "desfazer_fechamento_falhou",
+          status: reopened.status,
+        });
+        return jsonResponse(
+          {
+            ok: false,
+            reason: "Não consegui desfazer o fechamento agora. Tenta de novo em alguns minutos.",
+            reasonCode: "falha_ao_desfazer",
+          },
+          502,
+        );
+      }
+      const tripId = (reopened.data as { trip_id?: string }).trip_id;
+      await logActionBestEffort(token, {
+        user_id: userId,
+        action: "desfazer_habilidade",
+        record_table: "trips",
+        record_id: typeof tripId === "string" ? tripId : id,
+        summary: "desfez fechamento de viagem",
+      });
+      logBino({
+        user_id: userId,
+        decision: "allow",
+        reason: "desfazer_habilidade",
+        skill: "fechar_viagem",
+      });
+      return jsonResponse({ ok: true });
+    }
+
     // Desfazer transacional (RPC bino_undo_open_trip): trava a
     // linha da viagem (mesmo lock do bino_confirm_launch), confere
     // aberta e sem lançamentos e apaga na mesma transação.
@@ -6154,6 +7410,7 @@ async function loadCanonicalChat(
       listRecentMessages(db, userId, conversation.id, MAX_HISTORY_MESSAGES),
       getPendingAction(db, userId, conversation.id),
     ]);
+    await expireStaleBestEffort(db);
     return {
       db,
       conversationId: conversation.id,
@@ -6205,51 +7462,277 @@ async function appendCanonicalMessage(
   }
 }
 
+/**
+ * Lançamento válido pedido sem viagem aberta, guardado na proposta
+ * canônica até a viagem abrir. A viagem do cartão guardado é um
+ * marcador: quem grava é o cartão novo, já na viagem aberta, depois
+ * do segundo toque do motorista. Chaves de idempotência e itens do
+ * lote atravessam sem trocar.
+ */
+export const PRESERVED_TRIP_ID = "00000000-0000-4000-8000-000000000000";
+
+export interface BinoPreservedLaunch {
+  proposal?: BinoProposal;
+  batchProposal?: BinoBatchProposal;
+}
+
+export function preservedFromProposals(
+  proposals: BinoProposal[],
+): BinoPreservedLaunch | null {
+  if (proposals.length === 0 || proposals.length > 5) return null;
+  const items = proposals.map((proposal) => ({
+    ...proposal,
+    tripId: PRESERVED_TRIP_ID,
+    tripLabel: "Viagem nova",
+  }));
+  if (items.length === 1) return { proposal: items[0] };
+  return {
+    batchProposal: {
+      idempotencyKey: crypto.randomUUID(),
+      tripId: PRESERVED_TRIP_ID,
+      tripLabel: "Viagem nova",
+      version: 1,
+      items,
+    },
+  };
+}
+
+/** Lê o lançamento preservado de um payload canônico, validando tudo. */
+export function readPreservedLaunch(
+  payload: Record<string, unknown> | null | undefined,
+): BinoPreservedLaunch | null {
+  const raw = payload?.preservedLaunch;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const record = raw as Record<string, unknown>;
+  if (record.proposal && !record.batchProposal) {
+    const validated = validateProposalInput(record.proposal, {
+      allowIncompleteFueling: true,
+    });
+    if (!validated.ok || validated.proposal.tripId !== PRESERVED_TRIP_ID) {
+      return null;
+    }
+    return { proposal: validated.proposal };
+  }
+  if (record.batchProposal && !record.proposal) {
+    const validated = validateBatchProposalInput(record.batchProposal, {
+      allowIncompleteFueling: true,
+    });
+    if (
+      !validated.ok ||
+      validated.batchProposal.tripId !== PRESERVED_TRIP_ID
+    ) {
+      return null;
+    }
+    return { batchProposal: validated.batchProposal };
+  }
+  return null;
+}
+
+export function preservedAttachmentId(
+  preserved: BinoPreservedLaunch | null | undefined,
+): string | undefined {
+  return preserved?.proposal?.attachmentId;
+}
+
+/** Cartão do lançamento preservado já na viagem que acabou de abrir. */
+export function materializePreservedLaunch(
+  preserved: BinoPreservedLaunch,
+  tripId: string,
+  tripLabel: string,
+): BinoPreservedLaunch {
+  if (preserved.proposal) {
+    return {
+      proposal: { ...preserved.proposal, tripId, tripLabel },
+    };
+  }
+  const batch = preserved.batchProposal as BinoBatchProposal;
+  return {
+    batchProposal: {
+      ...batch,
+      tripId,
+      tripLabel,
+      items: batch.items.map((item) => ({ ...item, tripId, tripLabel })),
+    },
+  };
+}
+
+let lastExpireStaleAttempt = 0;
+
+export function resetExpireStaleThrottleForTests(): void {
+  lastExpireStaleAttempt = 0;
+}
+
+/**
+ * Limpeza oportunista de propostas e anexos vencidos: roda no fluxo
+ * do chat com trava de 5 minutos por instância e forçada no
+ * cancelamento. Falha fica registrada e o anexo continua elegível
+ * para a próxima tentativa — nunca some em silêncio nem derruba a
+ * resposta do motorista.
+ */
+async function expireStaleBestEffort(
+  db: BinoDb,
+  force = false,
+): Promise<void> {
+  const now = Date.now();
+  if (!force && now - lastExpireStaleAttempt < 5 * 60_000) return;
+  lastExpireStaleAttempt = now;
+  try {
+    const removed = await expireStale(db);
+    if (removed > 0) {
+      logBino({ decision: "allow", reason: "anexos_expirados_removidos", removed });
+    }
+  } catch (error) {
+    logBino({
+      decision: "error",
+      reason: "anexo_expiracao_falhou_nova_tentativa_pendente",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+/**
+ * Desfazer o lançamento também vence o comprovante vinculado a ele:
+ * o objeto sai do bucket privado na limpeza seguinte, forçada aqui.
+ */
+async function expireLinkedAttachment(
+  userId: string,
+  table: RecordTable,
+  recordId: string,
+): Promise<void> {
+  const db = canonicalDb();
+  if (!db) return;
+  try {
+    const now = new Date().toISOString();
+    await db
+      .from("bino_attachments")
+      .update({ status: "expired", expires_at: now, updated_at: now })
+      .eq("user_id", userId)
+      .eq("linked_table", table)
+      .eq("linked_id", recordId)
+      .eq("status", "linked")
+      .select("id");
+    await expireStaleBestEffort(db, true);
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "comprovante_desfazer_expiracao_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+async function detachPendingAttachment(
+  db: BinoDb,
+  userId: string,
+  pendingId: string,
+): Promise<void> {
+  // Resolver como cancelado vence o anexo ligado ao pendente. Quando
+  // o lançamento preservado atravessa para o próximo pendente, o
+  // anexo desliga antes para continuar vivo até o cartão final.
+  await db
+    .from("bino_pending_actions")
+    .update({ attachment_id: null, updated_at: new Date().toISOString() })
+    .eq("id", pendingId)
+    .eq("user_id", userId)
+    .select("id");
+}
+
 async function registerCanonicalProposal(
   canonical: CanonicalChatState | null,
   userId: string,
   extra: Record<string, unknown>,
-): Promise<void> {
-  if (!canonical) return;
+): Promise<boolean> {
+  if (!canonical) return false;
   const proposal = extra.proposal as BinoProposal | undefined;
   const batchProposal = extra.batchProposal as BinoBatchProposal | undefined;
   const skillProposal = extra.skillProposal as BinoSkillProposal | undefined;
   const card = proposal ?? batchProposal ?? skillProposal;
-  if (!card?.idempotencyKey) return;
+  let preserved = extra.preservedLaunch as BinoPreservedLaunch | undefined;
+  if (!card && !preserved) return true;
   try {
     const previous = canonical.pendingAction;
-    if (previous && previous.idempotency_key !== card.idempotencyKey) {
+    const previousPreserved = previous
+      ? readPreservedLaunch(previous.payload)
+      : null;
+    // Abrir viagem com lançamento preservado esperando: o preservado
+    // atravessa para dentro do cartão de abertura, sem duplicar
+    // chave nem perder item do lote.
+    if (
+      !preserved && skillProposal?.name === "abrir_viagem" &&
+      previousPreserved
+    ) {
+      preserved = previousPreserved;
+    }
+    const attachmentId = proposal?.attachmentId ??
+      preservedAttachmentId(preserved) ??
+      (typeof extra.attachmentId === "string" ? extra.attachmentId : undefined);
+    if (previous && previous.idempotency_key !== card?.idempotencyKey) {
+      const keepAttachment = Boolean(
+        attachmentId && previous.attachment_id === attachmentId,
+      );
+      if (keepAttachment) {
+        await detachPendingAttachment(canonical.db, userId, previous.id);
+      }
       // Cartão novo substitui o pendente: correção de lote chega com
       // chave nova e versão maior, e o cartão antigo sai de cena.
+      // Anexo do cartão substituído vence junto e o objeto é
+      // removido na limpeza forçada logo abaixo.
       await resolvePendingAction(
         canonical.db,
         userId,
         previous.id,
         "cancelled",
-        { superseded_by: card.idempotencyKey },
+        { superseded_by: card?.idempotencyKey ?? "lancamento_preservado" },
       );
       canonical.pendingAction = null;
+      if (previous.attachment_id && !keepAttachment) {
+        await expireStaleBestEffort(canonical.db, true);
+      }
     }
-    canonical.pendingAction = await createPendingAction(canonical.db, userId, {
-      conversationId: canonical.conversationId,
-      channel: "app",
-      actionType: proposal
-        ? "montar_lancamento"
-        : batchProposal
-        ? "montar_lancamentos"
-        : "gerir_viagem",
-      payload: card as unknown as Record<string, unknown>,
-      idempotencyKey: card.idempotencyKey,
-    });
+    if (card) {
+      canonical.pendingAction = await createPendingAction(canonical.db, userId, {
+        conversationId: canonical.conversationId,
+        channel: "app",
+        actionType: proposal
+          ? "montar_lancamento"
+          : batchProposal
+          ? "montar_lancamentos"
+          : "gerir_viagem",
+        payload: {
+          ...(card as unknown as Record<string, unknown>),
+          ...(preserved ? { preservedLaunch: preserved } : {}),
+        },
+        idempotencyKey: card.idempotencyKey,
+        attachmentId: attachmentId ?? null,
+      });
+    } else if (preserved) {
+      // Sem cartão ainda (escolha de caminhão): o preservado fica
+      // pendente com chave própria de linha, validade curta e o
+      // anexo ligado. A chave do lançamento só vira pendente quando
+      // o cartão final nasce, já na viagem aberta.
+      canonical.pendingAction = await createPendingAction(canonical.db, userId, {
+        conversationId: canonical.conversationId,
+        channel: "app",
+        actionType: "lancamento_preservado",
+        payload: { preservedLaunch: preserved },
+        idempotencyKey: crypto.randomUUID(),
+        attachmentId: attachmentId ?? null,
+      });
+    }
+    return true;
   } catch (error) {
     // Cartão atual continua válido pelo fluxo determinístico; proposta
     // canônica é sincronização e contexto, não pode quebrar a resposta.
+    // Quem prometeu lançamento preservado confere este retorno e não
+    // afirma que guardou quando o registro falhou.
     logBino({
       user_id: userId,
       decision: "error",
       reason: "proposta_canonica_falhou",
       error: error instanceof Error ? error.name : "unknown",
     });
+    return false;
   }
 }
 
@@ -6766,6 +8249,101 @@ export function correctedBatchProposal(
   return { ...edited, idempotencyKey: nextBatchIdempotencyKey };
 }
 
+/**
+ * Oferta de abertura para um lançamento preservado: cartão de abrir
+ * viagem quando o caminhão é um só, escolha quando são vários e
+ * orientação quando não há caminhão. O lançamento guardado só volta
+ * como cartão depois da abertura confirmada.
+ */
+async function preservedLaunchOffer(
+  token: string,
+  userId: string,
+  preserved: BinoPreservedLaunch,
+): Promise<{ reply: string; skillProposal?: BinoOpenTripProposal }> {
+  const count = preserved.batchProposal?.items.length ?? 1;
+  const what = count === 1
+    ? "esse lançamento"
+    : `esses ${count} lançamentos`;
+  const base =
+    `Guardei ${what} por até 30 minutos. Pra ${count === 1 ? "ele entrar" : "eles entrarem"}, precisa ter uma viagem aberta.`;
+  try {
+    const { vehicles, openTrips } = await fetchVehiclesAndOpenTrips(
+      token,
+      userId,
+    );
+    const flow = openTripFlow("abre uma viagem", [], vehicles, openTrips);
+    if (flow.kind === "proposal") {
+      return {
+        reply:
+          `${base} Confere o cartão de abertura aí embaixo: depois que a viagem abrir, eu te mostro ${what} de novo pra você confirmar. Nada entra antes dos seus dois toques. Se cancelar a abertura, ${count === 1 ? "o lançamento continua guardado" : "os lançamentos continuam guardados"} até vencer.`,
+        skillProposal: flow.skillProposal,
+      };
+    }
+    if (flow.kind === "question") {
+      return {
+        reply:
+          `${base}\n\n${flow.reply}\n\nDepois que a viagem abrir, eu te mostro ${what} de novo pra você confirmar.`,
+      };
+    }
+    if (flow.kind === "info" || flow.kind === "cancelled") {
+      return { reply: `${base} ${flow.reply}` };
+    }
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "lancamento_preservado_oferta_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+  return {
+    reply:
+      `${base} Não consegui ver seus caminhões agora pra abrir a viagem. Me fala "abre uma viagem" em alguns minutos que eu trago ${what} de volta.`,
+  };
+}
+
+/**
+ * Guarda a foto que gerou o cartão como comprovante temporário no
+ * bucket privado e liga o anexo à proposta. Falha não afirma que
+ * guardou: devolve false e quem chama avisa que o cartão confirma
+ * só o lançamento, sem comprovante guardado.
+ */
+async function attachReceiptToProposal(
+  canonical: CanonicalChatState | null,
+  userId: string,
+  proposal: BinoProposal,
+  image: BinoImageInput,
+): Promise<boolean> {
+  if (!canonical) return false;
+  try {
+    const binary = atob(image.data);
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index++) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha256 = [...new Uint8Array(digest)]
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+    const attachment = await uploadTemporaryAttachment(canonical.db, userId, {
+      conversationId: canonical.conversationId,
+      bytes,
+      mimeType: image.mimeType as "image/jpeg" | "image/png" | "image/webp",
+      sha256,
+    });
+    proposal.attachmentId = attachment.id;
+    return true;
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "comprovante_guardar_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Handler
 // ---------------------------------------------------------------------------
@@ -6878,9 +8456,39 @@ export async function handleRequest(req: Request): Promise<Response> {
         try {
           const pending = await getPendingActionByIdempotencyKey(db, userId, key);
           if (pending?.status === "pending") {
-            await resolvePendingAction(db, userId, pending.id, "cancelled", {
-              cancelled_in_app: true,
-            });
+            const preserved = readPreservedLaunch(pending.payload);
+            if (preserved && pending.action_type === "gerir_viagem") {
+              // Cancelar a abertura não descarta o lançamento que
+              // estava guardado esperando a viagem: ele volta a ser
+              // pendente preservado, com o comprovante vivo, até
+              // vencer ou o motorista pedir pra abrir de novo.
+              if (pending.attachment_id) {
+                await detachPendingAttachment(db, userId, pending.id);
+              }
+              await resolvePendingAction(db, userId, pending.id, "cancelled", {
+                cancelled_in_app: true,
+                preserved_kept: true,
+              });
+              await createPendingAction(db, userId, {
+                conversationId: pending.conversation_id,
+                channel: "app",
+                actionType: "lancamento_preservado",
+                payload: { preservedLaunch: preserved },
+                idempotencyKey: crypto.randomUUID(),
+                attachmentId: preservedAttachmentId(preserved) ?? null,
+              });
+            } else {
+              // Cancelar lançamento, lote ou fechamento resolve o
+              // pendente e vence o comprovante temporário junto; a
+              // limpeza forçada remove o objeto do bucket privado
+              // agora, com nova tentativa registrada se falhar.
+              await resolvePendingAction(db, userId, pending.id, "cancelled", {
+                cancelled_in_app: true,
+              });
+              if (pending.attachment_id) {
+                await expireStaleBestEffort(db, true);
+              }
+            }
           }
         } catch (error) {
           logBino({
@@ -7239,6 +8847,8 @@ export async function handleRequest(req: Request): Promise<Response> {
   let prompt = sanitized.text;
   let proposal: BinoProposal | null = null;
   let batchProposal: BinoBatchProposal | null = null;
+  let skillProposal: BinoSkillProposal | null = null;
+  let preservedLaunch: BinoPreservedLaunch | null = null;
   // Resumo guardado à parte para a foto: o prompt dela é montado em
   // buildImagePrompt, com o mesmo bloco de dados reais do texto.
   // A proposta da legenda sai da coleta guiada determinística; a da
@@ -7276,7 +8886,20 @@ export async function handleRequest(req: Request): Promise<Response> {
         ),
       });
       if (!audio && !canonical) refundRateLimit(userId, role, rate.day);
-      await registerCanonicalProposal(canonical, userId, extra);
+      const registered = await registerCanonicalProposal(
+        canonical,
+        userId,
+        extra,
+      );
+      if (extra.preservedLaunch && !registered) {
+        // Não guardou, não promete: o cartão de abertura continua
+        // válido, mas o lançamento precisa ser pedido de novo.
+        reply = enforceBinoCopy(
+          "Não consegui guardar esse lançamento agora. Abre a viagem pelo cartão aí embaixo, se ele estiver aí, e me pede o lançamento de novo que eu monto o cartão dele.",
+          { hasCard: Boolean(extra.skillProposal) },
+        );
+      }
+      const { preservedLaunch: _preservedLaunch, ...publicExtra } = extra;
       await appendCanonicalMessage(canonical, userId, "bino", "text", reply);
       logBino({ role, user_id: userId, decision: "allow", deterministic: true });
       // Mandou áudio, recebe áudio — também na coleta guiada e no
@@ -7290,7 +8913,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         reply,
         ...(transcript ? { transcript } : {}),
         ...voice,
-        ...extra,
+        ...publicExtra,
       });
     };
 
@@ -7360,10 +8983,50 @@ export async function handleRequest(req: Request): Promise<Response> {
       : null;
     const openIntent = !image && !commandReply &&
       isOpenTripIntent(sanitized.text);
+    const closeIntent = !image && !commandReply && !openIntent &&
+      isCloseTripIntent(sanitized.text);
     const summaryIntent = !image && !commandReply && !openIntent &&
-      isTripSummaryIntent(sanitized.text);
+      !closeIntent && isTripSummaryIntent(sanitized.text);
     const answeringChoice = pendingChoice !== null && !summaryIntent &&
-      !isLaunchIntent(sanitized.text);
+      !closeIntent && !isLaunchIntent(sanitized.text);
+    if (closeIntent) {
+      try {
+        const fetched = await fetchCloseTripData(token, userId, sanitized.text);
+        if (fetched.kind === "question") {
+          return deterministic(fetched.reply);
+        }
+        const closeFlow = closeTripFlow(
+          sanitized.text,
+          fetched.data,
+          fetched.vehicle,
+        );
+        if (closeFlow.kind !== "none") {
+          const prefix = collectingLaunch
+            ? "Deixei aquele lançamento de lado por agora — você me pede de novo depois que eu monto o cartão dele.\n\n"
+            : "";
+          return deterministic(
+            prefix + closeFlow.reply,
+            closeFlow.kind === "proposal"
+              ? {
+                skillProposal: closeFlow.skillProposal,
+                summary: closeFlow.summary,
+              }
+              : {},
+          );
+        }
+      } catch (error) {
+        logBino({
+          role,
+          user_id: userId,
+          decision: "error",
+          reason: "leitura_fechamento_falhou",
+          error: error instanceof Error ? error.name : "unknown",
+        });
+        return deterministic(
+          "Não consegui ver sua viagem agora pra fechar. Tenta de novo em alguns minutos que eu fecho com você.",
+        );
+      }
+    }
     if (openIntent || answeringChoice) {
       try {
         const { vehicles, openTrips } = await fetchVehiclesAndOpenTrips(
@@ -7380,8 +9043,44 @@ export async function handleRequest(req: Request): Promise<Response> {
           const prefix = collectingLaunch
             ? "Deixei aquele lançamento de lado por agora — quando a viagem estiver aberta, você me pede de novo que eu monto o cartão dele.\n\n"
             : "";
+          const pendingPreserved = canonical?.pendingAction
+            ? readPreservedLaunch(canonical.pendingAction.payload)
+            : null;
+          if (
+            skillFlow.kind === "cancelled" && pendingPreserved && canonical
+          ) {
+            // Cancelou a escolha de caminhão: o lançamento guardado
+            // sai junto, com o comprovante vencendo e sendo removido.
+            try {
+              await resolvePendingAction(
+                canonical.db,
+                userId,
+                canonical.pendingAction?.id as string,
+                "cancelled",
+                { cancelled_in_chat: true },
+              );
+              canonical.pendingAction = null;
+              await expireStaleBestEffort(canonical.db, true);
+            } catch (error) {
+              logBino({
+                role,
+                user_id: userId,
+                decision: "error",
+                reason: "lancamento_preservado_cancelar_falhou",
+                error: error instanceof Error ? error.name : "unknown",
+              });
+            }
+            return deterministic(
+              prefix +
+                "Beleza, não abri viagem nenhuma e descartei aquele lançamento que estava guardado. Quando quiser, me pede de novo.",
+            );
+          }
+          const preservedNote = skillFlow.kind === "proposal" &&
+              pendingPreserved
+            ? " Aquele lançamento que você tinha pedido continua guardado: depois que a viagem abrir, eu te mostro ele de novo pra confirmar."
+            : "";
           return deterministic(
-            prefix + skillFlow.reply,
+            prefix + skillFlow.reply + preservedNote,
             skillFlow.kind === "proposal"
               ? { skillProposal: skillFlow.skillProposal }
               : {},
@@ -7476,10 +9175,40 @@ export async function handleRequest(req: Request): Promise<Response> {
       }
       if (flow.kind === "complete") {
         if (!userData.trip) {
-          const reply =
-            "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
-          if (!image) return await deterministic(reply);
-          deterministicSuffix = reply;
+          // Lançamento válido sem viagem aberta não se perde: fica
+          // preservado na proposta canônica e o Bino oferece abrir a
+          // viagem. Sem conversa canônica, volta a orientação antiga.
+          const draftProposal = canonical
+            ? proposalFromDraft(flow.draft, {
+              tripId: PRESERVED_TRIP_ID,
+              tripLabel: "Viagem nova",
+            })
+            : null;
+          const preserved = draftProposal
+            ? preservedFromProposals([draftProposal])
+            : null;
+          if (preserved && !image) {
+            const offer = await preservedLaunchOffer(token, userId, preserved);
+            return await deterministic(offer.reply, {
+              ...(offer.skillProposal
+                ? { skillProposal: offer.skillProposal }
+                : {}),
+              preservedLaunch: preserved,
+            });
+          }
+          if (preserved && image) {
+            // Com foto, a análise da imagem ainda responde; o
+            // preservado e o cartão de abertura vão junto no fim.
+            preservedLaunch = preserved;
+            const offer = await preservedLaunchOffer(token, userId, preserved);
+            skillProposal = offer.skillProposal ?? null;
+            deterministicSuffix = offer.reply;
+          } else {
+            const reply =
+              "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+            if (!image) return await deterministic(reply);
+            deterministicSuffix = reply;
+          }
         } else {
           proposal = proposalFromDraft(flow.draft, {
             tripId: userData.trip.id,
@@ -7721,6 +9450,36 @@ export async function handleRequest(req: Request): Promise<Response> {
         deterministicSuffix =
           "Não consegui ver sua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos e me manda a foto de novo que eu monto o cartão.";
         brain.text = summary;
+      } else if (!tripContext && !question && canonical) {
+        // Comprovante lido e lançamento completo, mas sem viagem
+        // aberta: guarda o lançamento e a foto, e oferece abrir a
+        // viagem. O cartão do lançamento volta depois da abertura.
+        const draftProposal = proposalFromDraft(draft, {
+          tripId: PRESERVED_TRIP_ID,
+          tripLabel: "Viagem nova",
+        });
+        const preserved = draftProposal
+          ? preservedFromProposals([draftProposal])
+          : null;
+        if (preserved?.proposal) {
+          const savedReceipt = await attachReceiptToProposal(
+            canonical,
+            userId,
+            preserved.proposal,
+            image,
+          );
+          preservedLaunch = preserved;
+          const offer = await preservedLaunchOffer(token, userId, preserved);
+          skillProposal = offer.skillProposal ?? null;
+          deterministicSuffix = offer.reply + (savedReceipt
+            ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão dele."
+            : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
+          brain.text = summary;
+        } else {
+          deterministicSuffix =
+            "Pra eu lançar isso, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" por texto ou áudio que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me manda a foto de novo que eu monto o cartão.";
+          brain.text = summary;
+        }
       } else if (!tripContext) {
         deterministicSuffix =
           "Pra eu lançar isso, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" por texto ou áudio que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me manda a foto de novo que eu monto o cartão.";
@@ -7731,11 +9490,46 @@ export async function handleRequest(req: Request): Promise<Response> {
       } else {
         proposal = proposalFromDraft(draft, tripContext);
         if (proposal) {
+          const savedReceipt = await attachReceiptToProposal(
+            canonical,
+            userId,
+            proposal,
+            image,
+          );
           deterministicSuffix =
-            "Montei o cartão com o que li no comprovante. Confira aí embaixo e confirme se estiver certo. Nada entra antes do seu toque. Se algo estiver errado, cancele e me fale o certo.";
+            "Montei o cartão com o que li no comprovante. Confira aí embaixo e confirme se estiver certo. Nada entra antes do seu toque. Se algo estiver errado, cancele e me fale o certo." +
+            (savedReceipt
+              ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão. Se cancelar, a foto guardada é removida."
+              : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
           brain.text = summary;
         }
       }
+    }
+    // Cartão que veio da legenda da foto (ou lançamento preservado
+    // dela) também guarda a foto como comprovante temporário.
+    if (proposal && !proposal.attachmentId) {
+      const savedReceipt = await attachReceiptToProposal(
+        canonical,
+        userId,
+        proposal,
+        image,
+      );
+      deterministicSuffix = (deterministicSuffix ??
+        "Montei o lançamento para você. Confere o cartão aí embaixo e confirma se tiver certo — nada entra antes do seu toque.") +
+        (savedReceipt
+          ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão. Se cancelar, a foto guardada é removida."
+          : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
+    } else if (preservedLaunch?.proposal && !preservedLaunch.proposal.attachmentId) {
+      const savedReceipt = await attachReceiptToProposal(
+        canonical,
+        userId,
+        preservedLaunch.proposal,
+        image,
+      );
+      deterministicSuffix = (deterministicSuffix ?? "") +
+        (savedReceipt
+          ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão dele."
+          : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
     }
   } else if (role === "chat" && canonical) {
     const context = liveContext ?? buildLiveContextSnapshot({
@@ -7803,8 +9597,29 @@ export async function handleRequest(req: Request): Promise<Response> {
               }
             }
           } else {
-            deterministicSuffix =
-              "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+            // Lançamento válido sem viagem aberta fica preservado
+            // (simples ou lote inteiro, sem perder item) e o Bino
+            // oferece abrir a viagem na mesma resposta.
+            const proposals = proposalsFromStructuredIntent(turn.intent, {
+              tripId: PRESERVED_TRIP_ID,
+              tripLabel: "Viagem nova",
+            });
+            const preserved = proposals
+              ? preservedFromProposals(proposals)
+              : null;
+            if (preserved) {
+              preservedLaunch = preserved;
+              const offer = await preservedLaunchOffer(
+                token,
+                userId,
+                preserved,
+              );
+              skillProposal = offer.skillProposal ?? null;
+              turn.reply = offer.reply;
+            } else {
+              deterministicSuffix =
+                "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+            }
           }
         }
         // Consulta de categorias e últimos lançamentos responde só
@@ -7978,18 +9793,35 @@ export async function handleRequest(req: Request): Promise<Response> {
     });
   }
 
-  const finalReply = enforceBinoCopy(
+  let finalReply = enforceBinoCopy(
     deterministicSuffix
       ? `${sanitizedReply.text}\n\n${deterministicSuffix}`
       : sanitizedReply.text,
-    { hasCard: Boolean(proposal || batchProposal) },
+    { hasCard: Boolean(proposal || batchProposal || skillProposal) },
   );
   if (role === "chat") {
-    await registerCanonicalProposal(
+    const registered = await registerCanonicalProposal(
       canonical,
       userId,
-      proposal ? { proposal } : batchProposal ? { batchProposal } : {},
+      proposal
+        ? { proposal }
+        : batchProposal
+        ? { batchProposal }
+        : skillProposal
+        ? {
+          skillProposal,
+          ...(preservedLaunch ? { preservedLaunch } : {}),
+        }
+        : preservedLaunch
+        ? { preservedLaunch }
+        : {},
     );
+    if (preservedLaunch && !registered) {
+      finalReply = enforceBinoCopy(
+        "Não consegui guardar esse lançamento agora. Abre a viagem pelo cartão aí embaixo, se ele estiver aí, e me pede o lançamento de novo que eu monto o cartão dele.",
+        { hasCard: Boolean(skillProposal) },
+      );
+    }
     await appendCanonicalMessage(canonical, userId, "bino", "text", finalReply);
   }
   return jsonResponse({
@@ -8006,7 +9838,13 @@ export async function handleRequest(req: Request): Promise<Response> {
     model: brain.model,
     provider: brain.provider,
     ...(transcript ? { transcript } : {}),
-    ...(proposal ? { proposal } : batchProposal ? { batchProposal } : {}),
+    ...(proposal
+      ? { proposal }
+      : batchProposal
+      ? { batchProposal }
+      : skillProposal
+      ? { skillProposal }
+      : {}),
   });
 }
 

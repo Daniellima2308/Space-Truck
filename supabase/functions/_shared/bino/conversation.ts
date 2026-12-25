@@ -49,6 +49,7 @@ export interface BinoDbQuery<T> extends PromiseLike<BinoDbResult<T>> {
   select(columns?: string): BinoDbQuery<T>;
   insert(values: Record<string, unknown>): BinoDbQuery<T>;
   update(values: Record<string, unknown>): BinoDbQuery<T>;
+  delete(): BinoDbQuery<T>;
   eq(column: string, value: unknown): BinoDbQuery<T>;
   gt(column: string, value: unknown): BinoDbQuery<T>;
   lte(column: string, value: unknown): BinoDbQuery<T>;
@@ -66,6 +67,11 @@ export interface BinoDb {
   ): PromiseLike<BinoDbResult<unknown>>;
   storage: {
     from(bucket: string): {
+      upload(
+        path: string,
+        body: Uint8Array,
+        options: { contentType: string; upsert: boolean },
+      ): PromiseLike<BinoDbResult<unknown>>;
       remove(paths: string[]): PromiseLike<BinoDbResult<unknown>>;
     };
   };
@@ -459,6 +465,90 @@ export async function registerTemporaryAttachment(
   return unwrap<BinoAttachment>(result, "registrar anexo temporário");
 }
 
+export async function getAttachment(
+  db: BinoDb,
+  userId: string,
+  attachmentId: string,
+): Promise<BinoAttachment | null> {
+  assertValidatedUserId(userId);
+  const result = await db
+    .from("bino_attachments")
+    .select("*")
+    .eq("id", attachmentId)
+    .eq("user_id", userId)
+    .limit(1)
+    .maybeSingle();
+  return unwrap<BinoAttachment | null>(result, "ler anexo do usuário");
+}
+
+const RECEIPT_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+export interface UploadReceiptInput {
+  conversationId?: string | null;
+  bytes: Uint8Array;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  sha256?: string | null;
+  ttlMinutes?: number;
+  now?: Date;
+}
+
+/**
+ * Sobe a foto do comprovante para o bucket privado, na pasta do
+ * próprio usuário, e registra o anexo temporário. Caminho aleatório
+ * por anexo e nenhum endereço público: quem lê é o serviço, pelo
+ * registro do anexo. Se o registro falhar depois do upload, o objeto
+ * é removido na hora (com uma nova tentativa) para não deixar foto
+ * órfã sem linha que a expiração enxergue.
+ */
+export async function uploadTemporaryAttachment(
+  db: BinoDb,
+  userId: string,
+  input: UploadReceiptInput,
+): Promise<BinoAttachment> {
+  assertValidatedUserId(userId);
+  if (input.bytes.length === 0 || input.bytes.length > 10_485_760) {
+    throw new Error("comprovante fora do tamanho permitido");
+  }
+  const extension = RECEIPT_EXTENSIONS[input.mimeType];
+  if (!extension) throw new Error("formato de comprovante não permitido");
+  const storagePath = `${userId}/${crypto.randomUUID()}.${extension}`;
+  const uploaded = await db.storage
+    .from("receipts")
+    .upload(storagePath, input.bytes, {
+      contentType: input.mimeType,
+      upsert: false,
+    });
+  unwrap(uploaded, "guardar comprovante no bucket privado");
+  try {
+    return await registerTemporaryAttachment(db, userId, {
+      conversationId: input.conversationId ?? null,
+      storagePath,
+      mimeType: input.mimeType,
+      sizeBytes: input.bytes.length,
+      sha256: input.sha256 ?? null,
+      ttlMinutes: input.ttlMinutes,
+      now: input.now,
+    });
+  } catch (error) {
+    // Registro falhou: apaga o objeto já subido. Duas tentativas; se
+    // as duas falharem, o erro original continua sendo o devolvido e
+    // quem chama registra a falha para nova limpeza.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const removal = await db.storage.from("receipts").remove([storagePath]);
+        if (!removal.error) break;
+      } catch {
+        // Tenta de novo abaixo; foto órfã não pode derrubar a resposta.
+      }
+    }
+    throw error;
+  }
+}
+
 export async function linkAttachment(
   db: BinoDb,
   userId: string,
@@ -487,6 +577,17 @@ export async function linkAttachment(
     "vincular anexo ao lançamento",
   );
   if (!rows || rows.length === 0) {
+    // Repetição da confirmação: já vinculado a este mesmo registro é
+    // sucesso idempotente; vinculado a outro, vencido ou de outro
+    // dono continua sendo recusa.
+    const existing = await getAttachment(db, userId, attachmentId);
+    if (
+      existing?.status === "linked" &&
+      existing.linked_table === linkedTable &&
+      existing.linked_id === linkedId
+    ) {
+      return;
+    }
     throw new Error("anexo não está mais disponível para vínculo");
   }
 }
