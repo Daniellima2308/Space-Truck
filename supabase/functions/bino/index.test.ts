@@ -6760,6 +6760,19 @@ Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {
     { role: "bino", text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto." },
   ], "pedágio");
   assertEquals(cadeia.launches[0].kmCurrent, 201900);
+  // Correção de odômetro na mesma resposta que cita km de rodovia:
+  // só o trecho da rodovia sai, a correção vale.
+  const mista = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(mista, [
+    { role: "user", text: "45 e 300 de diesel tanque cheio km 201900" },
+    { role: "bino", text: "Anotei os lançamentos: itens. O item 1 foi gasto com o quê? Não montei o lote incompleto." },
+    { role: "user", text: "corrige o diesel pra km 202000, tanque parcial; item 2 foi pedágio no km 150 da BR-101" },
+    { role: "bino", text: "Anotei os lançamentos: itens. O item 1 foi gasto com o quê? Não montei o lote incompleto." },
+  ], "almoço");
+  assertEquals(mista.launches[0].kmCurrent, 202000);
+  assertEquals(mista.launches[0].fullTank, false);
   assertEquals(cadeia.launches[0].fullTank, true);
   // Resposta intermediária sobre outro item citando km de rodovia
   // não substitui o km original do abastecimento.

@@ -6459,6 +6459,21 @@ export function preserveFuelingFieldsFromHistory(
   )].map((match) =>
     Number(match[1].replace(/\./g, "").replace(",", "."))
   );
+  if (questionValues.length === 0) {
+    // Pergunta sem valores citados (item único): os valores da
+    // mensagem original do motorista são a referência de continuidade.
+    const originalUser = [...history.slice(0, questionIndex)].reverse()
+      .find((message) => message.role === "user");
+    for (
+      const match of (originalUser?.text ?? "").matchAll(
+        /\b(\d+(?:\.\d{3})*(?:,\d{2})?)\s*(?:reais|real)\b/gi,
+      )
+    ) {
+      questionValues.push(
+        Number(match[1].replace(/\./g, "").replace(",", ".")),
+      );
+    }
+  }
   const intentValues = launches.map((launch) => launch.value)
     .filter((value): value is number => value !== null);
   const continuesBatch = questionValues.length > 0 &&
@@ -6508,12 +6523,13 @@ export function preserveFuelingFieldsFromHistory(
   );
   if (fueling.kmCurrent === null) {
     for (const text of trustedTexts) {
-      // Km de rodovia não é km do painel, mesmo numa resposta que
-      // também fale do abastecimento.
-      if (/\bkm\s*[\d.]+\s+(da|de|na|no)\s+(br|rodovia|estrada)\b/i.test(text)) {
-        continue;
-      }
-      const km = extractKmCurrent(text);
+      // Km de rodovia não é km do painel: remove só esse trecho e
+      // mantém uma correção de odômetro dita na mesma resposta.
+      const withoutRoadMarker = text.replace(
+        /\bkm\s*[\d.]+\s+(?:da|de|na|no)\s+(?:br[- ]?\d+|rodovia|estrada)\b/gi,
+        " ",
+      );
+      const km = extractKmCurrent(withoutRoadMarker);
       if (km !== undefined) {
         fueling.kmCurrent = km;
         break;
