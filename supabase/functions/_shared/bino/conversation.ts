@@ -27,6 +27,12 @@ export const BINO_DAILY_IMAGE_LIMIT = 5;
 // Validade curta da proposta pendente e do anexo temporário.
 export const BINO_PENDING_TTL_MINUTES = 30;
 
+// Lease do upload do comprovante: a linha nasce com validade bem à
+// frente para um upload mais longo que o TTL da proposta não ser
+// limpo pelo expireStale no meio do caminho (objeto órfão). Depois
+// que o objeto sobe, a validade volta para a da proposta.
+export const BINO_ATTACHMENT_UPLOAD_LEASE_MINUTES = 60;
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -505,7 +511,11 @@ export interface UploadReceiptInput {
  * falha depois — upload recusado, resposta perdida, remoção que
  * falha duas vezes, processo que morre no meio — deixa uma linha
  * temporária/expirada que o expireStale enxerga e limpa com nova
- * tentativa. Se o registro falhar, nada sobe.
+ * tentativa. Se o registro falhar, nada sobe. Durante o upload a
+ * linha vive sob lease (validade bem à frente): upload mais longo
+ * que o TTL da proposta não é varrido pelo expireStale com o objeto
+ * ainda subindo. Com o objeto guardado, a validade é ajustada para
+ * a da proposta, contada da conclusão do upload.
  */
 export async function uploadTemporaryAttachment(
   db: BinoDb,
@@ -519,13 +529,16 @@ export async function uploadTemporaryAttachment(
   const extension = RECEIPT_EXTENSIONS[input.mimeType];
   if (!extension) throw new Error("formato de comprovante não permitido");
   const storagePath = `${userId}/${crypto.randomUUID()}.${extension}`;
+  const ttlMinutes = input.ttlMinutes ?? BINO_PENDING_TTL_MINUTES;
   const attachment = await registerTemporaryAttachment(db, userId, {
     conversationId: input.conversationId ?? null,
     storagePath,
     mimeType: input.mimeType,
     sizeBytes: input.bytes.length,
     sha256: input.sha256 ?? null,
-    ttlMinutes: input.ttlMinutes,
+    // Lease: nunca menos que a validade real, para o expireStale não
+    // limpar a linha (e o objeto virar órfão) durante um upload longo.
+    ttlMinutes: Math.max(BINO_ATTACHMENT_UPLOAD_LEASE_MINUTES, ttlMinutes),
     now: input.now,
   });
   try {
@@ -566,7 +579,34 @@ export async function uploadTemporaryAttachment(
     }
     throw error;
   }
-  return attachment;
+  // Objeto guardado: encurta o lease para a validade real da
+  // proposta, contada da conclusão do upload (now injetado fixa o
+  // relógio nos testes). Se o ajuste falhar, não apaga o que subiu
+  // nem perde o comprovante: a linha continua temporária sob o
+  // lease, o vínculo ainda pode acontecer dentro dele e, se o anexo
+  // for abandonado, o expireStale limpa linha e objeto quando o
+  // lease vencer.
+  const completedAt = input.now ?? new Date();
+  const expiresAt = new Date(
+    completedAt.getTime() + ttlMinutes * 60_000,
+  ).toISOString();
+  try {
+    const adjusted = await db
+      .from("bino_attachments")
+      .update({ expires_at: expiresAt, updated_at: completedAt.toISOString() })
+      .eq("id", attachment.id)
+      .eq("user_id", userId)
+      .eq("status", "temporary")
+      .select("id");
+    const rows = unwrap<Array<{ id: string }> | null>(
+      adjusted,
+      "ajustar validade do comprovante após o upload",
+    );
+    if (!rows || rows.length === 0) return attachment;
+    return { ...attachment, expires_at: expiresAt };
+  } catch {
+    return attachment;
+  }
 }
 
 export async function linkAttachment(

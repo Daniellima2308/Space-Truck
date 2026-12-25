@@ -476,23 +476,29 @@ describe("migration da conversa canônica", () => {
 });
 
 describe("comprovante privado e migration da PR 4B", () => {
-  it("upload sobe na pasta do dono e registra anexo temporário", async () => {
+  it("upload registra com lease, sobe na pasta do dono e ajusta a validade", async () => {
     const attachment = {
       id: "323e4567-e89b-42d3-a456-426614174002",
       user_id: USER_ID,
       status: "temporary",
+      expires_at: "2026-12-22T21:00:00.000Z",
     };
     const { db, calls } = fakeDb({
       bino_conversations: [{ id: CONVERSATION_ID }],
-      bino_attachments: [attachment],
+      bino_attachments: [attachment, [{ id: attachment.id }]],
     });
     const saved = await uploadTemporaryAttachment(db, USER_ID, {
       conversationId: CONVERSATION_ID,
       bytes: new Uint8Array([137, 80, 78, 71]),
       mimeType: "image/png",
       sha256: "abc",
+      now: new Date("2026-12-22T20:00:00.000Z"),
     });
-    expect(saved).toEqual(attachment);
+    // Devolvido já com a validade real da proposta, não com o lease.
+    expect(saved).toEqual({
+      ...attachment,
+      expires_at: "2026-12-22T20:30:00.000Z",
+    });
     const upload = calls.find((call) => call.operation === "storage.upload");
     expect(upload?.table).toBe("receipts");
     expect(String(upload?.values?.path)).toMatch(
@@ -506,6 +512,9 @@ describe("comprovante privado e migration da PR 4B", () => {
       user_id: USER_ID,
       storage_bucket: "receipts",
       status: "temporary",
+      // Lease de 1h durante o upload: upload mais longo que o TTL de
+      // 30min da proposta não é varrido pelo expireStale no meio.
+      expires_at: "2026-12-22T21:00:00.000Z",
     });
     // O caminho exato do objeto é o persistido na linha, e a linha
     // nasce antes do upload: falha depois nunca deixa foto órfã sem
@@ -514,6 +523,57 @@ describe("comprovante privado e migration da PR 4B", () => {
     expect(calls.indexOf(insert as never)).toBeLessThan(
       calls.indexOf(upload as never),
     );
+    // Com o objeto guardado, o lease é encurtado para a validade
+    // real da proposta, na linha temporária do próprio dono.
+    const adjustment = calls.find(
+      (call) => call.table === "bino_attachments" && call.operation === "update",
+    );
+    expect(adjustment?.values).toMatchObject({
+      expires_at: "2026-12-22T20:30:00.000Z",
+    });
+    expect(adjustment?.filters).toContainEqual(["id", attachment.id]);
+    expect(adjustment?.filters).toContainEqual(["user_id", USER_ID]);
+    expect(adjustment?.filters).toContainEqual(["status", "temporary"]);
+    expect(calls.indexOf(upload as never)).toBeLessThan(
+      calls.indexOf(adjustment as never),
+    );
+  });
+
+  it("ajuste pós-upload falhando mantém a linha com lease para o expireStale", async () => {
+    const attachment = {
+      id: "323e4567-e89b-42d3-a456-426614174002",
+      user_id: USER_ID,
+      status: "temporary",
+      expires_at: "2026-12-22T21:00:00.000Z",
+    };
+    const { db, calls } = fakeDb({
+      bino_attachments: [attachment, { __error: "update falhou" }],
+    });
+    const saved = await uploadTemporaryAttachment(db, USER_ID, {
+      bytes: new Uint8Array([1, 2, 3]),
+      mimeType: "image/jpeg",
+      now: new Date("2026-12-22T20:00:00.000Z"),
+    });
+    // O objeto subiu e a linha continua existindo sob o lease: o
+    // comprovante não se perde pelo ajuste, nada é removido agora e,
+    // se for abandonado, o expireStale limpa quando o lease vencer.
+    expect(saved).toEqual(attachment);
+    expect(
+      calls.some((call) => call.operation === "storage.remove"),
+    ).toBe(false);
+    const insert = calls.find(
+      (call) => call.table === "bino_attachments" && call.operation === "insert",
+    );
+    expect(insert?.values).toMatchObject({
+      status: "temporary",
+      expires_at: "2026-12-22T21:00:00.000Z",
+    });
+    const adjustment = calls.find(
+      (call) => call.table === "bino_attachments" && call.operation === "update",
+    );
+    expect(adjustment?.values).toMatchObject({
+      expires_at: "2026-12-22T20:30:00.000Z",
+    });
   });
 
   it("registro falhando não sobe objeto nenhum", async () => {
@@ -706,7 +766,13 @@ describe("comprovante privado e migration da PR 4B", () => {
     expect(reopen).toContain("v_current_planned IS DISTINCT FROM v_expected_planned");
     expect(reopen).toContain("f.status = 'in_progress'");
     expect(reopen).toContain("v_active_status IS DISTINCT FROM 'completed'");
-    const conflictChecks = reopen.indexOf("v_current_planned");
+    // Expressão completa do IF de conflito: buscar só o nome da
+    // variável acharia a declaração no DECLARE, antes de qualquer
+    // UPDATE, e o teste passaria mesmo com a checagem movida para
+    // depois da restauração.
+    const conflictChecks = reopen.indexOf(
+      "IF v_current_planned IS DISTINCT FROM v_expected_planned THEN",
+    );
     const firstUpdate = reopen.indexOf("UPDATE public.freights");
     expect(conflictChecks).toBeGreaterThan(-1);
     expect(conflictChecks).toBeLessThan(firstUpdate);
