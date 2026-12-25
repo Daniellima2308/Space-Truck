@@ -6726,6 +6726,39 @@ Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {
   ]);
   assertEquals(solto.launches[0].kmCurrent, null);
   assertEquals(solto.launches[0].fullTank, null);
+  // Dois abastecimentos: ambíguo, não herda km do outro item.
+  const dois = batchIntent([
+    structuredLaunch({
+      kind: "abastecimento", value: 300, category: null, kmCurrent: 201900,
+    }),
+    structuredLaunch({ kind: "abastecimento", value: 200, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(dois, [
+    { role: "user", text: "300 de diesel km 201900 e 200 de diesel" },
+    { role: "bino", text: "Anotei os lançamentos: item 1. Pra montar o lote inteiro sem descartar item nenhum, me fala o tipo do item 2." },
+  ], "despesa");
+  assertEquals(dois.launches[1].kmCurrent, null);
+  // Pedido novo não herda do lote abandonado.
+  const novo = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 200, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(novo, [
+    { role: "user", text: "300 de diesel tanque cheio km 201900" },
+    { role: "bino", text: "Não montei o lote incompleto." },
+  ], "lança 200 reais de diesel");
+  assertEquals(novo.launches[0].kmCurrent, null);
+  // Segunda pergunta da cadeia ainda lê a mensagem original.
+  const cadeia = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(cadeia, [
+    { role: "user", text: "45 e 30 e 300 de diesel tanque cheio km 201900" },
+    { role: "bino", text: "Anotei os lançamentos: itens. Os itens 1 e 2 foram gastos com o quê? Não montei o lote incompleto." },
+    { role: "user", text: "almoço" },
+    { role: "bino", text: "Anotei os lançamentos: itens. O item 2 foi gasto com o quê? Não montei o lote incompleto." },
+  ], "pedágio");
+  assertEquals(cadeia.launches[0].kmCurrent, 201900);
+  assertEquals(cadeia.launches[0].fullTank, true);
 });
 
 Deno.test("lote: despesa sem categoria pergunta preservando os valores", () => {

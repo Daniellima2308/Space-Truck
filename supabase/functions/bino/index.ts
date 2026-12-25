@@ -6417,26 +6417,56 @@ export function structuredExpenseCategoryQuestion(
 export function preserveFuelingFieldsFromHistory(
   intent: BinoStructuredIntent,
   history: BinoHistoryMessage[],
+  currentMessage = "",
 ): void {
   if (intent.kind !== "montar_lancamento") return;
-  const launches = structuredLaunches(intent);
-  const fuelings = launches.filter((launch) =>
-    launch.kind === "abastecimento" &&
-    (launch.kmCurrent === null || launch.fullTank === null)
-  );
-  if (fuelings.length !== 1) return;
-  const lastBinoIndex = history.map((message) => message.role)
-    .lastIndexOf("bino");
-  if (lastBinoIndex < 1) return;
-  const question = history[lastBinoIndex].text;
+  // Continuidade: resposta da pergunta é curta e sem valor novo.
+  // Pedido novo de lançamento (verbo de lançar ou dinheiro na fala)
+  // nunca herda km/tanque do lote abandonado.
+  const current = normalizeForRules(currentMessage);
   if (
-    !question.includes("Não montei o lote incompleto") &&
-    !question.startsWith("Pra montar")
+    /\b(lanca|lancar|abasteci|abastecer|gastei|paguei|registra|anota)\b/
+      .test(current) ||
+    /r\$|\b\d+(?:[.,]\d+)?\s*(reais|real)\b/.test(current)
   ) return;
-  const original = [...history.slice(0, lastBinoIndex)].reverse()
-    .find((message) => message.role === "user");
+  const launches = structuredLaunches(intent);
+  const allFuelings = launches.filter((launch) =>
+    launch.kind === "abastecimento"
+  );
+  // Ambíguo não completa: com dois abastecimentos, o km da fala
+  // original pode ser de qualquer um deles.
+  if (allFuelings.length !== 1) return;
+  const fueling = allFuelings[0];
+  if (fueling.kmCurrent !== null && fueling.fullTank !== null) return;
+  const isLaunchQuestion = (text: string) =>
+    text.includes("Não montei o lote incompleto") ||
+    text.startsWith("Pra montar") ||
+    (text.startsWith("Anotei os lançamentos:") &&
+      (text.includes("Pra montar o lote inteiro") ||
+        text.includes("foi gasto com o quê?") ||
+        text.includes("foram gastos com o quê?")));
+  let questionIndex = history.map((message) => message.role)
+    .lastIndexOf("bino");
+  if (questionIndex < 1 || !isLaunchQuestion(history[questionIndex].text)) {
+    return;
+  }
+  // Cadeia de perguntas: a mensagem original é a anterior à primeira
+  // pergunta da sequência, não a resposta curta mais recente.
+  let original: BinoHistoryMessage | null = null;
+  while (questionIndex >= 1) {
+    const userIndex = history.slice(0, questionIndex)
+      .map((message) => message.role).lastIndexOf("user");
+    if (userIndex < 0) return;
+    original = history[userIndex];
+    const previousBinoIndex = history.slice(0, userIndex)
+      .map((message) => message.role).lastIndexOf("bino");
+    if (
+      previousBinoIndex < 0 ||
+      !isLaunchQuestion(history[previousBinoIndex].text)
+    ) break;
+    questionIndex = previousBinoIndex;
+  }
   if (!original) return;
-  const fueling = fuelings[0];
   if (fueling.kmCurrent === null) {
     fueling.kmCurrent = extractKmCurrent(original.text) ?? null;
   }
@@ -7672,7 +7702,7 @@ export async function handleRequest(req: Request): Promise<Response> {
           turn.reply = simulationReplyFromIntent(turn.intent, context) ??
             turn.reply;
         } else if (turn.intent.kind === "montar_lancamento") {
-          preserveFuelingFieldsFromHistory(turn.intent, sanitizedHistory);
+          preserveFuelingFieldsFromHistory(turn.intent, sanitizedHistory, sanitized.text);
           const launchQuestion = structuredLaunchQuestion(turn.intent);
           if (launchQuestion) {
             // Item incompleto não monta lote pela metade: a
