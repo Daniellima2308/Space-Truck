@@ -497,12 +497,15 @@ export interface UploadReceiptInput {
 }
 
 /**
- * Sobe a foto do comprovante para o bucket privado, na pasta do
- * próprio usuário, e registra o anexo temporário. Caminho aleatório
- * por anexo e nenhum endereço público: quem lê é o serviço, pelo
- * registro do anexo. Se o registro falhar depois do upload, o objeto
- * é removido na hora (com uma nova tentativa) para não deixar foto
- * órfã sem linha que a expiração enxergue.
+ * Registra o anexo temporário e só então sobe a foto para o bucket
+ * privado, na pasta do próprio usuário. Caminho aleatório por anexo
+ * e nenhum endereço público: quem lê é o serviço, pelo registro do
+ * anexo. Registrar antes é a trava contra foto órfã: o caminho
+ * exato já está persistido quando o objeto nasce, então qualquer
+ * falha depois — upload recusado, resposta perdida, remoção que
+ * falha duas vezes, processo que morre no meio — deixa uma linha
+ * temporária/expirada que o expireStale enxerga e limpa com nova
+ * tentativa. Se o registro falhar, nada sobe.
  */
 export async function uploadTemporaryAttachment(
   db: BinoDb,
@@ -516,37 +519,54 @@ export async function uploadTemporaryAttachment(
   const extension = RECEIPT_EXTENSIONS[input.mimeType];
   if (!extension) throw new Error("formato de comprovante não permitido");
   const storagePath = `${userId}/${crypto.randomUUID()}.${extension}`;
-  const uploaded = await db.storage
-    .from("receipts")
-    .upload(storagePath, input.bytes, {
-      contentType: input.mimeType,
-      upsert: false,
-    });
-  unwrap(uploaded, "guardar comprovante no bucket privado");
+  const attachment = await registerTemporaryAttachment(db, userId, {
+    conversationId: input.conversationId ?? null,
+    storagePath,
+    mimeType: input.mimeType,
+    sizeBytes: input.bytes.length,
+    sha256: input.sha256 ?? null,
+    ttlMinutes: input.ttlMinutes,
+    now: input.now,
+  });
   try {
-    return await registerTemporaryAttachment(db, userId, {
-      conversationId: input.conversationId ?? null,
-      storagePath,
-      mimeType: input.mimeType,
-      sizeBytes: input.bytes.length,
-      sha256: input.sha256 ?? null,
-      ttlMinutes: input.ttlMinutes,
-      now: input.now,
-    });
+    const uploaded = await db.storage
+      .from("receipts")
+      .upload(storagePath, input.bytes, {
+        contentType: input.mimeType,
+        upsert: false,
+      });
+    unwrap(uploaded, "guardar comprovante no bucket privado");
   } catch (error) {
-    // Registro falhou: apaga o objeto já subido. Duas tentativas; se
-    // as duas falharem, o erro original continua sendo o devolvido e
-    // quem chama registra a falha para nova limpeza.
+    // Upload falhou (o objeto pode ou não ter nascido): tenta apagar
+    // já, com uma nova tentativa. Se as duas remoções falharem, a
+    // linha registrada acima continua sendo o caminho durável de
+    // limpeza — marcar expirado acelera, e mesmo se essa marcação
+    // falhar a validade do temporário entrega a linha ao
+    // expireStale. O erro devolvido é o do upload.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const removal = await db.storage.from("receipts").remove([storagePath]);
         if (!removal.error) break;
       } catch {
-        // Tenta de novo abaixo; foto órfã não pode derrubar a resposta.
+        // Tenta de novo abaixo; a linha persistida cobre a falha total.
       }
+    }
+    try {
+      const now = new Date().toISOString();
+      await db
+        .from("bino_attachments")
+        .update({ status: "expired", expires_at: now, updated_at: now })
+        .eq("id", attachment.id)
+        .eq("user_id", userId)
+        .eq("status", "temporary")
+        .select("id");
+    } catch {
+      // Sem marcação, o temporário vence pela validade e o
+      // expireStale remove do mesmo jeito.
     }
     throw error;
   }
+  return attachment;
 }
 
 export async function linkAttachment(

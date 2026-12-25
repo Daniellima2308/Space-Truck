@@ -3010,5 +3010,12 @@ describe("PR 4B: fechar viagem, preservado e comprovante", () => {
         new BinoChatError("vinculo", "falha_vincular_comprovante"),
       ),
     ).toBe(false);
+    // Falha ao vincular depois de lançar é incerta/retry: o cartão
+    // fica sem Cancelar e só oferece tentar de novo.
+    expect(
+      isUncertainBinoProposalError(
+        new BinoChatError("vinculo", "falha_vincular_comprovante"),
+      ),
+    ).toBe(true);
   });
 });

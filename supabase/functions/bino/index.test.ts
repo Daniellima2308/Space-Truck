@@ -59,6 +59,7 @@ import {
   launchFlow,
   matchVehicleAnswer,
   openTripFlow,
+  parseCloseTripChoiceQuestion,
   parseVehicleChoiceQuestion,
   isTransientProviderStatus,
   MAX_AUDIO_BYTES,
@@ -2353,6 +2354,7 @@ Deno.test("desfazer: registro já apagado devolve ok (idempotente)", async () =>
   const restoreEnv = setSupabaseEnv();
   const { restore } = stubFetch({
     "expenses?": () => jsonOk([]),
+    "bino_attachments?": () => jsonOk([]),
   });
   try {
     const response = await handleUndoLaunch("token-de-teste", "usuario-1", {
@@ -7647,6 +7649,23 @@ Deno.test("fechar viagem: fluxo monta resumo e cartão com planejados nomeados",
     assert(flow.reply.includes("sem apagar nada"));
     assert(flow.summary.balance > 0);
   }
+  // Com km de chegada, o resumo mostra a distância que será salva
+  // (chegada − km inicial = 900), não a rodada até o odômetro velho
+  // (201.500 − 201.100 = 400).
+  const odometroVelho = closeTripData();
+  odometroVelho.vehicle = { ...odometroVelho.vehicle, current_km: 201500 };
+  odometroVelho.fuelings = [{ ...odometroVelho.fuelings[0], km_current: 201500 }];
+  const comChegada = closeTripFlow(
+    "fecha a viagem, km de chegada 202000",
+    odometroVelho,
+    odometroVelho.vehicle,
+    CLOSE_KEY,
+  );
+  assertEquals(comChegada.kind, "proposal");
+  if (comChegada.kind === "proposal") {
+    assertEquals(comChegada.summary.distanceKm, 900);
+    assertEquals(comChegada.summary.distanceSource, "rodada");
+  }
   // Sem frete não monta cartão; chegada menor que o maior km também não.
   const semFrete = { ...closeTripData(), freights: [] };
   assertEquals(
@@ -8041,7 +8060,7 @@ Deno.test("preservado: confirmar abertura devolve o cartão já na viagem nova",
       },
     },
     attachment_id: null,
-    expires_at: "2026-12-24T23:59:59.000Z",
+    expires_at: "2999-01-01T00:00:00.000Z",
     created_at: "2026-12-24T12:00:00.000Z",
   };
   const { restore } = stubFetch(canonicalHandlers(CLOSE_USER, {
@@ -8115,6 +8134,7 @@ function receiptHandlers(uploadOk: boolean): Record<string, FetchHandler> {
           JSON.stringify({ message: "storage fora do ar" }),
           { status: 500, headers: { "Content-Type": "application/json" } },
         ),
+    "storage/v1/object/receipts": () => jsonOk([]),
     "bino_attachments": (call) => {
       if (call.method === "POST") {
         return jsonOk({
@@ -8341,6 +8361,285 @@ Deno.test("comprovante: cancelar a proposta remove o objeto guardado", async () 
     );
     assert(removal !== undefined);
     assertEquals(removal.body.prefixes, [storagePath]);
+  } finally {
+    restore();
+    restoreService();
+    restoreEnv();
+  }
+});
+
+Deno.test("fechar viagem: duas abertas perguntam e a resposta monta o cartão da escolhida", async () => {
+  resetRateLimits();
+  const restoreEnv = setSupabaseEnv();
+  const volvoVehicle = "99999999-8888-4888-8888-888888888888";
+  const volvoTrip = "aaaaaaaa-8888-4888-8888-888888888888";
+  const { restore } = stubFetch({
+    "trips?": () =>
+      jsonOk([
+        {
+          id: volvoTrip,
+          vehicle_id: volvoVehicle,
+          status: "open",
+          estimated_distance: 700,
+          created_at: "2026-12-21T10:00:00Z",
+        },
+        {
+          id: CLOSE_TRIP,
+          vehicle_id: CLOSE_VEHICLE,
+          status: "open",
+          estimated_distance: 900,
+          created_at: "2026-12-20T10:00:00Z",
+        },
+      ]),
+    "vehicles?": () =>
+      jsonOk([
+        {
+          id: CLOSE_VEHICLE,
+          brand: "Scania",
+          model: "R450",
+          year: 2021,
+          current_km: 201900,
+        },
+        {
+          id: volvoVehicle,
+          brand: "Volvo",
+          model: "FH540",
+          year: 2022,
+          current_km: 150000,
+        },
+      ]),
+    "freights?": () =>
+      jsonOk([
+        {
+          id: CLOSE_ACTIVE,
+          status: "in_progress",
+          origin: "Osório",
+          destination: "São Paulo",
+          km_initial: 201100,
+          gross_value: 5000,
+          commission_value: 850,
+        },
+        {
+          id: CLOSE_PLANNED,
+          status: "planned",
+          origin: "São Paulo",
+          destination: "Curitiba",
+          gross_value: 2000,
+          commission_value: 340,
+        },
+      ]),
+    "expenses?": () => jsonOk([{ category: "pedagio", value: 85 }]),
+    "fuelings?": () =>
+      jsonOk([{
+        id: CLOSE_KEY,
+        station: "Posto Graal",
+        total_value: 600,
+        liters: 100,
+        km_current: 201900,
+      }]),
+    "personal_expenses?": () => jsonOk([]),
+  });
+  try {
+    const pergunta = await handleRequest(binoChatRequest(CLOSE_USER, {
+      role: "chat",
+      message: "fecha a viagem, km de chegada 202000",
+    }));
+    assertEquals(pergunta.status, 200);
+    const perguntaBody = await pergunta.json() as Record<string, unknown>;
+    assertEquals(perguntaBody.skillProposal, undefined);
+    const reply = String(perguntaBody.reply);
+    assert(reply.includes("Qual caminhão é o da viagem que você quer fechar?"));
+    assert(reply.includes("1) Volvo FH540 2022"));
+    assert(reply.includes("2) Scania R450 2021"));
+    const pending = parseCloseTripChoiceQuestion(reply);
+    assertEquals(pending?.labels, ["Volvo FH540 2022", "Scania R450 2021"]);
+    assertEquals(pending?.repeat, false);
+
+    // "Scania" sozinho não é intenção de fechar: é a resposta da
+    // escolha, e o km de chegada do pedido original atravessa.
+    const resposta = await handleRequest(binoChatRequest(CLOSE_USER, {
+      role: "chat",
+      message: "Scania",
+      history: [
+        { role: "user", text: "fecha a viagem, km de chegada 202000" },
+        { role: "bino", text: reply },
+      ],
+    }));
+    assertEquals(resposta.status, 200);
+    const body = await resposta.json() as Record<string, unknown>;
+    const skill = body.skillProposal as Record<string, unknown>;
+    assertEquals(skill.name, "fechar_viagem");
+    assertEquals(skill.tripId, CLOSE_TRIP);
+    assertEquals(skill.arrivalKm, 202000);
+    assert(body.summary !== undefined);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+function preservedOpenRow(
+  overrides: Record<string, unknown>,
+): Record<string, unknown> {
+  const launchKey = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  return {
+    id: "99999999-9999-4999-8999-999999999999",
+    user_id: CLOSE_USER,
+    conversation_id: CLOSE_CONVERSATION,
+    channel: "app",
+    action_type: "gerir_viagem",
+    status: "pending",
+    idempotency_key: CLOSE_KEY,
+    payload: {
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: CLOSE_KEY,
+        vehicleId: CLOSE_VEHICLE,
+        vehicleLabel: "Scania R450 2021",
+      },
+      preservedLaunch: {
+        proposal: {
+          kind: "despesa",
+          idempotencyKey: launchKey,
+          tripId: "00000000-0000-4000-8000-000000000000",
+          tripLabel: "Viagem nova",
+          value: 85,
+          category: "alimentacao",
+          date: "2026-12-24",
+        },
+      },
+    },
+    attachment_id: null,
+    expires_at: "2999-01-01T00:00:00.000Z",
+    created_at: "2026-12-24T12:00:00.000Z",
+    ...overrides,
+  };
+}
+
+async function confirmOpenWithPreserved(
+  pendingRow: Record<string, unknown>,
+  outcome: string,
+): Promise<Record<string, unknown>> {
+  const restoreEnv = setSupabaseEnv();
+  const restoreService = setServiceEnv();
+  const { restore } = stubFetch(canonicalHandlers(CLOSE_USER, {
+    "bino_pending_actions": (call) =>
+      call.method === "POST"
+        ? jsonOk({ ...pendingRow, idempotency_key: call.body.idempotency_key })
+        : jsonOk(pendingRow),
+    "rpc/bino_open_trip": () => jsonOk({ outcome }),
+    "bino_action_log": () => jsonOk([]),
+    "vehicles?": () =>
+      jsonOk([{
+        id: CLOSE_VEHICLE,
+        brand: "Scania",
+        model: "R450",
+        year: 2021,
+      }]),
+  }));
+  try {
+    const response = await handleConfirmSkill("token-de-teste", CLOSE_USER, {
+      skillProposal: {
+        name: "abrir_viagem",
+        idempotencyKey: CLOSE_KEY,
+        vehicleId: CLOSE_VEHICLE,
+        vehicleLabel: "Scania R450 2021",
+      },
+    });
+    assertEquals(response.status, 200);
+    return await response.json() as Record<string, unknown>;
+  } finally {
+    restore();
+    restoreService();
+    restoreEnv();
+  }
+}
+
+Deno.test("preservado: pendente vencido não ressuscita em abertura nova", async () => {
+  const body = await confirmOpenWithPreserved(
+    preservedOpenRow({ expires_at: "2020-01-01T00:00:00.000Z" }),
+    "inserted",
+  );
+  // A viagem abre, mas o lançamento guardado vencido não volta e a
+  // perda é avisada, nunca silenciosa.
+  assertEquals(body.ok, true);
+  assertEquals(body.proposal, undefined);
+  assertEquals(body.preservedLost, true);
+});
+
+Deno.test("preservado: already_saved recupera mesmo com prazo vencido", async () => {
+  // A abertura já tinha gravado e a resposta se perdeu; o prazo
+  // venceu entre confirmar e repetir. A recuperação não perde o
+  // preservado.
+  const vencido = await confirmOpenWithPreserved(
+    preservedOpenRow({ expires_at: "2020-01-01T00:00:00.000Z" }),
+    "already_saved",
+  );
+  assertEquals(vencido.alreadySaved, true);
+  assertEquals(
+    (vencido.proposal as Record<string, unknown>).tripId,
+    CLOSE_KEY,
+  );
+  assertEquals(vencido.preservedLost, undefined);
+
+  // Cartão já confirmed também atravessa o vencimento na repetição.
+  const confirmado = await confirmOpenWithPreserved(
+    preservedOpenRow({
+      status: "confirmed",
+      expires_at: "2020-01-01T00:00:00.000Z",
+    }),
+    "already_saved",
+  );
+  assertEquals(
+    (confirmado.proposal as Record<string, unknown>).tripId,
+    CLOSE_KEY,
+  );
+});
+
+Deno.test("comprovante: desfazer só reporta sucesso com o anexo vencido", async () => {
+  const restoreEnv = setSupabaseEnv();
+  const restoreService = setServiceEnv();
+  let patchAttempts = 0;
+  let deleteCalls = 0;
+  const { calls, restore } = stubFetch(canonicalHandlers(CLOSE_USER, {
+    "expenses?": () => {
+      deleteCalls += 1;
+      return jsonOk(deleteCalls === 1 ? [{ id: CLOSE_KEY }] : []);
+    },
+    "bino_attachments": () => {
+      patchAttempts += 1;
+      // As duas tentativas do primeiro desfazer falham; o vinculado
+      // com expires_at NULL não pode ficar invisível ao expireStale
+      // atrás de um sucesso fingido.
+      return patchAttempts <= 2
+        ? new Response(JSON.stringify({ message: "update falhou" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        })
+        : jsonOk([{ id: CLOSE_ATTACHMENT }]);
+    },
+    "bino_action_log": () => jsonOk([]),
+  }));
+  try {
+    const primeiro = await handleUndoLaunch("token-de-teste", CLOSE_USER, {
+      record: { table: "expenses", id: CLOSE_KEY },
+    });
+    assertEquals(primeiro.status, 502);
+    assertEquals(patchAttempts, 2);
+
+    // Tentar de novo cai no caminho idempotente e vence o anexo
+    // antes de reportar o desfazer.
+    const segundo = await handleUndoLaunch("token-de-teste", CLOSE_USER, {
+      record: { table: "expenses", id: CLOSE_KEY },
+    });
+    assertEquals(segundo.status, 200);
+    assertEquals(await segundo.json(), { ok: true, alreadyUndone: true });
+    assertEquals(patchAttempts, 3);
+    const patch = calls.filter((call) =>
+      call.url.includes("bino_attachments") && call.method === "PATCH"
+    ).at(-1);
+    assertEquals(patch?.body.status, "expired");
+    assert(typeof patch?.body.expires_at === "string");
   } finally {
     restore();
     restoreService();

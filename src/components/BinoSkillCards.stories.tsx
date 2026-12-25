@@ -58,6 +58,7 @@ function SkillDemo({ initial }: { initial: BinoChatMessage }) {
   const [undoing, setUndoing] = useState(false);
   return (
     <Bubble text={message.text}>
+      {message.summary && <BinoSummaryCard summary={message.summary} />}
       <BinoSkillCard
         message={message}
         undoing={undoing}
@@ -167,6 +168,9 @@ const closeMessage: BinoChatMessage = {
     activeFreightLabel: "Osório → São Paulo",
   },
   proposalStatus: "pendente",
+  // O texto promete o resumo final aí embaixo: a story mostra o
+  // resumo junto do cartão, igual à conversa real.
+  summary: summaryComMedia,
 };
 
 export const FecharViagemPendente: Story = {

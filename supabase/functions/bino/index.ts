@@ -3616,7 +3616,7 @@ export async function handleUndoLaunch(
     const removed = Array.isArray(deleted.data) ? deleted.data : [];
     // Comprovante vinculado a este lançamento não sobrevive ao
     // desfazer: vence e o objeto sai do bucket privado.
-    await expireLinkedAttachment(userId, table as RecordTable, id);
+    await expireLinkedAttachment(token, userId, table as RecordTable, id);
     if (removed.length === 0) {
       // Desfazer é idempotente: registro que já não existe para o
       // usuário (apagado na viagem, ou desfazer repetido) já está
@@ -4380,6 +4380,9 @@ export function vehicleLabel(vehicle: BinoVehicleRow): string {
 
 const VEHICLE_CHOICE_HEADER = "Qual caminhão vai nessa viagem?";
 const VEHICLE_CHOICE_REPEAT = "Não peguei qual caminhão.";
+const CLOSE_TRIP_CHOICE_HEADER =
+  "Qual caminhão é o da viagem que você quer fechar?";
+const CLOSE_TRIP_CHOICE_REPEAT = "Não peguei qual viagem fechar.";
 
 function vehicleChoiceQuestion(
   free: BinoVehicleRow[],
@@ -4391,6 +4394,24 @@ function vehicleChoiceQuestion(
   return repeat
     ? `${VEHICLE_CHOICE_REPEAT} Me fala o número ou o nome:\n${list}`
     : `${VEHICLE_CHOICE_HEADER}\n${list}\nMe fala o número ou o nome dele.`;
+}
+
+/**
+ * Pergunta de escolha do fechamento com mais de uma viagem aberta:
+ * mesmo formato da escolha de abertura (lista numerada na própria
+ * fala), cabeçalho próprio para a resposta ("Scania", "a segunda")
+ * ser reconhecida como continuação do fechamento, e não como fala
+ * solta para o cérebro.
+ */
+export function closeTripChoiceQuestion(
+  labels: string[],
+  repeat: boolean,
+): string {
+  const list = labels.map((label, index) => `${index + 1}) ${label}`)
+    .join("\n");
+  return repeat
+    ? `${CLOSE_TRIP_CHOICE_REPEAT} Me fala o número ou o nome do caminhão:\n${list}`
+    : `Você tem ${labels.length} viagens abertas e eu não vou fechar a errada. ${CLOSE_TRIP_CHOICE_HEADER} Me fala o número ou o nome dele:\n${list}`;
 }
 
 export interface VehicleChoiceQuestion {
@@ -4405,11 +4426,13 @@ export interface VehicleChoiceQuestion {
  * sem guardar nada novo no servidor. A lista numerada na própria fala
  * do Bino é a fonte do que foi oferecido.
  */
-export function parseVehicleChoiceQuestion(
+function parseChoiceQuestion(
   text: string,
+  header: string,
+  repeatHeader: string,
 ): VehicleChoiceQuestion | null {
-  const repeat = text.includes(VEHICLE_CHOICE_REPEAT);
-  if (!repeat && !text.includes(VEHICLE_CHOICE_HEADER)) return null;
+  const repeat = text.includes(repeatHeader);
+  if (!repeat && !text.includes(header)) return null;
   const labels: string[] = [];
   for (const line of text.split("\n")) {
     const match = line.trim().match(/^(\d{1,2})\)\s+(.+)$/);
@@ -4419,6 +4442,27 @@ export function parseVehicleChoiceQuestion(
   }
   if (labels.length < 2) return null;
   return { labels, repeat };
+}
+
+export function parseVehicleChoiceQuestion(
+  text: string,
+): VehicleChoiceQuestion | null {
+  return parseChoiceQuestion(
+    text,
+    VEHICLE_CHOICE_HEADER,
+    VEHICLE_CHOICE_REPEAT,
+  );
+}
+
+/** Escolha de fechamento pendente, reconstruída da fala do Bino. */
+export function parseCloseTripChoiceQuestion(
+  text: string,
+): VehicleChoiceQuestion | null {
+  return parseChoiceQuestion(
+    text,
+    CLOSE_TRIP_CHOICE_HEADER,
+    CLOSE_TRIP_CHOICE_REPEAT,
+  );
 }
 
 const ORDINAL_WORDS: Record<string, number> = {
@@ -4729,9 +4773,26 @@ export function closeTripFlow(
   data: BinoUserData,
   vehicle: BinoVehicleRow | null,
   idempotencyKey?: string,
+  options?: {
+    /**
+     * Resposta da escolha de caminhão ("Scania"): a intenção de
+     * fechar veio na fala anterior, esta só escolhe a viagem. O km
+     * de chegada falado no pedido original atravessa em arrivalKm.
+     */
+    answeringChoice?: boolean;
+    arrivalKm?: number;
+  },
 ): CloseTripFlowResult {
-  if (!isCloseTripIntent(text)) return { kind: "none" };
-  const arrival = extractArrivalKm(text);
+  if (!options?.answeringChoice && !isCloseTripIntent(text)) {
+    return { kind: "none" };
+  }
+  const extracted = extractArrivalKm(text);
+  const arrival: ArrivalKmExtraction = extracted.ambiguous ||
+      extracted.km !== undefined
+    ? extracted
+    : options?.arrivalKm !== undefined
+    ? { km: options.arrivalKm }
+    : extracted;
   if (arrival.ambiguous) {
     return {
       kind: "question",
@@ -4764,14 +4825,31 @@ export function closeTripFlow(
     };
   }
   const vehicleKm = num(vehicle?.current_km);
-  const { maxKm } = tripKmCheckpoints(data.freights, data.fuelings, vehicleKm);
+  const { startKm, maxKm } = tripKmCheckpoints(
+    data.freights,
+    data.fuelings,
+    vehicleKm,
+  );
   if (arrival.km !== undefined && arrival.km < maxKm) {
     return {
       kind: "info",
       reply: `O km de chegada que você falou (${arrival.km.toLocaleString("pt-BR")} km) ficou abaixo do maior km já lançado nessa viagem (${maxKm.toLocaleString("pt-BR")} km), então não montei o fechamento. Confere o painel e me fala o km certo.`,
     };
   }
-  const summary = buildTripSummary(data);
+  const builtSummary = buildTripSummary(data);
+  // Com km de chegada, a distância que a confirmação salva é
+  // chegada − km inicial (a mesma conta do snapshot/finish_trip):
+  // o resumo final mostra essa, não a rodada até o odômetro velho.
+  // Sem km inicial conhecido, a confirmação mantém a distância
+  // anterior — e o resumo também.
+  const summary = builtSummary && arrival.km !== undefined &&
+      startKm !== null
+    ? {
+      ...builtSummary,
+      distanceKm: round2(Math.max(arrival.km - startKm, 0)),
+      distanceSource: "rodada" as const,
+    }
+    : builtSummary;
   if (!summary) {
     return {
       kind: "info",
@@ -4830,6 +4908,7 @@ export async function fetchCloseTripData(
   token: string,
   userId: string,
   text: string,
+  choice?: { labels: string[]; index: number; repeat: boolean },
 ): Promise<
   | { kind: "data"; data: BinoUserData; vehicle: BinoVehicleRow | null }
   | { kind: "question"; reply: string }
@@ -4860,26 +4939,48 @@ export async function fetchCloseTripData(
     };
   }
   let trip = openTrips[0];
-  if (openTrips.length > 1) {
-    const openVehicles = vehicles.filter((vehicle) =>
-      openTrips.some((open) => open.vehicle_id === vehicle.id)
-    );
-    const mentioned = mentionedVehicle(text, openVehicles);
-    const chosen = mentioned
-      ? openTrips.filter((open) => open.vehicle_id === mentioned.id)
-      : [];
-    if (chosen.length !== 1) {
-      const list = openTrips.map((open, index) => {
-        const vehicle = vehicles.find((item) => item.id === open.vehicle_id);
-        return `${index + 1}) ${vehicle ? vehicleLabel(vehicle) : "Caminhão cadastrado"}`;
-      }).join("\n");
-      return {
-        kind: "question",
-        reply:
-          `Você tem ${openTrips.length} viagens abertas e eu não vou fechar a errada. Qual caminhão é o da viagem que você quer fechar? Me fala o nome dele:\n${list}`,
-      };
+  if (openTrips.length > 1 || choice) {
+    const labels = openTrips.map((open) => {
+      const vehicle = vehicles.find((item) => item.id === open.vehicle_id);
+      return vehicle ? vehicleLabel(vehicle) : "Caminhão cadastrado";
+    });
+    if (choice) {
+      // Resposta da escolha pendente: o número/nome só vale para a
+      // lista que foi oferecida, na mesma ordem. Lista mudou (viagem
+      // fechou, outra abriu, caminhão trocou): pergunta de novo com
+      // a lista atual em vez de fechar a viagem errada.
+      const sameList = labels.length === choice.labels.length &&
+        labels.every((label, index) => label === choice.labels[index]);
+      if (!sameList || !openTrips[choice.index]) {
+        if (openTrips.length < 2) {
+          return {
+            kind: "question",
+            reply:
+              "A lista de viagens abertas mudou aqui pra mim. Me fala \"fecha a viagem\" de novo que eu monto o fechamento com o estado atual.",
+          };
+        }
+        return {
+          kind: "question",
+          reply: closeTripChoiceQuestion(labels, choice.repeat),
+        };
+      }
+      trip = openTrips[choice.index];
+    } else {
+      const openVehicles = vehicles.filter((vehicle) =>
+        openTrips.some((open) => open.vehicle_id === vehicle.id)
+      );
+      const mentioned = mentionedVehicle(text, openVehicles);
+      const chosen = mentioned
+        ? openTrips.filter((open) => open.vehicle_id === mentioned.id)
+        : [];
+      if (chosen.length !== 1) {
+        return {
+          kind: "question",
+          reply: closeTripChoiceQuestion(labels, false),
+        };
+      }
+      trip = chosen[0];
     }
-    trip = chosen[0];
   }
   const vehicle = vehicles.find((item) => item.id === trip.vehicle_id) ?? null;
   const tripId = encodeURIComponent(trip.id);
@@ -5118,35 +5219,59 @@ export function validateSkillProposalInput(
  * resposta se perdeu) e devolve o cartão final já na viagem nova,
  * registrando ele como pendente para o segundo toque. Nada grava
  * aqui: quem grava é a confirmação do cartão devolvido.
+ *
+ * Validade: pendente vencido não ressuscita o preservado numa
+ * abertura nova — quem decide é a confirmação, depois do resultado
+ * do RPC: abertura nova (inserted) com pendente vencido descarta e
+ * avisa preservedLost; recuperação de abertura já gravada
+ * (already_saved, ou cartão já confirmed) mantém o preservado mesmo
+ * se o prazo venceu entre confirmar e repetir, porque a viagem já
+ * abriu com ele guardado e a resposta é que se perdeu.
  */
 async function preservedLaunchForOpenCard(
   userId: string,
   proposal: BinoOpenTripProposal,
-): Promise<{ preserved: BinoPreservedLaunch | null; invalid: boolean }> {
+): Promise<{
+  preserved: BinoPreservedLaunch | null;
+  invalid: boolean;
+  expiredPending: boolean;
+}> {
   const db = canonicalDb();
-  if (!db) return { preserved: null, invalid: false };
+  if (!db) return { preserved: null, invalid: false, expiredPending: false };
   try {
     const pending = await getPendingActionByIdempotencyKey(
       db,
       userId,
       proposal.idempotencyKey,
     );
-    if (!pending) return { preserved: null, invalid: false };
-    const fromPayload = readPreservedLaunch(pending.payload);
+    if (!pending) {
+      return { preserved: null, invalid: false, expiredPending: false };
+    }
     const result = (pending as unknown as { result?: Record<string, unknown> })
       .result;
+    if (result?.preserved_discarded === true) {
+      // Descartado por vencimento numa abertura nova: a repetição
+      // não ressuscita o que já foi avisado como perdido.
+      return { preserved: null, invalid: false, expiredPending: false };
+    }
+    const fromPayload = readPreservedLaunch(pending.payload);
     const fromResult = result ? readPreservedLaunch(result) : null;
     const preserved = fromPayload ?? fromResult;
     const hadPreserved = Boolean(
       pending.payload?.preservedLaunch || result?.preservedLaunch,
     );
-    if (!preserved) return { preserved: null, invalid: hadPreserved };
+    if (!preserved) {
+      return { preserved: null, invalid: hadPreserved, expiredPending: false };
+    }
     if (pending.status !== "pending" && pending.status !== "confirmed") {
       // Cartão de abertura cancelado ou vencido não ressuscita o
       // lançamento preservado numa confirmação velha de outra aba.
-      return { preserved: null, invalid: false };
+      return { preserved: null, invalid: false, expiredPending: false };
     }
-    return { preserved, invalid: false };
+    const expiresAt = Date.parse(pending.expires_at ?? "");
+    const expiredPending = pending.status === "pending" &&
+      (!Number.isFinite(expiresAt) || expiresAt <= Date.now());
+    return { preserved, invalid: false, expiredPending };
   } catch (error) {
     logBino({
       user_id: userId,
@@ -5154,7 +5279,7 @@ async function preservedLaunchForOpenCard(
       reason: "lancamento_preservado_leitura_falhou",
       error: error instanceof Error ? error.name : "unknown",
     });
-    return { preserved: null, invalid: true };
+    return { preserved: null, invalid: true, expiredPending: false };
   }
 }
 
@@ -5686,6 +5811,13 @@ export async function handleConfirmSkill(
     }
 
     const alreadySaved = outcome === "already_saved";
+    // Pendente vencido só entrega o preservado na recuperação de
+    // abertura já gravada; abertura nova com cartão vencido abre a
+    // viagem, descarta o preservado e avisa que ele se perdeu.
+    const preservedExpired = preservedRead.expiredPending && !alreadySaved;
+    const preservedLaunch = preservedExpired
+      ? null
+      : preservedRead.preserved;
     // A viagem já abriu: o rótulo do log sai da linha real do
     // veículo (nunca do cartão), mas falha nessa leitura não pode
     // transformar sucesso gravado em erro — cai no resumo genérico.
@@ -5718,13 +5850,12 @@ export async function handleConfirmSkill(
       table: "trips",
       record_id: proposal.idempotencyKey,
       ...(alreadySaved ? { already_saved: true } : {}),
-      ...(preservedRead.preserved
-        ? { preservedLaunch: preservedRead.preserved }
-        : {}),
+      ...(preservedLaunch ? { preservedLaunch } : {}),
+      ...(preservedExpired ? { preserved_discarded: true } : {}),
     });
-    const materialized = preservedRead.preserved
+    const materialized = preservedLaunch
       ? materializePreservedLaunch(
-        preservedRead.preserved,
+        preservedLaunch,
         proposal.idempotencyKey,
         tripLabel,
       )
@@ -5746,7 +5877,9 @@ export async function handleConfirmSkill(
       ...(materialized?.batchProposal
         ? { batchProposal: materialized.batchProposal }
         : {}),
-      ...(preservedRead.invalid ? { preservedLost: true } : {}),
+      ...(preservedRead.invalid || preservedExpired
+        ? { preservedLost: true }
+        : {}),
     });
   } catch (error) {
     logBino({
@@ -7593,33 +7726,63 @@ async function expireStaleBestEffort(
 /**
  * Desfazer o lançamento também vence o comprovante vinculado a ele:
  * o objeto sai do bucket privado na limpeza seguinte, forçada aqui.
+ * O erro do update é conferido (o cliente devolve { error }, não
+ * lança): vinculado com expires_at NULL é invisível ao expireStale,
+ * então falha aqui repete uma vez e, persistindo, lança — o desfazer
+ * devolve erro tratável e o toque em tentar de novo cai no caminho
+ * idempotente, que tenta vencer o comprovante outra vez antes de
+ * reportar sucesso. Sem cliente canônico, confere pelo JWT do
+ * motorista se existe comprovante vinculado: sem anexo, o desfazer
+ * segue; com anexo (ou sem conseguir conferir), lança pelo mesmo
+ * motivo — sucesso só com caminho de limpeza garantido.
  */
 async function expireLinkedAttachment(
+  token: string,
   userId: string,
   table: RecordTable,
   recordId: string,
 ): Promise<void> {
   const db = canonicalDb();
-  if (!db) return;
-  try {
-    const now = new Date().toISOString();
-    await db
-      .from("bino_attachments")
-      .update({ status: "expired", expires_at: now, updated_at: now })
-      .eq("user_id", userId)
-      .eq("linked_table", table)
-      .eq("linked_id", recordId)
-      .eq("status", "linked")
-      .select("id");
-    await expireStaleBestEffort(db, true);
-  } catch (error) {
-    logBino({
-      user_id: userId,
-      decision: "error",
-      reason: "comprovante_desfazer_expiracao_falhou",
-      error: error instanceof Error ? error.name : "unknown",
-    });
+  if (!db) {
+    const linked = rows<{ id: string }>(
+      await postgrest(
+        `bino_attachments?select=id&user_id=eq.${encodeURIComponent(userId)}&linked_table=eq.${table}&linked_id=eq.${encodeURIComponent(recordId)}&status=eq.linked&limit=1`,
+        token,
+      ),
+    );
+    if (linked.length === 0) return;
+    throw new Error("comprovante vinculado sem caminho de limpeza");
   }
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const now = new Date().toISOString();
+      const result = await db
+        .from("bino_attachments")
+        .update({ status: "expired", expires_at: now, updated_at: now })
+        .eq("user_id", userId)
+        .eq("linked_table", table)
+        .eq("linked_id", recordId)
+        .eq("status", "linked")
+        .select("id");
+      if (!result.error) {
+        await expireStaleBestEffort(db, true);
+        return;
+      }
+      lastError = new Error(result.error.message);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  logBino({
+    user_id: userId,
+    decision: "error",
+    reason: "comprovante_desfazer_expiracao_falhou",
+    error: lastError instanceof Error ? lastError.name : "unknown",
+  });
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("vencer comprovante vinculado falhou");
 }
 
 async function detachPendingAttachment(
@@ -8981,6 +9144,9 @@ export async function handleRequest(req: Request): Promise<Response> {
     const pendingChoice = !image && !commandReply && lastBino
       ? parseVehicleChoiceQuestion(lastBino.text)
       : null;
+    const pendingCloseChoice = !image && !commandReply && lastBino
+      ? parseCloseTripChoiceQuestion(lastBino.text)
+      : null;
     const openIntent = !image && !commandReply &&
       isOpenTripIntent(sanitized.text);
     const closeIntent = !image && !commandReply && !openIntent &&
@@ -8989,9 +9155,59 @@ export async function handleRequest(req: Request): Promise<Response> {
       !closeIntent && isTripSummaryIntent(sanitized.text);
     const answeringChoice = pendingChoice !== null && !summaryIntent &&
       !closeIntent && !isLaunchIntent(sanitized.text);
-    if (closeIntent) {
+    // Resposta da escolha de fechamento ("Scania", "a segunda") não
+    // é intenção nova de fechar: é a continuação do pedido que gerou
+    // a pergunta. Intenção explícita nova (abrir, resumir, lançar)
+    // abandona a escolha, igual à de abertura.
+    const answeringCloseChoice = pendingCloseChoice !== null &&
+      !openIntent && !closeIntent && !summaryIntent &&
+      !isLaunchIntent(sanitized.text);
+    if (closeIntent || answeringCloseChoice) {
       try {
-        const fetched = await fetchCloseTripData(token, userId, sanitized.text);
+        let closeChoice:
+          | { labels: string[]; index: number; repeat: boolean }
+          | undefined;
+        let carriedArrivalKm: number | undefined;
+        if (answeringCloseChoice && pendingCloseChoice) {
+          if (
+            COLLECTION_CANCEL_PATTERN.test(normalizeForRules(sanitized.text))
+          ) {
+            return deterministic(
+              "Beleza, não fechei viagem nenhuma. Quando quiser, me fala que eu fecho com você.",
+            );
+          }
+          const index = matchVehicleAnswer(
+            sanitized.text,
+            pendingCloseChoice.labels,
+          );
+          if (index === null) {
+            return deterministic(
+              pendingCloseChoice.repeat
+                ? "Não consegui pegar qual viagem é. Quando quiser, me fala \"fecha a viagem\" que eu te mostro as opções de novo."
+                : closeTripChoiceQuestion(pendingCloseChoice.labels, true),
+            );
+          }
+          closeChoice = {
+            labels: pendingCloseChoice.labels,
+            index,
+            repeat: pendingCloseChoice.repeat,
+          };
+          // Km de chegada falado no pedido original atravessa a
+          // escolha; km falado na própria resposta manda mais.
+          const originalRequest = [...sanitizedHistory].reverse().find(
+            (message) =>
+              message.role === "user" && isCloseTripIntent(message.text),
+          );
+          carriedArrivalKm = originalRequest
+            ? extractArrivalKm(originalRequest.text).km
+            : undefined;
+        }
+        const fetched = await fetchCloseTripData(
+          token,
+          userId,
+          sanitized.text,
+          closeChoice,
+        );
         if (fetched.kind === "question") {
           return deterministic(fetched.reply);
         }
@@ -8999,6 +9215,10 @@ export async function handleRequest(req: Request): Promise<Response> {
           sanitized.text,
           fetched.data,
           fetched.vehicle,
+          undefined,
+          answeringCloseChoice
+            ? { answeringChoice: true, arrivalKm: carriedArrivalKm }
+            : undefined,
         );
         if (closeFlow.kind !== "none") {
           const prefix = collectingLaunch

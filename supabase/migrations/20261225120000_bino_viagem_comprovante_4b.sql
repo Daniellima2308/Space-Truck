@@ -5,18 +5,29 @@
 -- cria a reabertura transacional que restaura esse estado.
 --
 -- Segurança:
--- * Snapshot com RLS rígido: o cliente autenticado só lê o próprio e
---   só pode marcar reopened_at/updated_at (colunas do desfazer).
---   Quem grava o snapshot é a Edge Function com service_role, depois
---   de validar o JWT; o cliente não insere nem altera os valores
---   que o desfazer restaura.
--- * bino_reopen_trip é SECURITY INVOKER, grant só para authenticated:
---   roda com o JWT do motorista e a RLS manda em todas as tabelas.
--- * As travas de DML direto (fatia 4 da #245) continuam valendo: a
---   única exceção nova é a transição finished -> open e a volta do
---   odômetro dentro da transação do bino_reopen_trip, identificada
---   por configuração local da transação que o cliente não consegue
---   definir pelo PostgREST. UPDATE direto continua recusado.
+-- * Snapshot com RLS rígido: o cliente autenticado só lê o próprio.
+--   Nenhum UPDATE direto do cliente — marcar reopened_at por fora
+--   faria o desfazer devolver already_undone sem restaurar nada.
+--   Quem grava o snapshot é a Edge Function com service_role,
+--   depois de validar o JWT; quem marca reopened_at é só a RPC de
+--   reabertura, na mesma transação que restaura viagem, odômetro
+--   e frete ativo.
+-- * bino_reopen_trip é SECURITY DEFINER dona da role restrita
+--   st245_finish_writer (mesmo padrão do finish_trip): sem login,
+--   sem BYPASSRLS, grants só nas colunas que a reabertura lê e
+--   escreve e policies próprias amarradas ao uid do JWT pelo
+--   helper private.current_auth_uid(). Grant de execução só para
+--   authenticated.
+-- * As travas de DML direto (fatia 4 da #245) continuam valendo
+--   sem exceção nova: elas barram authenticated/anon e a RPC roda
+--   como a role restrita, igual ao finish_trip. UPDATE direto do
+--   cliente continua recusado.
+-- * Sob lock (veículo, viagem, fretes, snapshot — mesma ordem do
+--   finish_trip), a reabertura confere viagem, distância,
+--   odômetro e o conjunto de fretes contra o snapshot: planejados
+--   exatamente os mesmos ainda planejados, ativo concluído e
+--   nenhum frete em andamento novo. Divergiu, devolve conflict
+--   antes de qualquer UPDATE.
 --
 -- Idempotente: IF NOT EXISTS / CREATE OR REPLACE / DROP POLICY IF
 -- EXISTS. Aplicar a migration antes de publicar a função bino nova.
@@ -61,8 +72,6 @@ ALTER TABLE public.bino_trip_close_snapshots ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON TABLE public.bino_trip_close_snapshots
   FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON TABLE public.bino_trip_close_snapshots TO authenticated;
-GRANT UPDATE (reopened_at, updated_at)
-  ON TABLE public.bino_trip_close_snapshots TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON TABLE public.bino_trip_close_snapshots TO service_role;
 
@@ -72,74 +81,38 @@ CREATE POLICY "bino_trip_close_snapshots_select_own"
   ON public.bino_trip_close_snapshots FOR SELECT TO authenticated
   USING ((select auth.uid()) = user_id);
 
+-- Sem policy nem grant de UPDATE para authenticated: se uma versão
+-- anterior desta migration tiver criado a policy, ela sai aqui.
 DROP POLICY IF EXISTS "bino_trip_close_snapshots_update_own"
   ON public.bino_trip_close_snapshots;
-CREATE POLICY "bino_trip_close_snapshots_update_own"
-  ON public.bino_trip_close_snapshots FOR UPDATE TO authenticated
-  USING ((select auth.uid()) = user_id)
-  WITH CHECK ((select auth.uid()) = user_id);
 
--- Exceção escopada nas travas de DML direto: só a transação do
--- bino_reopen_trip, que define a configuração local depois de
--- validar o snapshot, consegue reabrir a viagem e voltar o
--- odômetro. Qualquer outro UPDATE de authenticated continua
--- recusado exatamente como antes.
-CREATE OR REPLACE FUNCTION private.st245_block_direct_trip_finish()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-BEGIN
-  IF current_user IN ('authenticated', 'anon')
-     AND OLD.status = 'finished'
-     AND NEW.status = 'open'
-     AND NEW.finished_at IS NULL
-     AND NEW.st245_revision = OLD.st245_revision + 1
-     AND pg_catalog.current_setting('bino.reopen_trip_id', true)
-       = OLD.id::text THEN
-    RETURN NEW;
-  END IF;
-  IF current_user IN ('authenticated', 'anon')
-     AND (
-       (NEW.status = 'finished' AND OLD.status IS DISTINCT FROM 'finished')
-       OR NEW.finished_at IS DISTINCT FROM OLD.finished_at
-       OR NEW.st245_revision IS DISTINCT FROM OLD.st245_revision
-     ) THEN
-    RAISE EXCEPTION 'trip_finish_requires_rpc'
-      USING ERRCODE = '42501';
-  END IF;
-  RETURN NEW;
-END;
-$$;
+-- Caminho privilegiado estreito da reabertura: a role restrita do
+-- finish_trip lê só as colunas do snapshot que a RPC confere e
+-- escreve só reopened_at/updated_at, sempre na linha do dono do
+-- JWT. Nas tabelas da viagem ela já tem os grants e policies do
+-- finish_trip; falta só ler finished_at da viagem para conferir
+-- que o encerramento é o deste snapshot.
+GRANT SELECT (
+  user_id, operation_id, trip_id, vehicle_id, previous_vehicle_km,
+  arrival_km, previous_trip_distance, final_trip_distance,
+  active_freight_id, planned_freight_ids, finished_at, reopened_at
+) ON TABLE public.bino_trip_close_snapshots TO st245_finish_writer;
+GRANT UPDATE (reopened_at, updated_at)
+  ON TABLE public.bino_trip_close_snapshots TO st245_finish_writer;
+GRANT SELECT (finished_at) ON public.trips TO st245_finish_writer;
 
-CREATE OR REPLACE FUNCTION private.st245_block_direct_odometer_update()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = ''
-AS $$
-BEGIN
-  IF current_user IN ('authenticated', 'anon')
-     AND NEW.st245_revision = OLD.st245_revision + 1
-     AND pg_catalog.current_setting('bino.reopen_vehicle_id', true)
-       = OLD.id::text THEN
-    RETURN NEW;
-  END IF;
-  IF current_user IN ('authenticated', 'anon')
-     AND (
-       NEW.current_km IS DISTINCT FROM OLD.current_km
-       OR NEW.st245_revision IS DISTINCT FROM OLD.st245_revision
-     ) THEN
-    RAISE EXCEPTION 'odometer_update_requires_rpc'
-      USING ERRCODE = '42501';
-  END IF;
-  RETURN NEW;
-END;
-$$;
+DROP POLICY IF EXISTS "bino_reopen_writer_select_snapshots"
+  ON public.bino_trip_close_snapshots;
+CREATE POLICY "bino_reopen_writer_select_snapshots"
+  ON public.bino_trip_close_snapshots FOR SELECT TO st245_finish_writer
+  USING (private.current_auth_uid() = user_id);
 
-REVOKE ALL ON FUNCTION private.st245_block_direct_trip_finish()
-  FROM PUBLIC, anon, authenticated, service_role;
-REVOKE ALL ON FUNCTION private.st245_block_direct_odometer_update()
-  FROM PUBLIC, anon, authenticated, service_role;
+DROP POLICY IF EXISTS "bino_reopen_writer_update_snapshots"
+  ON public.bino_trip_close_snapshots;
+CREATE POLICY "bino_reopen_writer_update_snapshots"
+  ON public.bino_trip_close_snapshots FOR UPDATE TO st245_finish_writer
+  USING (private.current_auth_uid() = user_id)
+  WITH CHECK (private.current_auth_uid() = user_id);
 
 -- Desfazer o fechamento: restaura viagem aberta, km anterior do
 -- veículo, distância anterior e frete ativo, só se nada mudou desde
@@ -150,15 +123,17 @@ CREATE OR REPLACE FUNCTION public.bino_reopen_trip(
 )
 RETURNS jsonb
 LANGUAGE plpgsql
-SECURITY INVOKER
-SET search_path = ''
+SECURITY DEFINER
+SET search_path = pg_catalog
 AS $$
 DECLARE
-  v_uid uuid := (SELECT auth.uid());
-  v_snapshot public.bino_trip_close_snapshots%ROWTYPE;
-  v_vehicle public.vehicles%ROWTYPE;
-  v_trip public.trips%ROWTYPE;
+  v_uid uuid := private.current_auth_uid();
+  v_snapshot record;
+  v_vehicle record;
+  v_trip record;
   v_active_status text;
+  v_current_planned uuid[];
+  v_expected_planned uuid[];
 BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'nao_autenticado' USING ERRCODE = '42501';
@@ -167,7 +142,7 @@ BEGIN
     RAISE EXCEPTION 'pedido_invalido' USING ERRCODE = '22023';
   END IF;
 
-  SELECT s.* INTO v_snapshot
+  SELECT s.trip_id, s.vehicle_id, s.reopened_at INTO v_snapshot
   FROM public.bino_trip_close_snapshots AS s
   WHERE s.user_id = v_uid AND s.operation_id = p_operation_id;
 
@@ -182,7 +157,8 @@ BEGIN
   END IF;
 
   -- Mesma ordem de locks do finish_trip: veículo, viagem, fretes.
-  SELECT v.* INTO v_vehicle
+  -- Só colunas com grant para a role restrita entram nos SELECTs.
+  SELECT v.id, v.current_km INTO v_vehicle
   FROM public.vehicles AS v
   WHERE v.id = v_snapshot.vehicle_id AND v.user_id = v_uid
   FOR UPDATE;
@@ -191,7 +167,8 @@ BEGIN
     RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
   END IF;
 
-  SELECT t.* INTO v_trip
+  SELECT t.id, t.vehicle_id, t.status, t.finished_at,
+         t.estimated_distance INTO v_trip
   FROM public.trips AS t
   WHERE t.id = v_snapshot.trip_id AND t.user_id = v_uid
   FOR UPDATE;
@@ -208,16 +185,28 @@ BEGIN
 
   -- Relê o snapshot travado: desfazer simultâneo espera aqui e
   -- enxerga o reopened_at do primeiro, sem restaurar duas vezes.
-  SELECT s.* INTO v_snapshot
+  SELECT s.user_id, s.operation_id, s.trip_id, s.vehicle_id,
+         s.previous_vehicle_km, s.arrival_km,
+         s.previous_trip_distance, s.final_trip_distance,
+         s.active_freight_id, s.planned_freight_ids,
+         s.finished_at, s.reopened_at
+    INTO v_snapshot
   FROM public.bino_trip_close_snapshots AS s
   WHERE s.user_id = v_uid AND s.operation_id = p_operation_id
   FOR UPDATE;
 
+  IF NOT FOUND THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
+  END IF;
   IF v_snapshot.reopened_at IS NOT NULL THEN
     RETURN pg_catalog.jsonb_build_object(
       'outcome', 'already_undone',
       'trip_id', v_snapshot.trip_id
     );
+  END IF;
+  IF v_trip.vehicle_id IS DISTINCT FROM v_snapshot.vehicle_id
+     OR v_vehicle.id IS DISTINCT FROM v_snapshot.vehicle_id THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
   END IF;
 
   IF EXISTS (
@@ -233,17 +222,57 @@ BEGIN
   -- Nada pode ter mudado desde o fechamento: viagem encerrada neste
   -- fechamento, distância final dele e odômetro no km de chegada
   -- (ou no anterior, quando não houve km de chegada). Mudou, recusa
-  -- sem tocar em número nenhum.
+  -- sem tocar em número nenhum. COALESCE é expressão SQL, sem
+  -- qualificação de schema.
   IF v_trip.status IS DISTINCT FROM 'finished'
      OR v_trip.finished_at IS DISTINCT FROM v_snapshot.finished_at
      OR v_trip.estimated_distance IS DISTINCT FROM v_snapshot.final_trip_distance
      OR v_vehicle.current_km IS DISTINCT FROM
-       pg_catalog.coalesce(v_snapshot.arrival_km, v_snapshot.previous_vehicle_km)
+       COALESCE(v_snapshot.arrival_km, v_snapshot.previous_vehicle_km)
   THEN
     RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
   END IF;
 
+  -- Fretes conferidos sob o lock, antes de qualquer UPDATE: os
+  -- planejados de agora são exatamente os do snapshot, ainda
+  -- planejados; nenhum frete em andamento surgiu depois do
+  -- fechamento; e o ativo do fechamento continua concluído nesta
+  -- viagem. Novo, removido ou com estado trocado: conflict seco,
+  -- sem restaurar por cima da mudança.
+  SELECT COALESCE(
+           pg_catalog.array_agg(f.id ORDER BY f.id),
+           ARRAY[]::uuid[]
+         )
+    INTO v_current_planned
+  FROM public.freights AS f
+  WHERE f.trip_id = v_snapshot.trip_id
+    AND f.user_id = v_uid
+    AND f.status = 'planned';
+
+  SELECT COALESCE(
+           pg_catalog.array_agg(planned_id ORDER BY planned_id),
+           ARRAY[]::uuid[]
+         )
+    INTO v_expected_planned
+  FROM pg_catalog.unnest(v_snapshot.planned_freight_ids) AS planned_id;
+
+  IF v_current_planned IS DISTINCT FROM v_expected_planned THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.freights AS f
+    WHERE f.trip_id = v_snapshot.trip_id
+      AND f.user_id = v_uid
+      AND f.status = 'in_progress'
+  ) THEN
+    RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
+  END IF;
+
   IF v_snapshot.active_freight_id IS NOT NULL THEN
+    IF v_snapshot.active_freight_id = ANY (v_snapshot.planned_freight_ids) THEN
+      RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
+    END IF;
     SELECT f.status INTO v_active_status
     FROM public.freights AS f
     WHERE f.id = v_snapshot.active_freight_id
@@ -254,16 +283,6 @@ BEGIN
       RETURN pg_catalog.jsonb_build_object('outcome', 'conflict');
     END IF;
   END IF;
-
-  PERFORM pg_catalog.set_config(
-    'bino.reopen_operation_id', p_operation_id::text, true
-  );
-  PERFORM pg_catalog.set_config(
-    'bino.reopen_trip_id', v_snapshot.trip_id::text, true
-  );
-  PERFORM pg_catalog.set_config(
-    'bino.reopen_vehicle_id', v_snapshot.vehicle_id::text, true
-  );
 
   IF v_snapshot.active_freight_id IS NOT NULL THEN
     UPDATE public.freights
@@ -303,6 +322,19 @@ BEGIN
 END;
 $$;
 
+-- Transferência controlada do ownership para a role sem login e
+-- sem BYPASSRLS, igual ao finish_trip: a função roda como ela e
+-- só authenticated executa.
+GRANT CREATE ON SCHEMA public TO st245_finish_writer;
+GRANT st245_finish_writer TO CURRENT_USER WITH SET TRUE;
+ALTER FUNCTION public.bino_reopen_trip(uuid)
+  OWNER TO st245_finish_writer;
+
+SET ROLE st245_finish_writer;
 REVOKE ALL ON FUNCTION public.bino_reopen_trip(uuid)
-  FROM PUBLIC, anon, service_role;
+  FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.bino_reopen_trip(uuid) TO authenticated;
+RESET ROLE;
+
+REVOKE CREATE ON SCHEMA public FROM st245_finish_writer;
+REVOKE st245_finish_writer FROM CURRENT_USER;
