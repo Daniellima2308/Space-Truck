@@ -148,6 +148,13 @@ export function applyRules(text: string): RuleDecision {
 // coloque dado de outro usuário no prompt (Fase 1 não busca dado nenhum).
 
 const CPF_FORMATADO = /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g;
+// CNPJ do posto e chave NFC-e: identidade do posto é metadado do
+// abastecimento, nunca contexto do modelo, histórico ou log. A
+// extração determinística acontece antes da sanitização.
+const CNPJ_FORMATADO = /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g;
+const CNPJ_ROTULADO = /\bcnpj\b[^\d]{0,12}\d{14}\b/gi;
+const CHAVE_NFCE = /\b\d{44}\b/g;
+const CHAVE_NFCE_BLOCOS = /\b(?:\d{4} ){10}\d{4}\b/g;
 const PLACA_MERCOSUL = /\b[A-Za-z]{3}-?\d[A-Za-z]\d{2}\b/g;
 const PLACA_ANTIGA = /\b[A-Za-z]{3}-?\d{4}\b/g;
 // Placa falada com espaço ("ABC 1234", "ABC 1D23"): só mascara com
@@ -281,6 +288,10 @@ export function sanitizeText(text: string): SanitizeResult {
   // dígitos pode sair com o rótulo "CPF" — ele continua mascarado, que é o
   // que importa para a privacidade.
   mask(EMAIL, "e-mail", "[e-mail removido]");
+  mask(CHAVE_NFCE_BLOCOS, "chave NFC-e", "[chave removida]");
+  mask(CHAVE_NFCE, "chave NFC-e", "[chave removida]");
+  mask(CNPJ_FORMATADO, "CNPJ", "[CNPJ removido]");
+  mask(CNPJ_ROTULADO, "CNPJ", "CNPJ [CNPJ removido]");
   mask(CPF_FORMATADO, "CPF", "[CPF removido]");
   mask(CPF_SO_DIGITOS, "CPF", "[CPF removido]");
   mask(PLACA_MERCOSUL, "placa", "[placa removida]");

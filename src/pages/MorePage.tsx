@@ -58,21 +58,50 @@ export default function MorePage() {
       });
   }, [user]);
 
+  const [stationActionBusy, setStationActionBusy] = useState(false);
+
   const handleStationMappingToggle = async (enabled: boolean) => {
-    if (!user) return;
+    if (!user || stationActionBusy) return;
+    setStationActionBusy(true);
     setProfile((current) => ({ ...current, station_mapping_enabled: enabled }));
-    const { error } = await supabase
-      .from("profiles")
-      .update({ station_mapping_enabled: enabled })
-      .eq("user_id", user.id);
+    // Desligar revoga o compartilhamento no servidor: interrompe
+    // os próximos registros e tira os anteriores da base de
+    // postos. Ligar é só o opt-in no perfil.
+    const { error } = enabled
+      ? await supabase
+        .from("profiles")
+        .update({ station_mapping_enabled: true })
+        .eq("user_id", user.id)
+      : await supabase.rpc("bino_revoke_station_sharing");
+    setStationActionBusy(false);
     if (error) {
       setProfile((current) => ({ ...current, station_mapping_enabled: !enabled }));
       toast({
         title: "Não consegui salvar agora",
-        description: "Tenta de novo em alguns minutos.",
+        description: "Você pode tentar de novo em alguns minutos.",
         variant: "destructive",
       });
     }
+  };
+
+  const handleDeleteStationLocations = async () => {
+    if (!user || stationActionBusy) return;
+    setStationActionBusy(true);
+    const { error } = await supabase.rpc("bino_delete_station_locations");
+    setStationActionBusy(false);
+    toast(
+      error
+        ? {
+          title: "Não consegui apagar agora",
+          description: "Você pode tentar de novo em alguns minutos.",
+          variant: "destructive" as const,
+        }
+        : {
+          title: "Localização apagada",
+          description:
+            "Você apagou a localização guardada dos postos. Os seus abastecimentos continuam como estavam.",
+        },
+    );
   };
 
   const handleChangePassword = async () => {
@@ -199,8 +228,22 @@ export default function MorePage() {
             <Switch
               checked={profile.station_mapping_enabled}
               onCheckedChange={handleStationMappingToggle}
+              disabled={stationActionBusy}
               aria-label="Ajudar a mapear postos e preços de forma anônima"
             />
+          </div>
+          <div className="px-4 pb-3.5">
+            <p className="text-[10px] text-muted-foreground/70 leading-tight">
+              Você pode apagar a localização que já foi guardada quando quiser. Desligar a chave também tira os registros anteriores da base de postos.
+            </p>
+            <button
+              type="button"
+              onClick={handleDeleteStationLocations}
+              disabled={stationActionBusy}
+              className="mt-2 min-h-11 rounded-xl border border-border px-3 text-xs font-semibold disabled:opacity-50"
+            >
+              Apagar localização guardada dos postos
+            </button>
           </div>
         </SectionBlock>
 

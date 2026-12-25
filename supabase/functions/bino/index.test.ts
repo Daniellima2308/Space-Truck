@@ -105,6 +105,9 @@ import {
   validateBatchRecordsInput,
   validateProposalInput,
   validateSkillProposalInput,
+  attachStationIdentityToProposals,
+  materializePreservedLaunch,
+  preservedFromProposals,
 } from "./index.ts";
 import { buildLiveContextSnapshot } from "../_shared/bino/context.ts";
 
@@ -8645,4 +8648,125 @@ Deno.test("comprovante: desfazer só reporta sucesso com o anexo vencido", async
     restoreService();
     restoreEnv();
   }
+});
+
+// ---------------------------------------------------------------------------
+// Passo 3: identidade do posto (CNPJ + GPS) na proposta
+// ---------------------------------------------------------------------------
+
+Deno.test("posto: comprovante guarda CNPJ, emissão e combustível", () => {
+  const receipt = validateReceipt({
+    kind: "abastecimento",
+    value: 500,
+    liters: 80,
+    stationCnpj: "11222333000181",
+    receiptIssuedAt: "2026-12-25T11:50:00-03:00",
+    fuelType: "diesel_s10",
+    uncertainFields: [],
+  });
+  assertEquals(receipt?.stationCnpj, "11222333000181");
+  assertEquals(receipt?.cnpjSource, "receipt_image");
+  assertEquals(receipt?.receiptIssuedAt, "2026-12-25T14:50:00.000Z");
+  assertEquals(receipt?.fuelType, "diesel_s10");
+});
+
+Deno.test("posto: CNPJ inválido cai em silêncio sem travar a leitura", () => {
+  const receipt = validateReceipt({
+    kind: "abastecimento",
+    value: 500,
+    stationCnpj: "11111111111111",
+    uncertainFields: [],
+  });
+  assertEquals(receipt?.value, 500);
+  assertEquals(receipt?.stationCnpj, undefined);
+});
+
+Deno.test("posto: proposta limpa metadado torto sem recusar o cartão", () => {
+  const validated = validateProposalInput({
+    kind: "abastecimento",
+    idempotencyKey: "22222222-2222-4222-8222-222222222222",
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Viagem",
+    value: 500,
+    liters: 80,
+    fullTank: true,
+    kmCurrent: 100000,
+    date: todaySaoPaulo(),
+    stationCnpj: "11111111111111",
+    cnpjSource: "inventado",
+    stationLocation: { latitude: 999 },
+  });
+  assert(validated.ok);
+  if (validated.ok) {
+    assertEquals(validated.proposal.stationCnpj, undefined);
+    assertEquals(validated.proposal.stationLocation, undefined);
+  }
+});
+
+Deno.test("posto: preservado atravessa a abertura sem perder o metadado", () => {
+  const capture = {
+    latitude: -29.9006,
+    longitude: -50.2221,
+    heading: null,
+    speedMps: null,
+    accuracyMeters: 12,
+    capturedAt: new Date().toISOString(),
+  };
+  const [withCapture] = attachStationIdentityToProposals(
+    [{
+      kind: "abastecimento",
+      idempotencyKey: "22222222-2222-4222-8222-222222222222",
+      tripId: "11111111-1111-4111-8111-111111111111",
+      tripLabel: "Viagem",
+      value: 500,
+      liters: 80,
+      fullTank: true,
+      kmCurrent: 100000,
+      date: todaySaoPaulo(),
+      stationCnpj: "11222333000181",
+      cnpjSource: "receipt_image",
+    }],
+    capture,
+    { explicitNow: true },
+  );
+  assertEquals(withCapture.stationLocation, capture);
+  const preserved = preservedFromProposals([withCapture]);
+  assert(preserved !== null);
+  const materialized = materializePreservedLaunch(
+    preserved as NonNullable<typeof preserved>,
+    "11111111-1111-4111-8111-111111111111",
+    "Viagem nova",
+  );
+  assertEquals(materialized.proposal?.stationCnpj, "11222333000181");
+  assertEquals(materialized.proposal?.stationLocation, capture);
+});
+
+Deno.test("posto: lote com dois abastecimentos não divide a coordenada", () => {
+  const capture = {
+    latitude: -29.9006,
+    longitude: -50.2221,
+    heading: null,
+    speedMps: null,
+    accuracyMeters: 12,
+    capturedAt: new Date().toISOString(),
+  };
+  const base = {
+    kind: "abastecimento" as const,
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Viagem",
+    value: 500,
+    liters: 80,
+    fullTank: true,
+    kmCurrent: 100000,
+    date: todaySaoPaulo(),
+  };
+  const items = attachStationIdentityToProposals(
+    [
+      { ...base, idempotencyKey: "22222222-2222-4222-8222-222222222222" },
+      { ...base, idempotencyKey: "33333333-3333-4333-8333-333333333333" },
+    ],
+    capture,
+    { explicitNow: true },
+  );
+  assert(items.every((item) => item.stationLocation === undefined));
 });
