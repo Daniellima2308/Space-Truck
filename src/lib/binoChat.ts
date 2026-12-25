@@ -393,7 +393,8 @@ export async function captureStationLocationAtFlowStart(
 ): Promise<BinoStationLocation | undefined> {
   // Fora de um fluxo de abastecimento elegível, nenhuma captura:
   // mensagem comum nunca carrega a posição do motorista.
-  if (!eligibleCandidate) return undefined;
+  if (!eligibleCandidate || signal?.aborted) return undefined;
+  let finished = false;
   const capture = (async (): Promise<BinoStationLocation | undefined> => {
     try {
       if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -406,7 +407,9 @@ export async function captureStationLocationAtFlowStart(
         .select("station_mapping_enabled")
         .eq("user_id", auth.user.id)
         .single();
-      if (!profile?.station_mapping_enabled) return undefined;
+      if (!profile?.station_mapping_enabled || finished || signal?.aborted) {
+        return undefined;
+      }
       return await new Promise<BinoStationLocation | undefined>((resolve) => {
         const timer = setTimeout(() => resolve(undefined), 2500);
         navigator.geolocation.getCurrentPosition(
@@ -438,20 +441,26 @@ export async function captureStationLocationAtFlowStart(
   })();
   // A etapa opcional inteira tem teto: leitura de perfil lenta ou
   // cancelamento do motorista nunca seguram a mensagem.
-  return Promise.race([
-    capture,
-    new Promise<undefined>((resolve) => {
-      const timer = setTimeout(() => resolve(undefined), 3000);
-      signal?.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      capture,
+      new Promise<undefined>((resolve) => {
+        const finish = () => {
+          finished = true;
           resolve(undefined);
-        },
-        { once: true },
-      );
-    }),
-  ]);
+        };
+        timer = setTimeout(finish, 3000);
+        onAbort = finish;
+        signal?.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    finished = true;
+    if (timer) clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+  }
 }
 
 const FUELING_CANDIDATE_PATTERN =

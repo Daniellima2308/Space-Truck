@@ -22,6 +22,7 @@ import {
 
 const profileMock = vi.hoisted(() => ({
   enabled: true,
+  delayMs: 0,
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
@@ -31,9 +32,16 @@ vi.mock("@/integrations/supabase/client", () => ({
     from: () => ({
       select: () => ({
         eq: () => ({
-          single: async () => ({
-            data: { station_mapping_enabled: profileMock.enabled },
-          }),
+          single: async () => {
+            if (profileMock.delayMs > 0) {
+              await new Promise((resolve) =>
+                setTimeout(resolve, profileMock.delayMs)
+              );
+            }
+            return {
+              data: { station_mapping_enabled: profileMock.enabled },
+            };
+          },
         }),
       }),
     }),
@@ -506,9 +514,11 @@ describe("contrato da migration", () => {
         "bino_revoke_station_sharing()",
       ]
     ) {
-      expect(migration).toContain(`GRANT EXECUTE ON FUNCTION public.${fn}`);
       expect(migration).toContain(
-        `REVOKE ALL ON FUNCTION public.${fn}`,
+        `GRANT EXECUTE ON FUNCTION public.${fn}\n  TO authenticated;`,
+      );
+      expect(migration).toContain(
+        `REVOKE ALL ON FUNCTION public.${fn}\n  FROM PUBLIC, anon, authenticated, service_role;`,
       );
     }
     expect(migration).toContain("SECURITY DEFINER");
@@ -555,6 +565,24 @@ describe("captura no aparelho sem atrito", () => {
     });
     await expect(captureStationLocationAtFlowStart(true))
       .resolves.toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it("cancelar antes do perfil voltar não inicia o GPS depois", async () => {
+    profileMock.enabled = true;
+    profileMock.delayMs = 30;
+    const getCurrentPosition = vi.fn();
+    vi.stubGlobal("navigator", { geolocation: { getCurrentPosition } });
+    const controller = new AbortController();
+    const pending = captureStationLocationAtFlowStart(
+      true,
+      controller.signal,
+    );
+    controller.abort();
+    await expect(pending).resolves.toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    profileMock.delayMs = 0;
     vi.unstubAllGlobals();
   });
 

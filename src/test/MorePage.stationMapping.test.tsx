@@ -3,9 +3,8 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 const rpcMock = vi.hoisted(() => vi.fn(async () => ({ error: null })));
-const updateMock = vi.hoisted(() =>
-  vi.fn(() => ({ eq: async () => ({ error: null }) }))
-);
+const eqMock = vi.hoisted(() => vi.fn(async () => ({ error: null })));
+const updateMock = vi.hoisted(() => vi.fn(() => ({ eq: eqMock })));
 
 const authMock = vi.hoisted(() => ({
   user: { id: "user-1", email: "motorista@exemplo.com" },
@@ -128,5 +127,6 @@ describe("Configurações: mapeamento de postos", () => {
         station_mapping_enabled: true,
       })
     );
+    expect(eqMock).toHaveBeenCalledWith("user_id", "user-1");
   });
 });

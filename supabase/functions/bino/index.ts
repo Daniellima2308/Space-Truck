@@ -3552,6 +3552,31 @@ export async function applyStationIdentityBestEffort(
 
 
 /**
+ * Metadado opcional fora do caminho da resposta: a confirmação já
+ * gravou o lançamento e não espera leitura canônica nem RPC do
+ * posto. No runtime do Supabase, waitUntil mantém o trabalho vivo
+ * depois da resposta; fora dele, a promessa segue best-effort.
+ */
+function scheduleStationIdentity(
+  token: string,
+  userId: string,
+  proposals: BinoProposal[],
+  pendingKey?: string,
+): void {
+  const task = applyStationIdentityBestEffort(
+    token,
+    userId,
+    proposals,
+    pendingKey,
+  );
+  const runtime = (globalThis as {
+    EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
+  }).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
+  else void task;
+}
+
+/**
  * Identidade do posto fora da resposta pública: o cartão que volta
  * para a tela não carrega CNPJ nem GPS. O registro canônico
  * guarda o metadado e a confirmação o lê de lá.
@@ -3631,7 +3656,7 @@ export async function handleConfirmLaunch(
       ),
     );
     if (already[0]) {
-      await applyStationIdentityBestEffort(token, userId, [proposal]);
+      scheduleStationIdentity(token, userId, [proposal]);
       const linked = await linkProposalAttachment(userId, proposal, table, true);
       if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
@@ -3717,7 +3742,7 @@ export async function handleConfirmLaunch(
     const outcome = (inserted.data as { outcome?: string } | null)?.outcome;
 
     if (outcome === "already_saved") {
-      await applyStationIdentityBestEffort(token, userId, [proposal]);
+      scheduleStationIdentity(token, userId, [proposal]);
       const linked = await linkProposalAttachment(userId, proposal, table, true);
       if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
@@ -3793,7 +3818,7 @@ export async function handleConfirmLaunch(
     // e tenta vincular outra vez), nunca sucesso sem a foto.
     const linked = await linkProposalAttachment(userId, proposal, table);
     if (linked.errorResponse) return linked.errorResponse;
-    await applyStationIdentityBestEffort(token, userId, [proposal]);
+    scheduleStationIdentity(token, userId, [proposal]);
 
     await logActionBestEffort(token, {
       user_id: userId,
@@ -4023,7 +4048,7 @@ export async function handleConfirmBatch(
     const outcome = data?.outcome;
 
     if (outcome === "already_saved") {
-      await applyStationIdentityBestEffort(token, userId, batch.items, batch.idempotencyKey);
+      scheduleStationIdentity(token, userId, batch.items, batch.idempotencyKey);
       await resolveCanonicalProposal(userId, batch.idempotencyKey, {
         records,
         already_saved: true,
@@ -4090,7 +4115,7 @@ export async function handleConfirmBatch(
       );
     }
 
-    await applyStationIdentityBestEffort(token, userId, batch.items, batch.idempotencyKey);
+    scheduleStationIdentity(token, userId, batch.items, batch.idempotencyKey);
     await Promise.all(batch.items.map((item) =>
       logActionBestEffort(token, {
         user_id: userId,
@@ -9252,13 +9277,15 @@ export async function handleRequest(req: Request): Promise<Response> {
       if (!value || typeof value !== "object") return false;
       const record = value as Record<string, unknown>;
       return Boolean(
-        record.stationCnpj || record.stationLocation ||
+        record.stationCnpj || record.cnpjSource || record.receiptIssuedAt ||
+          record.fuelType || record.explicitNow || record.stationLocation ||
           (Array.isArray(record.items) &&
             record.items.some((item) => identityIn(item))),
       );
     };
     const hasIdentityCandidate = Boolean(
-      stationCapture || spokenStationIdentity.stationCnpj || image ||
+      stationCapture || spokenStationIdentity.stationCnpj ||
+        spokenStationIdentity.explicitNow ||
         identityIn(extra.proposal) || identityIn(extra.batchProposal) ||
         identityIn(
           (extra.preservedLaunch as BinoPreservedLaunch | undefined)

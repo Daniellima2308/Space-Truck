@@ -218,31 +218,38 @@ CREATE POLICY "station_writer_update_profiles"
 -- TypeScript do fluxo normal.
 CREATE OR REPLACE FUNCTION public.bino_cnpj_check_digits_ok(p_cnpj text)
 RETURNS boolean
-LANGUAGE sql
+LANGUAGE plpgsql
 IMMUTABLE
 SET search_path = pg_catalog
 AS $$
-  SELECT p_cnpj ~ '^[0-9]{14}$'
-    AND (
-      SELECT CASE WHEN rest < 2 THEN 0 ELSE 11 - rest END
-      FROM (
-        SELECT pg_catalog.sum(
-          pg_catalog.substr(p_cnpj, i, 1)::integer
-          * (ARRAY[5,4,3,2,9,8,7,6,5,4,3,2])[i]
-        ) % 11 AS rest
-        FROM pg_catalog.generate_series(1, 12) AS i
-      ) AS first_digit
-    ) = pg_catalog.substr(p_cnpj, 13, 1)::integer
-    AND (
-      SELECT CASE WHEN rest < 2 THEN 0 ELSE 11 - rest END
-      FROM (
-        SELECT pg_catalog.sum(
-          pg_catalog.substr(p_cnpj, i, 1)::integer
-          * (ARRAY[6,5,4,3,2,9,8,7,6,5,4,3,2])[i]
-        ) % 11 AS rest
-        FROM pg_catalog.generate_series(1, 13) AS i
-      ) AS second_digit
-    ) = pg_catalog.substr(p_cnpj, 14, 1)::integer
+DECLARE
+  v_first integer;
+  v_second integer;
+BEGIN
+  IF p_cnpj IS NULL OR p_cnpj !~ '^[0-9]{14}$' THEN
+    RETURN false;
+  END IF;
+  SELECT CASE WHEN rest < 2 THEN 0 ELSE 11 - rest END INTO v_first
+  FROM (
+    SELECT pg_catalog.sum(
+      pg_catalog.substr(p_cnpj, i, 1)::integer
+      * (ARRAY[5,4,3,2,9,8,7,6,5,4,3,2])[i]
+    ) % 11 AS rest
+    FROM pg_catalog.generate_series(1, 12) AS i
+  ) AS first_digit;
+  IF v_first <> pg_catalog.substr(p_cnpj, 13, 1)::integer THEN
+    RETURN false;
+  END IF;
+  SELECT CASE WHEN rest < 2 THEN 0 ELSE 11 - rest END INTO v_second
+  FROM (
+    SELECT pg_catalog.sum(
+      pg_catalog.substr(p_cnpj, i, 1)::integer
+      * (ARRAY[6,5,4,3,2,9,8,7,6,5,4,3,2])[i]
+    ) % 11 AS rest
+    FROM pg_catalog.generate_series(1, 13) AS i
+  ) AS second_digit;
+  RETURN v_second = pg_catalog.substr(p_cnpj, 14, 1)::integer;
+END;
 $$;
 
 REVOKE ALL ON FUNCTION public.bino_cnpj_check_digits_ok(text)
@@ -403,6 +410,60 @@ $$;
 -- motorista e o compartilhamento delas é revogado junto. A linha
 -- fica como registro de que aquele abastecimento não deve
 -- ressuscitar metadado numa confirmação repetida.
+CREATE OR REPLACE FUNCTION private.strip_station_identity_payload(p_value jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+IMMUTABLE
+SET search_path = pg_catalog
+AS $$
+DECLARE
+  v_result jsonb;
+  v_key text;
+  v_item jsonb;
+BEGIN
+  IF pg_catalog.jsonb_typeof(p_value) = 'object' THEN
+    v_result := '{}'::jsonb;
+    FOR v_key, v_item IN SELECT * FROM pg_catalog.jsonb_each(p_value) LOOP
+      IF v_key NOT IN (
+        'stationCnpj', 'cnpjSource', 'receiptIssuedAt', 'fuelType',
+        'explicitNow', 'stationLocation'
+      ) THEN
+        v_result := v_result || pg_catalog.jsonb_build_object(
+          v_key, private.strip_station_identity_payload(v_item)
+        );
+      END IF;
+    END LOOP;
+    RETURN v_result;
+  ELSIF pg_catalog.jsonb_typeof(p_value) = 'array' THEN
+    SELECT COALESCE(
+      pg_catalog.jsonb_agg(private.strip_station_identity_payload(item)),
+      '[]'::jsonb
+    ) INTO v_result
+    FROM pg_catalog.jsonb_array_elements(p_value) AS item;
+    RETURN v_result;
+  END IF;
+  RETURN p_value;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION private.strip_station_identity_payload(jsonb)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION private.strip_station_identity_payload(jsonb)
+  TO st_station_writer;
+GRANT SELECT, UPDATE ON TABLE public.bino_pending_actions
+  TO st_station_writer;
+DROP POLICY IF EXISTS "station_writer_update_pending_actions"
+  ON public.bino_pending_actions;
+CREATE POLICY "station_writer_update_pending_actions"
+  ON public.bino_pending_actions FOR UPDATE TO st_station_writer
+  USING (private.current_auth_uid() = user_id)
+  WITH CHECK (private.current_auth_uid() = user_id);
+DROP POLICY IF EXISTS "station_writer_select_pending_actions"
+  ON public.bino_pending_actions;
+CREATE POLICY "station_writer_select_pending_actions"
+  ON public.bino_pending_actions FOR SELECT TO st_station_writer
+  USING (private.current_auth_uid() = user_id);
+
 CREATE OR REPLACE FUNCTION public.bino_delete_station_locations()
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -456,6 +517,11 @@ BEGIN
   UPDATE public.profiles
   SET station_mapping_enabled = false
   WHERE user_id = v_uid;
+  UPDATE public.bino_pending_actions AS action
+  SET payload = private.strip_station_identity_payload(action.payload),
+      updated_at = pg_catalog.now()
+  WHERE action.user_id = v_uid
+    AND action.status = 'pending';
   UPDATE public.fueling_station_identity
   SET share_for_station_base = false,
       updated_at = pg_catalog.now()
