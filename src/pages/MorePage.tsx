@@ -8,6 +8,7 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { CommandFreeMonthCard } from "@/components/CommandFreeMonthCard";
 import { WhatsAppLinkCard } from "@/components/WhatsAppLinkCard";
+import { Switch } from "@/components/ui/switch";
 import { FontAwesomeIcon, IconDefinition, iconUser, iconLock, iconBell, iconMessageCircle, iconLightbulb, iconLogOut, iconSun, iconMoon, iconMonitor, iconChevronRight, iconShield, iconHelpCircle, iconFileText, iconInfo, iconBug } from "@/lib/icons";
 
 export default function MorePage() {
@@ -19,7 +20,8 @@ export default function MorePage() {
     display_name: string | null;
     avatar_url: string | null;
     role: string | null;
-  }>({ display_name: null, avatar_url: null, role: null });
+    station_mapping_enabled: boolean;
+  }>({ display_name: null, avatar_url: null, role: null, station_mapping_enabled: false });
 
   const [showPassword, setShowPassword] = useState(false);
   const [showSupport, setShowSupport] = useState(false);
@@ -35,9 +37,93 @@ export default function MorePage() {
       .eq("user_id", user.id)
       .single()
       .then(({ data }) => {
-        if (data) setProfile(data);
+        if (data) {
+          setProfile((current) => ({ ...current, ...data }));
+        }
+      });
+    // Consulta separada: antes da migration da coluna, a falha aqui
+    // não derruba o restante das Configurações.
+    supabase
+      .from("profiles")
+      .select("station_mapping_enabled")
+      .eq("user_id", user.id)
+      .single()
+      .then(({ data }) => {
+        if (data) {
+          setProfile((current) => ({
+            ...current,
+            station_mapping_enabled: data.station_mapping_enabled,
+          }));
+        }
       });
   }, [user]);
+
+  const [stationActionBusy, setStationActionBusy] = useState(false);
+
+  const handleStationMappingToggle = async (enabled: boolean) => {
+    if (!user || stationActionBusy) return;
+    setStationActionBusy(true);
+    setProfile((current) => ({ ...current, station_mapping_enabled: enabled }));
+    let error: unknown = null;
+    try {
+      // Desligar revoga o compartilhamento no servidor: interrompe
+      // os próximos registros e tira os anteriores da base de
+      // postos. Ligar é só o opt-in no perfil.
+      const result = enabled
+        ? await supabase
+          .from("profiles")
+          .update({ station_mapping_enabled: true })
+          .eq("user_id", user.id)
+        : await supabase.rpc("bino_revoke_station_sharing");
+      error = result.error;
+    } catch (caught) {
+      error = caught;
+    } finally {
+      setStationActionBusy(false);
+    }
+    if (error) {
+      setProfile((current) => ({ ...current, station_mapping_enabled: !enabled }));
+      toast({
+        title: "Não consegui salvar agora",
+        description: "Você pode tentar de novo em alguns minutos.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleDeleteStationLocations = async () => {
+    if (!user || stationActionBusy) return;
+    if (
+      !window.confirm(
+        "Você quer apagar a localização guardada de todos os postos?",
+      )
+    ) {
+      return;
+    }
+    setStationActionBusy(true);
+    let error: unknown = null;
+    try {
+      const result = await supabase.rpc("bino_delete_station_locations");
+      error = result.error;
+    } catch (caught) {
+      error = caught;
+    } finally {
+      setStationActionBusy(false);
+    }
+    toast(
+      error
+        ? {
+          title: "Não consegui apagar agora",
+          description: "Você pode tentar de novo em alguns minutos.",
+          variant: "destructive" as const,
+        }
+        : {
+          title: "Localização apagada",
+          description:
+            "Você apagou a localização guardada dos postos. Os seus abastecimentos continuam como estavam.",
+        },
+    );
+  };
 
   const handleChangePassword = async () => {
     if (!newPassword || newPassword.length < 6) {
@@ -153,6 +239,33 @@ export default function MorePage() {
         {/* Preferências */}
         <SectionBlock title="Preferências">
           <MenuItem icon={iconBell} label="Notificações" subtitle="Gerencie seus alertas" disabled />
+          <div className="px-4 py-3.5 flex items-center gap-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-medium">Ajudar a mapear postos e preços de forma anônima</p>
+              <p className="text-[10px] text-muted-foreground/70 mt-0.5 leading-tight">
+                Quando você confirma um abastecimento, o aplicativo guarda o CNPJ do comprovante e a localização aproximada do posto na sua conta, para você poder apagar ou revogar depois. A base de postos usa esses registros de forma agregada, sem identificar você.
+              </p>
+            </div>
+            <Switch
+              checked={profile.station_mapping_enabled}
+              onCheckedChange={handleStationMappingToggle}
+              disabled={stationActionBusy}
+              aria-label="Ajudar a mapear postos e preços de forma anônima"
+            />
+          </div>
+          <div className="px-4 pb-3.5">
+            <p className="text-[10px] text-muted-foreground/70 leading-tight">
+              Você pode apagar a localização que já foi guardada quando quiser. Desligar a chave também tira os registros anteriores da base de postos.
+            </p>
+            <button
+              type="button"
+              onClick={handleDeleteStationLocations}
+              disabled={stationActionBusy}
+              className="mt-2 min-h-11 rounded-xl border border-border px-3 text-xs font-semibold disabled:opacity-50"
+            >
+              Apagar localização guardada dos postos
+            </button>
+          </div>
         </SectionBlock>
 
         {/* Suporte e Ajuda */}

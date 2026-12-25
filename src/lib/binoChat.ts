@@ -63,6 +63,26 @@ export interface BinoProposal {
    * remove a foto guardada.
    */
   attachmentId?: string;
+  /**
+   * Identidade do posto: metadado silencioso congelado na
+   * proposta. Não aparece no cartão e só grava depois da
+   * confirmação, com o opt-in ligado e revalidação do servidor.
+   */
+  stationCnpj?: string;
+  cnpjSource?: "nfce_qr" | "receipt_image" | "manual";
+  receiptIssuedAt?: string;
+  fuelType?: string;
+  explicitNow?: boolean;
+  stationLocation?: BinoStationLocation;
+}
+
+export interface BinoStationLocation {
+  latitude: number;
+  longitude: number;
+  heading: number | null;
+  speedMps: number | null;
+  accuracyMeters: number;
+  capturedAt: string;
 }
 
 export type BinoProposalStatus =
@@ -320,6 +340,132 @@ function isValidProposalDate(value: string): boolean {
  * chat nunca quebra por causa de um cartão malformado, e nenhum
  * campo estranho atravessa para a tela nem para o armazenamento.
  */
+function parseBinoStationLocation(
+  raw: unknown,
+): BinoStationLocation | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const data = raw as Record<string, unknown>;
+  const { latitude, longitude, heading, speedMps, accuracyMeters, capturedAt } =
+    data;
+  if (
+    typeof latitude !== "number" || !Number.isFinite(latitude) ||
+    latitude < -90 || latitude > 90 ||
+    typeof longitude !== "number" || !Number.isFinite(longitude) ||
+    longitude < -180 || longitude > 180 ||
+    (latitude === 0 && longitude === 0) ||
+    typeof accuracyMeters !== "number" ||
+    !Number.isFinite(accuracyMeters) ||
+    accuracyMeters < 0 || accuracyMeters > 50 ||
+    typeof capturedAt !== "string" ||
+    Number.isNaN(new Date(capturedAt).getTime())
+  ) {
+    return undefined;
+  }
+  return {
+    latitude,
+    longitude,
+    heading: typeof heading === "number" && Number.isFinite(heading) &&
+        heading >= 0 && heading < 360
+      ? heading
+      : null,
+    speedMps: typeof speedMps === "number" && Number.isFinite(speedMps) &&
+        speedMps >= 0
+      ? speedMps
+      : null,
+    accuracyMeters,
+    capturedAt: new Date(capturedAt).toISOString(),
+  };
+}
+
+/**
+ * GPS do posto capturado no início do fluxo, sem atrito: só com o
+ * opt-in de mapeamento ligado e só quando o pedido pode virar
+ * abastecimento elegível. Fora disso, captura apenas se a
+ * permissão já estiver concedida, sem pedir nada. GPS desligado,
+ * negado, sem sinal ou lento devolve undefined em silêncio e a
+ * conversa segue do mesmo jeito. A captura viaja congelada na
+ * proposta e o servidor revalida tudo na confirmação; capturar
+ * no toque de confirmar gravaria o lugar errado.
+ */
+export async function captureStationLocationAtFlowStart(
+  eligibleCandidate: boolean,
+  signal?: AbortSignal,
+): Promise<BinoStationLocation | undefined> {
+  // Fora de um fluxo de abastecimento elegível, nenhuma captura:
+  // mensagem comum nunca carrega a posição do motorista.
+  if (!eligibleCandidate || signal?.aborted) return undefined;
+  let finished = false;
+  const capture = (async (): Promise<BinoStationLocation | undefined> => {
+    try {
+      if (typeof navigator === "undefined" || !navigator.geolocation) {
+        return undefined;
+      }
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) return undefined;
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("station_mapping_enabled")
+        .eq("user_id", auth.user.id)
+        .single();
+      if (!profile?.station_mapping_enabled || finished || signal?.aborted) {
+        return undefined;
+      }
+      return await new Promise<BinoStationLocation | undefined>((resolve) => {
+        const timer = setTimeout(() => resolve(undefined), 2500);
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            clearTimeout(timer);
+            resolve(
+              position.coords.accuracy > 50
+                ? undefined
+                : {
+                  latitude: position.coords.latitude,
+                  longitude: position.coords.longitude,
+                  heading: position.coords.heading,
+                  speedMps: position.coords.speed,
+                  accuracyMeters: position.coords.accuracy,
+                  capturedAt: new Date(position.timestamp).toISOString(),
+                },
+            );
+          },
+          () => {
+            clearTimeout(timer);
+            resolve(undefined);
+          },
+          { timeout: 2500, maximumAge: 60_000 },
+        );
+      });
+    } catch {
+      return undefined;
+    }
+  })();
+  // A etapa opcional inteira tem teto: leitura de perfil lenta ou
+  // cancelamento do motorista nunca seguram a mensagem.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      capture,
+      new Promise<undefined>((resolve) => {
+        const finish = () => {
+          finished = true;
+          resolve(undefined);
+        };
+        timer = setTimeout(finish, 3000);
+        onAbort = finish;
+        signal?.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+  } finally {
+    finished = true;
+    if (timer) clearTimeout(timer);
+    if (onAbort) signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+const FUELING_CANDIDATE_PATTERN =
+  /abastec|diesel|gasolina|etanol|gnv|arla|posto|notinha|comprovante|tanque|combust[ií]vel/i;
+
 export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const data = raw as Record<string, unknown>;
@@ -389,6 +535,27 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   const categoryLabel = cleanProposalText(data.categoryLabel, 80);
   const description = cleanProposalText(data.description, 240);
   const station = cleanProposalText(data.station, 160);
+  const stationCnpjRaw = cleanProposalText(data.stationCnpj, 20)?.replace(/\D/g, "");
+  const stationCnpj = stationCnpjRaw && /^\d{14}$/.test(stationCnpjRaw)
+    ? stationCnpjRaw
+    : undefined;
+  const cnpjSource = stationCnpj &&
+      (data.cnpjSource === "nfce_qr" ||
+        data.cnpjSource === "receipt_image" ||
+        data.cnpjSource === "manual")
+    ? data.cnpjSource
+    : undefined;
+  const receiptIssuedAtRaw = cleanProposalText(data.receiptIssuedAt, 40);
+  const receiptIssuedAt = receiptIssuedAtRaw &&
+      !Number.isNaN(new Date(receiptIssuedAtRaw).getTime())
+    ? new Date(receiptIssuedAtRaw).toISOString()
+    : undefined;
+  const fuelType = typeof data.fuelType === "string" &&
+      ["diesel_s10", "diesel_s500", "diesel", "gasolina", "etanol", "gnv", "arla32"]
+        .includes(data.fuelType)
+    ? data.fuelType
+    : undefined;
+  const stationLocation = parseBinoStationLocation(data.stationLocation);
   const origin = cleanProposalText(data.origin, 160);
   const destination = cleanProposalText(data.destination, 160);
   let attachmentId: string | undefined;
@@ -409,6 +576,12 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
     ...(categoryLabel ? { categoryLabel } : {}),
     ...(description ? { description } : {}),
     ...(station ? { station } : {}),
+    ...(stationCnpj ? { stationCnpj } : {}),
+    ...(cnpjSource ? { cnpjSource } : {}),
+    ...(receiptIssuedAt ? { receiptIssuedAt } : {}),
+    ...(fuelType ? { fuelType } : {}),
+    ...(data.explicitNow === true ? { explicitNow: true } : {}),
+    ...(stationLocation ? { stationLocation } : {}),
     ...(liters !== undefined ? { liters } : {}),
     ...(fullTank !== undefined ? { fullTank } : {}),
     ...(kmCurrent !== undefined ? { kmCurrent } : {}),
@@ -2330,7 +2503,19 @@ export async function callBinoChatWithProposal(
   history: Array<{ role: "user" | "bino"; text: string }> = [],
   signal?: AbortSignal,
 ): Promise<BinoChatResult> {
-  const data = await invokeBino({ role: "chat", text, history }, signal);
+  const stationLocation = await captureStationLocationAtFlowStart(
+    FUELING_CANDIDATE_PATTERN.test(text),
+    signal,
+  );
+  const data = await invokeBino(
+    {
+      role: "chat",
+      text,
+      history,
+      ...(stationLocation ? { stationLocation } : {}),
+    },
+    signal,
+  );
 
   if (data.decision === "reject" || data.decision === "hold") {
     return { reply: data.reason ?? "Não consegui responder isso agora." };
@@ -2378,7 +2563,13 @@ export async function callBinoAudio(
   audio: BinoAudioPayload,
   history: Array<{ role: "user" | "bino"; text: string }> = [],
 ): Promise<BinoAudioResult> {
-  const data = await invokeBino({ role: "chat", audio, history });
+  const stationLocation = await captureStationLocationAtFlowStart(false);
+  const data = await invokeBino({
+    role: "chat",
+    audio,
+    history,
+    ...(stationLocation ? { stationLocation } : {}),
+  });
   const transcript = typeof data.transcript === "string" ? data.transcript.trim() : "";
 
   const voiceAudio = parseBinoVoiceAudio(data.voiceAudio);
@@ -2509,12 +2700,17 @@ export async function callBinoImage(
     );
   }
   const cleanCaption = caption?.trim();
+  const stationLocation = await captureStationLocationAtFlowStart(
+    !cleanCaption || FUELING_CANDIDATE_PATTERN.test(cleanCaption),
+    signal,
+  );
   const data = await invokeBino(
     {
       role: "chat",
       ...(cleanCaption ? { message: cleanCaption } : {}),
       image,
       history,
+      ...(stationLocation ? { stationLocation } : {}),
     },
     signal,
   );
@@ -2945,6 +3141,7 @@ export interface BinoSkillConfirmResult extends BinoConfirmResult {
  * mesma proposta não lança em dobro: o servidor reconhece a
  * idempotencyKey e devolve o registro que já existe.
  */
+
 export async function confirmBinoProposal(
   proposal: BinoProposal,
 ): Promise<BinoConfirmResult> {
@@ -2957,7 +3154,12 @@ export async function confirmBinoProposal(
   }
   let data: BinoChatResponse;
   try {
-    data = await invokeBino({ action: "confirmar_lancamento", proposal: clean });
+    // Sem captura aqui: o GPS válido já veio congelado na
+    // proposta desde o início do fluxo.
+    data = await invokeBino({
+      action: "confirmar_lancamento",
+      proposal: clean,
+    });
   } catch (error_) {
     throw mapBinoProposalError(error_, "confirmar");
   }
@@ -3036,7 +3238,10 @@ export async function confirmBinoBatch(
   }
   let data: BinoChatResponse;
   try {
-    data = await invokeBino({ action: "confirmar_lote", batchProposal: clean });
+    data = await invokeBino({
+      action: "confirmar_lote",
+      batchProposal: clean,
+    });
   } catch (error_) {
     throw mapBinoProposalError(error_, "confirmar", "lote");
   }

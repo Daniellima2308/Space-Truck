@@ -150,6 +150,71 @@ export type Database = {
           },
         ]
       }
+      fueling_station_identity: {
+        Row: {
+          accuracy_bucket: string | null
+          captured_at: string | null
+          cnpj_source: string | null
+          consent_version: string
+          created_at: string
+          fuel_type: string | null
+          fueling_id: string
+          heading_sector: number | null
+          latitude: number | null
+          location_eligibility: string
+          longitude: number | null
+          receipt_issued_at: string | null
+          share_for_station_base: boolean
+          station_cnpj: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          accuracy_bucket?: string | null
+          captured_at?: string | null
+          cnpj_source?: string | null
+          consent_version?: string
+          created_at?: string
+          fuel_type?: string | null
+          fueling_id: string
+          heading_sector?: number | null
+          latitude?: number | null
+          location_eligibility?: string
+          longitude?: number | null
+          receipt_issued_at?: string | null
+          share_for_station_base?: boolean
+          station_cnpj?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          accuracy_bucket?: string | null
+          captured_at?: string | null
+          cnpj_source?: string | null
+          consent_version?: string
+          created_at?: string
+          fuel_type?: string | null
+          fueling_id?: string
+          heading_sector?: number | null
+          latitude?: number | null
+          location_eligibility?: string
+          longitude?: number | null
+          receipt_issued_at?: string | null
+          share_for_station_base?: boolean
+          station_cnpj?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "fueling_station_identity_fueling_id_fkey"
+            columns: ["fueling_id"]
+            isOneToOne: true
+            referencedRelation: "fuelings"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       fuelings: {
         Row: {
           allocated_value: number | null
@@ -358,6 +423,8 @@ export type Database = {
           has_seen_tutorial: boolean
           id: string
           personal_expenses_enabled: boolean
+          station_locations_deleted_at: string | null
+          station_mapping_enabled: boolean
           phone: string | null
           updated_at: string
           user_id: string
@@ -369,6 +436,8 @@ export type Database = {
           has_seen_tutorial?: boolean
           id?: string
           personal_expenses_enabled?: boolean
+          station_locations_deleted_at?: string | null
+          station_mapping_enabled?: boolean
           phone?: string | null
           updated_at?: string
           user_id: string
@@ -380,6 +449,8 @@ export type Database = {
           has_seen_tutorial?: boolean
           id?: string
           personal_expenses_enabled?: boolean
+          station_locations_deleted_at?: string | null
+          station_mapping_enabled?: boolean
           phone?: string | null
           updated_at?: string
           user_id?: string
@@ -722,6 +793,18 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      bino_record_station_identity: {
+        Args: { p_fueling_id: string; p_identity: Json }
+        Returns: Json
+      }
+      bino_delete_station_locations: {
+        Args: Record<string, never>
+        Returns: Json
+      }
+      bino_revoke_station_sharing: {
+        Args: Record<string, never>
+        Returns: Json
+      }
       increment_post_likes: {
         Args: { amount: number; post_id: string }
         Returns: undefined

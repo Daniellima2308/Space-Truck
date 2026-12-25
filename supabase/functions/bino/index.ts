@@ -126,6 +126,15 @@ import {
   BINO_DAILY_TURN_LIMIT,
   addDaysToDateKey,
   buildLiveContextSnapshot,
+  attachStationIdentityToProposals as attachStationIdentityShared,
+  cleanReceiptIssuedAt,
+  cleanStationCapture,
+  cleanStationCnpj,
+  cleanStationFuelType,
+  cleanStationLocation,
+  extractManualStationCnpj,
+  hasExplicitFuelingNow,
+  parseNfceIdentity,
   enforceBinoCopy,
   extractStationName,
   formatDateKeyBR,
@@ -192,6 +201,9 @@ import type {
   RuleDecision,
   RuleDecisionKind,
   SanitizeResult,
+  StationCnpjSource,
+  StationFuelType,
+  StationLocationCapture,
 } from "../_shared/bino/index.ts";
 
 export { editBatchItem, parseBatchCorrection };
@@ -871,6 +883,21 @@ export interface BinoProposal {
    * é conferido de novo no servidor antes de gravar e de vincular.
    */
   attachmentId?: string;
+  /**
+   * Identidade do posto (Passo 3): metadado silencioso congelado
+   * na proposta. Não aparece no cartão, não volta ao modelo, não
+   * entra no histórico nem nos logs. Só grava na tabela auxiliar
+   * depois da confirmação, com opt-in e revalidação do servidor.
+   */
+  stationCnpj?: string;
+  cnpjSource?: StationCnpjSource;
+  /** Emissão do comprovante em UTC, quando conhecida com fuso. */
+  receiptIssuedAt?: string;
+  fuelType?: StationFuelType;
+  /** O motorista disse explicitamente que abasteceu agora/aqui. */
+  explicitNow?: boolean;
+  /** GPS capturado no início do fluxo, nunca no toque de confirmar. */
+  stationLocation?: StationLocationCapture;
 }
 
 /** Lote de 2 a 5 propostas da mesma viagem, confirmado de uma vez. */
@@ -1243,6 +1270,11 @@ export interface BinoLaunchDraft {
   category?: ExpenseCategory;
   description?: string;
   station?: string;
+  stationCnpj?: string;
+  cnpjSource?: StationCnpjSource;
+  receiptIssuedAt?: string;
+  fuelType?: StationFuelType;
+  explicitNow?: boolean;
   stationSkipped?: boolean;
   liters?: number;
   litersSkipped?: boolean;
@@ -1339,6 +1371,7 @@ function mergeLaunchText(
     ...draft,
     dateOffsetDays: draftDateOffset(normalized, draft.dateOffsetDays),
   };
+  if (hasExplicitFuelingNow(text)) next.explicitNow = true;
   // Data relativa dita pelo usuário ("ontem") é data informada:
   // marca como conhecida e manda mais que data lida na notinha.
   if (/\b(hoje|ontem|anteontem|antes de ontem|amanha)\b/.test(normalized)) {
@@ -1788,6 +1821,11 @@ export function proposalFromDraft(
       ...base,
       kind: "abastecimento",
       station: draft.station,
+      stationCnpj: draft.stationCnpj,
+      cnpjSource: draft.cnpjSource,
+      receiptIssuedAt: draft.receiptIssuedAt,
+      fuelType: draft.fuelType,
+      explicitNow: draft.explicitNow,
       liters: draft.liters,
       fullTank: draft.fullTank,
       kmCurrent: draft.kmCurrent,
@@ -1818,6 +1856,10 @@ export interface BinoReceipt {
   value?: number;
   liters?: number;
   station?: string;
+  stationCnpj?: string;
+  cnpjSource?: StationCnpjSource;
+  receiptIssuedAt?: string;
+  fuelType?: StationFuelType;
   category?: ExpenseCategory;
   description?: string;
   /** YYYY-MM-DD legível no comprovante. */
@@ -1872,7 +1914,7 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
     ? record.uncertainFields.filter(
       (field): field is string =>
         typeof field === "string" &&
-        ["value", "liters", "station", "category", "date", "fullTank", "kmCurrent"].includes(field),
+        ["value", "liters", "station", "stationCnpj", "receiptIssuedAt", "fuelType", "category", "date", "fullTank", "kmCurrent"].includes(field),
     )
     : [];
   const receipt: BinoReceipt = { kind: record.kind, uncertainFields };
@@ -1884,6 +1926,26 @@ export function validateReceipt(raw: unknown): BinoReceipt | null {
     receipt.station = uncertainFields.includes("station")
       ? undefined
       : cleanReceiptText(record.station, 80);
+    // CNPJ só com verificadores válidos e leitura certa; inválido
+    // ou incerto cai em silêncio, nunca bloqueia o lançamento.
+    receipt.stationCnpj = uncertainFields.includes("stationCnpj")
+      ? undefined
+      : cleanStationCnpj(record.stationCnpj) ?? undefined;
+    if (receipt.stationCnpj) receipt.cnpjSource = "receipt_image";
+    // QR ou chave NFC-e legível na imagem manda mais que a leitura
+    // do CNPJ impresso: é determinístico, com verificador próprio.
+    // A chave completa é descartada aqui e nunca é guardada.
+    const nfce = parseNfceIdentity(record.nfceQrText);
+    if (nfce) {
+      receipt.stationCnpj = nfce.stationCnpj;
+      receipt.cnpjSource = nfce.cnpjSource;
+    }
+    receipt.receiptIssuedAt = uncertainFields.includes("receiptIssuedAt")
+      ? undefined
+      : cleanReceiptIssuedAt(record.receiptIssuedAt) ?? undefined;
+    receipt.fuelType = uncertainFields.includes("fuelType")
+      ? undefined
+      : cleanStationFuelType(record.fuelType) ?? undefined;
     // Tanque cheio/parcial só entra se a notinha indicar e a
     // leitura não estiver incerta; nunca inferido por litros.
     if (
@@ -1941,6 +2003,10 @@ export function draftFromReceipt(receipt: BinoReceipt): BinoLaunchDraft {
     uncertainValue: uncertainValue ? receipt.value : undefined,
     liters: receipt.liters,
     station: receipt.station,
+    stationCnpj: receipt.stationCnpj,
+    cnpjSource: receipt.cnpjSource,
+    receiptIssuedAt: receipt.receiptIssuedAt,
+    fuelType: receipt.fuelType,
     fullTank: receipt.fullTank,
     kmCurrent: receipt.kmCurrent,
     category: receipt.category,
@@ -2869,6 +2935,22 @@ export function validateProposalInput(
 
   if (kind === "abastecimento") {
     proposal.station = cleanOptionalText(record.station, 80);
+    // Metadado do posto inválido cai em silêncio, nunca recusa o
+    // cartão. A elegibilidade do GPS é refeita na confirmação.
+    proposal.stationCnpj = cleanStationCnpj(record.stationCnpj) ?? undefined;
+    if (proposal.stationCnpj) {
+      proposal.cnpjSource = record.cnpjSource === "nfce_qr" ||
+          record.cnpjSource === "receipt_image" ||
+          record.cnpjSource === "manual"
+        ? record.cnpjSource
+        : "manual";
+    }
+    proposal.receiptIssuedAt =
+      cleanReceiptIssuedAt(record.receiptIssuedAt) ?? undefined;
+    proposal.fuelType = cleanStationFuelType(record.fuelType) ?? undefined;
+    if (record.explicitNow === true) proposal.explicitNow = true;
+    proposal.stationLocation = cleanStationCapture(record.stationLocation) ??
+      undefined;
     if (record.liters !== undefined && record.liters !== null) {
       const liters = record.liters;
       if (
@@ -3323,6 +3405,230 @@ async function linkProposalAttachment(
   }
 }
 
+/**
+ * Metadado canônico da proposta pendente, quando existe: a origem
+ * do CNPJ, a emissão do comprovante e o "abasteci agora" valem
+ * pelo que o servidor registrou ao montar o cartão, nunca pelo
+ * que o cliente devolve na confirmação. O GPS congelado também
+ * vem do registro canônico quando ele foi anexado na montagem.
+ */
+async function canonicalStationProposals(
+  userId: string,
+  proposals: BinoProposal[],
+  pendingKey?: string,
+): Promise<Map<string, BinoProposal>> {
+  const found = new Map<string, BinoProposal>();
+  const db = canonicalDb();
+  if (!db) return found;
+  try {
+    const lookupKeys = [
+      ...(pendingKey ? [pendingKey] : []),
+      ...proposals.map((proposal) => proposal.idempotencyKey),
+    ];
+    for (const lookupKey of lookupKeys) {
+      const pending = await getPendingActionByIdempotencyKey(
+        db,
+        userId,
+        lookupKey,
+      );
+      if (!pending) continue;
+      const payload = pending.payload as Record<string, unknown>;
+      const candidates: unknown[] = Array.isArray(payload.items)
+        ? payload.items
+        : [payload];
+      const preserved = readPreservedLaunch(payload);
+      if (preserved?.proposal) candidates.push(preserved.proposal);
+      if (preserved?.batchProposal) {
+        candidates.push(...preserved.batchProposal.items);
+      }
+      for (const candidate of candidates) {
+        const validated = validateProposalInput(candidate, {
+          allowIncompleteFueling: true,
+        });
+        if (
+          validated.ok &&
+          proposals.some((proposal) =>
+            proposal.idempotencyKey === validated.proposal.idempotencyKey
+          )
+        ) {
+          found.set(validated.proposal.idempotencyKey, validated.proposal);
+        }
+      }
+    }
+  } catch {
+    // Sem registro canônico, vale a proposta validada do cartão.
+  }
+  return found;
+}
+
+/**
+ * Identidade do posto depois do abastecimento gravado, pela RPC
+ * validada na tabela auxiliar 1:1. Best-effort de verdade:
+ * qualquer falha aqui é silenciosa e nunca desfaz nem bloqueia o
+ * lançamento. A RPC confere de novo opt-in, dono, viagem e
+ * idempotência; aqui o servidor revalida CNPJ, precisão, rumo e
+ * elegibilidade do GPS congelado na proposta. Lote com dois
+ * abastecimentos nunca divide a mesma coordenada: GPS só entra
+ * quando exatamente um abastecimento do conjunto é elegível.
+ * Repetir a confirmação não sobrescreve nem ressuscita metadado
+ * apagado, porque a RPC insere uma vez só por abastecimento.
+ */
+export async function applyStationIdentityBestEffort(
+  token: string,
+  userId: string,
+  proposals: BinoProposal[],
+  pendingKey?: string,
+): Promise<void> {
+  try {
+    const fuelings = proposals.filter((item) => item.kind === "abastecimento");
+    if (fuelings.length === 0) return;
+    const canonical = await canonicalStationProposals(userId, fuelings, pendingKey);
+    const merged = fuelings.map((fueling) => {
+      const registered = canonical.get(fueling.idempotencyKey);
+      // Sem registro canônico, a proveniência do GPS e do CNPJ
+      // não é confiável: fail-closed no metadado, sem travar o
+      // lançamento que já gravou.
+      if (!registered) {
+        return {
+          ...fueling,
+          stationCnpj: undefined,
+          cnpjSource: undefined,
+          receiptIssuedAt: undefined,
+          fuelType: undefined,
+          explicitNow: undefined,
+          stationLocation: undefined,
+        };
+      }
+      return {
+        ...fueling,
+        stationCnpj: registered.stationCnpj,
+        cnpjSource: registered.cnpjSource,
+        receiptIssuedAt: registered.receiptIssuedAt,
+        fuelType: registered.fuelType,
+        explicitNow: registered.explicitNow,
+        stationLocation: registered.stationLocation,
+      };
+    });
+    const withLocation = merged.filter((item) => item.stationLocation);
+    const locationOwner = withLocation.length === 1
+      ? withLocation[0].idempotencyKey
+      : null;
+    for (const fueling of merged) {
+      const stationCnpj = cleanStationCnpj(fueling.stationCnpj);
+      const location = fueling.idempotencyKey === locationOwner
+        ? cleanStationLocation(fueling.stationLocation, {
+          launchDate: fueling.date,
+          today: todaySaoPaulo(),
+          receiptIssuedAt: fueling.receiptIssuedAt ?? null,
+          explicitNow: fueling.explicitNow === true,
+        })
+        : null;
+      if (!stationCnpj && !location) continue;
+      await postgrest("rpc/bino_record_station_identity", token, {
+        method: "POST",
+        body: {
+          p_fueling_id: fueling.idempotencyKey,
+          p_identity: {
+            station_cnpj: stationCnpj,
+            cnpj_source: stationCnpj
+              ? fueling.cnpjSource ?? "manual"
+              : null,
+            receipt_issued_at: fueling.receiptIssuedAt ?? null,
+            fuel_type: fueling.fuelType ?? null,
+            latitude: location?.latitude ?? null,
+            longitude: location?.longitude ?? null,
+            heading_sector: location?.headingSector ?? null,
+            accuracy_bucket: location?.accuracyBucket ?? null,
+            captured_at: location?.capturedAt ?? null,
+            location_eligibility: location?.eligibility ?? "ineligible",
+          },
+        },
+      });
+    }
+  } catch {
+    // Metadado nunca derruba confirmação já gravada.
+  }
+}
+
+
+/**
+ * Metadado opcional fora do caminho da resposta: a confirmação já
+ * gravou o lançamento e não espera leitura canônica nem RPC do
+ * posto. No runtime do Supabase, waitUntil mantém o trabalho vivo
+ * depois da resposta; fora dele, a promessa segue best-effort.
+ */
+function scheduleStationIdentity(
+  token: string,
+  userId: string,
+  proposals: BinoProposal[],
+  pendingKey?: string,
+): void {
+  const task = applyStationIdentityBestEffort(
+    token,
+    userId,
+    proposals,
+    pendingKey,
+  );
+  const runtime = (globalThis as {
+    EdgeRuntime?: { waitUntil?: (promise: Promise<unknown>) => void };
+  }).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
+  else void task;
+}
+
+/**
+ * Identidade do posto fora da resposta pública: o cartão que volta
+ * para a tela não carrega CNPJ nem GPS. O registro canônico
+ * guarda o metadado e a confirmação o lê de lá.
+ */
+export function stripStationIdentity<T extends BinoProposal>(
+  proposal: T,
+): T {
+  const next = { ...proposal };
+  delete next.stationCnpj;
+  delete next.cnpjSource;
+  delete next.receiptIssuedAt;
+  delete next.fuelType;
+  delete next.explicitNow;
+  delete next.stationLocation;
+  return next;
+}
+
+function stripStationIdentityExtra(
+  extra: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...extra };
+  if (next.proposal) {
+    next.proposal = stripStationIdentity(next.proposal as BinoProposal);
+  }
+  if (next.batchProposal) {
+    const batch = next.batchProposal as BinoBatchProposal;
+    next.batchProposal = {
+      ...batch,
+      items: batch.items.map((item) => stripStationIdentity(item)),
+    };
+  }
+  return next;
+}
+
+/** Anexo da captura congelada com o hoje de São Paulo do servidor. */
+export function attachStationIdentityToProposals(
+  proposals: BinoProposal[],
+  capture: StationLocationCapture | null,
+  spoken: {
+    stationCnpj?: string;
+    cnpjSource?: StationCnpjSource;
+    explicitNow?: boolean;
+  },
+): BinoProposal[] {
+  return attachStationIdentityShared(
+    proposals,
+    capture,
+    spoken,
+    todaySaoPaulo(),
+  );
+}
+
 export async function handleConfirmLaunch(
   token: string,
   userId: string,
@@ -3350,6 +3656,7 @@ export async function handleConfirmLaunch(
       ),
     );
     if (already[0]) {
+      scheduleStationIdentity(token, userId, [proposal]);
       const linked = await linkProposalAttachment(userId, proposal, table, true);
       if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
@@ -3435,6 +3742,7 @@ export async function handleConfirmLaunch(
     const outcome = (inserted.data as { outcome?: string } | null)?.outcome;
 
     if (outcome === "already_saved") {
+      scheduleStationIdentity(token, userId, [proposal]);
       const linked = await linkProposalAttachment(userId, proposal, table, true);
       if (linked.errorResponse) return linked.errorResponse;
       await resolveCanonicalProposal(userId, proposal.idempotencyKey, {
@@ -3510,6 +3818,7 @@ export async function handleConfirmLaunch(
     // e tenta vincular outra vez), nunca sucesso sem a foto.
     const linked = await linkProposalAttachment(userId, proposal, table);
     if (linked.errorResponse) return linked.errorResponse;
+    scheduleStationIdentity(token, userId, [proposal]);
 
     await logActionBestEffort(token, {
       user_id: userId,
@@ -3739,6 +4048,7 @@ export async function handleConfirmBatch(
     const outcome = data?.outcome;
 
     if (outcome === "already_saved") {
+      scheduleStationIdentity(token, userId, batch.items, batch.idempotencyKey);
       await resolveCanonicalProposal(userId, batch.idempotencyKey, {
         records,
         already_saved: true,
@@ -3805,6 +4115,7 @@ export async function handleConfirmBatch(
       );
     }
 
+    scheduleStationIdentity(token, userId, batch.items, batch.idempotencyKey);
     await Promise.all(batch.items.map((item) =>
       logActionBestEffort(token, {
         user_id: userId,
@@ -5873,9 +6184,18 @@ export async function handleConfirmSkill(
       ok: true,
       record: { table: "trips", id: proposal.idempotencyKey },
       ...(alreadySaved ? { alreadySaved: true } : {}),
-      ...(materialized?.proposal ? { proposal: materialized.proposal } : {}),
+      ...(materialized?.proposal
+        ? { proposal: stripStationIdentity(materialized.proposal) }
+        : {}),
       ...(materialized?.batchProposal
-        ? { batchProposal: materialized.batchProposal }
+        ? {
+          batchProposal: {
+            ...materialized.batchProposal,
+            items: materialized.batchProposal.items.map((item) =>
+              stripStationIdentity(item)
+            ),
+          },
+        }
         : {}),
       ...(preservedRead.invalid || preservedExpired
         ? { preservedLost: true }
@@ -6472,10 +6792,21 @@ export function buildImagePrompt(options: AnalyzeImageOptions = {}): string {
     "(pedágio, comida, hotel, estacionamento, manutenção, multa), preencha receipt: " +
     '{"kind":"abastecimento"|"despesa","value":valor total em número ou null,' +
     '"liters":litros em número ou null,"station":"nome do posto ou null",' +
+    '"stationCnpj":"CNPJ do posto com 14 dígitos ou null",' +
+    '"receiptIssuedAt":"data e hora de emissão com fuso, como 2026-12-25T14:30:00-03:00, ou null",' +
+    '"fuelType":"diesel_s10"|"diesel_s500"|"diesel"|"gasolina"|"etanol"|"gnv"|"arla32"|null,' +
+    '"nfceQrText":"texto completo do QR Code ou chave de acesso com 44 dígitos, ou null",' +
     '"category":"manutencao"|"pedagio"|"estacionamento"|"alimentacao"|"hospedagem"|"multa"|"outros"|null,' +
     '"description":"descrição curta ou null","date":"YYYY-MM-DD ou null",' +
     '"fullTank":true|false|null,"kmCurrent":km do odômetro em número ou null,' +
-    '"uncertainFields":["value"|"liters"|"station"|"category"|"date"|"fullTank"|"kmCurrent"]}. ' +
+    '"uncertainFields":["value"|"liters"|"station"|"stationCnpj"|"receiptIssuedAt"|"fuelType"|"category"|"date"|"fullTank"|"kmCurrent"]}. ' +
+    "stationCnpj: só o CNPJ do posto impresso no comprovante de abastecimento, " +
+    "com os 14 dígitos; ilegível ou ausente é null e nunca repita o CNPJ na resposta. " +
+    "receiptIssuedAt: só a data e a hora de emissão impressas, com o fuso impresso " +
+    "ou o do estado do posto; sem hora ou sem fuso legível é null. " +
+    "fuelType: só o combustível impresso no comprovante; ausente é null. " +
+    "nfceQrText: só se o QR Code ou a chave de acesso estiver legível por inteiro; " +
+    "nunca repita a chave na resposta. " +
     "fullTank: true só se o comprovante indicar explicitamente tanque cheio/completo, " +
     "false só se indicar parcial, senão null — nunca inferir por litros ou valor. " +
     "Campo ausente ou ilegível é null, nunca chute. Valor borrado ou dois valores " +
@@ -8901,6 +9232,134 @@ export async function handleRequest(req: Request): Promise<Response> {
     transcript = sanitizeText(text).text;
   }
 
+  // Identidade do posto lida da conversa antes da sanitização: o
+  // CNPJ e a chave NFC-e são extraídos aqui, de forma
+  // determinística, e o texto que segue para regras, modelo,
+  // histórico e logs já vai mascarado. A captura de GPS do início
+  // do fluxo vem congelada do aparelho e só é anexada à proposta
+  // montada, nunca ao contexto nem à intenção devolvida.
+  const spokenNfce = role === "chat" ? parseNfceIdentity(text) : null;
+  const spokenManual = role === "chat" && !spokenNfce
+    ? extractManualStationCnpj(text)
+    : null;
+  const spokenStationIdentity = {
+    stationCnpj: spokenNfce?.stationCnpj ?? spokenManual?.stationCnpj,
+    cnpjSource: spokenNfce?.cnpjSource ?? spokenManual?.cnpjSource,
+    explicitNow: role === "chat" && hasExplicitFuelingNow(text),
+  };
+  const stationCapture = role === "chat"
+    ? cleanStationCapture(bodyRecord.stationLocation)
+    : null;
+  // Consentimento conferido antes de reter qualquer identidade:
+  // sem opt-in, CNPJ e GPS nem entram na proposta pendente.
+  let stationConsent: boolean | null = null;
+  const stationMappingEnabled = async (): Promise<boolean> => {
+    if (stationConsent !== null) return stationConsent;
+    try {
+      const profiles = await postgrest(
+        `profiles?select=station_mapping_enabled&user_id=eq.${
+          encodeURIComponent(userId)
+        }&limit=1`,
+        token,
+      );
+      stationConsent = Array.isArray(profiles.data) &&
+        (profiles.data[0] as { station_mapping_enabled?: unknown } | undefined)
+          ?.station_mapping_enabled === true;
+    } catch {
+      stationConsent = false;
+    }
+    return stationConsent;
+  };
+  const attachStationIdentity = async (
+    extra: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> => {
+    const identityIn = (value: unknown): boolean => {
+      if (!value || typeof value !== "object") return false;
+      const record = value as Record<string, unknown>;
+      return Boolean(
+        record.stationCnpj || record.cnpjSource || record.receiptIssuedAt ||
+          record.fuelType || record.explicitNow || record.stationLocation ||
+          (Array.isArray(record.items) &&
+            record.items.some((item) => identityIn(item))),
+      );
+    };
+    const hasIdentityCandidate = Boolean(
+      stationCapture || spokenStationIdentity.stationCnpj ||
+        spokenStationIdentity.explicitNow ||
+        identityIn(extra.proposal) || identityIn(extra.batchProposal) ||
+        identityIn(
+          (extra.preservedLaunch as BinoPreservedLaunch | undefined)
+            ?.proposal,
+        ) ||
+        identityIn(
+          (extra.preservedLaunch as BinoPreservedLaunch | undefined)
+            ?.batchProposal,
+        ),
+    );
+    if (hasIdentityCandidate && !(await stationMappingEnabled())) {
+      const stripped = stripStationIdentityExtra(extra);
+      if (stripped.preservedLaunch) {
+        const preserved = stripped.preservedLaunch as BinoPreservedLaunch;
+        stripped.preservedLaunch = preserved.proposal
+          ? { proposal: stripStationIdentity(preserved.proposal) }
+          : preserved.batchProposal
+          ? {
+            batchProposal: {
+              ...preserved.batchProposal,
+              items: preserved.batchProposal.items.map((item) =>
+                stripStationIdentity(item)
+              ),
+            },
+          }
+          : preserved;
+      }
+      return stripped;
+    }
+    const next = { ...extra };
+    if (next.proposal) {
+      next.proposal = attachStationIdentityToProposals(
+        [next.proposal as BinoProposal],
+        stationCapture,
+        spokenStationIdentity,
+      )[0];
+    }
+    if (next.batchProposal) {
+      const batch = next.batchProposal as BinoBatchProposal;
+      next.batchProposal = {
+        ...batch,
+        items: attachStationIdentityToProposals(
+          batch.items,
+          stationCapture,
+          spokenStationIdentity,
+        ),
+      };
+    }
+    if (next.preservedLaunch) {
+      const preserved = next.preservedLaunch as BinoPreservedLaunch;
+      next.preservedLaunch = preserved.proposal
+        ? {
+          proposal: attachStationIdentityToProposals(
+            [preserved.proposal],
+            stationCapture,
+            spokenStationIdentity,
+          )[0],
+        }
+        : preserved.batchProposal
+        ? {
+          batchProposal: {
+            ...preserved.batchProposal,
+            items: attachStationIdentityToProposals(
+              preserved.batchProposal.items,
+              stationCapture,
+              spokenStationIdentity,
+            ),
+          },
+        }
+        : preserved;
+    }
+    return next;
+  };
+
   // Camada de regras (grátis, antes de qualquer IA). Na foto, o texto
   // é a legenda (pode ser vazia — foto sem legenda é liberada aqui e
   // quem olha é o Gemini, com a instrução de não repetir dado pessoal
@@ -9040,8 +9499,9 @@ export async function handleRequest(req: Request): Promise<Response> {
     // áudio já consumiu a transcrição, então não estorna.
     const deterministic = async (
       reply: string,
-      extra: Record<string, unknown> = {},
+      rawExtra: Record<string, unknown> = {},
     ) => {
+      const extra = await attachStationIdentity(rawExtra);
       reply = enforceBinoCopy(reply, {
         hasCard: Boolean(
           extra.proposal || extra.batchProposal || extra.summary ||
@@ -9062,7 +9522,8 @@ export async function handleRequest(req: Request): Promise<Response> {
           { hasCard: Boolean(extra.skillProposal) },
         );
       }
-      const { preservedLaunch: _preservedLaunch, ...publicExtra } = extra;
+      const { preservedLaunch: _preservedLaunch, ...registeredExtra } = extra;
+      const publicExtra = stripStationIdentityExtra(registeredExtra);
       await appendCanonicalMessage(canonical, userId, "bino", "text", reply);
       logBino({ role, user_id: userId, decision: "allow", deterministic: true });
       // Mandou áudio, recebe áudio — também na coleta guiada e no
@@ -10020,9 +10481,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     { hasCard: Boolean(proposal || batchProposal || skillProposal) },
   );
   if (role === "chat") {
-    const registered = await registerCanonicalProposal(
-      canonical,
-      userId,
+    const attached = await attachStationIdentity(
       proposal
         ? { proposal }
         : batchProposal
@@ -10035,6 +10494,18 @@ export async function handleRequest(req: Request): Promise<Response> {
         : preservedLaunch
         ? { preservedLaunch }
         : {},
+    );
+    proposal = (attached.proposal as BinoProposal | undefined) ?? proposal;
+    batchProposal =
+      (attached.batchProposal as BinoBatchProposal | undefined) ??
+        batchProposal;
+    preservedLaunch =
+      (attached.preservedLaunch as BinoPreservedLaunch | undefined) ??
+        preservedLaunch;
+    const registered = await registerCanonicalProposal(
+      canonical,
+      userId,
+      attached,
     );
     if (preservedLaunch && !registered) {
       finalReply = enforceBinoCopy(
@@ -10059,9 +10530,16 @@ export async function handleRequest(req: Request): Promise<Response> {
     provider: brain.provider,
     ...(transcript ? { transcript } : {}),
     ...(proposal
-      ? { proposal }
+      ? { proposal: stripStationIdentity(proposal) }
       : batchProposal
-      ? { batchProposal }
+      ? {
+        batchProposal: {
+          ...batchProposal,
+          items: batchProposal.items.map((item) =>
+            stripStationIdentity(item)
+          ),
+        },
+      }
       : skillProposal
       ? { skillProposal }
       : {}),
