@@ -6406,6 +6406,46 @@ export function structuredExpenseCategoryQuestion(
  * lote inteiro. Item incompleto nunca é descartado em silêncio nem
  * vira valor inventado.
  */
+/**
+ * Na reemissão depois da pergunta do que falta, o modelo já derrubou
+ * km do abastecimento que o motorista tinha informado (prova real
+ * da PR 4A). Preservação determinística: só quando a última fala do
+ * Bino foi a pergunta de lançamento incompleto, relê a mensagem do
+ * motorista imediatamente anterior a ela e completa km/tanque que
+ * faltarem no único abastecimento do lote. Ambíguo não completa.
+ */
+export function preserveFuelingFieldsFromHistory(
+  intent: BinoStructuredIntent,
+  history: BinoHistoryMessage[],
+): void {
+  if (intent.kind !== "montar_lancamento") return;
+  const launches = structuredLaunches(intent);
+  const fuelings = launches.filter((launch) =>
+    launch.kind === "abastecimento" &&
+    (launch.kmCurrent === null || launch.fullTank === null)
+  );
+  if (fuelings.length !== 1) return;
+  const lastBinoIndex = history.map((message) => message.role)
+    .lastIndexOf("bino");
+  if (lastBinoIndex < 1) return;
+  const question = history[lastBinoIndex].text;
+  if (
+    !question.includes("Não montei o lote incompleto") &&
+    !question.startsWith("Pra montar")
+  ) return;
+  const original = [...history.slice(0, lastBinoIndex)].reverse()
+    .find((message) => message.role === "user");
+  if (!original) return;
+  const fueling = fuelings[0];
+  if (fueling.kmCurrent === null) {
+    fueling.kmCurrent = extractKmCurrent(original.text) ?? null;
+  }
+  if (fueling.fullTank === null) {
+    fueling.fullTank =
+      extractFullTank(normalizeForRules(original.text)) ?? null;
+  }
+}
+
 export function structuredLaunchQuestion(
   intent: BinoStructuredIntent,
 ): string | null {
@@ -7632,6 +7672,7 @@ export async function handleRequest(req: Request): Promise<Response> {
           turn.reply = simulationReplyFromIntent(turn.intent, context) ??
             turn.reply;
         } else if (turn.intent.kind === "montar_lancamento") {
+          preserveFuelingFieldsFromHistory(turn.intent, sanitizedHistory);
           const launchQuestion = structuredLaunchQuestion(turn.intent);
           if (launchQuestion) {
             // Item incompleto não monta lote pela metade: a

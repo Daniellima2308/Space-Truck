@@ -64,6 +64,7 @@ import {
   parseMoneyValue,
   parseTankLevelQuestion,
   proposalFromStructuredIntent,
+  preserveFuelingFieldsFromHistory,
   proposalsFromStructuredIntent,
   simulationReplyFromIntent,
   structuredExpenseCategoryQuestion,
@@ -6691,6 +6692,40 @@ Deno.test("lote: um item é cartão simples, vários viram batchProposal", () =>
     ),
     null,
   );
+});
+
+Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {
+  const intent = batchIntent([
+    structuredLaunch({ value: 45, category: "alimentacao" }),
+    structuredLaunch({
+      kind: "abastecimento",
+      value: 300,
+      category: null,
+      station: "Posto Ipiranga da 116",
+    }),
+  ]);
+  preserveFuelingFieldsFromHistory(intent, [
+    {
+      role: "user",
+      text: "lança 45 de almoço e 300 de diesel no Posto Ipiranga da 116, tanque cheio, km 201900",
+    },
+    {
+      role: "bino",
+      text: "Anotei os lançamentos. O item 1 foi gasto com o quê? Não montei o lote incompleto.",
+    },
+  ]);
+  assertEquals(intent.launches[1].kmCurrent, 201900);
+  assertEquals(intent.launches[1].fullTank, true);
+  // Sem a pergunta anterior, nada é completado por histórico solto.
+  const solto = batchIntent([
+    structuredLaunch({ kind: "abastecimento", value: 300, category: null }),
+  ]);
+  preserveFuelingFieldsFromHistory(solto, [
+    { role: "user", text: "km 201900 tanque cheio" },
+    { role: "bino", text: "Beleza." },
+  ]);
+  assertEquals(solto.launches[0].kmCurrent, null);
+  assertEquals(solto.launches[0].fullTank, null);
 });
 
 Deno.test("lote: despesa sem categoria pergunta preservando os valores", () => {
