@@ -1844,6 +1844,7 @@ describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
     });
     expect(invokeMock).toHaveBeenCalledWith("bino", {
       body: { action: "confirmar_habilidade", skillProposal: skill },
+      signal: undefined,
     });
 
     invokeMock.mockResolvedValue({ data: { ok: true, alreadyUndone: true }, error: null });
@@ -1854,7 +1855,9 @@ describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
       body: {
         action: "desfazer_habilidade",
         record: { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+        skill: "abrir_viagem",
       },
+      signal: undefined,
     });
   });
 
@@ -2860,5 +2863,159 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
       proposalStatus: "desfeito",
       savedRecords: records,
     });
+  });
+});
+
+describe("PR 4B: fechar viagem, preservado e comprovante", () => {
+  const closeSkill: BinoSkillProposal = {
+    name: "fechar_viagem",
+    idempotencyKey: "66666666-6666-4666-8666-666666666666",
+    tripId: "22222222-2222-4222-8222-222222222222",
+    tripLabel: "Osório → São Paulo",
+    vehicleLabel: "Scania R450 2021",
+    arrivalKm: 202000,
+    plannedFreights: [
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        label: "São Paulo → Curitiba",
+      },
+    ],
+    activeFreightLabel: "Osório → São Paulo",
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    invokeMock.mockReset();
+  });
+
+  it("cartão fechar válido passa; torto some inteiro", () => {
+    expect(parseBinoSkillProposal(closeSkill)).toEqual(closeSkill);
+    const invalidos: unknown[] = [
+      { ...closeSkill, tripId: "viagem-1" },
+      { ...closeSkill, arrivalKm: 202000.5 },
+      { ...closeSkill, arrivalKm: 0 },
+      { ...closeSkill, plannedFreights: [{ id: "x", label: "A" }] },
+      {
+        ...closeSkill,
+        plannedFreights: [
+          { id: "55555555-5555-4555-8555-555555555555", label: "A" },
+          { id: "55555555-5555-4555-8555-555555555555", label: "B" },
+        ],
+      },
+      { ...closeSkill, plannedFreights: undefined },
+    ];
+    for (const invalido of invalidos) {
+      expect(parseBinoSkillProposal(invalido)).toBeUndefined();
+    }
+  });
+
+  it("attachmentId válido passa no lançamento; lote com anexo é recusado", () => {
+    const proposal = {
+      kind: "despesa",
+      idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      tripId: "22222222-2222-4222-8222-222222222222",
+      tripLabel: "Osório → São Paulo",
+      value: 85,
+      category: "alimentacao",
+      date: "2026-12-24",
+      attachmentId: "88888888-8888-4888-8888-888888888888",
+    };
+    expect(parseBinoProposal(proposal)?.attachmentId).toBe(
+      "88888888-8888-4888-8888-888888888888",
+    );
+    expect(
+      parseBinoProposal({ ...proposal, attachmentId: "foto-1" }),
+    ).toBeUndefined();
+    const batch = {
+      idempotencyKey: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      tripId: proposal.tripId,
+      tripLabel: proposal.tripLabel,
+      version: 1,
+      items: [
+        proposal,
+        {
+          ...proposal,
+          idempotencyKey: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+          attachmentId: undefined,
+        },
+      ],
+    };
+    expect(parseBinoBatchProposal(batch)).toBeUndefined();
+  });
+
+  it("confirmar abertura devolve lançamento preservado; desfazer fechar manda a habilidade", async () => {
+    const preserved = {
+      kind: "despesa",
+      idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      tripId: "77777777-7777-4777-8777-777777777777",
+      tripLabel: "Scania R450 2021",
+      value: 85,
+      category: "alimentacao",
+      date: "2026-12-24",
+    };
+    invokeMock.mockResolvedValue({
+      data: {
+        ok: true,
+        record: {
+          table: "trips",
+          id: "77777777-7777-4777-8777-777777777777",
+        },
+        proposal: preserved,
+      },
+      error: null,
+    });
+    const result = await confirmBinoSkill({
+      name: "abrir_viagem",
+      idempotencyKey: "77777777-7777-4777-8777-777777777777",
+      vehicleId: "33333333-3333-4333-8333-333333333333",
+      vehicleLabel: "Scania R450 2021",
+    });
+    expect(result.proposal).toEqual(preserved);
+
+    invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
+    await undoBinoSkill(
+      { table: "trips", id: closeSkill.idempotencyKey },
+      "fechar_viagem",
+    );
+    expect(invokeMock).toHaveBeenCalledWith("bino", {
+      body: {
+        action: "desfazer_habilidade",
+        record: { table: "trips", id: closeSkill.idempotencyKey },
+        skill: "fechar_viagem",
+      },
+      signal: undefined,
+    });
+  });
+
+  it("recusa definitiva do fechar tem frase própria; falha ao vincular é retry", async () => {
+    const functionsError = Object.assign(new Error("recusa"), {
+      name: "FunctionsHttpError",
+      context: {
+        status: 409,
+        json: async () => ({ reasonCode: "planejados_mudaram" }),
+      },
+    });
+    invokeMock.mockResolvedValue({ data: null, error: functionsError });
+    const erro = await confirmBinoSkill(closeSkill).catch(
+      (error_: unknown) => error_,
+    );
+    expect(erro).toBeInstanceOf(BinoChatError);
+    expect((erro as BinoChatError).message).toContain(
+      "fretes planejados mudaram",
+    );
+    expect(isDefinitiveBinoProposalError(erro)).toBe(true);
+    expect(isUncertainBinoProposalError(erro)).toBe(false);
+    expect(
+      isDefinitiveBinoProposalError(
+        new BinoChatError("vinculo", "falha_vincular_comprovante"),
+      ),
+    ).toBe(false);
+    // Falha ao vincular depois de lançar é incerta/retry: o cartão
+    // fica sem Cancelar e só oferece tentar de novo.
+    expect(
+      isUncertainBinoProposalError(
+        new BinoChatError("vinculo", "falha_vincular_comprovante"),
+      ),
+    ).toBe(true);
   });
 });

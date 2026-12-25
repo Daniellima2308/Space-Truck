@@ -6253,10 +6253,93 @@ describe("cartões de habilidade e resumo do Bino", () => {
 
     fireEvent.click(within(card).getByTestId("bino-skill-undo"));
     expect(await within(card).findByText(/^Desfeito$/i)).toBeInTheDocument();
-    expect(undoBinoSkillMock).toHaveBeenCalledWith({
-      table: "trips",
-      id: "99999999-9999-4999-8999-999999999999",
+    expect(undoBinoSkillMock).toHaveBeenCalledWith(
+      {
+        table: "trips",
+        id: "99999999-9999-4999-8999-999999999999",
+      },
+      "abrir_viagem",
+    );
+  });
+
+  it("mostra o cartão Fechar viagem com planejados e desfaz o fechamento", async () => {
+    const closeSkill = {
+      name: "fechar_viagem" as const,
+      idempotencyKey: "66666666-6666-4666-8666-666666666666",
+      tripId: "22222222-2222-4222-8222-222222222222",
+      tripLabel: "Osório → São Paulo",
+      vehicleLabel: "1513 truck grade baixa",
+      arrivalKm: 202000,
+      plannedFreights: [
+        {
+          id: "55555555-5555-4555-8555-555555555555",
+          label: "São Paulo → Curitiba",
+        },
+      ],
+      activeFreightLabel: "Osório → São Paulo",
+    };
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Montei o resumo final aí embaixo. Confere antes de fechar.",
+      skillProposal: closeSkill,
+      summary,
     });
+    await send("Fecha a viagem, km de chegada 202000");
+    const card = await screen.findByTestId("bino-skill-card");
+    expect(within(card).getAllByText("Fechar viagem").length).toBeGreaterThan(0);
+    expect(
+      within(card).getByText(/Confere o resumo antes de eu fechar/),
+    ).toBeInTheDocument();
+    expect(within(card).getByTestId("bino-skill-arrival-km")).toHaveTextContent(
+      /202[.,]000 km/,
+    );
+    const planned = within(card).getByTestId("bino-skill-planned");
+    expect(planned).toHaveTextContent("São Paulo → Curitiba");
+    expect(planned).toHaveTextContent(/fora do consolidado final/);
+    expect(planned).toHaveTextContent(/Nada é apagado/);
+    expect(confirmBinoSkillMock).not.toHaveBeenCalled();
+
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+    expect(
+      (await within(card).findAllByText(/Viagem fechada/i)).length,
+    ).toBeGreaterThan(0);
+    expect(confirmBinoSkillMock).toHaveBeenCalledWith(closeSkill);
+    expect(
+      within(card).queryByTestId("bino-skill-open-trip"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(within(card).getByTestId("bino-skill-undo"));
+    expect(await within(card).findByText(/^Desfeito$/i)).toBeInTheDocument();
+    expect(undoBinoSkillMock).toHaveBeenCalledWith(
+      { table: "trips", id: "99999999-9999-4999-8999-999999999999" },
+      "fechar_viagem",
+    );
+  });
+
+  it("abrir viagem traz o lançamento preservado como cartão novo", async () => {
+    callBinoChatWithProposalMock.mockResolvedValue({
+      reply: "Guardei esse lançamento. Confere o cartão de abertura:",
+      skillProposal: skill,
+    });
+    confirmBinoSkillMock.mockResolvedValue({
+      record: { table: "trips", id: skill.idempotencyKey },
+      alreadySaved: false,
+      proposal: {
+        kind: "despesa",
+        idempotencyKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        tripId: skill.idempotencyKey,
+        tripLabel: "1513 truck grade baixa",
+        value: 85,
+        category: "alimentacao",
+        date: "2026-12-24",
+      },
+    });
+    await send("Lança 85 de almoço");
+    const card = await screen.findByTestId("bino-skill-card");
+    fireEvent.click(within(card).getByTestId("bino-skill-confirm"));
+    expect(
+      await screen.findByText(/Trouxe aquele lançamento que estava guardado/),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("bino-proposal-card")).toBeInTheDocument();
   });
 
   it("cancelar o cartão de viagem não abre nada", async () => {

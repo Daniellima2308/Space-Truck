@@ -63,6 +63,8 @@ import {
 } from "@/lib/icons";
 import {
   BINO_BATCH_OFFLINE_NOTICE,
+  BINO_CLOSE_SKILL_OFFLINE_NOTICE,
+  BINO_CLOSE_SKILL_UNKNOWN_NOTICE,
   BINO_BATCH_UNKNOWN_NOTICE,
   BINO_PENDING_NOTICE,
   BINO_PROPOSAL_OFFLINE_NOTICE,
@@ -1953,12 +1955,15 @@ export function BinoBatchProposalCard({
 
 /**
  * Cartão de confirmação da habilidade que eu montei a partir da
- * conversa — abrir viagem com o veículo escolhido. Mesmo padrão
- * visual e mesmo ciclo do cartão de lançamento: nada abre sem o
+ * conversa — abrir viagem com o veículo escolhido ou fechar a
+ * viagem aberta com o resumo final conferido. Mesmo padrão visual
+ * e mesmo ciclo do cartão de lançamento: nada abre nem fecha sem o
  * toque em "Confirmar" (limão), cancelar é discreto, depois de
- * aberta vira recibo quieto com "Desfazer", e resultado
- * desconhecido não oferece Cancelar. Serve o chat cheio e a
- * miniatura.
+ * confirmado vira recibo quieto com "Desfazer", e resultado
+ * desconhecido não oferece Cancelar. No fechamento, os fretes
+ * planejados pendentes aparecem nomeados: confirmar deixa esses
+ * trechos fora do consolidado final, sem apagar nada — nunca em
+ * silêncio. Serve o chat cheio e a miniatura.
  */
 export function BinoSkillCard({
   message,
@@ -1979,19 +1984,48 @@ export function BinoSkillCard({
 }) {
   const skill = message.skillProposal;
   if (!skill) return null;
+  const closing = skill.name === "fechar_viagem";
   const status = message.proposalStatus ?? "pendente";
   const faded =
     status === "cancelado" || status === "desfeito" || status === "recusado";
-  // Confirmação enviada sem resposta: pode ter aberto. Sem
-  // Cancelar (cancelar afirmaria "não abri nada"); só tentar de
+  // Confirmação enviada sem resposta: pode ter aberto/fechado. Sem
+  // Cancelar (cancelar afirmaria "não fiz nada"); só tentar de
   // novo, que a idempotência torna seguro.
   const uncertain = status === "erro" && message.proposalUncertain === true;
+  const headline = closing ? skill.tripLabel : skill.vehicleLabel;
+  const subtitle = closing
+    ? status === "salvo"
+      ? "Viagem fechada"
+      : status === "cancelado"
+        ? "Não fechei nada"
+        : status === "desfeito"
+          ? "Desfiz o fechamento"
+          : status === "recusado"
+            ? "Não fechei nada"
+            : uncertain
+              ? "Não sei se fechou"
+              : "Confere o resumo antes de eu fechar"
+    : status === "salvo"
+      ? "Viagem aberta"
+      : status === "cancelado"
+        ? "Não abri nada"
+        : status === "desfeito"
+          ? "Desfiz a abertura"
+          : status === "recusado"
+            ? "Não abri nada"
+            : uncertain
+              ? "Não sei se abriu"
+              : "Confere antes de eu abrir";
 
   return (
     <div
       data-testid="bino-skill-card"
       role="group"
-      aria-label={`Abrir viagem com ${skill.vehicleLabel}`}
+      aria-label={
+        closing
+          ? `Fechar viagem ${skill.tripLabel}`
+          : `Abrir viagem com ${skill.vehicleLabel}`
+      }
       className={`mt-2 w-full min-w-0 rounded-[20px] border border-border bg-card p-4 shadow-sm transition-opacity duration-200 ${faded ? "opacity-60" : ""}`}
     >
       <div className="flex items-center gap-3">
@@ -2002,19 +2036,9 @@ export function BinoSkillCard({
           <FontAwesomeIcon icon={iconTruck} className="h-[18px] w-[18px]" />
         </span>
         <p className="min-w-0 flex-1 text-sm font-black leading-tight text-foreground">
-          Abrir viagem
+          {closing ? "Fechar viagem" : "Abrir viagem"}
           <span className="block truncate text-xs font-semibold text-muted-foreground">
-            {status === "salvo"
-              ? "Viagem aberta"
-              : status === "cancelado"
-                ? "Não abri nada"
-                : status === "desfeito"
-                  ? "Desfiz a abertura"
-                  : status === "recusado"
-                    ? "Não abri nada"
-                    : uncertain
-                      ? "Não sei se abriu"
-                      : "Confere antes de eu abrir"}
+            {subtitle}
           </span>
         </p>
       </div>
@@ -2023,8 +2047,49 @@ export function BinoSkillCard({
         data-testid="bino-skill-vehicle"
         className="mt-3 break-words text-[22px] font-black leading-tight tracking-tight text-foreground"
       >
-        {skill.vehicleLabel}
+        {headline}
       </p>
+
+      {closing && skill.vehicleLabel && (
+        <p className="mt-1 text-sm font-semibold text-muted-foreground">
+          {skill.vehicleLabel}
+        </p>
+      )}
+      {closing && skill.arrivalKm !== undefined && (
+        <p
+          data-testid="bino-skill-arrival-km"
+          className="mt-1 text-sm font-semibold text-muted-foreground"
+        >
+          Km de chegada: {formatNumber(skill.arrivalKm)} km
+        </p>
+      )}
+      {closing && skill.activeFreightLabel && (
+        <p className="mt-1 text-sm font-semibold text-muted-foreground">
+          O frete em andamento ({skill.activeFreightLabel}) conclui junto
+          com o fechamento.
+        </p>
+      )}
+      {closing && skill.plannedFreights.length > 0 && (
+        <div
+          data-testid="bino-skill-planned"
+          className="mt-3 rounded-2xl border border-border/70 bg-muted/40 p-3"
+        >
+          <p className="text-sm font-bold leading-snug text-foreground">
+            {skill.plannedFreights.length === 1
+              ? "Tem 1 frete planejado pendente:"
+              : `Tem ${skill.plannedFreights.length} fretes planejados pendentes:`}
+          </p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm font-semibold leading-snug text-muted-foreground">
+            {skill.plannedFreights.map((planned) => (
+              <li key={planned.id}>{planned.label}</li>
+            ))}
+          </ul>
+          <p className="mt-2 text-sm font-semibold leading-snug text-foreground">
+            Se confirmar, esses trechos ficam fora do consolidado final da
+            viagem. Nada é apagado: eles continuam lançados aqui.
+          </p>
+        </div>
+      )}
 
       {(status === "erro" || status === "salvo" || status === "recusado") && message.proposalError && (
         <p
@@ -2046,9 +2111,13 @@ export function BinoSkillCard({
             type="button"
             data-testid="bino-skill-confirm"
             aria-label={
-              status === "erro"
-                ? `Tentar de novo abrir viagem com ${skill.vehicleLabel}`
-                : `Confirmar abertura de viagem com ${skill.vehicleLabel}`
+              closing
+                ? status === "erro"
+                  ? `Tentar de novo fechar a viagem ${skill.tripLabel}`
+                  : `Confirmar fechamento da viagem ${skill.tripLabel}`
+                : status === "erro"
+                  ? `Tentar de novo abrir viagem com ${skill.vehicleLabel}`
+                  : `Confirmar abertura de viagem com ${skill.vehicleLabel}`
             }
             disabled={status === "salvando"}
             onClick={onConfirm}
@@ -2061,14 +2130,14 @@ export function BinoSkillCard({
                   className="h-4 w-4 animate-spin"
                   aria-hidden="true"
                 />
-                Abrindo…
+                {closing ? "Fechando…" : "Abrindo…"}
               </>
             ) : status === "erro" ? (
               "Tentar de novo"
             ) : (
               <>
                 <FontAwesomeIcon icon={iconCheck} className="h-4 w-4" aria-hidden="true" />
-                Confirmar
+                {closing ? "Fechar viagem" : "Confirmar"}
               </>
             )}
           </button>
@@ -2076,7 +2145,11 @@ export function BinoSkillCard({
             <button
               type="button"
               data-testid="bino-skill-cancel"
-              aria-label="Cancelar abertura de viagem"
+              aria-label={
+                closing
+                  ? "Cancelar fechamento de viagem"
+                  : "Cancelar abertura de viagem"
+              }
               disabled={status === "salvando"}
               onClick={onCancel}
               className={BINO_CARD_GHOST_BUTTON}
@@ -2094,9 +2167,9 @@ export function BinoSkillCard({
             className="mr-auto flex shrink-0 items-center gap-1.5 whitespace-nowrap text-sm font-bold text-primary-text"
           >
             <FontAwesomeIcon icon={iconCircleCheck} className="h-4 w-4 shrink-0" aria-hidden="true" />
-            Tá aberta
+            {closing ? "Viagem fechada" : "Tá aberta"}
           </p>
-          {onOpenTrip && message.savedRecord && (
+          {!closing && onOpenTrip && message.savedRecord && (
             <button
               type="button"
               data-testid="bino-skill-open-trip"
@@ -2110,7 +2183,11 @@ export function BinoSkillCard({
           <button
             type="button"
             data-testid="bino-skill-undo"
-            aria-label="Desfazer abertura de viagem"
+            aria-label={
+              closing
+                ? "Desfazer fechamento de viagem"
+                : "Desfazer abertura de viagem"
+            }
             disabled={undoing || !message.savedRecord}
             onClick={onUndo}
             className={BINO_CARD_UNDO_BUTTON}
@@ -2146,7 +2223,7 @@ export function BinoSkillCard({
       {status === "recusado" && (
         <p role="status" className="mt-2 flex items-center gap-1.5 border-t border-border/60 pt-3 text-sm font-bold text-muted-foreground">
           <FontAwesomeIcon icon={iconX} className="h-3.5 w-3.5" aria-hidden="true" />
-          Não aberta
+          {closing ? "Não fechada" : "Não aberta"}
         </p>
       )}
     </div>
@@ -4227,12 +4304,16 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       return;
     }
     const cardKey = (proposal ?? skill ?? batch)?.idempotencyKey;
-    const unknownNotice = skill
+    const unknownNotice = skill?.name === "fechar_viagem"
+      ? BINO_CLOSE_SKILL_UNKNOWN_NOTICE
+      : skill
       ? BINO_SKILL_UNKNOWN_NOTICE
       : batch
         ? BINO_BATCH_UNKNOWN_NOTICE
         : BINO_PROPOSAL_UNKNOWN_NOTICE;
-    const offlineNotice = skill
+    const offlineNotice = skill?.name === "fechar_viagem"
+      ? BINO_CLOSE_SKILL_OFFLINE_NOTICE
+      : skill
       ? BINO_SKILL_OFFLINE_NOTICE
       : batch
         ? BINO_BATCH_OFFLINE_NOTICE
@@ -4285,18 +4366,40 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       cardKey,
     );
     try {
+      let preservedCard: {
+        proposal?: BinoProposal;
+        batchProposal?: BinoBatchProposal;
+      } | null = null;
+      let preservedLost = false;
+      let attachmentWarning: string | undefined;
       const savedPatch: Partial<BinoChatMessage> = batch
         ? {
             savedRecord: undefined,
             savedRecords: (await confirmBinoBatch(batch)).records,
           }
-        : {
-            savedRecord: (
-              proposal
-                ? await confirmBinoProposal(proposal)
-                : await confirmBinoSkill(skill as BinoSkillProposal)
-            ).record,
-          };
+        : await (async (): Promise<Partial<BinoChatMessage>> => {
+            if (proposal) {
+              const result = await confirmBinoProposal(proposal);
+              if (result.attachmentLinked === false) {
+                attachmentWarning =
+                  "O lançamento entrou, mas a foto guardada não ficou vinculada como comprovante. Se precisar dela aqui, me manda a foto de novo.";
+              }
+              return { savedRecord: result.record };
+            }
+            const result = await confirmBinoSkill(
+              skill as BinoSkillProposal,
+            );
+            if (result.proposal || result.batchProposal) {
+              preservedCard = {
+                ...(result.proposal ? { proposal: result.proposal } : {}),
+                ...(result.batchProposal
+                  ? { batchProposal: result.batchProposal }
+                  : {}),
+              };
+            }
+            preservedLost = result.preservedLost === true;
+            return { savedRecord: result.record };
+          })();
       // Trocou de conta no meio: a ação foi da conta que confirmou,
       // mas o cartão dela não entra na conversa da nova.
       if (userIdRef.current !== ownerId) return;
@@ -4307,10 +4410,25 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           proposalStatus: "salvo",
           proposalUncertain: undefined,
           ...savedPatch,
-          proposalError: undefined,
+          proposalError: attachmentWarning,
         },
         cardKey,
       );
+      if (preservedCard) {
+        // Viagem abriu e o lançamento guardado volta como cartão
+        // novo, já na viagem nova: nada dele entra sem esse
+        // segundo toque.
+        appendReply(
+          conversationId,
+          "Viagem aberta. Trouxe aquele lançamento que estava guardado, já na viagem nova. Confere o cartão aí embaixo e confirma se estiver certo — nada entrou ainda.",
+          preservedCard,
+        );
+      } else if (preservedLost) {
+        appendReply(
+          conversationId,
+          "Viagem aberta. Aquele lançamento que estava guardado não deu para recuperar, então me pede ele de novo que eu monto o cartão na viagem nova.",
+        );
+      }
       const fuelingTripId =
         proposal?.kind === "abastecimento"
           ? proposal.tripId
@@ -4362,7 +4480,17 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         // nada do lote gravou (se tivesse gravado, a repetição
         // devolveria already_saved com os registros).
         reasonCode === "conflito_lote" ||
-        reasonCode === "lote_invalido";
+        reasonCode === "lote_invalido" ||
+        // Fechar viagem e comprovante: o servidor confere a
+        // repetição idempotente antes dessas recusas, então elas
+        // provam que este cartão não fechou nem lançou nada.
+        reasonCode === "planejados_mudaram" ||
+        reasonCode === "km_chegada_menor" ||
+        reasonCode === "viagem_sem_frete" ||
+        reasonCode === "frete_ativo_conflito" ||
+        reasonCode === "fechamento_desfeito" ||
+        reasonCode === "viagem_mudou" ||
+        reasonCode === "comprovante_indisponivel";
       const stillUncertain =
         isUncertainBinoProposalError(error_) ||
         (message.proposalUncertain === true && !provesNothingSaved);
@@ -4438,7 +4566,9 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         conversationId,
         message.id,
         {
-          proposalError: message.skillProposal
+          proposalError: message.skillProposal?.name === "fechar_viagem"
+            ? "Sem sinal agora, então não desfiz o fechamento. Tenta de novo quando o sinal voltar."
+            : message.skillProposal
             ? "Sem sinal agora, então não desfiz a abertura. Tenta de novo quando o sinal voltar."
             : message.batchProposal
               ? "Sem sinal agora, então não desfiz esses lançamentos. Tenta de novo quando o sinal voltar."
@@ -4456,7 +4586,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       if (message.batchProposal && message.savedRecords?.length) {
         batchUndoResult = await undoBinoBatch(message.savedRecords);
       } else if (message.skillProposal && message.savedRecord) {
-        await undoBinoSkill(message.savedRecord);
+        await undoBinoSkill(
+          message.savedRecord,
+          message.skillProposal.name,
+        );
       } else if (message.savedRecord) {
         await undoBinoRecord(message.savedRecord);
       } else {

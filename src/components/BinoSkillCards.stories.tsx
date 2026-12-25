@@ -58,6 +58,7 @@ function SkillDemo({ initial }: { initial: BinoChatMessage }) {
   const [undoing, setUndoing] = useState(false);
   return (
     <Bubble text={message.text}>
+      {message.summary && <BinoSummaryCard summary={message.summary} />}
       <BinoSkillCard
         message={message}
         undoing={undoing}
@@ -144,6 +145,41 @@ export const AbrirViagemErroIncerto: Story = {
         "Não sei se abri essa viagem. Toca em tentar de novo — se já tiver aberto, não abre duas vezes.",
     },
   },
+};
+
+const closeMessage: BinoChatMessage = {
+  id: "story-habilidade-fechar-1",
+  role: "bino",
+  text: "Montei o resumo final da viagem aí embaixo. Tem 1 frete planejado pendente: se confirmar, ele fica fora do consolidado final e continua lançado na viagem, sem apagar nada.",
+  createdAt: new Date().toISOString(),
+  skillProposal: {
+    name: "fechar_viagem",
+    idempotencyKey: "66666666-6666-4666-8666-666666666666",
+    tripId: "22222222-2222-4222-8222-222222222222",
+    tripLabel: "Osório → São Paulo",
+    vehicleLabel: "1513 truck grade baixa",
+    arrivalKm: 202000,
+    plannedFreights: [
+      {
+        id: "55555555-5555-4555-8555-555555555555",
+        label: "São Paulo → Curitiba",
+      },
+    ],
+    activeFreightLabel: "Osório → São Paulo",
+  },
+  proposalStatus: "pendente",
+  // O texto promete o resumo final aí embaixo: a story mostra o
+  // resumo junto do cartão, igual à conversa real.
+  summary: summaryComMedia,
+};
+
+export const FecharViagemPendente: Story = {
+  args: { initial: closeMessage },
+};
+
+export const FecharViagemPendenteClaro: Story = {
+  args: { initial: closeMessage },
+  globals: { theme: "light" },
 };
 
 export const ResumoComMedia: StoryObj<typeof SummaryDemo> = {
