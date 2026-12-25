@@ -423,6 +423,7 @@ export type Database = {
           has_seen_tutorial: boolean
           id: string
           personal_expenses_enabled: boolean
+          station_locations_deleted_at: string | null
           station_mapping_enabled: boolean
           phone: string | null
           updated_at: string
@@ -435,6 +436,7 @@ export type Database = {
           has_seen_tutorial?: boolean
           id?: string
           personal_expenses_enabled?: boolean
+          station_locations_deleted_at?: string | null
           station_mapping_enabled?: boolean
           phone?: string | null
           updated_at?: string
@@ -447,6 +449,7 @@ export type Database = {
           has_seen_tutorial?: boolean
           id?: string
           personal_expenses_enabled?: boolean
+          station_locations_deleted_at?: string | null
           station_mapping_enabled?: boolean
           phone?: string | null
           updated_at?: string

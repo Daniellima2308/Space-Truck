@@ -30,9 +30,13 @@
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS station_mapping_enabled boolean
     NOT NULL DEFAULT false;
+ALTER TABLE public.profiles
+  ADD COLUMN IF NOT EXISTS station_locations_deleted_at timestamptz;
 
 COMMENT ON COLUMN public.profiles.station_mapping_enabled IS
   'Opt-in do motorista para mapear postos (CNPJ/GPS) de forma anonima. Desligado por padrao.';
+COMMENT ON COLUMN public.profiles.station_locations_deleted_at IS
+  'Marca do ultimo apagar localizacao: captura anterior nao ressuscita em gravacao assincrona.';
 
 CREATE TABLE IF NOT EXISTS public.fueling_station_identity (
   fueling_id uuid PRIMARY KEY
@@ -141,9 +145,10 @@ GRANT SELECT, INSERT, UPDATE ON TABLE public.fueling_station_identity
   TO st_station_writer;
 GRANT SELECT (id, user_id, trip_id, date)
   ON TABLE public.fuelings TO st_station_writer;
-GRANT SELECT (user_id, station_mapping_enabled)
-  ON TABLE public.profiles TO st_station_writer;
-GRANT UPDATE (station_mapping_enabled)
+GRANT SELECT (
+  user_id, station_mapping_enabled, station_locations_deleted_at
+) ON TABLE public.profiles TO st_station_writer;
+GRANT UPDATE (station_mapping_enabled, station_locations_deleted_at)
   ON TABLE public.profiles TO st_station_writer;
 
 -- As policies antigas de profiles e fuelings valem para PUBLIC e
@@ -269,6 +274,7 @@ AS $$
 DECLARE
   v_uid uuid := private.current_auth_uid();
   v_enabled boolean;
+  v_locations_deleted_at timestamptz;
   v_fueling record;
   v_cnpj text := p_identity ->> 'station_cnpj';
   v_source text := p_identity ->> 'cnpj_source';
@@ -307,7 +313,8 @@ BEGIN
     v_lat := NULL; v_lon := NULL; v_heading := NULL; v_captured := NULL;
   END;
 
-  SELECT pr.station_mapping_enabled INTO v_enabled
+  SELECT pr.station_mapping_enabled, pr.station_locations_deleted_at
+    INTO v_enabled, v_locations_deleted_at
   FROM public.profiles AS pr
   WHERE pr.user_id = v_uid
   FOR UPDATE;
@@ -355,6 +362,11 @@ BEGIN
      OR v_fueling.date::text IS DISTINCT FROM v_today
      OR v_captured < pg_catalog.now() - pg_catalog.make_interval(mins => 30)
      OR v_captured > pg_catalog.now() + pg_catalog.make_interval(mins => 1)
+     OR (
+       v_locations_deleted_at IS NOT NULL
+       AND v_captured <= v_locations_deleted_at
+         + pg_catalog.make_interval(mins => 1)
+     )
      OR v_eligibility NOT IN ('receipt_window', 'explicit_now')
      OR (
        v_eligibility = 'receipt_window'
@@ -477,6 +489,13 @@ BEGIN
   IF v_uid IS NULL THEN
     RAISE EXCEPTION 'nao_autenticado' USING ERRCODE = '42501';
   END IF;
+  -- Mesma trava do perfil usada pela gravação assíncrona: apagar
+  -- grava a marca antes de limpar, e captura anterior à marca
+  -- nunca ressuscita quando o waitUntil terminar depois.
+  PERFORM 1 FROM public.profiles WHERE user_id = v_uid FOR UPDATE;
+  UPDATE public.profiles
+  SET station_locations_deleted_at = pg_catalog.now()
+  WHERE user_id = v_uid;
   UPDATE public.fueling_station_identity
   SET latitude = NULL,
       longitude = NULL,

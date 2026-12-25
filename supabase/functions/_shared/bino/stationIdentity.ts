@@ -65,7 +65,7 @@ export const STATION_RECEIPT_WINDOW_MS = 30 * 60 * 1000;
 /** Precisão pior que isso não separa lado de rodovia: descarta. */
 export const STATION_LOCATION_MAX_ACCURACY_M = 50;
 /** Abaixo disso o aparelho está parado e o rumo é ruído. */
-export const STATION_HEADING_MIN_SPEED_MPS = 1.4;
+export const STATION_HEADING_MIN_SPEED_MPS = 2.0;
 
 const CNPJ_WEIGHTS_FIRST = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
 const CNPJ_WEIGHTS_SECOND = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];

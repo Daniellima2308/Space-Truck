@@ -316,6 +316,8 @@ describe("cleanStationLocation", () => {
   it("rumo parado ou sem velocidade é null; em movimento vira setor", () => {
     expect(stationHeadingSector(180, 0)).toBeNull();
     expect(stationHeadingSector(180, 1)).toBeNull();
+    expect(stationHeadingSector(180, 1.99)).toBeNull();
+    expect(stationHeadingSector(180, 2)).toBe(8);
     expect(stationHeadingSector(180, null)).toBeNull();
     expect(stationHeadingSector(0, 10)).toBe(0);
     expect(stationHeadingSector(90, 10)).toBe(4);
@@ -548,6 +550,8 @@ describe("contrato da migration", () => {
       migration.indexOf("bino_revoke_station_sharing"),
     );
     expect(deleteFn).not.toContain("public.fuelings");
+    expect(deleteFn).toContain("station_locations_deleted_at");
+    expect(migration).toContain("v_locations_deleted_at IS NOT NULL");
     expect(migration).toContain("ON CONFLICT (fueling_id) DO NOTHING");
   });
 });
@@ -673,7 +677,7 @@ describe("captura reduzida e congelada", () => {
       latitude: -29.9006,
       longitude: -50.2221,
       heading: 180,
-      speedMps: 1.4,
+      speedMps: 2,
       accuracyMeters: 25,
       capturedAt: "2026-12-25T14:58:00.000Z",
     });
