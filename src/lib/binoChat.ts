@@ -377,28 +377,49 @@ function parseBinoStationLocation(
   };
 }
 
+export type StationLocationCaptureMode =
+  | "eligible_candidate"
+  | "opaque_media"
+  | "never";
+
 /**
  * GPS do posto capturado no início do fluxo, sem atrito: só com o
- * opt-in de mapeamento ligado e só quando o pedido pode virar
- * abastecimento elegível. Fora disso, captura apenas se a
- * permissão já estiver concedida, sem pedir nada. GPS desligado,
- * negado, sem sinal ou lento devolve undefined em silêncio e a
- * conversa segue do mesmo jeito. A captura viaja congelada na
- * proposta e o servidor revalida tudo na confirmação; capturar
- * no toque de confirmar gravaria o lugar errado.
+ * opt-in de mapeamento ligado. Texto só captura quando o próprio
+ * texto é candidato a abastecimento; texto comum nunca aciona o
+ * GPS nem envia localização. Áudio e foto são mídia opaca para o
+ * cliente, então podem capturar somente com permissão já
+ * concedida, sem pedir nada. GPS desligado, negado, sem sinal ou
+ * lento devolve undefined em silêncio e a conversa segue do mesmo
+ * jeito. A captura viaja congelada na proposta e o servidor
+ * revalida tudo na confirmação; capturar no toque de confirmar
+ * gravaria o lugar errado.
  */
 export async function captureStationLocationAtFlowStart(
-  eligibleCandidate: boolean,
+  mode: StationLocationCaptureMode,
   signal?: AbortSignal,
 ): Promise<BinoStationLocation | undefined> {
-  // Fora de um fluxo de abastecimento elegível, nenhuma captura:
-  // mensagem comum nunca carrega a posição do motorista.
-  if (!eligibleCandidate || signal?.aborted) return undefined;
+  if (mode === "never" || signal?.aborted) return undefined;
   let finished = false;
   const capture = (async (): Promise<BinoStationLocation | undefined> => {
     try {
       if (typeof navigator === "undefined" || !navigator.geolocation) {
         return undefined;
+      }
+      // O cliente não enxerga o conteúdo de áudio nem de foto
+      // antes de enviar. Nessa mídia opaca, a captura só acontece
+      // com permissão já concedida: nunca abre pedido de
+      // permissão e, sem a API de permissões para provar a
+      // concessão, não captura. Texto comum nem chega aqui.
+      if (mode === "opaque_media") {
+        if (!navigator.permissions?.query) return undefined;
+        const permission = await navigator.permissions.query({
+          name: "geolocation",
+        });
+        if (
+          permission.state !== "granted" || finished || signal?.aborted
+        ) {
+          return undefined;
+        }
       }
       const { data: auth } = await supabase.auth.getUser();
       if (!auth.user) return undefined;
@@ -2504,7 +2525,9 @@ export async function callBinoChatWithProposal(
   signal?: AbortSignal,
 ): Promise<BinoChatResult> {
   const stationLocation = await captureStationLocationAtFlowStart(
-    FUELING_CANDIDATE_PATTERN.test(text),
+    FUELING_CANDIDATE_PATTERN.test(text)
+      ? "eligible_candidate"
+      : "never",
     signal,
   );
   const data = await invokeBino(
@@ -2563,7 +2586,7 @@ export async function callBinoAudio(
   audio: BinoAudioPayload,
   history: Array<{ role: "user" | "bino"; text: string }> = [],
 ): Promise<BinoAudioResult> {
-  const stationLocation = await captureStationLocationAtFlowStart(false);
+  const stationLocation = await captureStationLocationAtFlowStart("opaque_media");
   const data = await invokeBino({
     role: "chat",
     audio,
@@ -2701,7 +2724,9 @@ export async function callBinoImage(
   }
   const cleanCaption = caption?.trim();
   const stationLocation = await captureStationLocationAtFlowStart(
-    !cleanCaption || FUELING_CANDIDATE_PATTERN.test(cleanCaption),
+    cleanCaption && FUELING_CANDIDATE_PATTERN.test(cleanCaption)
+      ? "eligible_candidate"
+      : "opaque_media",
     signal,
   );
   const data = await invokeBino(
