@@ -373,7 +373,7 @@ BEGIN
        AND (
          v_receipt IS NULL
          OR pg_catalog.abs(
-           pg_catalog.extract(epoch FROM (v_captured - v_receipt))
+           extract(epoch FROM (v_captured - v_receipt))
          ) > 1800
        )
      )
