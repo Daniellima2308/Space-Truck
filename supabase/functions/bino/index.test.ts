@@ -110,7 +110,11 @@ import {
   preservedFromProposals,
 } from "./index.ts";
 import { buildLiveContextSnapshot } from "../_shared/bino/context.ts";
-import { hasExplicitFuelingNow } from "../_shared/bino/stationIdentity.ts";
+import {
+  cleanStationLocation,
+  hasExplicitFuelingNow,
+  hasStationLocationVeto,
+} from "../_shared/bino/stationIdentity.ts";
 
 // ---------------------------------------------------------------------------
 // Camada de regras pt-BR
@@ -8793,4 +8797,47 @@ Deno.test("posto: vetos absolutos derrubam explicit_now", () => {
   assertEquals(hasExplicitFuelingNow("não tô mais no posto"), false);
   assertEquals(hasExplicitFuelingNow("vou abastecer agora"), false);
   assertEquals(hasExplicitFuelingNow("tô indo abastecer aqui na frente"), false);
+  assertEquals(hasExplicitFuelingNow("não botei diesel agora"), false);
+  assertEquals(hasExplicitFuelingNow("não coloquei gasolina aqui"), false);
+  assertEquals(hasExplicitFuelingNow("não pus etanol agora"), false);
+});
+
+Deno.test("posto: veto derruba também a janela do comprovante", () => {
+  const now = new Date();
+  const capture = {
+    latitude: -29.9006,
+    longitude: -50.2221,
+    heading: null,
+    speedMps: null,
+    accuracyMeters: 12,
+    capturedAt: now.toISOString(),
+  };
+  assertEquals(hasStationLocationVeto("lança essa nota, não foi agora"), true);
+  assertEquals(
+    cleanStationLocation(capture, {
+      launchDate: todaySaoPaulo(),
+      today: todaySaoPaulo(),
+      now,
+      receiptIssuedAt: now.toISOString(),
+      locationVeto: true,
+    }),
+    null,
+  );
+  const [proposal] = attachStationIdentityToProposals(
+    [{
+      kind: "abastecimento",
+      idempotencyKey: "22222222-2222-4222-8222-222222222222",
+      tripId: "11111111-1111-4111-8111-111111111111",
+      tripLabel: "Viagem",
+      value: 500,
+      liters: 80,
+      fullTank: true,
+      date: todaySaoPaulo(),
+      receiptIssuedAt: now.toISOString(),
+    }],
+    capture,
+    { locationVeto: true },
+  );
+  assertEquals(proposal.stationLocation, undefined);
+  assertEquals(proposal.locationVeto, true);
 });

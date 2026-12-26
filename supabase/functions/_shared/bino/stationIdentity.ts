@@ -164,12 +164,22 @@ export function extractManualStationCnpj(
  * mesmo turno, para linguagem natural nunca afrouxar o
  * retroativo.
  */
-export function hasExplicitFuelingNow(text: unknown): boolean {
-  if (typeof text !== "string") return false;
-  const normalized = text
+function normalizeStationText(text: string): string {
+  return text
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase();
+}
+
+/**
+ * Veto absoluto à localização: retroativo, negação explícita ou
+ * futuro/intenção no turno descartam a captura inteira, inclusive
+ * a janela do comprovante. "Não foi agora" com foto de nota perto
+ * da captura continua sendo GPS nulo.
+ */
+export function hasStationLocationVeto(text: unknown): boolean {
+  if (typeof text !== "string") return false;
+  const normalized = normalizeStationText(text);
   // Veto retroativo absoluto: passado misturado com "agora" ou
   // "aqui" no mesmo turno nunca libera, mesmo que outra parte da
   // frase pareça recém-concluída.
@@ -180,18 +190,18 @@ export function hasExplicitFuelingNow(text: unknown): boolean {
     /\bdia\s+\d{1,2}\b/.test(normalized) ||
     /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/.test(normalized)
   ) {
-    return false;
+    return true;
   }
   // Negação explícita nunca libera: "não abasteci agora", "não
   // foi agora" e "não tô mais no posto" são o contrário de
   // abastecer aqui.
   if (
-    /\b(nao|nunca|nem)\b[^.!?\n]{0,32}\b(abasteci|abastecendo|abastecer|foi|estou|to)\b/
+    /\b(nao|nunca|nem)\b[^.!?\n]{0,32}\b(abasteci|abastecendo|abastecer|foi|estou|to|botei|coloquei|pus|enchi|completei)\b/
       .test(normalized) ||
     /\b(nao|nunca|nem)\b[^.!?\n]{0,24}\b(mais\s+)?(no|nesse|neste|aqui no)\s+posto\b/
       .test(normalized)
   ) {
-    return false;
+    return true;
   }
   // Futuro ou intenção também não é abastecimento concluído na
   // bomba: "vou abastecer agora" e "tô indo abastecer aqui"
@@ -201,8 +211,14 @@ export function hasExplicitFuelingNow(text: unknown): boolean {
       .test(normalized) ||
     /\ba caminho (do|de um|pro|para o) posto\b/.test(normalized)
   ) {
-    return false;
+    return true;
   }
+  return false;
+}
+
+export function hasExplicitFuelingNow(text: unknown): boolean {
+  if (typeof text !== "string" || hasStationLocationVeto(text)) return false;
+  const normalized = normalizeStationText(text);
   return /\bacabei de (abastecer|encher o tanque|completar o tanque|botar (diesel|gasolina|etanol|arla)|colocar (diesel|gasolina|etanol|arla)|por (diesel|gasolina|etanol|arla))\b/
       .test(normalized) ||
     /\b(abasteci|abastecendo|completei o tanque|enchi o tanque|botei (diesel|gasolina|etanol|arla)|coloquei (diesel|gasolina|etanol|arla)|pus (diesel|gasolina|etanol|arla))\b[^.!?\n]{0,40}\b(agora|aqui|nesse posto|neste posto|agorinha)\b/
@@ -304,6 +320,7 @@ export interface StationLocationOptions {
   now?: Date;
   receiptIssuedAt?: string | null;
   explicitNow?: boolean;
+  locationVeto?: boolean;
 }
 
 /**
@@ -320,6 +337,7 @@ export function cleanStationLocation(
   options: StationLocationOptions,
 ): StationLocation | null {
   if (!input || typeof input !== "object") return null;
+  if (options.locationVeto === true) return null;
   if (options.launchDate !== options.today) return null;
   const { latitude, longitude, heading, speedMps, accuracyMeters, capturedAt } =
     input;
@@ -417,6 +435,7 @@ export interface StationIdentityProposalShape {
   receiptIssuedAt?: string;
   fuelType?: StationFuelType;
   explicitNow?: boolean;
+  locationVeto?: boolean;
   stationLocation?: StationLocationCapture;
 }
 
@@ -439,6 +458,7 @@ export function attachStationIdentityToProposals<
     stationCnpj?: string;
     cnpjSource?: StationCnpjSource;
     explicitNow?: boolean;
+    locationVeto?: boolean;
   },
   today: string,
   now: Date = new Date(),
@@ -451,7 +471,10 @@ export function attachStationIdentityToProposals<
       next.stationCnpj = spoken.stationCnpj;
       next.cnpjSource = spoken.cnpjSource ?? "manual";
     }
-    if (spoken.explicitNow) next.explicitNow = true;
+    if (spoken.locationVeto) {
+      next.locationVeto = true;
+      delete next.explicitNow;
+    } else if (spoken.explicitNow) next.explicitNow = true;
     const candidate = next.stationLocation ?? capture ?? null;
     delete next.stationLocation;
     if (candidate && fuelings.length === 1) {
@@ -461,6 +484,7 @@ export function attachStationIdentityToProposals<
         now,
         receiptIssuedAt: next.receiptIssuedAt ?? null,
         explicitNow: next.explicitNow === true,
+        locationVeto: next.locationVeto === true,
       });
       if (eligible) next.stationLocation = candidate;
     }

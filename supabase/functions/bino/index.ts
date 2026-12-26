@@ -134,6 +134,7 @@ import {
   cleanStationLocation,
   extractManualStationCnpj,
   hasExplicitFuelingNow,
+  hasStationLocationVeto,
   parseNfceIdentity,
   enforceBinoCopy,
   extractStationName,
@@ -896,6 +897,7 @@ export interface BinoProposal {
   fuelType?: StationFuelType;
   /** O motorista disse explicitamente que abasteceu agora/aqui. */
   explicitNow?: boolean;
+  locationVeto?: boolean;
   /** GPS capturado no início do fluxo, nunca no toque de confirmar. */
   stationLocation?: StationLocationCapture;
 }
@@ -1275,6 +1277,7 @@ export interface BinoLaunchDraft {
   receiptIssuedAt?: string;
   fuelType?: StationFuelType;
   explicitNow?: boolean;
+  locationVeto?: boolean;
   stationSkipped?: boolean;
   liters?: number;
   litersSkipped?: boolean;
@@ -1371,7 +1374,10 @@ function mergeLaunchText(
     ...draft,
     dateOffsetDays: draftDateOffset(normalized, draft.dateOffsetDays),
   };
-  if (hasExplicitFuelingNow(text)) next.explicitNow = true;
+  if (hasStationLocationVeto(text)) {
+    next.locationVeto = true;
+    next.explicitNow = undefined;
+  } else if (hasExplicitFuelingNow(text)) next.explicitNow = true;
   // Data relativa dita pelo usuário ("ontem") é data informada:
   // marca como conhecida e manda mais que data lida na notinha.
   if (/\b(hoje|ontem|anteontem|antes de ontem|amanha)\b/.test(normalized)) {
@@ -1826,6 +1832,7 @@ export function proposalFromDraft(
       receiptIssuedAt: draft.receiptIssuedAt,
       fuelType: draft.fuelType,
       explicitNow: draft.explicitNow,
+      locationVeto: draft.locationVeto,
       liters: draft.liters,
       fullTank: draft.fullTank,
       kmCurrent: draft.kmCurrent,
@@ -2948,7 +2955,8 @@ export function validateProposalInput(
     proposal.receiptIssuedAt =
       cleanReceiptIssuedAt(record.receiptIssuedAt) ?? undefined;
     proposal.fuelType = cleanStationFuelType(record.fuelType) ?? undefined;
-    if (record.explicitNow === true) proposal.explicitNow = true;
+    if (record.locationVeto === true) proposal.locationVeto = true;
+    else if (record.explicitNow === true) proposal.explicitNow = true;
     proposal.stationLocation = cleanStationCapture(record.stationLocation) ??
       undefined;
     if (record.liters !== undefined && record.liters !== null) {
@@ -3496,6 +3504,7 @@ export async function applyStationIdentityBestEffort(
           receiptIssuedAt: undefined,
           fuelType: undefined,
           explicitNow: undefined,
+          locationVeto: undefined,
           stationLocation: undefined,
         };
       }
@@ -3506,6 +3515,7 @@ export async function applyStationIdentityBestEffort(
         receiptIssuedAt: registered.receiptIssuedAt,
         fuelType: registered.fuelType,
         explicitNow: registered.explicitNow,
+        locationVeto: registered.locationVeto,
         stationLocation: registered.stationLocation,
       };
     });
@@ -3521,6 +3531,7 @@ export async function applyStationIdentityBestEffort(
           today: todaySaoPaulo(),
           receiptIssuedAt: fueling.receiptIssuedAt ?? null,
           explicitNow: fueling.explicitNow === true,
+          locationVeto: fueling.locationVeto === true,
         })
         : null;
       if (!stationCnpj && !location) continue;
@@ -3590,6 +3601,7 @@ export function stripStationIdentity<T extends BinoProposal>(
   delete next.receiptIssuedAt;
   delete next.fuelType;
   delete next.explicitNow;
+  delete next.locationVeto;
   delete next.stationLocation;
   return next;
 }
@@ -3619,6 +3631,7 @@ export function attachStationIdentityToProposals(
     stationCnpj?: string;
     cnpjSource?: StationCnpjSource;
     explicitNow?: boolean;
+  locationVeto?: boolean;
   },
 ): BinoProposal[] {
   return attachStationIdentityShared(
@@ -9246,6 +9259,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     stationCnpj: spokenNfce?.stationCnpj ?? spokenManual?.stationCnpj,
     cnpjSource: spokenNfce?.cnpjSource ?? spokenManual?.cnpjSource,
     explicitNow: role === "chat" && hasExplicitFuelingNow(text),
+    locationVeto: role === "chat" && hasStationLocationVeto(text),
   };
   const stationCapture = role === "chat"
     ? cleanStationCapture(bodyRecord.stationLocation)
@@ -9278,7 +9292,8 @@ export async function handleRequest(req: Request): Promise<Response> {
       const record = value as Record<string, unknown>;
       return Boolean(
         record.stationCnpj || record.cnpjSource || record.receiptIssuedAt ||
-          record.fuelType || record.explicitNow || record.stationLocation ||
+          record.fuelType || record.explicitNow || record.locationVeto ||
+          record.stationLocation ||
           (Array.isArray(record.items) &&
             record.items.some((item) => identityIn(item))),
       );
@@ -9286,6 +9301,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     const hasIdentityCandidate = Boolean(
       stationCapture || spokenStationIdentity.stationCnpj ||
         spokenStationIdentity.explicitNow ||
+        spokenStationIdentity.locationVeto ||
         identityIn(extra.proposal) || identityIn(extra.batchProposal) ||
         identityIn(
           (extra.preservedLaunch as BinoPreservedLaunch | undefined)

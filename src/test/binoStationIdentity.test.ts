@@ -793,6 +793,20 @@ describe("captura no aparelho sem atrito", () => {
     expect(getCurrentPosition).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
+
+  it("foto sem legenda com permissão pendente não pede GPS", async () => {
+    profileMock.enabled = true;
+    profileMock.lastInvoke = null;
+    const getCurrentPosition = vi.fn();
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "prompt" }) },
+    });
+    await callBinoImage({ data: "AAAA", mimeType: "image/jpeg" }, undefined, []);
+    expect(profileMock.lastInvoke?.body).not.toHaveProperty("stationLocation");
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("captura com sucesso no aparelho", () => {

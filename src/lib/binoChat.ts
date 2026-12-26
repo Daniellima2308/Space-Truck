@@ -2724,7 +2724,7 @@ export async function callBinoImage(
   }
   const cleanCaption = caption?.trim();
   const stationLocation = await captureStationLocationAtFlowStart(
-    !cleanCaption || FUELING_CANDIDATE_PATTERN.test(cleanCaption)
+    cleanCaption && FUELING_CANDIDATE_PATTERN.test(cleanCaption)
       ? "eligible_candidate"
       : "opaque_media",
     signal,
