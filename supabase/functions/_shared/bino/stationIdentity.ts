@@ -157,9 +157,12 @@ export function extractManualStationCnpj(
 }
 
 /**
- * O motorista disse explicitamente que abasteceu agora ou aqui.
- * Frase vaga ("abasteci hoje", "abasteci no posto") não conta:
- * sem essa certeza, o GPS cai em silêncio.
+ * O motorista disse explicitamente que acabou de abastecer ou que
+ * abasteceu agora ou aqui. Frase vaga ("abasteci hoje",
+ * "abasteci no posto") não conta: sem essa certeza, o GPS cai em
+ * silêncio. Os vetos vêm primeiro e vencem qualquer positivo no
+ * mesmo turno, para linguagem natural nunca afrouxar o
+ * retroativo.
  */
 export function hasExplicitFuelingNow(text: unknown): boolean {
   if (typeof text !== "string") return false;
@@ -167,16 +170,43 @@ export function hasExplicitFuelingNow(text: unknown): boolean {
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase();
-  // Negação explícita nunca libera: "não abasteci agora" e "não
-  // estou no posto" são o contrário de abastecer aqui.
+  // Veto retroativo absoluto: passado misturado com "agora" ou
+  // "aqui" no mesmo turno nunca libera, mesmo que outra parte da
+  // frase pareça recém-concluída.
   if (
-    /\b(nao|nunca|nem)\b[^.!?\n]{0,24}\b(abasteci|abastecendo|estou|to)\b/
+    /\b(ontem|anteontem|semana passada|mes passado|ano passado|mais cedo|hoje cedo|de manha|pela manha|a tarde|pela tarde|a noite passada)\b/
+      .test(normalized) ||
+    /\b(faz|ha)\s+\d+\s*(h|hora|horas|dia|dias)\b/.test(normalized) ||
+    /\bdia\s+\d{1,2}\b/.test(normalized) ||
+    /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/.test(normalized)
+  ) {
+    return false;
+  }
+  // Negação explícita nunca libera: "não abasteci agora", "não
+  // foi agora" e "não tô mais no posto" são o contrário de
+  // abastecer aqui.
+  if (
+    /\b(nao|nunca|nem)\b[^.!?\n]{0,32}\b(abasteci|abastecendo|abastecer|foi|estou|to)\b/
+      .test(normalized) ||
+    /\b(nao|nunca|nem)\b[^.!?\n]{0,24}\b(mais\s+)?(no|nesse|neste|aqui no)\s+posto\b/
       .test(normalized)
   ) {
     return false;
   }
-  return /\b(abasteci|abastecendo|completei o tanque|enchi o tanque)\b[^.!?\n]{0,40}\b(agora|aqui|nesse posto|neste posto|agorinha)\b/
-    .test(normalized) ||
+  // Futuro ou intenção também não é abastecimento concluído na
+  // bomba: "vou abastecer agora" e "tô indo abastecer aqui"
+  // gravam GPS nulo.
+  if (
+    /\b(vou|indo|pretendo|quero|preciso|planejo|pensando em)\b[^.!?\n]{0,24}\b(abastecer|encher o tanque|completar o tanque|botar (diesel|gasolina|etanol|arla)|colocar (diesel|gasolina|etanol|arla)|por (diesel|gasolina|etanol|arla))\b/
+      .test(normalized) ||
+    /\ba caminho (do|de um|pro|para o) posto\b/.test(normalized)
+  ) {
+    return false;
+  }
+  return /\bacabei de (abastecer|encher o tanque|completar o tanque|botar (diesel|gasolina|etanol|arla)|colocar (diesel|gasolina|etanol|arla)|por (diesel|gasolina|etanol|arla))\b/
+      .test(normalized) ||
+    /\b(abasteci|abastecendo|completei o tanque|enchi o tanque|botei (diesel|gasolina|etanol|arla)|coloquei (diesel|gasolina|etanol|arla)|pus (diesel|gasolina|etanol|arla))\b[^.!?\n]{0,40}\b(agora|aqui|nesse posto|neste posto|agorinha)\b/
+      .test(normalized) ||
     /\b(agora|aqui)\b[^.!?\n]{0,30}\b(abasteci|abastecendo)\b/.test(
       normalized,
     ) ||

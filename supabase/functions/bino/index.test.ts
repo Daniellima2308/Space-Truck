@@ -110,6 +110,7 @@ import {
   preservedFromProposals,
 } from "./index.ts";
 import { buildLiveContextSnapshot } from "../_shared/bino/context.ts";
+import { hasExplicitFuelingNow } from "../_shared/bino/stationIdentity.ts";
 
 // ---------------------------------------------------------------------------
 // Camada de regras pt-BR
@@ -8769,4 +8770,27 @@ Deno.test("posto: lote com dois abastecimentos não divide a coordenada", () => 
     { explicitNow: true },
   );
   assert(items.every((item) => item.stationLocation === undefined));
+});
+
+Deno.test("posto: frase natural recém-concluída libera explicit_now", () => {
+  assertEquals(hasExplicitFuelingNow("acabei de abastecer agora aqui"), true);
+  assertEquals(hasExplicitFuelingNow("acabei de abastecer"), true);
+  assertEquals(hasExplicitFuelingNow("enchi o tanque agora"), true);
+  assertEquals(hasExplicitFuelingNow("botei diesel agora"), true);
+});
+
+Deno.test("posto: vetos absolutos derrubam explicit_now", () => {
+  assertEquals(
+    hasExplicitFuelingNow("acabei de abastecer agora, mas foi ontem"),
+    false,
+  );
+  assertEquals(
+    hasExplicitFuelingNow("acabei de abastecer aqui semana passada"),
+    false,
+  );
+  assertEquals(hasExplicitFuelingNow("não abasteci agora"), false);
+  assertEquals(hasExplicitFuelingNow("não foi agora"), false);
+  assertEquals(hasExplicitFuelingNow("não tô mais no posto"), false);
+  assertEquals(hasExplicitFuelingNow("vou abastecer agora"), false);
+  assertEquals(hasExplicitFuelingNow("tô indo abastecer aqui na frente"), false);
 });

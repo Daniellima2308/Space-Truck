@@ -16,6 +16,9 @@ import {
   stationHeadingSector,
 } from "../../supabase/functions/_shared/bino/stationIdentity";
 import {
+  callBinoAudio,
+  callBinoChatWithProposal,
+  callBinoImage,
   captureStationLocationAtFlowStart,
   parseBinoProposal,
 } from "@/lib/binoChat";
@@ -23,9 +26,22 @@ import {
 const profileMock = vi.hoisted(() => ({
   enabled: true,
   delayMs: 0,
+  lastInvoke: null as null | { name: string; body: Record<string, unknown> },
 }));
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: {
+    functions: {
+      invoke: async (
+        name: string,
+        options: { body: Record<string, unknown> },
+      ) => {
+        profileMock.lastInvoke = { name, body: options.body };
+        return {
+          data: { ok: true, reply: "Anotei.", transcript: "abasteci agora" },
+          error: null,
+        };
+      },
+    },
     auth: {
       getUser: async () => ({ data: { user: { id: "user-1" } } }),
     },
@@ -352,6 +368,29 @@ describe("frase explícita de abastecer agora", () => {
     expect(hasExplicitFuelingNow("não abasteci agora")).toBe(false);
     expect(hasExplicitFuelingNow("não estou no posto")).toBe(false);
   });
+
+  it("reconhece abastecimento recém-concluído em linguagem natural", () => {
+    expect(hasExplicitFuelingNow("acabei de abastecer agora aqui"))
+      .toBe(true);
+    expect(hasExplicitFuelingNow("acabei de abastecer")).toBe(true);
+    expect(hasExplicitFuelingNow("enchi o tanque agora")).toBe(true);
+    expect(hasExplicitFuelingNow("botei diesel agora")).toBe(true);
+  });
+
+  it("veto absoluto vence positivo no mesmo turno", () => {
+    expect(
+      hasExplicitFuelingNow("acabei de abastecer agora, mas foi ontem"),
+    ).toBe(false);
+    expect(
+      hasExplicitFuelingNow("acabei de abastecer aqui semana passada"),
+    ).toBe(false);
+    expect(hasExplicitFuelingNow("não foi agora, acabei de abastecer"))
+      .toBe(false);
+    expect(hasExplicitFuelingNow("não tô mais no posto")).toBe(false);
+    expect(hasExplicitFuelingNow("vou abastecer agora")).toBe(false);
+    expect(hasExplicitFuelingNow("tô indo abastecer aqui na frente"))
+      .toBe(false);
+  });
 });
 
 describe("captura congelada na proposta", () => {
@@ -567,7 +606,7 @@ describe("captura no aparelho sem atrito", () => {
         ) => fail(new Error("denied")),
       },
     });
-    await expect(captureStationLocationAtFlowStart(true))
+    await expect(captureStationLocationAtFlowStart("eligible_candidate"))
       .resolves.toBeUndefined();
     vi.unstubAllGlobals();
   });
@@ -579,7 +618,7 @@ describe("captura no aparelho sem atrito", () => {
     vi.stubGlobal("navigator", { geolocation: { getCurrentPosition } });
     const controller = new AbortController();
     const pending = captureStationLocationAtFlowStart(
-      true,
+      "eligible_candidate",
       controller.signal,
     );
     controller.abort();
@@ -594,23 +633,164 @@ describe("captura no aparelho sem atrito", () => {
     profileMock.enabled = false;
     const getCurrentPosition = vi.fn();
     vi.stubGlobal("navigator", { geolocation: { getCurrentPosition } });
-    await expect(captureStationLocationAtFlowStart(true))
+    await expect(captureStationLocationAtFlowStart("eligible_candidate"))
       .resolves.toBeUndefined();
     expect(getCurrentPosition).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
     profileMock.enabled = true;
   });
 
-  it("sem candidato elegível e sem permissão concedida, não captura", async () => {
+  it("mídia opaca sem permissão concedida não captura", async () => {
     profileMock.enabled = true;
     const getCurrentPosition = vi.fn();
     vi.stubGlobal("navigator", {
       geolocation: { getCurrentPosition },
       permissions: { query: async () => ({ state: "prompt" }) },
     });
-    await expect(captureStationLocationAtFlowStart(false))
+    await expect(captureStationLocationAtFlowStart("opaque_media"))
       .resolves.toBeUndefined();
     expect(getCurrentPosition).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("mídia opaca com permissão negada ou desconhecida não captura", async () => {
+    profileMock.enabled = true;
+    const getCurrentPosition = vi.fn();
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "denied" }) },
+    });
+    await expect(captureStationLocationAtFlowStart("opaque_media"))
+      .resolves.toBeUndefined();
+    vi.stubGlobal("navigator", { geolocation: { getCurrentPosition } });
+    await expect(captureStationLocationAtFlowStart("opaque_media"))
+      .resolves.toBeUndefined();
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("mídia opaca com permissão já concedida captura sem pedir nada", async () => {
+    profileMock.enabled = true;
+    const getCurrentPosition = vi.fn((ok: (position: unknown) => void) =>
+      ok({
+        coords: {
+          latitude: -29.9006,
+          longitude: -50.2221,
+          heading: null,
+          speed: null,
+          accuracy: 12,
+        },
+        timestamp: Date.now(),
+      })
+    );
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    const capture = await captureStationLocationAtFlowStart("opaque_media");
+    expect(capture?.latitude).toBe(-29.9006);
+    expect(capture?.longitude).toBe(-50.2221);
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("áudio leva a captura congelada só com permissão já concedida", async () => {
+    profileMock.enabled = true;
+    profileMock.lastInvoke = null;
+    const getCurrentPosition = vi.fn((ok: (position: unknown) => void) =>
+      ok({
+        coords: {
+          latitude: -29.9006,
+          longitude: -50.2221,
+          heading: null,
+          speed: null,
+          accuracy: 12,
+        },
+        timestamp: Date.now(),
+      })
+    );
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    await callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []);
+    expect(profileMock.lastInvoke?.body.stationLocation).toMatchObject({
+      latitude: -29.9006,
+      longitude: -50.2221,
+      accuracyMeters: 12,
+    });
+
+    profileMock.lastInvoke = null;
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "prompt" }) },
+    });
+    await callBinoAudio({ data: "AAAA", mimeType: "audio/webm" }, []);
+    expect(profileMock.lastInvoke?.body).not.toHaveProperty("stationLocation");
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
+  it("mídia opaca com opt-in desligado não captura mesmo com permissão concedida", async () => {
+    profileMock.enabled = false;
+    const getCurrentPosition = vi.fn();
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    await expect(captureStationLocationAtFlowStart("opaque_media"))
+      .resolves.toBeUndefined();
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    profileMock.enabled = true;
+    vi.unstubAllGlobals();
+  });
+  it("texto comum nunca aciona GPS nem envia localização", async () => {
+    profileMock.enabled = true;
+    const getCurrentPosition = vi.fn();
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    for (const text of ["oi Bino", "qual meu saldo?", "lança 40 de almoço"]) {
+      profileMock.lastInvoke = null;
+      await callBinoChatWithProposal(text, []);
+      expect(profileMock.lastInvoke?.body).not.toHaveProperty(
+        "stationLocation",
+      );
+    }
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("foto com legenda comum usa o fallback de mídia opaca", async () => {
+    profileMock.enabled = true;
+    profileMock.lastInvoke = null;
+    const getCurrentPosition = vi.fn((ok: (position: unknown) => void) =>
+      ok({
+        coords: {
+          latitude: -29.9006,
+          longitude: -50.2221,
+          heading: null,
+          speed: null,
+          accuracy: 12,
+        },
+        timestamp: Date.now(),
+      })
+    );
+    vi.stubGlobal("navigator", {
+      geolocation: { getCurrentPosition },
+      permissions: { query: async () => ({ state: "granted" }) },
+    });
+    await callBinoImage(
+      { data: "AAAA", mimeType: "image/jpeg" },
+      "olha isso",
+      [],
+    );
+    expect(profileMock.lastInvoke?.body.stationLocation).toMatchObject({
+      latitude: -29.9006,
+      longitude: -50.2221,
+    });
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
   });
 });
@@ -633,7 +813,7 @@ describe("captura com sucesso no aparelho", () => {
           }),
       },
     });
-    const capture = await captureStationLocationAtFlowStart(true);
+    const capture = await captureStationLocationAtFlowStart("eligible_candidate");
     expect(capture?.latitude).toBe(-29.9006);
     expect(capture?.speedMps).toBe(8);
     expect(capture?.accuracyMeters).toBe(12);
@@ -657,7 +837,7 @@ describe("captura com sucesso no aparelho", () => {
           }),
       },
     });
-    await expect(captureStationLocationAtFlowStart(true))
+    await expect(captureStationLocationAtFlowStart("eligible_candidate"))
       .resolves.toBeUndefined();
     vi.unstubAllGlobals();
   });
