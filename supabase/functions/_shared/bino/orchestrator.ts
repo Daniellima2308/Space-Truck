@@ -90,6 +90,8 @@ export interface OrchestratorTurnInput {
   usageMediaKind?: BinoMediaKind;
   message: string;
   context: LiveContextSnapshot;
+  /** Instante do turno: injeta hoje de São Paulo no contexto. */
+  now?: Date;
   history?: BinoHistoryMessage[];
   eventKey: string;
 }
@@ -431,7 +433,7 @@ export function buildOrchestratorPrompt(input: OrchestratorTurnInput): string {
     ? "Canal WhatsApp: frases curtas, termos de estrada compreensíveis e sem siglas fechadas de rádio, salvo se o motorista usar primeiro. Botões de confirmação são mostrados pelo sistema quando houver escrita."
     : "Canal aplicativo: o cartão de confirmação é mostrado pelo sistema quando houver escrita.";
   return [
-    formatLiveContext(input.context),
+    formatLiveContext(input.context, input.now ?? new Date()),
     channelRule,
     "Responda somente com JSON válido neste formato:",
     '{"reply":"resposta curta em português do Brasil, somente com você","intent":{"kind":"conversa|montar_lancamento|corrigir_ou_desfazer|gerir_viagem|consultar_viagem_e_financeiro|simular_frete|atendimento_humano|pergunta","launch":null,"launches":[],"simulation":null,"question":null}}',
