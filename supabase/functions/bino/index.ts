@@ -8630,7 +8630,28 @@ export function applyDeterministicLaunchDates(
   if (launches.length === 0) return;
   const today = context.today ?? todaySaoPaulo();
   let messageText = context.messageText ?? "";
-  if (!hasLaunchDateMarker(messageText) && context.history?.length) {
+  // Pedido novo (verbo de lançar com valor que não estava na
+  // pergunta) nunca herda a data do pedido abandonado.
+  const currentNormalized = normalizeForRules(messageText);
+  const currentValues = moneyCandidates(messageText).map((c) => c.value);
+  const hasLaunchVerb =
+    /\b(lanca|lancar|abasteci|abastecer|gastei|paguei|registra|anota)\b/
+      .test(currentNormalized);
+  const questionValues = (context.history ?? [])
+    .filter((message) => message.role === "bino")
+    .flatMap((message) =>
+      [...message.text.matchAll(/R\$\s*([\d.]+,\d{2})/g)].map((match) =>
+        Number(match[1].replace(/\./g, "").replace(",", "."))
+      )
+    );
+  const looksLikeNewRequest = hasLaunchVerb && currentValues.length > 0 &&
+    !currentValues.every((value) =>
+      questionValues.some((known) => Math.abs(known - value) < 0.005)
+    );
+  if (
+    !hasLaunchDateMarker(messageText) && context.history?.length &&
+    !looksLikeNewRequest
+  ) {
     const history = context.history;
     let questionIndex = history.map((message) => message.role)
       .lastIndexOf("bino");
@@ -8638,6 +8659,8 @@ export function applyDeterministicLaunchDates(
       const lower = text.toLowerCase();
       return lower.includes("não montei o lote incompleto") ||
         lower.startsWith("pra montar") ||
+        lower.includes("pra montar o lote inteiro") ||
+        lower.startsWith("anotei os lançamentos:") ||
         lower.includes("foi gasto com o quê?") ||
         lower.includes("foram gastos com o quê?");
     };
@@ -10367,15 +10390,12 @@ export async function handleRequest(req: Request): Promise<Response> {
             if (proposals?.length === 1) {
               proposal = proposals[0];
             } else if (proposals && proposals.length >= 2) {
-              batchProposal = batchFromStructuredIntent(
-                turn.intent,
-                {
-                  ...tripContext,
-                  idempotencyKeys: proposals.map((item) =>
-                    item.idempotencyKey
-                  ),
-                },
-              );
+              batchProposal = batchFromStructuredIntent(turn.intent, {
+                ...tripContext,
+                messageText: sanitized.text,
+                history: sanitizedHistory,
+                idempotencyKeys: proposals.map((item) => item.idempotencyKey),
+              });
               if (batchProposal) {
                 turn.reply =
                   `Montei ${batchProposal.items.length} lançamentos para você. Confere o lote aí embaixo e confirma se estiver certo — nada entra antes do seu toque.`;

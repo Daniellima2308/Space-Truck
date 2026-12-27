@@ -149,7 +149,7 @@ function weekdayOfDateKey(dateKey: string): number {
 }
 
 const DATE_MARKER_PATTERN =
-  /\b(hoje|agora|agorinha|aqui|ontem|anteontem|antes de ontem|amanha|depois de amanha|semana passada|mes passado|ano passado|semana que vem|mes que vem|mais cedo|hoje cedo|de manha|pela manha|a tarde|pela tarde|nesse posto|neste posto|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b|\bdaqui a\s+\d+\s*(dia|dias|semana|semanas)\b|\b(faz|ha)\s+\d+\s*(dia|dias)\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b/;
+  /\b(hoje|agora|agorinha|aqui|ontem|anteontem|antes de ontem|amanha|depois de amanha|semana passada|mes passado|ano passado|semana que vem|mes que vem|mais cedo|hoje cedo|de manha|pela manha|a tarde|pela tarde|nesse posto|neste posto|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b|\bdaqui a\s+\d+\s*(dia|dias|semana|semanas)\b|\b(faz|ha)\s+\d+\s*(dia|dias)\b|\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2} de (janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b|\bdia \d{1,2}\b/;
 
 /** A fala traz algum marcador de data que o código deva respeitar? */
 export function hasLaunchDateMarker(text: string | null | undefined): boolean {
@@ -166,6 +166,26 @@ function explicitCalendarDate(
   if (iso) {
     const key = `${iso[1]}-${iso[2]}-${iso[3]}`;
     return isDateKey(key) ? key : null;
+  }
+  const spoken = normalized.match(
+    /\b(\d{1,2}) de (janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?: de (\d{4}))?\b/,
+  );
+  if (spoken) {
+    const months = [
+      "janeiro", "fevereiro", "marco", "abril", "maio", "junho",
+      "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    ];
+    const month = months.indexOf(spoken[2]) + 1;
+    let year = spoken[3] ? Number(spoken[3]) : Number(today.slice(0, 4));
+    let key = `${year}-${String(month).padStart(2, "0")}-${
+      String(Number(spoken[1])).padStart(2, "0")
+    }`;
+    if (!isDateKey(key)) return null;
+    if (!spoken[3] && kind === "frete" && key < addDaysToDateKey(today, -180)) {
+      year += 1;
+      key = `${year}-${key.slice(5)}`;
+    }
+    return key;
   }
   const br = normalized.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
   if (!br) return undefined;
@@ -258,23 +278,29 @@ export function resolveLaunchDate(input: LaunchDateInput): string | null {
     return modelDate && modelDate > today ? modelDate : null;
   }
   const weekday = text.match(
-    /\b(segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\b/,
+    /\b(proxima|proximo)?\s*(segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\s*(passada|passado|que vem)?\b/,
   );
-  if (weekday && !isFreight) {
-    // "Gastei na segunda": a ocorrência mais recente desse dia.
-    const target = WEEKDAY_INDEX[weekday[1]];
-    const back = (weekdayOfDateKey(today) - target + 7) % 7;
-    return addDaysToDateKey(today, -back);
-  }
-  if (weekday && isFreight) {
-    const target = WEEKDAY_INDEX[weekday[1]];
-    const delta = (target - weekdayOfDateKey(today) + 7) % 7;
-    if (delta === 0) {
-      // "Pra segunda" numa segunda: hoje só se o modelo também leu
-      // hoje; senão é a segunda que vem.
-      return modelDate === today ? today : addDaysToDateKey(today, 7);
+  if (weekday) {
+    const target = WEEKDAY_INDEX[weekday[2]];
+    const qualifier = weekday[1] ?? weekday[3];
+    const pastQualifier = qualifier === "passada" || qualifier === "passado";
+    const futureQualifier = qualifier === "proxima" ||
+      qualifier === "proximo" || qualifier === "que vem";
+    if (pastQualifier || (!futureQualifier && !isFreight)) {
+      // "Na segunda passada" / "gastei na segunda": ocorrência
+      // passada mais recente; qualificada, nunca hoje.
+      let back = (weekdayOfDateKey(today) - target + 7) % 7;
+      if (pastQualifier && back === 0) back = 7;
+      return addDaysToDateKey(today, -back);
     }
-    return addDaysToDateKey(today, delta);
+    // Frete planejado ou "próxima segunda": ocorrência futura;
+    // despesa futura qualificada bloqueia e pergunta.
+    let delta = (target - weekdayOfDateKey(today) + 7) % 7;
+    if (delta === 0) {
+      if (!futureQualifier && modelDate === today) return today;
+      delta = 7;
+    }
+    return futureOrBlock(addDaysToDateKey(today, delta));
   }
 
   // Passado vago ("semana passada", "faz 3 dias"): só aceita a data
