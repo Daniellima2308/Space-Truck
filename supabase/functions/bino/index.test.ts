@@ -7070,7 +7070,7 @@ Deno.test("data determinística: revisor — lote ontem, dia da semana qualifica
       question: null,
     },
     {
-      ...ctx("gastei 90 de hotel"),
+      ...ctx("90 de hotel"),
       history: [
         { role: "user" as const, text: "gastei 45 reais ontem" },
         {

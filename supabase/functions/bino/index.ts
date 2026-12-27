@@ -8634,8 +8634,8 @@ export function applyDeterministicLaunchDates(
   // pergunta) nunca herda a data do pedido abandonado.
   const currentNormalized = normalizeForRules(messageText);
   const currentValues = moneyCandidates(messageText).map((c) => c.value);
-  const hasLaunchVerb =
-    /\b(lanca|lancar|abasteci|abastecer|gastei|paguei|registra|anota)\b/
+  const isCorrection =
+    /\b(corrige|correcao|corrigir|muda|troca|nao foi|foi|era)\b/
       .test(currentNormalized);
   const questionValues = (context.history ?? [])
     .filter((message) => message.role === "bino")
@@ -8644,7 +8644,7 @@ export function applyDeterministicLaunchDates(
         Number(match[1].replace(/\./g, "").replace(",", "."))
       )
     );
-  const looksLikeNewRequest = hasLaunchVerb && currentValues.length > 0 &&
+  const looksLikeNewRequest = !isCorrection && currentValues.length > 0 &&
     !currentValues.every((value) =>
       questionValues.some((known) => Math.abs(known - value) < 0.005)
     );
