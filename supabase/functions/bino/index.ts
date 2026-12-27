@@ -8633,7 +8633,10 @@ export function applyDeterministicLaunchDates(
   // Pedido novo (verbo de lançar com valor que não estava na
   // pergunta) nunca herda a data do pedido abandonado.
   const currentNormalized = normalizeForRules(messageText);
-  const currentValues = moneyCandidates(messageText).map((c) => c.value);
+  // Número de item ("item 1") não é valor: fora da comparação.
+  const currentValues = moneyCandidates(
+    messageText.replace(/\bitem\s*\d+\b/gi, " "),
+  ).map((c) => c.value);
   const isCorrection =
     /\b(corrige|correcao|corrigir|muda|troca|nao foi|foi|era)\b/
       .test(currentNormalized);
