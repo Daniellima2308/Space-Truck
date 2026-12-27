@@ -3,7 +3,13 @@
 // números já fechados aqui; nunca calcula saldo, comissão ou média.
 
 import { sanitizeText } from "./rules.ts";
-import { formatSaoPauloDayMonth, saoPauloDateKey } from "./dates.ts";
+import {
+  BINO_TIME_ZONE,
+  formatDateKeyBR,
+  formatSaoPauloDayMonth,
+  saoPauloDateKey,
+  todaySaoPaulo,
+} from "./dates.ts";
 import type { BinoHistoryMessage } from "./persona.ts";
 import type { BinoPendingAction } from "./conversation.ts";
 
@@ -394,9 +400,21 @@ function brl(value: number): string {
   });
 }
 
-export function formatLiveContext(snapshot: LiveContextSnapshot): string {
+export function formatLiveContext(
+  snapshot: LiveContextSnapshot,
+  now: Date = new Date(),
+): string {
+  const today = todaySaoPaulo(now);
+  const weekday = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: BINO_TIME_ZONE,
+    weekday: "long",
+  }).format(now);
   const lines = [
     "Dados reais do usuário — contexto vivo calculado pelo sistema. Use somente estes números e não recalcule por conta própria.",
+    // Sem saber que dia é hoje o modelo inventava a data do
+    // lançamento (prova do Passo 3). Hoje vai explícito, com dia
+    // da semana, e a trava determinística confere no código.
+    `- Hoje é ${weekday}, ${formatDateKeyBR(today)} (${today}), no fuso America/Sao_Paulo. Lançamento sem data dita, ou com agora, aqui ou hoje, é de hoje; ontem e anteontem voltam o dia certo a partir de hoje. Nunca invente outra data.`,
   ];
   if (snapshot.displayName) lines.push(`- Nome de exibição: ${snapshot.displayName}.`);
   lines.push(

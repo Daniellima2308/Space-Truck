@@ -184,6 +184,21 @@ describe("orquestrador estruturado do Bino", () => {
     expect(prompt).toContain("somente com você");
   });
 
+  it("prompt injeta hoje de São Paulo com dia da semana", () => {
+    const prompt = buildOrchestratorPrompt({
+      channel: "app",
+      mediaKind: "text",
+      message: "Acabei de abastecer agora aqui",
+      context,
+      eventKey: "evento-data-1",
+      // 2026-12-26 15h em São Paulo (sábado).
+      now: new Date("2026-12-26T18:00:00Z"),
+    });
+    expect(prompt).toContain("Hoje é sábado, 26/12/2026 (2026-12-26)");
+    expect(prompt).toContain("America/Sao_Paulo");
+    expect(prompt).toContain("Nunca invente outra data");
+  });
+
   it("consome teto persistente, chama uma vez e registra custo", async () => {
     const consumeTurn = vi.fn(async () => ({
       allowed: true,

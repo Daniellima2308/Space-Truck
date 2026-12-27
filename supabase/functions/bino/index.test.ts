@@ -6609,6 +6609,197 @@ Deno.test("intenção estruturada: despesa sem categoria não vira outros", () =
   assertEquals(proposal, null);
 });
 
+Deno.test("data determinística: modelo chutando ontem ou amanhã com agora aqui força hoje", () => {
+  const base = {
+    kind: "montar_lancamento" as const,
+    launches: [],
+    simulation: null,
+    question: null,
+  };
+  const launch = {
+    kind: "abastecimento" as const,
+    value: 300,
+    category: null,
+    description: null,
+    station: "Posto Graal",
+    liters: 50,
+    fullTank: null,
+    kmCurrent: null,
+    origin: null,
+    destination: null,
+  };
+  const context = {
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Viagem aberta",
+    today: "2026-12-26",
+    messageText: "Acabei de abastecer agora aqui, 300 reais, 50 litros",
+  };
+  for (const invented of ["2026-12-25", "2026-12-27"]) {
+    const proposal = proposalFromStructuredIntent(
+      { ...base, launch: { ...launch, date: invented } },
+      context,
+    );
+    assertEquals(proposal?.date, "2026-12-26");
+  }
+});
+
+Deno.test("data determinística: sem data na fala nasce hoje, ontem e anteontem voltam o dia certo", () => {
+  const intentFor = (date: string | null) => ({
+    kind: "montar_lancamento" as const,
+    launch: {
+      kind: "despesa" as const,
+      value: 45,
+      category: "alimentacao",
+      description: null,
+      station: null,
+      liters: null,
+      fullTank: null,
+      kmCurrent: null,
+      origin: null,
+      destination: null,
+      date,
+    },
+    launches: [],
+    simulation: null,
+    question: null,
+  });
+  const contextFor = (messageText: string) => ({
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Viagem aberta",
+    today: "2026-12-26",
+    messageText,
+  });
+  // Sem data explícita, data do modelo é chute: nasce hoje.
+  assertEquals(
+    proposalFromStructuredIntent(
+      intentFor("2026-12-20"),
+      contextFor("gastei 45 reais de almoço"),
+    )?.date,
+    "2026-12-26",
+  );
+  assertEquals(
+    proposalFromStructuredIntent(
+      intentFor("2026-12-26"),
+      contextFor("gastei 45 reais de almoço ontem"),
+    )?.date,
+    "2026-12-25",
+  );
+  assertEquals(
+    proposalFromStructuredIntent(
+      intentFor(null),
+      contextFor("gastei 45 reais de almoço anteontem"),
+    )?.date,
+    "2026-12-24",
+  );
+});
+
+Deno.test("data determinística: futura em despesa e abastecimento não entra, frete planejado preserva", () => {
+  const contextFor = (messageText: string) => ({
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Viagem aberta",
+    today: "2026-12-26",
+    messageText,
+  });
+  const expense = {
+    kind: "montar_lancamento" as const,
+    launch: {
+      kind: "despesa" as const,
+      value: 45,
+      category: "alimentacao",
+      description: null,
+      station: null,
+      liters: null,
+      fullTank: null,
+      kmCurrent: null,
+      origin: null,
+      destination: null,
+      date: "2026-12-27",
+    },
+    launches: [],
+    simulation: null,
+    question: null,
+  };
+  // Futura só do modelo, sem fala futura: força hoje, nunca amanhã.
+  assertEquals(
+    proposalFromStructuredIntent(expense, contextFor("gastei 45 de almoço"))
+      ?.date,
+    "2026-12-26",
+  );
+  // Futura dita pelo motorista em despesa realizada: bloqueia e
+  // pergunta a data, sem aceitar em silêncio.
+  const futureExpense = structuredClone(expense);
+  const blocked = proposalFromStructuredIntent(
+    futureExpense,
+    contextFor("lança 45 de almoço amanhã"),
+  );
+  assertEquals(blocked, null);
+  assert(
+    (futureExpense.launch as { invalidFields?: string[] }).invalidFields
+      ?.includes("date"),
+  );
+  assert(structuredLaunchQuestion(futureExpense)?.includes("a data"));
+
+  const freight = {
+    kind: "montar_lancamento" as const,
+    launch: {
+      kind: "frete" as const,
+      value: 3000,
+      category: null,
+      description: null,
+      station: null,
+      liters: null,
+      fullTank: null,
+      kmCurrent: null,
+      origin: "Osório",
+      destination: "São Paulo",
+      date: "2026-12-28",
+    },
+    launches: [],
+    simulation: null,
+    question: null,
+  };
+  // 2026-12-26 é sábado; segunda-feira é 2026-12-28.
+  assertEquals(
+    proposalFromStructuredIntent(
+      freight,
+      contextFor("frete de 3000 de Osório pra São Paulo pra segunda-feira"),
+    )?.date,
+    "2026-12-28",
+  );
+});
+
+Deno.test("data determinística: comprovante prevalece sobre fala e modelo", () => {
+  const proposal = proposalFromStructuredIntent(
+    {
+      kind: "montar_lancamento",
+      launch: {
+        kind: "abastecimento",
+        value: 300,
+        category: null,
+        description: null,
+        station: "Posto Graal",
+        liters: 50,
+        fullTank: null,
+        kmCurrent: null,
+        origin: null,
+        destination: null,
+        date: "2026-12-26",
+      },
+      launches: [],
+      simulation: null,
+      question: null,
+    },
+    {
+      tripId: "11111111-1111-4111-8111-111111111111",
+      tripLabel: "Viagem aberta",
+      today: "2026-12-26",
+      messageText: "lança essa nota de abastecimento de 300 reais",
+      receiptIssuedAt: "2026-12-24T14:30:00-03:00",
+    },
+  );
+  assertEquals(proposal?.date, "2026-12-24");
+});
+
 Deno.test("intenção estruturada: categoria ausente preserva valor por extenso", () => {
   const intent = {
     kind: "montar_lancamento" as const,
@@ -6734,6 +6925,162 @@ Deno.test("lote: um item é cartão simples, vários viram batchProposal", () =>
     ),
     null,
   );
+});
+
+Deno.test("data determinística: reemissão preserva ontem da fala original e lote sem marcador nasce hoje", () => {
+  const intent = {
+    kind: "montar_lancamento" as const,
+    launch: {
+      kind: "despesa" as const,
+      value: 45,
+      category: "alimentacao",
+      description: null,
+      station: null,
+      liters: null,
+      fullTank: null,
+      kmCurrent: null,
+      origin: null,
+      destination: null,
+      date: "2026-12-26",
+    },
+    launches: [],
+    simulation: null,
+    question: null,
+  };
+  const proposal = proposalFromStructuredIntent(intent, {
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Viagem aberta",
+    today: "2026-12-26",
+    messageText: "alimentação",
+    history: [
+      { role: "user", text: "gastei 45 reais ontem" },
+      {
+        role: "bino",
+        text: "Anotado o valor de R$ 45,00. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?",
+      },
+    ],
+  });
+  assertEquals(proposal?.date, "2026-12-25");
+
+  const batch = batchFromStructuredIntent(
+    batchIntent([
+      structuredLaunch({ date: "2026-12-20" }),
+      structuredLaunch({ value: 80, category: "alimentacao", date: "2026-12-27" }),
+    ]),
+    {
+      tripId: BATCH_TRIP_ID,
+      tripLabel: "Viagem aberta",
+      today: "2026-12-26",
+      messageText: "lança 50 de pedágio e 80 de almoço",
+      batchIdempotencyKey: BATCH_ID,
+      idempotencyKeys: [BATCH_ITEM_1, BATCH_ITEM_2],
+    },
+  );
+  assert(batch !== null);
+  assertEquals(batch.items.map((item) => item.date), [
+    "2026-12-26",
+    "2026-12-26",
+  ]);
+});
+
+Deno.test("data determinística: revisor — lote ontem, dia da semana qualificado, data falada e reemissão", () => {
+  const ctx = (messageText: string) => ({
+    tripId: BATCH_TRIP_ID,
+    tripLabel: "Viagem aberta",
+    today: "2026-12-26",
+    messageText,
+    batchIdempotencyKey: BATCH_ID,
+    idempotencyKeys: [BATCH_ITEM_1, BATCH_ITEM_2],
+  });
+  // Lote com ontem nos dois itens: segunda passada da trava não
+  // pode voltar para hoje.
+  const batch = batchFromStructuredIntent(
+    batchIntent([
+      structuredLaunch({ date: "2026-12-25" }),
+      structuredLaunch({ value: 80, category: "alimentacao", date: "2026-12-25" }),
+    ]),
+    ctx("lança 50 de pedágio ontem e 80 de almoço ontem"),
+  );
+  assertEquals(batch?.items.map((item) => item.date), [
+    "2026-12-25",
+    "2026-12-25",
+  ]);
+
+  const single = (launch: Record<string, unknown>, messageText: string) =>
+    proposalFromStructuredIntent(
+      {
+        kind: "montar_lancamento" as const,
+        launch: structuredLaunch(launch),
+        launches: [],
+        simulation: null,
+        question: null,
+      },
+      ctx(messageText),
+    );
+  // Sábado 2026-12-26: segunda passada é 21/12, próxima é 28/12.
+  assertEquals(
+    single(
+      { kind: "frete", category: null, origin: "Osório", destination: "São Paulo", date: "2026-12-28" },
+      "frete de 50 de Osório pra São Paulo na segunda passada",
+    )?.date,
+    "2026-12-21",
+  );
+  assertEquals(
+    single({ date: "2026-12-21" }, "gastei 50 de pedágio na próxima segunda"),
+    null,
+  );
+  // Data falada por extenso não vira hoje.
+  assertEquals(
+    single({ date: "2026-12-26" }, "gastei 50 de pedágio em 20 de dezembro")
+      ?.date,
+    "2026-12-20",
+  );
+  // Pergunta de lote incompleto preserva o marcador original.
+  const followUp = proposalFromStructuredIntent(
+    {
+      kind: "montar_lancamento" as const,
+      launch: structuredLaunch({ date: "2026-12-26" }),
+      launches: [],
+      simulation: null,
+      question: null,
+    },
+    {
+      ...ctx("gastei 50 de pedágio no item 1"),
+      history: [
+        { role: "user" as const, text: "lança 50 ontem e 80 de almoço ontem" },
+        {
+          role: "bino" as const,
+          text: "Anotei os lançamentos: item 1: lançamento de R$ 50,00; item 2: despesa de alimentação de R$ 80,00. Pra montar o lote inteiro sem descartar item nenhum, me fala o tipo do item 1 (despesa, abastecimento ou frete).",
+        },
+      ],
+    },
+  );
+  assertEquals(followUp?.date, "2026-12-25");
+  // Pedido novo depois da pergunta não herda a data velha.
+  const fresh = proposalFromStructuredIntent(
+    {
+      kind: "montar_lancamento" as const,
+      launch: structuredLaunch({
+        value: 90,
+        category: "hospedagem",
+        date: "2026-12-25",
+      }),
+      launches: [],
+      simulation: null,
+      question: null,
+    },
+    {
+      ...ctx("90 de hotel"),
+      history: [
+        { role: "user" as const, text: "gastei 45 reais ontem" },
+        {
+          role: "bino" as const,
+          text: "Anotado o valor de R$ 45,00. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?",
+        },
+      ],
+    },
+  );
+  assertEquals(fresh?.date, "2026-12-26");
 });
 
 Deno.test("lote: reemissão preserva km e tanque da mensagem original", () => {

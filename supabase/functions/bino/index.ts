@@ -140,6 +140,9 @@ import {
   extractStationName,
   formatDateKeyBR,
   formatSaoPauloDayMonth,
+  hasLaunchDateMarker,
+  resolveLaunchDate,
+  saoPauloDateKey,
   stationDisplayName,
   stationPlacePhrase,
   todaySaoPaulo,
@@ -1171,6 +1174,12 @@ export interface ProposalContext {
   tripId: string;
   tripLabel: string;
   today?: string;
+  /** Fala atual do motorista: a data nasce dela, nunca do modelo. */
+  messageText?: string;
+  /** Histórico para reemissão depois de pergunta de coleta. */
+  history?: BinoHistoryMessage[];
+  /** Emissão do comprovante conhecida: prevalece sobre a fala. */
+  receiptIssuedAt?: string | null;
   idempotencyKey?: string;
   /** Chaves dos itens do lote, na ordem; ausência gera chave nova. */
   idempotencyKeys?: string[];
@@ -1804,7 +1813,14 @@ export function proposalFromDraft(
     return null;
   }
   const today = context.today ?? todaySaoPaulo();
-  const date = draft.date ?? addDaysToDateKey(today, draft.dateOffsetDays);
+  // Comprovante manda: a data de emissão impressa prevalece sobre a
+  // data lida solta e sobre o deslocamento dito na conversa.
+  const receiptDate = draft.receiptIssuedAt
+    ? saoPauloDateKey(draft.receiptIssuedAt)
+    : null;
+  const date = receiptDate && receiptDate <= today
+    ? receiptDate
+    : draft.date ?? addDaysToDateKey(today, draft.dateOffsetDays);
   const base = {
     idempotencyKey: context.idempotencyKey ?? crypto.randomUUID(),
     tripId: context.tripId,
@@ -8597,6 +8613,96 @@ export function structuredLaunchQuestion(
   return `Anotei os lançamentos: ${items}. Pra montar o lote inteiro sem descartar item nenhum, me fala ${missingList}.`;
 }
 
+/**
+ * Trava determinística de data na intenção estruturada: a data de
+ * cada item nasce da fala (ou do comprovante), nunca do chute do
+ * modelo. Data futura dita para despesa/abastecimento realizado
+ * vira campo inválido e a pergunta determinística pede a data,
+ * sem aceitar em silêncio. Na reemissão depois da pergunta do que
+ * falta, o marcador vale da fala original do motorista.
+ */
+export function applyDeterministicLaunchDates(
+  intent: BinoStructuredIntent,
+  context: ProposalContext,
+): void {
+  if (intent.kind !== "montar_lancamento") return;
+  const launches = structuredLaunches(intent);
+  if (launches.length === 0) return;
+  const today = context.today ?? todaySaoPaulo();
+  let messageText = context.messageText ?? "";
+  // Pedido novo (verbo de lançar com valor que não estava na
+  // pergunta) nunca herda a data do pedido abandonado.
+  const currentNormalized = normalizeForRules(messageText);
+  // Número de item ("item 1") não é valor: fora da comparação.
+  const currentValues = moneyCandidates(
+    messageText.replace(/\bitem\s*\d+\b/gi, " "),
+  ).map((c) => c.value);
+  const isCorrection =
+    /\b(corrige|correcao|corrigir|muda|troca|nao foi|foi|era)\b/
+      .test(currentNormalized);
+  const questionValues = (context.history ?? [])
+    .filter((message) => message.role === "bino")
+    .flatMap((message) =>
+      [...message.text.matchAll(/R\$\s*([\d.]+,\d{2})/g)].map((match) =>
+        Number(match[1].replace(/\./g, "").replace(",", "."))
+      )
+    );
+  const looksLikeNewRequest = !isCorrection && currentValues.length > 0 &&
+    !currentValues.every((value) =>
+      questionValues.some((known) => Math.abs(known - value) < 0.005)
+    );
+  if (
+    !hasLaunchDateMarker(messageText) && context.history?.length &&
+    !looksLikeNewRequest
+  ) {
+    const history = context.history;
+    let questionIndex = history.map((message) => message.role)
+      .lastIndexOf("bino");
+    const isLaunchQuestion = (text: string) => {
+      const lower = text.toLowerCase();
+      return lower.includes("não montei o lote incompleto") ||
+        lower.startsWith("pra montar") ||
+        lower.includes("pra montar o lote inteiro") ||
+        lower.startsWith("anotei os lançamentos:") ||
+        lower.includes("foi gasto com o quê?") ||
+        lower.includes("foram gastos com o quê?");
+    };
+    while (questionIndex >= 1 && isLaunchQuestion(history[questionIndex].text)) {
+      const userIndex = history.slice(0, questionIndex)
+        .map((message) => message.role).lastIndexOf("user");
+      if (userIndex < 0) break;
+      if (hasLaunchDateMarker(history[userIndex].text)) {
+        messageText = history[userIndex].text;
+        break;
+      }
+      questionIndex = history.slice(0, userIndex)
+        .map((message) => message.role).lastIndexOf("bino");
+    }
+  }
+  for (const launch of launches) {
+    const resolved = resolveLaunchDate({
+      kind: launch.kind,
+      modelDate: launch.date,
+      messageText,
+      receiptIssuedAt: launches.length === 1
+        ? context.receiptIssuedAt
+        : null,
+      today,
+      batch: launches.length > 1,
+    });
+    if (resolved === null) {
+      launch.date = null;
+      launch.invalidFields = [
+        ...new Set([...(launch.invalidFields ?? []), "date"]),
+      ];
+    } else {
+      // Data malformada vinda do modelo continua inválida e
+      // pergunta: resolver para hoje apagaria esse sinal.
+      launch.date = resolved;
+    }
+  }
+}
+
 function proposalFromStructuredLaunch(
   launch: BinoStructuredLaunch,
   context: ProposalContext,
@@ -8665,6 +8771,7 @@ export function proposalsFromStructuredIntent(
   if (intent.kind !== "montar_lancamento") return null;
   const launches = structuredLaunches(intent);
   if (launches.length === 0 || launches.length > 5) return null;
+  applyDeterministicLaunchDates(intent, context);
   const proposals: BinoProposal[] = [];
   for (const [index, launch] of launches.entries()) {
     const proposal = proposalFromStructuredLaunch(
@@ -10265,6 +10372,12 @@ export async function handleRequest(req: Request): Promise<Response> {
             turn.reply;
         } else if (turn.intent.kind === "montar_lancamento") {
           preserveFuelingFieldsFromHistory(turn.intent, sanitizedHistory, sanitized.text);
+          applyDeterministicLaunchDates(turn.intent, {
+            tripId: tripContext?.tripId ?? PRESERVED_TRIP_ID,
+            tripLabel: tripContext?.tripLabel ?? "Viagem nova",
+            messageText: sanitized.text,
+            history: sanitizedHistory,
+          });
           const launchQuestion = structuredLaunchQuestion(turn.intent);
           if (launchQuestion) {
             // Item incompleto não monta lote pela metade: a
@@ -10272,22 +10385,20 @@ export async function handleRequest(req: Request): Promise<Response> {
             // sem a fala do modelo prometendo conferir cartão.
             turn.reply = launchQuestion;
           } else if (tripContext) {
-            const proposals = proposalsFromStructuredIntent(
-              turn.intent,
-              tripContext,
-            );
+            const proposals = proposalsFromStructuredIntent(turn.intent, {
+              ...tripContext,
+              messageText: sanitized.text,
+              history: sanitizedHistory,
+            });
             if (proposals?.length === 1) {
               proposal = proposals[0];
             } else if (proposals && proposals.length >= 2) {
-              batchProposal = batchFromStructuredIntent(
-                turn.intent,
-                {
-                  ...tripContext,
-                  idempotencyKeys: proposals.map((item) =>
-                    item.idempotencyKey
-                  ),
-                },
-              );
+              batchProposal = batchFromStructuredIntent(turn.intent, {
+                ...tripContext,
+                messageText: sanitized.text,
+                history: sanitizedHistory,
+                idempotencyKeys: proposals.map((item) => item.idempotencyKey),
+              });
               if (batchProposal) {
                 turn.reply =
                   `Montei ${batchProposal.items.length} lançamentos para você. Confere o lote aí embaixo e confirma se estiver certo — nada entra antes do seu toque.`;
@@ -10300,6 +10411,8 @@ export async function handleRequest(req: Request): Promise<Response> {
             const proposals = proposalsFromStructuredIntent(turn.intent, {
               tripId: PRESERVED_TRIP_ID,
               tripLabel: "Viagem nova",
+              messageText: sanitized.text,
+              history: sanitizedHistory,
             });
             const preserved = proposals
               ? preservedFromProposals(proposals)
