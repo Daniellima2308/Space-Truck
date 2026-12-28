@@ -342,6 +342,7 @@ describe("correções do núcleo do Bino", () => {
   it("textos determinísticos do aplicativo e do WhatsApp não vazam persona", () => {
     const files = [
       "supabase/functions/bino/index.ts",
+      "supabase/functions/_shared/bino/core.ts",
       "supabase/functions/_shared/whatsapp.ts",
       "supabase/functions/whatsapp-webhook/index.ts",
       "src/lib/binoChat.ts",

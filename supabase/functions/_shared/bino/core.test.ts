@@ -350,7 +350,7 @@ Deno.test("núcleo 5.1: WhatsApp técnico usa teto único e telemetria com canal
     );
     assertEquals(usage?.body.p_channel, "whatsapp");
     assertEquals(usage?.body.p_user_id, USER);
-    assertEquals(usage?.body.p_event_key, "wamid.tecnica-1:tecnica");
+    assertEquals(usage?.body.p_event_key, "evt-tecnica-1:tecnica");
     assertEquals(usage?.body.p_route, "tecnica");
     const consume = calls.find((call) =>
       call.url.includes("rpc/bino_consume_ai_turn")
