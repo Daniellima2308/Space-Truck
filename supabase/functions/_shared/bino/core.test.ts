@@ -330,7 +330,7 @@ Deno.test("núcleo 5.1: WhatsApp técnico usa teto único e telemetria com canal
     const result = await processBinoTurn({
       channel: "whatsapp",
       identity: { userId: USER, source: "whatsapp_link" },
-      eventKey: "wamid.tecnica-1",
+      eventKey: "evt-tecnica-1",
       body: {
         role: "chat",
         text: "O que significa a luz do arla acesa no painel?",
@@ -483,7 +483,7 @@ Deno.test("núcleo 5.1: desfazer pelo WhatsApp usa RPC de serviço, nunca DELETE
     const result = await processBinoTurn({
       channel: "whatsapp",
       identity: { userId: USER, source: "whatsapp_link" },
-      eventKey: "wamid.desfazer-1",
+      eventKey: "evt-desfazer-1",
       body: {
         action: "desfazer_lancamento",
         record: { table: "expenses", id: recordId },
@@ -569,7 +569,7 @@ Deno.test("núcleo 5.1: áudio WhatsApp rejeitado não gera voz do aplicativo", 
     assertEquals(result.payload.voiceFallback, undefined);
     assertEquals(
       calls.filter((call) =>
-        call.url.includes("generativelanguage.googleapis.com")
+        new URL(call.url).hostname === "generativelanguage.googleapis.com"
       ).length,
       1,
       "só transcrição; nenhuma síntese de voz do aplicativo",
