@@ -152,6 +152,21 @@ Deno.test("busca web: sanitização tira dígitos puros de CPF, CNPJ e telefone"
   assert(query.toLowerCase().includes("tacógrafo"));
 });
 
+Deno.test("busca web: sanitização tira coordenada com vírgula decimal e rotulada", () => {
+  for (
+    const message of [
+      "estou em -29,9004; -50,2221, qual o torque da roda do Scania R450 2019?",
+      "latitude -29,9004 longitude -50,2221 qual o torque da roda?",
+      "lat: -29.9004, lng: -50.2221 qual o torque da roda?",
+    ]
+  ) {
+    const query = sanitizeWebQuery(message);
+    assert(!query.includes("29,9004") && !query.includes("29.9004"), query);
+    assert(!query.includes("50,2221") && !query.includes("50.2221"), query);
+    assert(query.toLowerCase().includes("torque"), query);
+  }
+});
+
 Deno.test("fontes: só do groundingMetadata, no máximo 3, título e domínio", () => {
   const sources = groundingSources({
     candidates: [{

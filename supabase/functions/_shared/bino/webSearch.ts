@@ -81,9 +81,17 @@ export function decideWebSearch(input: {
 export function sanitizeWebQuery(message: string): string {
   let query = sanitizeText(message).text;
   query = query
-    // Coordenada GPS: par ou número solto com muitas casas.
-    .replace(/-?\d{1,3}\.\d{4,}\s*,\s*-?\d{1,3}\.\d{4,}/g, " ")
-    .replace(/-?\d{1,3}\.\d{5,}/g, " ")
+    // Coordenada GPS: par ou número solto, com ponto ou vírgula
+    // decimal e com ou sem rótulo (lat/lng/latitude/longitude).
+    .replace(
+      /\b(?:lat(?:itude)?|lng|lon(?:gitude)?)\s*[:=]?\s*-?\d{1,3}[.,]\d{3,}/gi,
+      " ",
+    )
+    .replace(
+      /-?\d{1,3}[.,]\d{4,}\s*[,;]\s*-?\d{1,3}[.,]\d{4,}/g,
+      " ",
+    )
+    .replace(/-?\d{1,3}[.,]\d{5,}/g, " ")
     // Valor pessoal: a busca não precisa saber quanto o motorista pagou.
     .replace(/r\$\s*\d[\d.,]*/gi, " ")
     .replace(/\b\d+(?:[.,]\d+)?\s*(reais|real|conto|contos|pila|pilas)\b/gi, " ")

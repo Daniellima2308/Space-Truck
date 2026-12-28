@@ -635,6 +635,10 @@ export async function runTechnicalTurn(
   let model: BinoModelResult | null = null;
   let webSearchStatus: "sucesso" | "fallback" | "limite" | null = null;
   let webSources: WebSearchSource[] = [];
+  // Uso da chamada de busca que caiu em fallback: os tokens foram
+  // consumidos de verdade e entram na telemetria somados aos da
+  // chamada seguinte, sem desaparecer do custo.
+  let discardedWebUsage: BinoModelResult["usage"];
   if (web && decision.shouldSearch) {
     let reserved = false;
     try {
@@ -671,6 +675,7 @@ export async function runTechnicalTurn(
         }
       } else {
         webSearchStatus = "fallback";
+        discardedWebUsage = webModel.usage;
         try {
           await web.release();
         } catch {
@@ -696,14 +701,21 @@ export async function runTechnicalTurn(
       mediaKind: input.usageMediaKind ?? input.mediaKind,
       provider: model.provider ?? null,
       model: model.model ?? null,
-      inputTokens: model.usage?.inputTokens ?? 0,
-      outputTokens: model.usage?.outputTokens ?? 0,
+      inputTokens: (model.usage?.inputTokens ?? 0) +
+        (discardedWebUsage?.inputTokens ?? 0),
+      outputTokens: (model.usage?.outputTokens ?? 0) +
+        (discardedWebUsage?.outputTokens ?? 0),
       estimatedCostMicroUsd: estimateAiCostMicroUsd({
         provider: model.provider,
         model: model.model,
         mediaKind: input.usageMediaKind ?? input.mediaKind,
         inputTokens: model.usage?.inputTokens,
         outputTokens: model.usage?.outputTokens,
+      }) + estimateAiCostMicroUsd({
+        provider: "gemini",
+        mediaKind: input.usageMediaKind ?? input.mediaKind,
+        inputTokens: discardedWebUsage?.inputTokens,
+        outputTokens: discardedWebUsage?.outputTokens,
       }),
       route: "tecnica",
       kbSlugs,

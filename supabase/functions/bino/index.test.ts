@@ -9437,6 +9437,7 @@ async function motor1WebScenario(input: {
   enabled: boolean;
   reserveAllowed?: boolean;
   webStatus?: number;
+  webNoSources?: boolean;
   pending?: boolean;
 }) {
   resetRateLimits();
@@ -9482,6 +9483,12 @@ async function motor1WebScenario(input: {
       "generativelanguage.googleapis.com": (call) => {
         const tools = (call.body as { tools?: unknown }).tools;
         if (tools) {
+          if (input.webNoSources) {
+            return new Response(JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "sem fonte" }] } }],
+              usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40 },
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
           return input.webStatus
             ? httpError(input.webStatus)
             : geminiGroundingOk(
@@ -9613,4 +9620,17 @@ Deno.test("motor1 web: proposta pendente veta técnica e busca mesmo ligada", as
       JSON.stringify(call.body).includes("google_search")
     ),
   );
+});
+
+Deno.test("motor1 web: fallback sem fontes preserva tokens da chamada de busca", async () => {
+  const { response, calls } = await motor1WebScenario({
+    text: "qual o valor atual da multa do tacografo?",
+    enabled: true,
+    webNoSources: true,
+  });
+  assertEquals(response.status, 200);
+  const usage = calls.find((call) => call.url.includes("rpc/bino_record_usage"));
+  assertEquals(usage?.body.p_web_search_status, "fallback");
+  assertEquals(usage?.body.p_input_tokens, 100);
+  assertEquals(usage?.body.p_output_tokens, 40);
 });
