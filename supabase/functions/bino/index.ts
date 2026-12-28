@@ -165,6 +165,9 @@ import {
   refundAiTurn,
   resolvePendingAction,
   runOrchestratorTurn,
+  runTechnicalTurn,
+  routeBinoTurn,
+  fetchKbDocs,
   uploadTemporaryAttachment,
   BINO_ESTILO_PX,
   BINO_PERSONA_BASE,
@@ -9584,6 +9587,110 @@ export async function handleRequest(req: Request): Promise<Response> {
       audio ? "audio_transcript" : image ? "image" : "text",
       (transcript ?? sanitized.text) || "Foto enviada para análise.",
     );
+  }
+
+  // Porteiro do Motor 1 (PR 4.1): depois da transcrição do áudio e
+  // antes de qualquer coleta, o código decide a rota. Trava
+  // financeira absoluta: proposta pendente, lançamento preservado,
+  // coleta de slot, foto, confirmar/cancelar/desfazer, intenção de
+  // lançamento, valor pessoal e dúvida financeira nunca vão para a
+  // rota técnica. Multa e piso sem lançamento são dúvida técnica.
+  if (role === "chat" && canonical && !image) {
+    const lastBinoForRoute = [...sanitizedHistory].reverse().find(
+      (message) => message.role === "bino",
+    );
+    const collectingSlot = Boolean(
+      lastBinoForRoute &&
+        (isCollectionQuestion(lastBinoForRoute.text) ||
+          parseVehicleChoiceQuestion(lastBinoForRoute.text) !== null ||
+          parseCloseTripChoiceQuestion(lastBinoForRoute.text) !== null),
+    );
+    const routeDecision = routeBinoTurn({
+      text: sanitized.text,
+      hasImage: false,
+      hasPendingAction: canonical.pendingAction !== null,
+      hasPreservedLaunch: canonical.pendingAction
+        ? readPreservedLaunch(canonical.pendingAction.payload) !== null
+        : false,
+      collectingSlot,
+    });
+    if (routeDecision.route === "tecnica") {
+      const docs = await fetchKbDocs(
+        canonical.db,
+        sanitized.text,
+        todaySaoPaulo(),
+      );
+      const technical = await runTechnicalTurn(
+        {
+          channel: "app",
+          mediaKind: audio ? "audio" : "text",
+          usageMediaKind: "text",
+          message: sanitized.text,
+          docs,
+          eventKey: `${turnEventKey}:tecnica`,
+        },
+        {
+          // Áudio já consumiu o turno na transcrição; texto consome
+          // aqui, no mesmo teto persistente de 40 turnos.
+          consumeTurn: async (mediaKind) =>
+            persistentAllowance ??
+            await consumeAiTurn(canonical.db, userId, mediaKind),
+          recordUsage: async (input) => {
+            await recordAiUsage(canonical.db, userId, input);
+          },
+          callModel: async (modelPrompt, modelHistory) =>
+            await callBrain(role, modelPrompt, modelHistory),
+        },
+      );
+      if (!technical.ok) {
+        logBino({
+          role,
+          user_id: userId,
+          decision: "error",
+          reason: technical.reasonCode,
+          route: "tecnica",
+          kb_slugs: docs.map((doc) => doc.slug),
+        });
+        return jsonResponse(
+          {
+            ok: false,
+            reason: technical.reason,
+            reasonCode: technical.reasonCode,
+            ...(technical.reasonCode === "limite_diario"
+              ? { limit: BINO_DAILY_TURN_LIMIT, bucket: "chat" }
+              : {}),
+          },
+          technical.status,
+        );
+      }
+      await appendCanonicalMessage(
+        canonical,
+        userId,
+        "bino",
+        "text",
+        technical.reply,
+      );
+      logBino({
+        role,
+        user_id: userId,
+        decision: "allow",
+        route: "tecnica",
+        kb_slugs: technical.kbSlugs,
+        provider: technical.provider ?? null,
+        model: technical.model ?? null,
+      });
+      const voice = audio
+        ? await voiceForReply(technical.reply, resolveVoicePlan(userId))
+        : {};
+      return jsonResponse({
+        ok: true,
+        decision: "allow",
+        role,
+        reply: technical.reply,
+        ...(transcript ? { transcript } : {}),
+        ...voice,
+      });
+    }
   }
 
   // Dados reais só no chat (nunca moderator/feed/admin): resumo sanitizado
