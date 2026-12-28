@@ -275,7 +275,7 @@ DECLARE
   v_identity jsonb;
 BEGIN
   PERFORM private.bino_service_assert_whatsapp(p_user_id);
-  v_identity := pg_catalog.coalesce(p_identity, '{}'::jsonb)
+  v_identity := coalesce(p_identity, '{}'::jsonb)
     - 'latitude'
     - 'longitude'
     - 'heading_sector'
