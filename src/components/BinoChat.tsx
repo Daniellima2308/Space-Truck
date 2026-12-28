@@ -4480,6 +4480,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
         // nada do lote gravou (se tivesse gravado, a repetição
         // devolveria already_saved com os registros).
         reasonCode === "conflito_lote" ||
+        reasonCode === "cartao_antigo" ||
         reasonCode === "lote_invalido" ||
         // Fechar viagem e comprovante: o servidor confere a
         // repetição idempotente antes dessas recusas, então elas
@@ -4526,8 +4527,13 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       message.proposal?.idempotencyKey ??
       message.skillProposal?.idempotencyKey ??
       message.batchProposal?.idempotencyKey;
+    const cancelVersion =
+      message.proposal?.version ??
+      message.skillProposal?.version ??
+      message.batchProposal?.version ??
+      1;
     if (cancelKey) {
-      void cancelBinoProposal(cancelKey).catch(() => {
+      void cancelBinoProposal(cancelKey, cancelVersion).catch(() => {
         // Cancelamento local já vale na tela; a proposta canônica
         // vence sozinha ou é substituída pelo próximo cartão.
       });

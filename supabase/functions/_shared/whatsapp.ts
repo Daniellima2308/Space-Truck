@@ -1,9 +1,19 @@
 import { addDaysToDateKey, formatDateKeyBR } from "./bino/dates.ts";
 import { extractStationName, stationPlacePhrase } from "./bino/station.ts";
 import { enforceBinoCopy } from "./bino/copy.ts";
+import {
+  classifyCancellationText,
+  decodeProposalButtonId,
+  encodeProposalButtonId,
+  proposalPayloadVersion,
+} from "./bino/cancel.ts";
+export { classifyCancellationText, decodeProposalButtonId, proposalPayloadVersion };
 export type WhatsAppMode = "support" | "bino" | "human" | "ambiguous";
 export interface WhatsAppInbound {
   id: string; from: string; type: string; text: string;
+  /** Botão antigo sem identidade nunca age como texto digitado. */
+  source?: "text" | "button" | "media";
+  buttonId?: string;
   mediaId?: string; mediaMimeType?: string;
 }
 export interface WhatsAppButton { id: string; title: string; }
@@ -50,6 +60,9 @@ const SUPPORT = /^(como|onde|quando|quanto|qual|quais|por que|porque|duvida|ajud
 const LAUNCH = /\b(lanca|lance|lancar|registra|registrar|anota|anotar|gastei|paguei|pagar|abasteci|abastecer|despesa|gasto|frete|diesel|pedagio|alimentacao|hospedagem|estacionamento|multa|manutencao)\b/;
 export function routeIntent(text: string, linkedCommand: boolean): WhatsAppMode {
   const n = normalizeText(text);
+  // Assinatura em qualquer frase natural é atendimento, nunca
+  // ambiguidade nova nem descarte da proposta.
+  if (classifyCancellationText(text) === "subscription") return "human";
   if (HUMAN.test(n)) return "human";
   const support = SUPPORT.test(n);
   const launch = LAUNCH.test(n) && /\d/.test(n);
@@ -63,7 +76,10 @@ export function extractLinkCode(text: string): string | null {
   return m?.[1] ?? null;
 }
 export function isConfirm(text: string): boolean { return /^(confirmar|confirma|sim|isso|ok|pode lancar)$/.test(normalizeText(text)); }
-export function isCancel(text: string): boolean { return /^(cancelar|cancela|nao|deixa pra la|esquece)$/.test(normalizeText(text)); }
+export function isCancel(text: string): boolean {
+  return classifyCancellationText(text) === "withdrawal" ||
+    normalizeText(text) === "nao";
+}
 export function isUndo(text: string): boolean { return /^(desfazer|desfaz|apaga o ultimo|remove o ultimo)$/.test(normalizeText(text)); }
 export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
   const out: WhatsAppInbound[] = [];
@@ -83,11 +99,22 @@ export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
         const media = (type === "audio" || type === "image")
           ? m[type] as { id?: unknown; mime_type?: unknown; caption?: unknown } | undefined
           : undefined;
+        const buttonIdRaw = button?.payload ?? interactive?.button_reply?.id ??
+          interactive?.list_reply?.id;
+        const buttonId = typeof buttonIdRaw === "string"
+          ? buttonIdRaw.slice(0, 256)
+          : undefined;
         const rawText = String(textObj?.body ?? media?.caption ?? button?.payload ?? button?.text ?? interactive?.button_reply?.id ?? interactive?.button_reply?.title ?? interactive?.list_reply?.id ?? interactive?.list_reply?.title ?? "").slice(0, 4000);
         const key = normalizeText(rawText);
         const text = Object.prototype.hasOwnProperty.call(BUTTON_COMMANDS, key) ? BUTTON_COMMANDS[key] : rawText;
         out.push({
           id: m.id, from, type, text,
+          source: buttonId !== undefined || button || interactive
+            ? "button"
+            : media
+            ? "media"
+            : "text",
+          ...(buttonId !== undefined ? { buttonId } : {}),
           mediaId: typeof media?.id === "string" ? media.id : undefined,
           mediaMimeType: typeof media?.mime_type === "string" ? media.mime_type : undefined,
         });
@@ -141,7 +168,7 @@ export function isGreetingOnly(text: string): boolean {
 }
 export interface WhatsAppProposal {
   kind: "despesa" | "abastecimento" | "frete";
-  idempotencyKey: string; tripId: string; tripLabel: string; value: number; date: string;
+  idempotencyKey: string; version?: number; tripId: string; tripLabel: string; value: number; date: string;
   category?: string; categoryLabel?: string; description?: string;
   station?: string; liters?: number; fullTank?: boolean; kmCurrent?: number;
   origin?: string; destination?: string;
@@ -175,7 +202,7 @@ function dateFrom(text: string, today: string): string {
 export function parseWhatsAppProposal(text: string, tripId: string, today: string): WhatsAppProposal | null {
   const n = normalizeText(text); const value = money(text);
   if (value === null) return null;
-  const base = { idempotencyKey: crypto.randomUUID(), tripId, tripLabel: "Viagem aberta", value, date: dateFrom(text, today) };
+  const base = { idempotencyKey: crypto.randomUUID(), version: 1, tripId, tripLabel: "Viagem aberta", value, date: dateFrom(text, today) };
   if (/\b(diesel|abastec\w*|combustivel)\b/.test(n)) {
     const liters = Number(text.match(/(\d+(?:[.,]\d+)?)\s*(?:l|litros?)\b/i)?.[1]?.replace(",", "."));
     const km = Number(text.match(/(?:km(?: atual)?\s*(?:de\s*)?|painel\s*(?:em\s*)?)(\d{1,3}(?:\.\d{3})+|\d{3,7})\b/i)?.[1]?.replace(/\./g, ""));
@@ -250,5 +277,121 @@ export function applyProposalCorrection(p: WhatsAppProposal, text: string, today
     next.origin = route[1].trim().replace(/^de\s+/i,""); next.destination = route[2].trim();
     next.informed!.origin = true; next.informed!.destination = true; changed = true;
   }
-  return changed ? next : null;
+  if (!changed) return null;
+  // Correção sobe a versão: botão do cartão anterior fica antigo
+  // mesmo com a mesma chave.
+  next.version = proposalPayloadVersion(p as unknown as Record<string, unknown>) + 1;
+  return next;
+}
+
+/** Botões do cartão com chave e versão, nunca genéricos. */
+export function proposalButtons(p: WhatsAppProposal): WhatsAppButton[] {
+  const version = proposalPayloadVersion(p as unknown as Record<string, unknown>);
+  return [
+    { id: encodeProposalButtonId("confirm", p.idempotencyKey, version), title: "Confirmar" },
+    { id: encodeProposalButtonId("cancel", p.idempotencyKey, version), title: "Cancelar" },
+  ];
+}
+
+export interface WhatsAppPendingState {
+  pending?: WhatsAppProposal | null;
+  pendingValid: boolean;
+  ambiguous?: string | null;
+  ambiguousValid: boolean;
+}
+export type WhatsAppCancellationDecision =
+  | { kind: "confirm-current" }
+  | { kind: "cancel-current" }
+  | { kind: "stale-button"; clearExpired: boolean }
+  | { kind: "clear-all" }
+  | { kind: "preserve-negated" }
+  | { kind: "confirm-typed" }
+  | { kind: "confirm-expired" }
+  | { kind: "cancel-typed" }
+  | { kind: "bypass-collection" }
+  | { kind: "none" };
+
+/**
+ * Decisão pura do portão 5.0 no WhatsApp. O webhook só executa:
+ * botão antigo nunca age no atual, desistência pura limpa tudo,
+ * assinatura/negação/mista não são sequestradas.
+ */
+export function whatsappCancellationDecision(
+  msg: WhatsAppInbound,
+  state: WhatsAppPendingState,
+  linkedCommand: boolean,
+): WhatsAppCancellationDecision {
+  const pending = state.pending ?? null;
+  const ambiguous = state.ambiguous ?? null;
+  const hasState = Boolean(pending || ambiguous);
+  const buttonRef = msg.source === "button"
+    ? decodeProposalButtonId(msg.buttonId ?? msg.text)
+    : null;
+  const legacyButton = msg.source === "button" &&
+    ["confirmar", "cancelar"].includes((msg.buttonId ?? "").toLowerCase());
+  if (buttonRef || legacyButton) {
+    if (
+      buttonRef && pending && state.pendingValid && linkedCommand &&
+      buttonRef.idempotencyKey === pending.idempotencyKey.toLowerCase() &&
+      buttonRef.version ===
+        proposalPayloadVersion(pending as unknown as Record<string, unknown>)
+    ) {
+      return {
+        kind: buttonRef.action === "confirm"
+          ? "confirm-current"
+          : "cancel-current",
+      };
+    }
+    if (!hasState && !linkedCommand) return { kind: "none" };
+    return {
+      kind: "stale-button",
+      // Só limpa vencido quando nenhum estado válido coexiste:
+      // botão antigo nunca apaga proposta/coleta atual válida.
+      clearExpired: Boolean(
+        ((pending && !state.pendingValid) ||
+          (ambiguous && !state.ambiguousValid)) &&
+          !state.pendingValid && !state.ambiguousValid,
+      ),
+    };
+  }
+  if (msg.type !== "text" && !(msg.type === "image" && msg.text)) {
+    return { kind: "none" };
+  }
+  const kind = classifyCancellationText(msg.text);
+  if (kind === "subscription") {
+    // Não consome a coleta como resposta: cai no atendimento
+    // humano preservando proposta/coleta/ambiguidade.
+    return state.ambiguousValid && ambiguous?.startsWith("WA_COLETA:")
+      ? { kind: "bypass-collection" }
+      : { kind: "none" };
+  }
+  if (kind === "negated") {
+    // Sem vínculo e sem pendência, cai no fluxo do visitante e no
+    // teto diário dele: repetir "não cancela" não fura o limite.
+    return hasState || linkedCommand
+      ? { kind: "preserve-negated" }
+      : { kind: "none" };
+  }
+  if (kind === "withdrawal" && (hasState || linkedCommand)) {
+    if (msg.type === "image" && !hasState) return { kind: "none" };
+    return { kind: "clear-all" };
+  }
+  if (pending && linkedCommand && msg.type === "text" && isConfirm(msg.text)) {
+    return { kind: state.pendingValid ? "confirm-typed" : "confirm-expired" };
+  }
+  if (
+    pending && state.pendingValid && linkedCommand && msg.type === "text" &&
+    isCancel(msg.text)
+  ) {
+    return { kind: "cancel-typed" };
+  }
+  if (
+    kind === "mixed" && state.ambiguousValid &&
+    ambiguous?.startsWith("WA_COLETA:") &&
+    /\b(gastei|paguei|abasteci|lanca|lance|lancar|registra|registrar|anota|anotar)\b/i
+      .test(msg.text.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))
+  ) {
+    return { kind: "bypass-collection" };
+  }
+  return { kind: "none" };
 }

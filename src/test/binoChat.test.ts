@@ -20,6 +20,7 @@ import {
   confirmBinoBatch,
   confirmBinoProposal,
   confirmBinoSkill,
+  cancelBinoProposal,
   editBinoBatchItem,
   clearAllBinoConversations,
   clearPendingBinoMessages,
@@ -3017,5 +3018,56 @@ describe("PR 4B: fechar viagem, preservado e comprovante", () => {
         new BinoChatError("vinculo", "falha_vincular_comprovante"),
       ),
     ).toBe(true);
+  });
+});
+
+describe("PR 5.0 versão do cartão no cliente", () => {
+  const proposal: BinoProposal = {
+    kind: "despesa",
+    idempotencyKey: "33333333-3333-4333-8333-333333333333",
+    version: 2,
+    tripId: "11111111-1111-4111-8111-111111111111",
+    tripLabel: "Osório → São Paulo",
+    value: 50,
+    category: "pedagio",
+    date: "2026-12-28",
+  };
+
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("preserva versão, legado sem versão continua legível e torta some", () => {
+    expect(parseBinoProposal(proposal)?.version).toBe(2);
+    const { version: _version, ...legacy } = proposal;
+    expect(parseBinoProposal(legacy)?.version).toBeUndefined();
+    expect(parseBinoProposal({ ...proposal, version: 0 })).toBeUndefined();
+    expect(
+      parseBinoSkillProposal({
+        name: "abrir_viagem",
+        idempotencyKey: proposal.idempotencyKey,
+        version: 3,
+        vehicleId: proposal.tripId,
+        vehicleLabel: "Scania R450 2021",
+      })?.version,
+    ).toBe(3);
+  });
+
+  it("cancelar envia chave e versão; cartão antigo é recusa definitiva", async () => {
+    invokeMock.mockResolvedValue({ data: { ok: true }, error: null });
+    await cancelBinoProposal(proposal.idempotencyKey, 2);
+    expect(invokeMock).toHaveBeenCalledWith(
+      "bino",
+      expect.objectContaining({
+        body: {
+          action: "cancelar_proposta",
+          idempotencyKey: proposal.idempotencyKey,
+          version: 2,
+        },
+      }),
+    );
+    const stale = new BinoChatError("antigo", "cartao_antigo");
+    expect(isDefinitiveBinoProposalError(stale)).toBe(true);
+    expect(isUncertainBinoProposalError(stale)).toBe(false);
   });
 });

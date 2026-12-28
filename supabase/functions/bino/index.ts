@@ -167,6 +167,10 @@ import {
   runOrchestratorTurn,
   runTechnicalTurn,
   routeBinoTurn,
+  classifyCancellationText,
+  isPureWithdrawal,
+  proposalPayloadVersion,
+  validProposalVersion,
   fetchKbCoverage,
   isWebSearchEnabled,
   callGeminiWebSearch,
@@ -872,6 +876,8 @@ export type BinoProposalKind = "despesa" | "abastecimento" | "frete";
 export interface BinoProposal {
   kind: BinoProposalKind;
   idempotencyKey: string;
+  /** Versão do cartão; legado sem o campo vale como versão 1. */
+  version?: number;
   tripId: string;
   tripLabel: string;
   value: number;
@@ -1210,6 +1216,7 @@ export function parseProposal(
 
   const base = {
     idempotencyKey: context.idempotencyKey ?? crypto.randomUUID(),
+    version: 1,
     tripId: context.tripId,
     tripLabel: context.tripLabel,
     value,
@@ -1316,8 +1323,9 @@ const LAUNCH_INTENT_PATTERN =
   /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|abasteci|abastece|abastecer|abastecendo|abasteceu|abastecida|abastecido)\b/;
 const LAUNCH_QUESTION_PATTERN =
   /^(como|onde|quando|quanto|qual|quais|por que|porque)\b/;
-const COLLECTION_CANCEL_PATTERN =
-  /\b(cancela|cancelar|deixa pra la|deixa para la|esquece isso|nao quero mais|para com isso)\b/;
+// Desistência pura é decisão compartilhada (cancel.ts): frase mista
+// de edição/lançamento novo, negação e assinatura nunca entram aqui.
+const isCollectionCancel = isPureWithdrawal;
 const SKIP_PATTERN =
   /\b(nao sei|sem posto|nao lembro|tanto faz|pula|sem litros|nao anotei)\b/;
 
@@ -1759,7 +1767,7 @@ export function launchFlow(
   const lastBino = [...history].reverse().find((m) => m.role === "bino");
   const collecting = lastBino ? isCollectionQuestion(lastBino.text) : false;
 
-  if (collecting && COLLECTION_CANCEL_PATTERN.test(normalized)) {
+  if (collecting && isCollectionCancel(text)) {
     return {
       kind: "cancelled",
       reply: "Beleza, cancelei esse lançamento. Nada foi lançado.",
@@ -1846,6 +1854,7 @@ export function proposalFromDraft(
     : draft.date ?? addDaysToDateKey(today, draft.dateOffsetDays);
   const base = {
     idempotencyKey: context.idempotencyKey ?? crypto.randomUUID(),
+    version: 1,
     tripId: context.tripId,
     tripLabel: context.tripLabel,
     value: draft.value,
@@ -2945,10 +2954,15 @@ export function validateProposalInput(
   if (typeof date !== "string" || !isRealCalendarDate(date)) {
     return invalid("Data inválida para esse lançamento.", "proposta_invalida");
   }
+  const version = validProposalVersion(record.version);
+  if (version === null) {
+    return invalid("Versão inválida para esse lançamento.", "proposta_invalida");
+  }
 
   const proposal: BinoProposal = {
     kind,
     idempotencyKey: idempotencyKey.toLowerCase(),
+    version,
     tripId: tripId.toLowerCase(),
     tripLabel: cleanOptionalText(record.tripLabel, 120) ?? "Viagem aberta",
     value: round2(proposalValue),
@@ -3695,6 +3709,7 @@ export async function handleConfirmLaunch(
   }
   const proposal = validated.proposal;
   const table = proposalTable(proposal.kind);
+  let cardClaimed = false;
 
   try {
     // Confirmação repetida primeiro: se o registro com essa
@@ -3727,6 +3742,18 @@ export async function handleConfirmLaunch(
           ? { attachmentLinked: linked.attachmentLinked }
           : {}),
       });
+    }
+
+    // Cartão antigo não grava: cancelado, vencido, substituído ou
+    // de outra versão responde curto e sem pendência nova. A
+    // repetição já gravada foi recuperada logo acima.
+    const cardState = await canonicalCardState(
+      userId,
+      proposal.idempotencyKey,
+      proposal.version ?? 1,
+    );
+    if (cardState === "stale" || cardState === "expired") {
+      return staleCardResponse("lancamento");
     }
 
     // Comprovante conferido antes de gravar: foto vencida, de outro
@@ -3787,6 +3814,10 @@ export async function handleConfirmLaunch(
     // lançamento entra com a viagem aberta, ou é recusado; nunca
     // entra depois do encerramento. Repetição exata devolve
     // alreadySaved mesmo com a viagem já fechada.
+    if (!(await claimCanonicalCard(userId, proposal.idempotencyKey, proposal.version ?? 1))) {
+      return staleCardResponse("lancamento");
+    }
+    cardClaimed = true;
     const inserted = await postgrest("rpc/bino_confirm_launch", token, {
       method: "POST",
       body: { p_table: table, p_row: row },
@@ -3815,6 +3846,7 @@ export async function handleConfirmLaunch(
       });
     }
     if (outcome === "trip_not_found") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -3825,6 +3857,7 @@ export async function handleConfirmLaunch(
       );
     }
     if (outcome === "trip_closed") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -3835,6 +3868,7 @@ export async function handleConfirmLaunch(
       );
     }
     if (outcome === "conflict") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -3845,6 +3879,7 @@ export async function handleConfirmLaunch(
       );
     }
     if (inserted.status < 200 || inserted.status >= 300 || outcome !== "inserted") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       logBino({
         user_id: userId,
         decision: "error",
@@ -3900,6 +3935,7 @@ export async function handleConfirmLaunch(
         : {}),
     });
   } catch (error) {
+    if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
     logBino({
       user_id: userId,
       decision: "error",
@@ -4035,6 +4071,7 @@ export async function handleConfirmBatch(
     );
   }
   const batch = validated.batchProposal;
+  let batchClaimed = false;
   const records: BinoSavedRecord[] = batch.items.map((item) => ({
     table: proposalTable(item.kind),
     id: item.idempotencyKey,
@@ -4055,11 +4092,13 @@ export async function handleConfirmBatch(
         userId,
         batch.idempotencyKey,
       );
-      superseded = Boolean(
-        canonicalAction &&
-          canonicalAction.status !== "pending" &&
-          canonicalAction.status !== "confirmed",
-      );
+      superseded = Boolean(canonicalAction &&
+        ((canonicalAction.status !== "pending" &&
+          canonicalAction.status !== "confirmed") ||
+          (canonicalAction.status === "pending" &&
+            (proposalPayloadVersion(canonicalAction.payload) !== batch.version ||
+              (canonicalAction.expires_at &&
+                new Date(canonicalAction.expires_at).getTime() <= Date.now())))));
     }
     const trips = rows<BinoTripRow>(
       await postgrest(
@@ -4082,6 +4121,10 @@ export async function handleConfirmBatch(
     // Viagem encerrada ou sumida ainda passa pelo RPC: se o lote
     // inteiro já tinha entrado, a repetição recupera o resultado;
     // se faltava item, o RPC recusa sem gravar nada.
+    if (!superseded && !(await claimCanonicalCard(userId, batch.idempotencyKey, batch.version))) {
+      return staleCardResponse("lancamento");
+    }
+    batchClaimed = !superseded;
     const inserted = await postgrest("rpc/bino_confirm_batch", token, {
       method: "POST",
       body: {
@@ -4108,6 +4151,7 @@ export async function handleConfirmBatch(
       return jsonResponse({ ok: true, records, alreadySaved: true });
     }
     if (outcome === "trip_not_found") {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -4118,6 +4162,7 @@ export async function handleConfirmBatch(
       );
     }
     if (outcome === "trip_closed") {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -4133,6 +4178,7 @@ export async function handleConfirmBatch(
       (typeof data?.message === "string" &&
         data.message.includes("conflito_lancamento"))
     ) {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -4148,6 +4194,7 @@ export async function handleConfirmBatch(
       inserted.status < 200 || inserted.status >= 300 ||
       outcome !== "inserted"
     ) {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       logBino({
         user_id: userId,
         decision: "error",
@@ -4186,6 +4233,7 @@ export async function handleConfirmBatch(
     });
     return jsonResponse({ ok: true, records });
   } catch (error) {
+    if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
     logBino({
       user_id: userId,
       decision: "error",
@@ -4447,6 +4495,7 @@ export const BINO_SKILLS: BinoSkill[] = [
 export interface BinoOpenTripProposal {
   name: "abrir_viagem";
   idempotencyKey: string;
+  version?: number;
   vehicleId: string;
   vehicleLabel: string;
 }
@@ -4468,6 +4517,7 @@ export interface BinoPlannedFreightRef {
 export interface BinoCloseTripProposal {
   name: "fechar_viagem";
   idempotencyKey: string;
+  version?: number;
   tripId: string;
   tripLabel: string;
   vehicleLabel?: string;
@@ -4952,6 +5002,7 @@ export function openTripFlow(
       skillProposal: {
         name: "abrir_viagem",
         idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+        version: 1,
         vehicleId: vehicle.id as string,
         vehicleLabel: label,
       },
@@ -4973,7 +5024,7 @@ export function openTripFlow(
     return { kind: "none" };
   }
   if (pending && !isOpenTripIntent(text)) {
-    if (COLLECTION_CANCEL_PATTERN.test(normalized)) {
+    if (isCollectionCancel(text)) {
       return {
         kind: "cancelled",
         reply: "Beleza, não abri viagem nenhuma. Quando quiser, me fala que eu abro com você.",
@@ -5232,6 +5283,7 @@ export function closeTripFlow(
   const skillProposal: BinoCloseTripProposal = {
     name: "fechar_viagem",
     idempotencyKey: idempotencyKey ?? crypto.randomUUID(),
+    version: 1,
     tripId: data.trip.id,
     tripLabel,
     ...(vehicle ? { vehicleLabel: vehicleLabel(vehicle) } : {}),
@@ -5437,6 +5489,10 @@ export function validateSkillProposalInput(
     );
   }
   const idempotencyKey = record.idempotencyKey.toLowerCase();
+  const version = validProposalVersion(record.version);
+  if (version === null) {
+    return invalid("Versão inválida para esse pedido.", "habilidade_invalida");
+  }
   const cleanLabel = (raw: unknown, max: number): string | null => {
     const label = typeof raw === "string" ? raw.trim() : "";
     if (
@@ -5449,7 +5505,7 @@ export function validateSkillProposalInput(
   };
 
   if (record.name === "abrir_viagem") {
-    const allowed = ["name", "idempotencyKey", "vehicleId", "vehicleLabel"];
+    const allowed = ["name", "idempotencyKey", "version", "vehicleId", "vehicleLabel"];
     if (Object.keys(record).some((key) => !allowed.includes(key))) {
       return invalid("Pedido com campo que eu não conheço. Tenta de novo.", "habilidade_invalida");
     }
@@ -5468,6 +5524,7 @@ export function validateSkillProposalInput(
       skillProposal: {
         name: "abrir_viagem",
         idempotencyKey,
+        version,
         vehicleId: record.vehicleId.toLowerCase(),
         vehicleLabel: label,
       },
@@ -5478,6 +5535,7 @@ export function validateSkillProposalInput(
     const allowed = [
       "name",
       "idempotencyKey",
+      "version",
       "tripId",
       "tripLabel",
       "vehicleLabel",
@@ -5563,6 +5621,7 @@ export function validateSkillProposalInput(
       skillProposal: {
         name: "fechar_viagem",
         idempotencyKey,
+        version,
         tripId: record.tripId.toLowerCase(),
         tripLabel,
         ...(vehicleLabel ? { vehicleLabel } : {}),
@@ -6099,6 +6158,42 @@ export async function handleConfirmSkill(
   const uid = encodeURIComponent(userId);
 
   try {
+    const cardState = await canonicalCardState(
+      userId,
+      proposal.idempotencyKey,
+      proposal.version ?? 1,
+    );
+    if (
+      cardState === "stale" ||
+      (cardState === "expired" && proposal.name === "fechar_viagem")
+    ) {
+      // Repetição cuja resposta se perdeu ainda recupera o que já
+      // gravou: fechamento pelo snapshot, abertura pela viagem com
+      // a própria chave. Sem essa prova, cartão antigo não age.
+      let alreadyExecuted = false;
+      const db = canonicalDb();
+      if (proposal.name === "fechar_viagem" && db) {
+        const snapshot = await readCloseSnapshot(
+          db,
+          userId,
+          proposal.idempotencyKey,
+        );
+        alreadyExecuted = Boolean(snapshot && !snapshot.reopened_at);
+      } else if (proposal.name === "abrir_viagem") {
+        const trips = rows<{ id: string }>(
+          await postgrest(
+            `trips?select=id&id=eq.${encodeURIComponent(proposal.idempotencyKey)}&user_id=eq.${uid}&limit=1`,
+            token,
+          ),
+        );
+        alreadyExecuted = trips.length > 0;
+      }
+      if (!alreadyExecuted) {
+        return staleCardResponse(
+          proposal.name === "fechar_viagem" ? "fechar_viagem" : "viagem",
+        );
+      }
+    }
     if (proposal.name === "fechar_viagem") {
       return await handleConfirmCloseTrip(token, userId, proposal);
     }
@@ -8282,6 +8377,147 @@ async function registerCanonicalProposal(
   }
 }
 
+export type CanonicalCardState =
+  | "current"
+  | "confirmed"
+  | "stale"
+  | "expired"
+  | "unavailable";
+
+/**
+ * Identidade do cartão contra o pendente canônico. Sem cliente
+ * canônico (ambiente sem service role) ou sem linha canônica
+ * (registro best-effort falhou / cartão legado) o fluxo
+ * determinístico antigo continua; linha cancelada, substituída
+ * ou de outra versão é cartão antigo e não grava. Vencido fica
+ * separado porque abertura com preservado vencido ainda abre e
+ * descarta o preservado, como já era provado.
+ * Confirmado fica separado para a recuperação idempotente provar
+ * o registro já gravado sem criar outro.
+ */
+export async function canonicalCardState(
+  userId: string,
+  idempotencyKey: string,
+  version = 1,
+): Promise<CanonicalCardState> {
+  const db = canonicalDb();
+  if (!db) return "unavailable";
+  const pending = await getPendingActionByIdempotencyKey(
+    db,
+    userId,
+    idempotencyKey,
+  );
+  if (!pending) return "unavailable";
+  if (pending.status === "confirmed") return "confirmed";
+  if (pending.status !== "pending") return "stale";
+  if (
+    pending.expires_at &&
+    new Date(pending.expires_at).getTime() <= Date.now()
+  ) {
+    return "expired";
+  }
+  return proposalPayloadVersion(pending.payload) === version
+    ? "current"
+    : "stale";
+}
+
+
+/**
+ * Reivindicação atômica do cartão antes de gravar: o resolve
+ * condicional (só sai de pending uma vez) serializa confirmar e
+ * cancelar. Quem reivindica grava; cancelamento que chega depois
+ * falha honesto, e confirmação depois do cancelamento não grava.
+ * Sem linha canônica, o fluxo determinístico antigo continua.
+ */
+async function claimCanonicalCard(
+  userId: string,
+  idempotencyKey: string,
+  version = 1,
+): Promise<boolean> {
+  const db = canonicalDb();
+  if (!db) return true;
+  const pending = await getPendingActionByIdempotencyKey(db, userId, idempotencyKey);
+  if (!pending) return true;
+  if (pending.status === "confirmed") return true;
+  if (pending.status !== "pending") return false;
+  if (pending.expires_at && new Date(pending.expires_at).getTime() <= Date.now()) return false;
+  if (proposalPayloadVersion(pending.payload) !== version) return false;
+  try {
+    await resolvePendingAction(db, userId, pending.id, "confirmed", {
+      claim: true,
+      version,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function releaseCanonicalCardClaim(
+  userId: string,
+  idempotencyKey: string,
+): Promise<void> {
+  const db = canonicalDb();
+  if (!db) return;
+  try {
+    await db.from("bino_pending_actions").update({
+      status: "pending",
+      result: null,
+      resolved_at: null,
+      updated_at: new Date().toISOString(),
+    }).eq("user_id", userId)
+      .eq("idempotency_key", idempotencyKey)
+      .eq("status", "confirmed")
+      .filter("result->>claim", "eq", "true")
+      .select("id");
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "cartao_claim_devolucao_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
+}
+
+export function staleCardResponse(kind: "lancamento" | "viagem" | "fechar_viagem") {
+  return jsonResponse(
+    {
+      ok: false,
+      reason: kind === "fechar_viagem"
+        ? "Esse cartão já saiu de cena, então não fechei nada por ele. Me pede de novo que eu monto um cartão atual."
+        : kind === "viagem"
+        ? "Esse cartão já saiu de cena, então não abri viagem por ele. Me pede de novo que eu monto um cartão atual."
+        : "Esse cartão já saiu de cena, então não lancei nada por ele. Me pede de novo que eu monto um cartão atual.",
+      reasonCode: "cartao_antigo",
+    },
+    409,
+  );
+}
+
+/**
+ * Desistência pura por texto limpa o estado inteiro: proposta,
+ * lote, habilidade e lançamento preservado saem juntos, com o
+ * comprovante temporário vencendo. É diferente do botão Cancelar
+ * do cartão de abertura, que preserva o lançamento guardado.
+ */
+async function cancelCanonicalPendingEntirely(
+  canonical: CanonicalChatState,
+  userId: string,
+): Promise<boolean> {
+  const pending = canonical.pendingAction;
+  if (!pending) return false;
+  await resolvePendingAction(canonical.db, userId, pending.id, "cancelled", {
+    cancelled_in_chat: true,
+    entire_state: true,
+  });
+  canonical.pendingAction = null;
+  if (pending.attachment_id) {
+    await expireStaleBestEffort(canonical.db, true);
+  }
+  return true;
+}
+
 async function resolveCanonicalProposal(
   userId: string,
   idempotencyKey: string,
@@ -8758,6 +8994,7 @@ function proposalFromStructuredLaunch(
   }
   const base = {
     idempotencyKey,
+    version: 1,
     tripId: context.tripId,
     tripLabel: context.tripLabel,
     value: round2(launch.value),
@@ -9101,17 +9338,27 @@ export async function handleRequest(req: Request): Promise<Response> {
     }
     if (bodyRecord.action === "cancelar_proposta") {
       const key = bodyRecord.idempotencyKey;
-      if (typeof key !== "string" || !UUID_PATTERN.test(key)) {
+      const version = validProposalVersion(bodyRecord.version);
+      if (
+        typeof key !== "string" || !UUID_PATTERN.test(key) ||
+        version === null
+      ) {
         return jsonResponse(
           { ok: false, reason: "Proposta inválida.", reasonCode: "proposta_invalida" },
           400,
         );
       }
       const db = canonicalDb();
+      let cancelled = false;
+      let preservedKept = false;
       if (db) {
         try {
           const pending = await getPendingActionByIdempotencyKey(db, userId, key);
-          if (pending?.status === "pending") {
+          if (
+            pending?.status === "pending" &&
+            proposalPayloadVersion(pending.payload) === version
+          ) {
+            cancelled = true;
             const preserved = readPreservedLaunch(pending.payload);
             if (preserved && pending.action_type === "gerir_viagem") {
               // Cancelar a abertura não descarta o lançamento que
@@ -9125,6 +9372,7 @@ export async function handleRequest(req: Request): Promise<Response> {
                 cancelled_in_app: true,
                 preserved_kept: true,
               });
+              preservedKept = true;
               await createPendingAction(db, userId, {
                 conversationId: pending.conversation_id,
                 channel: "app",
@@ -9155,7 +9403,14 @@ export async function handleRequest(req: Request): Promise<Response> {
           });
         }
       }
-      return jsonResponse({ ok: true });
+      // Cartão antigo, já resolvido ou de outra versão: resposta
+      // curta, sem cancelar o pendente atual e sem erro 500.
+      return jsonResponse({
+        ok: true,
+        cancelled,
+        ...(cancelled ? {} : { stale: true }),
+        ...(preservedKept ? { preservedKept: true } : {}),
+      });
     }
     if (bodyRecord.action === "falar_resposta") {
       // Botão Ouvir: fala uma resposta já mostrada. Cota própria de
@@ -9839,6 +10094,107 @@ export async function handleRequest(req: Request): Promise<Response> {
       });
     };
 
+    // Portão de desistência pura (PR 5.0): antes de correção de
+    // lote, comando, escolha, coleta, pergunta estruturada e
+    // modelo. Só a desistência pura limpa proposta/preservado/
+    // coleta/escolha. Assinatura e "não cancela" preservam o
+    // estado; frase mista de edição ou lançamento novo segue o
+    // fluxo dela sem ser sequestrada.
+    const cancellationKind = classifyCancellationText(sanitized.text);
+    const lastBinoForCancel = [...sanitizedHistory].reverse().find(
+      (message) => message.role === "bino",
+    );
+    const collectingForCancel = Boolean(
+      lastBinoForCancel &&
+        (isCollectionQuestion(lastBinoForCancel.text) ||
+          isStructuredLaunchQuestionText(lastBinoForCancel.text)),
+    );
+    const vehicleChoiceForCancel = lastBinoForCancel
+      ? parseVehicleChoiceQuestion(lastBinoForCancel.text)
+      : null;
+    const closeChoiceForCancel = lastBinoForCancel
+      ? parseCloseTripChoiceQuestion(lastBinoForCancel.text)
+      : null;
+    const hasPendingState = Boolean(
+      canonical?.pendingAction || collectingForCancel ||
+        vehicleChoiceForCancel || closeChoiceForCancel,
+    );
+    if (!image || hasPendingState) {
+      if (cancellationKind === "withdrawal") {
+        const pending = canonical?.pendingAction ?? null;
+        const preserved = pending
+          ? readPreservedLaunch(pending.payload)
+          : null;
+        const skillName = pending?.payload &&
+            typeof pending.payload === "object"
+          ? (pending.payload as Record<string, unknown>).name
+          : undefined;
+        try {
+          if (canonical && pending) {
+            await cancelCanonicalPendingEntirely(canonical, userId);
+          }
+        } catch (error) {
+          logBino({
+            role,
+            user_id: userId,
+            decision: "error",
+            reason: "cancelamento_texto_falhou",
+            error: error instanceof Error ? error.name : "unknown",
+          });
+          return await deterministic(
+            "Não consegui cancelar agora. Tenta de novo em alguns minutos que eu limpo isso para você.",
+          );
+        }
+        const reply = pending?.action_type === "gerir_viagem" &&
+            skillName === "abrir_viagem" && preserved
+          ? "Beleza, cancelei tudo: não abri viagem e descartei o lançamento guardado. Nada foi lançado."
+          : pending?.action_type === "gerir_viagem" &&
+              skillName === "abrir_viagem"
+          ? "Beleza, cancelei. Não abri viagem nenhuma."
+          : pending?.action_type === "gerir_viagem" &&
+              skillName === "fechar_viagem"
+          ? "Beleza, cancelei. Não fechei viagem nenhuma."
+          : pending?.action_type === "montar_lancamentos"
+          ? "Beleza, cancelei esse lote. Nada foi lançado."
+          : pending?.action_type === "lancamento_preservado"
+          ? "Beleza, descartei o lançamento guardado. Nada foi lançado."
+          : pending
+          ? "Beleza, cancelei esse lançamento. Nada foi lançado."
+          : vehicleChoiceForCancel
+          ? "Beleza, não abri viagem nenhuma. Quando quiser, me fala que eu abro com você."
+          : closeChoiceForCancel
+          ? "Beleza, não fechei viagem nenhuma. Quando quiser, me fala que eu fecho com você."
+          : collectingForCancel
+          ? "Beleza, cancelei esse lançamento. Nada foi lançado."
+          : "Beleza, não tinha nada pendente para cancelar aqui.";
+        return await deterministic(reply);
+      }
+      if (cancellationKind === "subscription") {
+        const repeatQuestion = (collectingForCancel ||
+            vehicleChoiceForCancel || closeChoiceForCancel) &&
+            lastBinoForCancel
+          ? `\n\n${lastBinoForCancel.text}`
+          : "";
+        return await deterministic(
+          (hasPendingState
+            ? "Entendi, você está falando da assinatura, não do que está pendente aqui. Não cancelei nada. Para eu te ajudar pelo caminho certo, me fala se a dúvida é cobrança, plano ou acesso."
+            : "Entendi, você está falando da assinatura. Para eu te ajudar pelo caminho certo, me fala se a dúvida é cobrança, plano ou acesso.") +
+            repeatQuestion,
+        );
+      }
+      if (cancellationKind === "negated" && hasPendingState) {
+        const repeatQuestion = (collectingForCancel ||
+            vehicleChoiceForCancel || closeChoiceForCancel) &&
+            lastBinoForCancel
+          ? `\n\n${lastBinoForCancel.text}`
+          : "";
+        return await deterministic(
+          "Beleza, não cancelei nada. Continua tudo como estava." +
+            repeatQuestion,
+        );
+      }
+    }
+
     // Correção de item do lote pendente é determinística e vem
     // antes de qualquer coleta: "corrige o item 2 para 50" não é
     // lançamento novo nem consome chamada de IA. O cartão corrigido
@@ -9929,7 +10285,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         let carriedArrivalKm: number | undefined;
         if (answeringCloseChoice && pendingCloseChoice) {
           if (
-            COLLECTION_CANCEL_PATTERN.test(normalizeForRules(sanitized.text))
+            isPureWithdrawal(sanitized.text)
           ) {
             return deterministic(
               "Beleza, não fechei viagem nenhuma. Quando quiser, me fala que eu fecho com você.",
@@ -10356,7 +10712,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     if (
       seen.receipt && !proposal && role === "chat" &&
       !chatCommand &&
-      !COLLECTION_CANCEL_PATTERN.test(normalizeForRules(sanitized.text)) &&
+      !isPureWithdrawal(sanitized.text) &&
       !deterministicSuffix?.includes("cancelei esse lançamento")
     ) {
       const receiptDraft = draftFromReceipt(seen.receipt);
