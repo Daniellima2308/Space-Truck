@@ -9188,3 +9188,211 @@ Deno.test("posto: veto derruba também a janela do comprovante", () => {
   assertEquals(proposal.stationLocation, undefined);
   assertEquals(proposal.locationVeto, true);
 });
+
+// ---------------------------------------------------------------------------
+// Motor 1 PR 4.1: porteiro, rota técnica e biblioteca
+// ---------------------------------------------------------------------------
+
+Deno.test("motor1: dúvida técnica responde pela biblioteca, sem contexto financeiro, com telemetria de rota", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const restoreSupabase = setSupabaseEnv();
+  const restoreService = setServiceEnv();
+  const { calls, restore } = stubFetch({
+    ...canonicalHandlers(CLOSE_USER, {
+      "bino_kb_docs": () =>
+        jsonOk([{
+          slug: "arla-32",
+          tema: "Arla 32 e luz no painel",
+          body: "Luz do Arla acesa pede conferir nível e qualidade do produto.",
+          tags: ["arla", "painel"],
+          fonte: "Biblioteca técnica Space-Truck v1",
+          versao: 1,
+          vigencia_inicio: "2026-12-27",
+          vigencia_fim: null,
+        }]),
+      "rpc/bino_record_usage": () => jsonOk("00000000-0000-4000-8000-000000000001"),
+      "generativelanguage.googleapis.com": () =>
+        geminiOk(
+          "Bloco 1: confira o nível do Arla. Bloco 2: complete com produto certificado. Bloco 3: se a luz seguir acesa, procure oficina com scanner.",
+        ),
+    }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest(CLOSE_USER, {
+      role: "chat",
+      text: "O que significa a luz do arla acesa no painel?",
+      history: [],
+    }));
+    assertEquals(response.status, 200);
+    const body = await response.json() as Record<string, unknown>;
+    assertEquals(body.ok, true);
+    assert(String(body.reply).includes("Bloco 1"));
+    assertEquals(body.proposal, undefined);
+    // Prompt técnico sem contexto financeiro e com a ficha.
+    const geminiCall = calls.find((call) =>
+      call.url.includes("generativelanguage")
+    );
+    const promptText = JSON.stringify(geminiCall?.body ?? {});
+    assert(promptText.includes("arla-32"));
+    assert(!promptText.includes("viagem aberta"));
+    assert(!promptText.includes("montar_lancamento"));
+    // Telemetria com rota técnica e slug, no teto persistente.
+    const usage = calls.find((call) =>
+      call.url.includes("rpc/bino_record_usage")
+    );
+    assertEquals(usage?.body.p_route, "tecnica");
+    assertEquals(usage?.body.p_kb_slugs, ["arla-32"]);
+    assert(
+      calls.some((call) => call.url.includes("rpc/bino_consume_ai_turn")),
+    );
+  } finally {
+    restore();
+    restoreService();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("motor1: proposta pendente veta a rota técnica mesmo com pergunta técnica", async () => {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+  const restoreSupabase = setSupabaseEnv();
+  const restoreService = setServiceEnv();
+  const { calls, restore } = stubFetch({
+    ...canonicalHandlers(CLOSE_USER, {
+      "bino_pending_actions": () =>
+        jsonOk({
+          id: "99999999-9999-4999-8999-999999999999",
+          user_id: CLOSE_USER,
+          conversation_id: CLOSE_CONVERSATION,
+          channel: "app",
+          action_type: "montar_lancamento",
+          status: "pending",
+          idempotency_key: CLOSE_KEY,
+          payload: {},
+          attachment_id: null,
+          expires_at: "2999-01-01T00:00:00.000Z",
+          created_at: "2026-12-27T12:00:00.000Z",
+        }),
+      "bino_kb_docs": () => jsonOk([]),
+      ...semDadosHandlers(),
+      "profiles?": () => jsonOk([]),
+      "rpc/bino_record_usage": () => jsonOk("00000000-0000-4000-8000-000000000002"),
+      "generativelanguage.googleapis.com": () =>
+        geminiOk(
+          '{"reply":"Estou aqui com você nessa.","intent":{"kind":"conversa","launch":null,"launches":[],"simulation":null,"question":null}}',
+        ),
+    }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest(CLOSE_USER, {
+      role: "chat",
+      text: "O que significa a luz do arla acesa no painel?",
+      history: [],
+    }));
+    assertEquals(response.status, 200);
+    // Biblioteca nem é consultada: o turno ficou no financeiro.
+    assertEquals(
+      calls.filter((call) => call.url.includes("bino_kb_docs")).length,
+      0,
+    );
+    const usage = calls.find((call) =>
+      call.url.includes("rpc/bino_record_usage")
+    );
+    assertEquals(usage?.body.p_route, "financeira");
+  } finally {
+    restore();
+    restoreService();
+    restoreSupabase();
+    restoreEnv();
+  }
+});
+
+Deno.test("motor1: resposta de lote e abrir viagem vetam a rota técnica", async () => {
+  for (
+    const scenario of [
+      {
+        text: "pneu",
+        history: [
+          { role: "user", text: "lança 300 e 200" },
+          {
+            role: "bino",
+            text:
+              "Anotei os lançamentos: item 1: lançamento R$ 300,00; item 2: lançamento R$ 200,00. O item 2 foi gasto com o quê? Pedágio, comida, hotel, manutenção...? Não montei o lote incompleto.",
+          },
+        ],
+      },
+      {
+        text: "O truck foi abastecido com gasolina por engano, o que faço?",
+        history: [],
+        technical: true,
+      },
+      { text: "lança 300 de conserto do freio", history: [] },
+      { text: "anota 300 pro mecânico do truck", history: [] },
+      {
+        text: "Serra",
+        history: [
+          { role: "user", text: "lança um frete de 5000 e 200 de pedágio" },
+          {
+            role: "bino",
+            text:
+              "Anotei os lançamentos: item 1: frete R$ 5.000,00; item 2: despesa R$ 200,00. Pra montar o lote inteiro sem descartar item nenhum, me fala a origem do item 1.",
+          },
+        ],
+      },
+      { text: "inicia uma viagem com o truck", history: [] },
+      { text: "começa uma viagem na serra", history: [] },
+    ]
+  ) {
+    resetRateLimits();
+    const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+    const restoreSupabase = setSupabaseEnv();
+    const restoreService = setServiceEnv();
+    const { calls, restore } = stubFetch({
+      ...canonicalHandlers(CLOSE_USER, {
+        "bino_kb_docs": () => jsonOk([]),
+        ...semDadosHandlers(),
+        "profiles?": () => jsonOk([]),
+        "rpc/bino_record_usage": () =>
+          jsonOk("00000000-0000-4000-8000-000000000003"),
+        "generativelanguage.googleapis.com": () =>
+          geminiOk(
+            '{"reply":"Estou aqui com você nessa.","intent":{"kind":"conversa","launch":null,"launches":[],"simulation":null,"question":null}}',
+          ),
+      }),
+    });
+    try {
+      const response = await handleRequest(binoChatRequest(CLOSE_USER, {
+        role: "chat",
+        text: scenario.text,
+        history: scenario.history,
+      }));
+      assertEquals(response.status, 200, scenario.text);
+      assertEquals(
+        calls.filter((call) => call.url.includes("bino_kb_docs")).length,
+        "technical" in scenario && scenario.technical ? 1 : 0,
+        scenario.text,
+      );
+      const usage = calls.find((call) =>
+        call.url.includes("rpc/bino_record_usage")
+      );
+      // Abrir viagem pode fechar determinístico sem evento de uso;
+      // quando há telemetria, a rota é financeira.
+      if (usage) {
+        assertEquals(
+          usage.body.p_route,
+          "technical" in scenario && scenario.technical
+            ? "tecnica"
+            : "financeira",
+          scenario.text,
+        );
+      }
+    } finally {
+      restore();
+      restoreService();
+      restoreSupabase();
+      restoreEnv();
+    }
+  }
+});

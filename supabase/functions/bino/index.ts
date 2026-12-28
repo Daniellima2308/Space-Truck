@@ -165,6 +165,9 @@ import {
   refundAiTurn,
   resolvePendingAction,
   runOrchestratorTurn,
+  runTechnicalTurn,
+  routeBinoTurn,
+  fetchKbDocs,
   uploadTemporaryAttachment,
   BINO_ESTILO_PX,
   BINO_PERSONA_BASE,
@@ -1320,6 +1323,21 @@ export function isLaunchIntent(text: string): boolean {
   // "lança" sozinho sem objeto nenhum não é intenção clara.
   return /\b(despesa|gasto|frete|diesel|combustivel|abastec\w*|pedagio|alimentacao|almoco|janta|cafe|comida|lanche|hospedagem|hotel|pernoite|estacionamento|multa|manutencao|oficina|pneu|oleo|revisao)\b/
     .test(normalized) || parseMoneyValue(text) !== null;
+}
+
+// Relato de problema com pedido de ajuda não é comando de registro,
+// mesmo quando isLaunchIntent reconhece "abastecido" no relato. Valor
+// ou verbo explícito de lançar continua financeiro.
+export function isRouterLaunchIntent(text: string): boolean {
+  if (!isLaunchIntent(text)) return false;
+  const normalized = normalizeForRules(text);
+  const technicalHelp =
+    /\b(o que (faco|fazer)|como (faco|resolver|proceder)|por engano|deu problema|falha|acesa|acendeu)\b/
+      .test(normalized);
+  const explicitRecord =
+    /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|poe)\b/
+      .test(normalized);
+  return !(technicalHelp && !explicitRecord && parseMoneyValue(text) === null);
 }
 
 /**
@@ -8369,6 +8387,25 @@ function structuredLaunchLabel(
   return `item ${index + 1}: lançamento${value}`;
 }
 
+// Perguntas emitidas por structuredLaunchQuestion: a resposta curta
+// completa o lançamento ou o lote e nunca é dúvida técnica.
+export function isStructuredLaunchQuestionText(text: string): boolean {
+  const trimmed = text.trim();
+  return /^Anotado o valor de R\$ [\d.,]+\. Foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\?$/
+    .test(trimmed) ||
+    /^Anotei os lançamentos: .+\. O item \d+ foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\? Não montei o lote incompleto\.$/
+      .test(trimmed) ||
+    /^Anotei os lançamentos: .+\. Os itens [\d, e]+ foram gastos com o quê\? Me fala o motivo de cada um, na ordem\. Não montei o lote incompleto\.$/
+      .test(trimmed) ||
+    /^Anotei os lançamentos: .+\. Pra montar o lote inteiro sem descartar item nenhum, me fala .+\.$/
+      .test(trimmed) ||
+    /^Pra montar esse lançamento sem chutar, me fala .+\.$/.test(trimmed) ||
+    /^Não consegui usar .+ do jeito que veio\. Confere e me fala de novo, porque eu não vou trocar por outro número\.$/
+      .test(trimmed) ||
+    /^Você pediu \d+ lançamentos de uma vez e eu monto no máximo 5 por lote\. Me manda os 5 primeiros e depois o restante, sem eu descartar nenhum\.$/
+      .test(trimmed);
+}
+
 export function structuredExpenseCategoryQuestion(
   intent: BinoStructuredIntent,
 ): string | null {
@@ -9584,6 +9621,114 @@ export async function handleRequest(req: Request): Promise<Response> {
       audio ? "audio_transcript" : image ? "image" : "text",
       (transcript ?? sanitized.text) || "Foto enviada para análise.",
     );
+  }
+
+  // Porteiro do Motor 1 (PR 4.1): depois da transcrição do áudio e
+  // antes de qualquer coleta, o código decide a rota. Trava
+  // financeira absoluta: proposta pendente, lançamento preservado,
+  // coleta de slot, foto, confirmar/cancelar/desfazer, intenção de
+  // lançamento, valor pessoal e dúvida financeira nunca vão para a
+  // rota técnica. Multa e piso sem lançamento são dúvida técnica.
+  if (role === "chat" && canonical && !image) {
+    const lastBinoForRoute = [...sanitizedHistory].reverse().find(
+      (message) => message.role === "bino",
+    );
+    const collectingSlot = Boolean(
+      lastBinoForRoute &&
+        (isCollectionQuestion(lastBinoForRoute.text) ||
+          isStructuredLaunchQuestionText(lastBinoForRoute.text) ||
+          parseVehicleChoiceQuestion(lastBinoForRoute.text) !== null ||
+          parseCloseTripChoiceQuestion(lastBinoForRoute.text) !== null),
+    );
+    const routeDecision = routeBinoTurn({
+      text: sanitized.text,
+      hasImage: false,
+      hasPendingAction: canonical.pendingAction !== null,
+      hasPreservedLaunch: canonical.pendingAction
+        ? readPreservedLaunch(canonical.pendingAction.payload) !== null
+        : false,
+      collectingSlot,
+      hasLaunchIntent: isRouterLaunchIntent(sanitized.text),
+      hasOperationalIntent: isOpenTripIntent(sanitized.text) ||
+        isCloseTripIntent(sanitized.text),
+    });
+    if (routeDecision.route === "tecnica") {
+      const docs = await fetchKbDocs(
+        canonical.db,
+        sanitized.text,
+        todaySaoPaulo(),
+      );
+      const technical = await runTechnicalTurn(
+        {
+          channel: "app",
+          mediaKind: audio ? "audio" : "text",
+          usageMediaKind: "text",
+          message: sanitized.text,
+          docs,
+          eventKey: `${turnEventKey}:tecnica`,
+        },
+        {
+          // Áudio já consumiu o turno na transcrição; texto consome
+          // aqui, no mesmo teto persistente de 40 turnos.
+          consumeTurn: async (mediaKind) =>
+            persistentAllowance ??
+            await consumeAiTurn(canonical.db, userId, mediaKind),
+          recordUsage: async (input) => {
+            await recordAiUsage(canonical.db, userId, input);
+          },
+          callModel: async (modelPrompt, modelHistory) =>
+            await callBrain(role, modelPrompt, modelHistory),
+        },
+      );
+      if (!technical.ok) {
+        logBino({
+          role,
+          user_id: userId,
+          decision: "error",
+          reason: technical.reasonCode,
+          route: "tecnica",
+          kb_slugs: docs.map((doc) => doc.slug),
+        });
+        return jsonResponse(
+          {
+            ok: false,
+            reason: technical.reason,
+            reasonCode: technical.reasonCode,
+            ...(technical.reasonCode === "limite_diario"
+              ? { limit: BINO_DAILY_TURN_LIMIT, bucket: "chat" }
+              : {}),
+          },
+          technical.status,
+        );
+      }
+      await appendCanonicalMessage(
+        canonical,
+        userId,
+        "bino",
+        "text",
+        technical.reply,
+      );
+      logBino({
+        role,
+        user_id: userId,
+        decision: "allow",
+        route: "tecnica",
+        kb_slugs: technical.kbSlugs,
+        provider: technical.provider ?? null,
+        model: technical.model ?? null,
+      });
+      const voice = audio
+        ? await voiceForReply(technical.reply, resolveVoicePlan(userId))
+        : {};
+      return jsonResponse({
+        ok: true,
+        decision: "allow",
+        role,
+        reply: technical.reply,
+        ...(transcript ? { transcript } : {}),
+        ...voice,
+      });
+    }
   }
 
   // Dados reais só no chat (nunca moderator/feed/admin): resumo sanitizado

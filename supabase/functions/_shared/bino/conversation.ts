@@ -771,6 +771,9 @@ export interface RecordAiUsageInput {
   inputTokens?: number;
   outputTokens?: number;
   estimatedCostMicroUsd?: number;
+  // Rota do porteiro do Motor 1 e fichas usadas na rota técnica.
+  route?: "financeira" | "tecnica" | null;
+  kbSlugs?: string[];
 }
 
 export async function recordAiUsage(
@@ -794,6 +797,8 @@ export async function recordAiUsage(
     ),
     p_whatsapp_window: null,
     p_event_key: input.eventKey,
+    p_route: input.route ?? null,
+    p_kb_slugs: (input.kbSlugs ?? []).slice(0, 3),
   });
   unwrap(result, "registrar uso de IA");
 }

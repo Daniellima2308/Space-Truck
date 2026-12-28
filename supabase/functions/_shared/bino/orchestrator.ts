@@ -17,6 +17,7 @@ import type {
   BinoMediaKind,
   RecordAiUsageInput,
 } from "./conversation.ts";
+import { buildTechnicalPrompt, type BinoKbDoc } from "./kb.ts";
 import {
   BINO_BATCH_MAX_ITEMS,
   type BinoStructuredSimulation,
@@ -503,6 +504,8 @@ export async function runOrchestratorTurn(
         inputTokens: model.usage?.inputTokens,
         outputTokens: model.usage?.outputTokens,
       }),
+      route: "financeira",
+      kbSlugs: [],
     });
   } catch {
     // O turno já foi consumido de forma persistente; falha de telemetria
@@ -540,6 +543,122 @@ export async function runOrchestratorTurn(
     ok: true,
     reply: parsed.reply,
     intent: parsed.intent,
+    provider: model.provider,
+    model: model.model,
+    attempts: model.attempts,
+    allowance,
+  };
+}
+
+export interface TechnicalTurnInput {
+  channel: BinoChannel;
+  mediaKind: BinoMediaKind;
+  usageMediaKind?: BinoMediaKind;
+  message: string;
+  docs: BinoKbDoc[];
+  eventKey: string;
+}
+
+export type TechnicalTurnResult =
+  | {
+    ok: true;
+    reply: string;
+    kbSlugs: string[];
+    provider?: string;
+    model?: string;
+    attempts?: string[];
+    allowance: AiTurnAllowance;
+  }
+  | {
+    ok: false;
+    reason: string;
+    reasonCode: string;
+    status: number;
+    allowance?: AiTurnAllowance;
+    provider?: string;
+    model?: string;
+    attempts?: string[];
+  };
+
+/**
+ * Turno técnico do Motor 1: mesmo teto diário de 40 turnos e mesma
+ * telemetria do turno financeiro, com rota e slugs das fichas. Sem
+ * contexto vivo, sem histórico e sem intenção estruturada: a
+ * resposta é só texto, nada monta cartão nem grava lançamento.
+ */
+export async function runTechnicalTurn(
+  input: TechnicalTurnInput,
+  deps: OrchestratorDeps,
+): Promise<TechnicalTurnResult> {
+  const allowance = await deps.consumeTurn(input.mediaKind);
+  if (!allowance.allowed) {
+    return {
+      ok: false,
+      reason: "Você já falou bastante comigo hoje. Amanhã a gente continua.",
+      reasonCode: "limite_diario",
+      status: 429,
+      allowance,
+    };
+  }
+  const kbSlugs = input.docs.map((doc) => doc.slug).slice(0, 3);
+  const model = await deps.callModel(
+    buildTechnicalPrompt({ message: input.message, docs: input.docs }),
+    [],
+  );
+  try {
+    await deps.recordUsage({
+      eventKey: input.eventKey,
+      channel: input.channel,
+      mediaKind: input.usageMediaKind ?? input.mediaKind,
+      provider: model.provider ?? null,
+      model: model.model ?? null,
+      inputTokens: model.usage?.inputTokens ?? 0,
+      outputTokens: model.usage?.outputTokens ?? 0,
+      estimatedCostMicroUsd: estimateAiCostMicroUsd({
+        provider: model.provider,
+        model: model.model,
+        mediaKind: input.usageMediaKind ?? input.mediaKind,
+        inputTokens: model.usage?.inputTokens,
+        outputTokens: model.usage?.outputTokens,
+      }),
+      route: "tecnica",
+      kbSlugs,
+    });
+  } catch {
+    // Telemetria é best effort, igual ao turno financeiro.
+  }
+  if (!model.ok || !model.text?.trim()) {
+    return {
+      ok: false,
+      reason: model.reason ??
+        "Estou indisponível no momento. Tente de novo em alguns minutos.",
+      reasonCode: model.reasonCode ?? "ia_indisponivel",
+      status: model.status ?? 503,
+      allowance,
+      provider: model.provider,
+      model: model.model,
+      attempts: model.attempts,
+    };
+  }
+  const reply = enforceBinoCopy(
+    sanitizeText(removeTrailingClosingPhrase(model.text)).text.trim(),
+  );
+  if (!reply) {
+    return {
+      ok: false,
+      reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+      reasonCode: "ia_indisponivel",
+      status: 503,
+      allowance,
+      provider: model.provider,
+      model: model.model,
+      attempts: model.attempts,
+    };
+  }
+  return {
+    ok: true,
+    reply,
+    kbSlugs,
     provider: model.provider,
     model: model.model,
     attempts: model.attempts,
