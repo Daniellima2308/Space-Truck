@@ -20,6 +20,8 @@ Um número oficial, dois modos. O número dedicado é +55 51 99739-1341.
 - Dedupe durável por wamid com lease (`whatsapp_claim_event` e `whatsapp_finish_event`): reentrega da Meta não reexecuta mutação, teto nem IA. Lote de mensagens é tratado mensagem a mensagem.
 - O cartão chega com os detalhes no texto (valor, categoria, data e viagem; lote e fechamento idem), divididos em mensagens quando não cabem, antes dos botões. Se o botão interativo falhar, CONFIRMAR, CANCELAR e DESFAZER digitados agem no cartão atual.
 - O plano de saída do turno concluído fica guardado no evento (`result_payload`) antes do envio: falha ao responder reentrega só o envio que faltou, sem nova IA nem nova cota, e o fechamento do evento é conferido.
+- O plano guardado carrega a conta dona da resposta: a reentrega reconfere o vínculo do telefone antes de cada envio e descarta o resto se o vínculo foi revogado ou mudou de conta. O progresso de envio é conferido mensagem a mensagem. Se não salvar, inclusive com lease perdido, a entrega para na hora.
+- CONFIRMAR e CANCELAR digitados só agem em cartão pendente. Com rascunho preservado pendente, a palavra segue para a conversa cancelar pelo contexto. DESFAZER digitado só alcança o último cartão confirmado criado no WhatsApp, nunca lançamento do aplicativo.
 - Confirmar ou desfazer abastecimento pelo adaptador recalcula média e rateio na hora, como no aplicativo. Cartão já confirmado cuja resposta se perdeu devolve o registro salvo, sem lançar de novo.
 - `last_inbound_at` registra a última entrada e resposta livre só sai dentro da janela de 24 horas, sem template.
 - Ordem de subida: aplicar a migration `20261228180000_whatsapp_adaptador_5_2.sql` antes de deployar a função, e só então preencher `WHATSAPP_CANONICAL_USER_IDS`.

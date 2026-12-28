@@ -446,3 +446,97 @@ export function canonicalReprocessTripIds(input: {
   );
   return touchesFuel && cardTrip ? [cardTrip] : [];
 }
+
+// ---------------------------------------------------------------------------
+// Travas da rodada de revisão: comando digitado, desfazer, reentrega
+// e progresso de envio. Funções puras para o webhook só fiar banco e
+// rede, e o comportamento ficar provado em teste sem subir a função.
+// ---------------------------------------------------------------------------
+
+/** Payload pendente é cartão (proposta, lote ou habilidade)? */
+export function isCanonicalCardPayload(
+  payload: Record<string, unknown> | null | undefined,
+): boolean {
+  return Boolean(payload && (typeof payload.kind === "string" ||
+    Array.isArray(payload.items) ||
+    typeof payload.name === "string"));
+}
+
+export type CanonicalTypedCardRoute = "card" | "missing" | "chat";
+
+/**
+ * Para onde vai CONFIRMAR/CANCELAR digitado: cartão pendente válido
+ * age no cartão; sem cartão (ou vencido) avisa; pendente que não é
+ * cartão (ex.: lançamento preservado) segue para a conversa, que
+ * sabe cancelar o rascunho pelo contexto. Nunca confirma proposta
+ * vazia no lugar do cancelamento.
+ */
+export function canonicalTypedCardRoute(
+  pending: { payload: Record<string, unknown>; expires_at: string } | null,
+  now: Date = new Date(),
+): CanonicalTypedCardRoute {
+  if (!pending) return "missing";
+  if (!isCanonicalCardPayload(pending.payload)) return "chat";
+  if (new Date(pending.expires_at) <= now) return "missing";
+  return "card";
+}
+
+/**
+ * DESFAZER digitado só alcança o último lançamento do WhatsApp:
+ * cartão confirmado criado no aplicativo não entra, mesmo sendo o
+ * mais novo da conta. A consulta já filtra o canal e esta trava
+ * confere a linha antes de apagar qualquer registro.
+ */
+export function isCanonicalWhatsAppConfirmed(
+  row: { channel?: unknown; status?: unknown } | null | undefined,
+): boolean {
+  return row?.channel === "whatsapp" && row?.status === "confirmed";
+}
+
+/**
+ * Plano guardado só reenvia para o telefone ainda vinculado à mesma
+ * conta que gerou a resposta. Vínculo revogado ou movido para outra
+ * conta (ou plano antigo sem conta guardada) não recebe detalhe
+ * financeiro de ninguém.
+ */
+export function canonicalStoredResultAllowed(
+  storedUserId: unknown,
+  currentUserId: unknown,
+): boolean {
+  return typeof storedUserId === "string" && storedUserId.length > 0 &&
+    typeof currentUserId === "string" &&
+    storedUserId.toLowerCase() === currentUserId.toLowerCase();
+}
+
+export interface CanonicalDeliveryHooks<T> {
+  send: (item: T) => Promise<boolean>;
+  saveProgress: (sent: number) => Promise<boolean>;
+  stillAllowed?: () => Promise<boolean>;
+}
+
+/**
+ * Entrega o plano mensagem a mensagem conferindo cada passo:
+ * vínculo reconferido antes de cada envio (revogou no meio, para e
+ * descarta o resto), envio falho para, e progresso que não salvou
+ * (erro ou lease perdido) para a entrega na hora, para o processo
+ * sem lease não continuar mandando nem repetir o plano inteiro na
+ * reentrega.
+ */
+export async function deliverCanonicalPlan<T>(
+  plan: T[],
+  sent: number,
+  hooks: CanonicalDeliveryHooks<T>,
+): Promise<"done" | "dropped"> {
+  for (let i = Math.max(0, sent); i < plan.length; i++) {
+    if (hooks.stillAllowed && !(await hooks.stillAllowed())) {
+      return "dropped";
+    }
+    if (!(await hooks.send(plan[i]))) {
+      throw new Error("whatsapp_send_failed");
+    }
+    if (!(await hooks.saveProgress(i + 1))) {
+      throw new Error("whatsapp_progress_store_failed");
+    }
+  }
+  return "done";
+}

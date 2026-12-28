@@ -1,6 +1,7 @@
 import {
   assert,
   assertEquals,
+  assertRejects,
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   canonicalCardButtons,
@@ -8,10 +9,15 @@ import {
   canonicalCardFromPayload,
   canonicalMessageChunks,
   canonicalReprocessTripIds,
+  canonicalStoredResultAllowed,
+  canonicalTypedCardRoute,
   canonicalTypedCommand,
   canonicalUndoButtons,
   decodeCanonicalButtonId,
+  deliverCanonicalPlan,
   formatWhatsAppText,
+  isCanonicalCardPayload,
+  isCanonicalWhatsAppConfirmed,
   isCanonicalAllowlisted,
   parseCanonicalAllowlist,
 } from "./whatsapp-adapter.ts";
@@ -31,16 +37,16 @@ Deno.test("lista fechada só aceita UUID válido e nunca abre sozinha", () => {
 });
 
 Deno.test("markdown vira formatação do WhatsApp sem HTML", () => {
-  const tag = "scr" + "ipt";
   const out = formatWhatsAppText(
-    `## Resumo\n**Frete** de R$ 5.400,00\nVeja [o site](https://spacetruckapp.com) e __confirme__.\n| Item | Valor |\n|---|---|\n| Diesel | R$ 300,00 |\n<${tag}>alert(1)</${tag}>`,
+    "## Resumo\n**Frete** de R$ 5.400,00\nVeja [o site](https://spacetruckapp.com) e __confirme__.\n| Item | Valor |\n|---|---|\n| Diesel | R$ 300,00 |\n<div><b>aviso</b></div>",
   );
   assert(out.includes("*Resumo*"));
   assert(out.includes("*Frete* de R$ 5.400,00"));
   assert(out.includes("o site: https://spacetruckapp.com"));
   assert(out.includes("Diesel · R$ 300,00"));
+  assert(out.includes("aviso"));
   assert(!out.includes("**"));
-  assert(!out.includes("<" + tag + ">"));
+  assert(!out.includes("<"));
 });
 
 Deno.test("cartão do payload gera botões com chave e versão dentro dos limites", () => {
@@ -114,9 +120,9 @@ Deno.test("desfazer único, lote e habilidade decodificam sem inventar registro"
 });
 
 Deno.test("HTML aninhado não se reconstrói depois da limpeza", () => {
-  const tag = "scr" + "ipt";
-  const out = formatWhatsAppText(`<scr<${tag}>ipt>alert(1)`);
-  assert(!out.includes("<" + tag));
+  const out = formatWhatsAppText("<<b>b>negrito</b> e <div<span>>texto</span>");
+  assert(out.includes("negrito"));
+  assert(out.includes("texto"));
   assert(!out.includes("<"));
 });
 
@@ -241,5 +247,141 @@ Deno.test("reprocesso espelha o app no confirmar e no desfazer lote", () => {
       resultPayload: { ok: true },
     }),
     [KEY],
+  );
+});
+
+Deno.test("CANCELAR com rascunho preservado segue para a conversa", () => {
+  const future = new Date(Date.now() + 60_000).toISOString();
+  const past = new Date(Date.now() - 60_000).toISOString();
+  // Lançamento preservado não é cartão: a palavra não confirma
+  // proposta vazia, ela volta para a conversa cancelar o rascunho.
+  assertEquals(
+    canonicalTypedCardRoute({
+      payload: { preservedLaunch: { proposal: { kind: "despesa" } } },
+      expires_at: future,
+    }),
+    "chat",
+  );
+  assertEquals(
+    canonicalTypedCardRoute({
+      payload: { kind: "despesa", value: 200 },
+      expires_at: future,
+    }),
+    "card",
+  );
+  assertEquals(
+    canonicalTypedCardRoute({
+      payload: { items: [{ kind: "despesa" }] },
+      expires_at: future,
+    }),
+    "card",
+  );
+  assertEquals(
+    canonicalTypedCardRoute({
+      payload: { kind: "despesa" },
+      expires_at: past,
+    }),
+    "missing",
+  );
+  assertEquals(canonicalTypedCardRoute(null), "missing");
+  assert(!isCanonicalCardPayload({ preservedLaunch: {} }));
+  assert(isCanonicalCardPayload({ name: "fechar_viagem" }));
+});
+
+Deno.test("DESFAZER digitado só alcança cartão confirmado do WhatsApp", () => {
+  assert(isCanonicalWhatsAppConfirmed({
+    channel: "whatsapp",
+    status: "confirmed",
+  }));
+  assert(!isCanonicalWhatsAppConfirmed({
+    channel: "app",
+    status: "confirmed",
+  }));
+  assert(!isCanonicalWhatsAppConfirmed({
+    channel: "whatsapp",
+    status: "pending",
+  }));
+  assert(!isCanonicalWhatsAppConfirmed(null));
+  assert(!isCanonicalWhatsAppConfirmed({}));
+});
+
+Deno.test("plano guardado só reenvia para a mesma conta vinculada", () => {
+  assert(canonicalStoredResultAllowed(KEY, KEY.toUpperCase()));
+  assert(!canonicalStoredResultAllowed(KEY, OTHER));
+  assert(!canonicalStoredResultAllowed(KEY, null));
+  assert(!canonicalStoredResultAllowed(undefined, KEY));
+  assert(!canonicalStoredResultAllowed("", KEY));
+});
+
+Deno.test("entrega para quando o progresso não salva", async () => {
+  const sentBodies: string[] = [];
+  await assertRejects(
+    () =>
+      deliverCanonicalPlan(["um", "dois", "três"], 0, {
+        send: (body) => {
+          sentBodies.push(body);
+          return Promise.resolve(true);
+        },
+        // Lease perdido na primeira gravação: nada mais sai.
+        saveProgress: () => Promise.resolve(false),
+      }),
+    Error,
+    "whatsapp_progress_store_failed",
+  );
+  assertEquals(sentBodies, ["um"]);
+});
+
+Deno.test("entrega descarta o resto se o vínculo cair no meio", async () => {
+  const sentBodies: string[] = [];
+  let checks = 0;
+  const outcome = await deliverCanonicalPlan(["um", "dois"], 0, {
+    stillAllowed: () => Promise.resolve(++checks === 1),
+    send: (body) => {
+      sentBodies.push(body);
+      return Promise.resolve(true);
+    },
+    saveProgress: () => Promise.resolve(true),
+  });
+  assertEquals(outcome, "dropped");
+  assertEquals(sentBodies, ["um"]);
+  const none: string[] = [];
+  assertEquals(
+    await deliverCanonicalPlan(["um"], 0, {
+      stillAllowed: () => Promise.resolve(false),
+      send: (body) => {
+        none.push(body);
+        return Promise.resolve(true);
+      },
+      saveProgress: () => Promise.resolve(true),
+    }),
+    "dropped",
+  );
+  assertEquals(none, []);
+});
+
+Deno.test("entrega retoma do progresso e para em falha de envio", async () => {
+  const sentBodies: string[] = [];
+  const progress: number[] = [];
+  const outcome = await deliverCanonicalPlan(["um", "dois", "três"], 1, {
+    send: (body) => {
+      sentBodies.push(body);
+      return Promise.resolve(true);
+    },
+    saveProgress: (sent) => {
+      progress.push(sent);
+      return Promise.resolve(true);
+    },
+  });
+  assertEquals(outcome, "done");
+  assertEquals(sentBodies, ["dois", "três"]);
+  assertEquals(progress, [2, 3]);
+  await assertRejects(
+    () =>
+      deliverCanonicalPlan(["um", "dois"], 0, {
+        send: () => Promise.resolve(false),
+        saveProgress: () => Promise.resolve(true),
+      }),
+    Error,
+    "whatsapp_send_failed",
   );
 });

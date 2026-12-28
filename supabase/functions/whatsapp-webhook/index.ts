@@ -4,7 +4,7 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalTypedCommand,canonicalUndoButtons,decodeCanonicalButtonId,formatWhatsAppText,isCanonicalAllowlisted,parseCanonicalAllowlist,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,decodeCanonicalButtonId,deliverCanonicalPlan,formatWhatsAppText,isCanonicalAllowlisted,isCanonicalWhatsAppConfirmed,parseCanonicalAllowlist,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,validateMediaMeta,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -148,19 +148,23 @@ Deno.serve(async(req)=>{
       // Resultado já concluído e guardado: a reentrega só reenvia
       // o que faltou, sem nova chamada de IA nem nova cota.
       const stored=claim.result_payload as
-        {messages?:Outbound[];sent?:number}|null;
+        {messages?:Outbound[];sent?:number;userId?:string}|null;
       if(stored?.messages?.length){
+        // Reentrega reconfere o vínculo antes de cada envio: se o
+        // telefone foi revogado ou passou para outra conta, o
+        // plano guardado é descartado sem mandar detalhe de
+        // ninguém, e o evento fecha sem nova tentativa.
         await deliverOutbound(db,msg,leaseToken,stored.messages,
-          typeof stored.sent==="number"?stored.sent:0);
+          typeof stored.sent==="number"?stored.sent:0,stored.userId);
       }else{
         const plan=await processMessage(db,msg,hash);
-        if(plan?.length){
+        if(plan?.messages.length){
           const {data:saved,error:saveErr}=await db.rpc(
             "whatsapp_save_event_result",
             {p_message_id:msg.id,p_lease_token:leaseToken,
-             p_result:{messages:plan,sent:0}});
+             p_result:{messages:plan.messages,sent:0,userId:plan.userId}});
           if(saveErr||saved!==true)throw new Error("result_store_failed");
-          await deliverOutbound(db,msg,leaseToken,plan,0);
+          await deliverOutbound(db,msg,leaseToken,plan.messages,0,plan.userId);
         }
       }
     }catch{
@@ -317,20 +321,32 @@ async function cancellationGate(db:Db,msg:WhatsAppInbound,ctx:WhatsAppContext|nu
 // loop guarda o plano no evento antes de enviar e a reentrega só
 // reenvia o que faltou, sem repetir turno, IA ou cota.
 interface Outbound{body:string;buttons?:WhatsAppButton[];hasCard?:boolean}
+async function linkedUserId(db:Db,phone:string):Promise<string|null>{
+  const {data,error}=await db.rpc("whatsapp_context",{p_phone:phone});
+  if(error)throw error;
+  const row=(Array.isArray(data)?data[0]:data) as
+    {user_id?:string|null}|null;
+  return row?.user_id??null;
+}
 async function deliverOutbound(db:Db,msg:WhatsAppInbound,leaseToken:string,
-  plan:Outbound[],sent:number){
-  for(let i=sent;i<plan.length;i++){
-    const item=plan[i];
-    const ok=item.buttons?.length
-      ?await sendButtons(msg.from,item.body,item.buttons,item.hasCard)
-      :await send(msg.from,item.body,item.hasCard);
-    if(!ok)throw new Error("whatsapp_send_failed");
-    // Progresso guardado: se a próxima mensagem falhar, a
-    // reentrega continua daqui em vez de repetir o que já foi.
-    await db.rpc("whatsapp_save_event_result",
-      {p_message_id:msg.id,p_lease_token:leaseToken,
-       p_result:{messages:plan,sent:i+1}}).then(()=>undefined,()=>undefined);
-  }
+  plan:Outbound[],sent:number,userId?:string){
+  // Progresso conferido a cada mensagem: erro ou false (lease
+  // perdido) para a entrega na hora. Vínculo reconferido antes de
+  // cada envio: telefone revogado ou de outra conta descarta o
+  // resto do plano em vez de receber detalhe financeiro alheio.
+  await deliverCanonicalPlan(plan,sent,{
+    stillAllowed:async()=>
+      canonicalStoredResultAllowed(userId,await linkedUserId(db,msg.from)),
+    send:(item)=>item.buttons?.length
+      ?sendButtons(msg.from,item.body,item.buttons,item.hasCard)
+      :send(msg.from,item.body,item.hasCard),
+    saveProgress:async(next)=>{
+      const {data,error}=await db.rpc("whatsapp_save_event_result",
+        {p_message_id:msg.id,p_lease_token:leaseToken,
+         p_result:{messages:plan,sent:next,userId}});
+      return !error&&data===true;
+    },
+  });
 }
 function canonicalTurn(userId:string,msg:WhatsAppInbound,body:Record<string,unknown>){
   return processBinoTurn({channel:"whatsapp",
@@ -360,7 +376,8 @@ function planCanonical(payload:Record<string,unknown>,
     {body:prompt,buttons,hasCard:Boolean(card)}];
 }
 interface PendingRow{payload:Record<string,unknown>;status:string;
-  expires_at:string;action_type:string;idempotency_key:string}
+  expires_at:string;action_type:string;idempotency_key:string;
+  channel?:string}
 async function pendingCardPayload(db:Db,userId:string,key:string){
   const {data}=await db.from("bino_pending_actions")
     .select("payload,status,expires_at,action_type,idempotency_key")
@@ -369,10 +386,11 @@ async function pendingCardPayload(db:Db,userId:string,key:string){
   return data as PendingRow|null;
 }
 async function latestPendingCard(db:Db,userId:string,status:string,
-  sinceHours?:number){
+  sinceHours?:number,channel?:string){
   let query=db.from("bino_pending_actions")
-    .select("payload,status,expires_at,action_type,idempotency_key")
+    .select("payload,status,expires_at,action_type,idempotency_key,channel")
     .eq("user_id",userId).eq("status",status);
+  if(channel)query=query.eq("channel",channel);
   if(sinceHours)
     query=query.gte("updated_at",
       new Date(Date.now()-sinceHours*3600_000).toISOString());
@@ -456,11 +474,14 @@ async function undoSingle(db:Db,msg:WhatsAppInbound,userId:string,
     :"Não consegui desfazer agora. Tenta de novo em alguns minutos.");
 }
 async function typedUndo(db:Db,msg:WhatsAppInbound,userId:string):Promise<Outbound[]>{
-  const pending=await latestPendingCard(db,userId,"confirmed",24);
+  // Só o último lançamento do WhatsApp: cartão confirmado criado
+  // no aplicativo não é apagado por DESFAZER digitado aqui.
+  const pending=await latestPendingCard(db,userId,"confirmed",24,"whatsapp");
   const payload=pending?.payload??{};
   const key=pending?.idempotency_key??"";
   const notFound:Outbound[]=[{body:"Não achei lançamento recente para desfazer."}];
-  if(!pending||!/^[0-9a-f-]{36}$/i.test(key))return notFound;
+  if(!pending||!isCanonicalWhatsAppConfirmed(pending)||
+    !/^[0-9a-f-]{36}$/i.test(key))return notFound;
   if(Array.isArray(payload.items)){
     const ids=(payload.items as Record<string,unknown>[])
       .map(item=>item.idempotencyKey).filter(id=>typeof id==="string");
@@ -507,15 +528,10 @@ async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string):Promise
   if(typed==="undo")return typedUndo(db,msg,userId);
   if(typed==="confirm"||typed==="cancel"){
     const pending=await latestPendingCard(db,userId,"pending");
-    const isCard=Boolean(pending&&(typeof pending.payload.kind==="string"||
-      Array.isArray(pending.payload.items)||
-      typeof pending.payload.name==="string"));
-    if(pending&&!isCard){
-      // Pendente que não é cartão (ex.: lançamento preservado):
-      // a palavra segue para a conversa, que sabe o contexto.
-    }else if(!pending||new Date(pending.expires_at)<=new Date())
+    const route=canonicalTypedCardRoute(pending);
+    if(route==="missing")
       return [{body:"Não achei cartão pendente para confirmar ou cancelar. Envie o lançamento de novo se ainda quiser lançar."}];
-    else if(typed==="cancel"){
+    if(route==="card"&&pending&&typed==="cancel"){
       const version=typeof pending.payload.version==="number"
         ?pending.payload.version:1;
       const result=await canonicalTurn(userId,msg,
@@ -525,15 +541,19 @@ async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string):Promise
         ?"Cancelado. Nada foi salvo."
         :"Esse cartão já saiu de cena, então não cancelei nada por ele."}];
     }
-    return executeCardAction(db,msg,userId,"confirm",
-      pending.idempotency_key,null);
+    if(route==="card"&&pending)
+      return executeCardAction(db,msg,userId,"confirm",
+        pending.idempotency_key,null);
+    // Pendente que não é cartão (ex.: lançamento preservado): a
+    // palavra segue para a conversa abaixo, que sabe cancelar o
+    // rascunho pelo contexto em vez de confirmar proposta vazia.
   }
   const result=await canonicalTurn(userId,msg,
     {role:"chat",text:msg.text.slice(0,4000),history:[]});
   return planCanonical(result.payload,null,
     "Não consegui responder agora. Tenta de novo em alguns minutos.");
 }
-async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promise<Outbound[]|undefined>{
+async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promise<{messages:Outbound[];userId:string}|undefined>{
     const code=extractLinkCode(msg.text);
     if(code){
       const {data}=await db.rpc("claim_whatsapp_link",{p_phone:msg.from,p_code:code});
@@ -555,7 +575,10 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
     const wantsSupport=msg.source!=="button"&&msg.type==="text"&&
       routeIntent(msg.text,linkedCommand)==="support";
     if(canonicalUser&&!wantsHuman&&!wantsSupport&&msg.text.trim().toLowerCase()!=="bino"){
-      return processCanonical(db,msg,ctx.user_id);
+      // A conta dona do plano vai junto: a reentrega só reenvia
+      // se o telefone continuar vinculado a ela.
+      return {messages:await processCanonical(db,msg,ctx.user_id),
+        userId:ctx.user_id};
     }
     let cancelGate=await cancellationGate(db,msg,ctx,linkedCommand);
     if(cancelGate.handled)return;
