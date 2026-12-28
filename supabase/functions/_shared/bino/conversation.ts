@@ -59,6 +59,7 @@ export interface BinoDbQuery<T> extends PromiseLike<BinoDbResult<T>> {
   update(values: Record<string, unknown>): BinoDbQuery<T>;
   delete(): BinoDbQuery<T>;
   eq(column: string, value: unknown): BinoDbQuery<T>;
+  filter(column: string, operator: string, value: unknown): BinoDbQuery<T>;
   gt(column: string, value: unknown): BinoDbQuery<T>;
   lte(column: string, value: unknown): BinoDbQuery<T>;
   order(column: string, options: { ascending: boolean }): BinoDbQuery<T>;
