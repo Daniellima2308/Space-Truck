@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(16);
+SELECT plan(20);
 
 -- Dedupe durável por wamid com lease (Passo 5.2). Tudo volta no
 -- ROLLBACK; nenhum usuário real é tocado.
@@ -146,6 +146,30 @@ SELECT is(
   ) -> 'result_payload' -> 'messages' -> 0 ->> 'body'),
   'oi',
   'reentrega devolve o plano guardado sem repetir o turno'
+);
+
+-- RLS e grants: cliente nenhum lê evento/sessão nem executa RPC.
+SELECT ok(
+  NOT has_table_privilege('anon', 'public.whatsapp_events', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'public.whatsapp_events', 'SELECT'),
+  'anon e authenticated sem leitura em whatsapp_events'
+);
+SELECT ok(
+  NOT has_table_privilege('anon', 'public.whatsapp_sessions', 'SELECT')
+  AND NOT has_table_privilege('authenticated', 'public.whatsapp_sessions', 'SELECT'),
+  'anon e authenticated sem leitura em whatsapp_sessions'
+);
+SELECT ok(
+  NOT has_function_privilege('anon',
+    'public.whatsapp_claim_event(text,text,integer)', 'EXECUTE')
+  AND NOT has_function_privilege('authenticated',
+    'public.whatsapp_claim_event(text,text,integer)', 'EXECUTE'),
+  'claim só para service_role'
+);
+SELECT ok(
+  (SELECT bool_and(relrowsecurity) FROM pg_class
+    WHERE relname IN ('whatsapp_events', 'whatsapp_sessions')),
+  'RLS ligada nas duas tabelas do adaptador'
 );
 
 SELECT * FROM finish();
