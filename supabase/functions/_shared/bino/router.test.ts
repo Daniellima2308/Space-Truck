@@ -92,6 +92,8 @@ Deno.test("trava financeira: intenção de lançamento com valor pessoal veta", 
       "paguei uma multa de 195 reais ontem",
       "abasteci agora aqui, 500 reais",
       "anota o pedágio de 45",
+      "põe 300 de pneu",
+      "troquei o pneu, 800 reais",
     ]
   ) {
     assertEquals(routeBinoTurn({ ...base, text }).route, "financeira", text);
@@ -203,5 +205,15 @@ Deno.test("prompt técnico: 3 blocos, sem contexto financeiro, sem inventar núm
   // Nenhum dado financeiro pessoal entra na rota técnica.
   for (const forbidden of ["saldo", "comissão do motorista", "viagem aberta", "lançamentos recentes"]) {
     assert(!prompt.toLowerCase().includes(forbidden), forbidden);
+  }
+});
+
+Deno.test("trava financeira: intenção operacional de viagem veta a técnica", () => {
+  for (const text of ["inicia uma viagem com o truck", "começa uma viagem na serra"]) {
+    assertEquals(
+      routeBinoTurn({ ...base, hasOperationalIntent: true, text }).route,
+      "financeira",
+      text,
+    );
   }
 });

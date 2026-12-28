@@ -9308,3 +9308,65 @@ Deno.test("motor1: proposta pendente veta a rota técnica mesmo com pergunta té
     restoreEnv();
   }
 });
+
+Deno.test("motor1: resposta de lote e abrir viagem vetam a rota técnica", async () => {
+  for (
+    const scenario of [
+      {
+        text: "pneu",
+        history: [
+          { role: "user", text: "lança 300 e 200" },
+          {
+            role: "bino",
+            text:
+              "Anotei os lançamentos: item 1: lançamento R$ 300,00; item 2: lançamento R$ 200,00. O item 2 foi gasto com o quê? Pedágio, comida, hotel, manutenção...? Não montei o lote incompleto.",
+          },
+        ],
+      },
+      { text: "inicia uma viagem com o truck", history: [] },
+      { text: "começa uma viagem na serra", history: [] },
+    ]
+  ) {
+    resetRateLimits();
+    const restoreEnv = setFallbackEnv(FALLBACK_KEYS);
+    const restoreSupabase = setSupabaseEnv();
+    const restoreService = setServiceEnv();
+    const { calls, restore } = stubFetch({
+      ...canonicalHandlers(CLOSE_USER, {
+        "bino_kb_docs": () => jsonOk([]),
+        ...semDadosHandlers(),
+        "profiles?": () => jsonOk([]),
+        "rpc/bino_record_usage": () =>
+          jsonOk("00000000-0000-4000-8000-000000000003"),
+        "generativelanguage.googleapis.com": () =>
+          geminiOk(
+            '{"reply":"Estou aqui com você nessa.","intent":{"kind":"conversa","launch":null,"launches":[],"simulation":null,"question":null}}',
+          ),
+      }),
+    });
+    try {
+      const response = await handleRequest(binoChatRequest(CLOSE_USER, {
+        role: "chat",
+        text: scenario.text,
+        history: scenario.history,
+      }));
+      assertEquals(response.status, 200, scenario.text);
+      assertEquals(
+        calls.filter((call) => call.url.includes("bino_kb_docs")).length,
+        0,
+        scenario.text,
+      );
+      const usage = calls.find((call) =>
+        call.url.includes("rpc/bino_record_usage")
+      );
+      // Abrir viagem pode fechar determinístico sem evento de uso;
+      // quando há telemetria, a rota é financeira.
+      if (usage) assertEquals(usage.body.p_route, "financeira", scenario.text);
+    } finally {
+      restore();
+      restoreService();
+      restoreSupabase();
+      restoreEnv();
+    }
+  }
+});

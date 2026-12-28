@@ -23,6 +23,8 @@ export interface RouteBinoTurnInput {
   hasPreservedLaunch: boolean;
   /** Coleta em andamento: última fala do Bino foi pergunta de slot. */
   collectingSlot: boolean;
+  /** Abrir/fechar viagem reconhecido pelos detectores do fluxo atual. */
+  hasOperationalIntent?: boolean;
 }
 
 export interface BinoRouteDecision {
@@ -48,7 +50,7 @@ const CONFIRM_CANCEL_UNDO =
 // Intenção de lançamento: verbo de registrar com objeto ou valor, ou
 // fato consumado de gasto/abastecimento/frete.
 const LAUNCH_VERB =
-  /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar)\b/;
+  /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|poe|abastece|abastecer|abastecendo|abasteceu)\b/;
 const LAUNCH_OBJECT =
   /\b(despesa|gasto|frete|diesel|combustivel|abastec\w*|pedagio|alimentacao|almoco|janta|cafe|comida|lanche|hospedagem|hotel|pernoite|estacionamento|multa|manutencao|oficina|pneu|oleo|revisao|arla)\b/;
 const CONSUMED_FACT =
@@ -87,6 +89,9 @@ export function routeBinoTurn(input: RouteBinoTurnInput): BinoRouteDecision {
   if (input.collectingSlot) {
     return { route: "financeira", reason: "coleta_em_andamento" };
   }
+  if (input.hasOperationalIntent) {
+    return { route: "financeira", reason: "intencao_operacional" };
+  }
 
   if (CONFIRM_CANCEL_UNDO.test(text)) {
     return { route: "financeira", reason: "confirmar_cancelar_desfazer" };
@@ -105,8 +110,9 @@ export function routeBinoTurn(input: RouteBinoTurnInput): BinoRouteDecision {
   ) {
     return { route: "financeira", reason: "intencao_lancamento" };
   }
-  // Valor pessoal sozinho (sem sinal técnico) é dinheiro do motorista.
-  if (PERSONAL_VALUE.test(text) && !TECHNICAL_SIGNAL.test(text)) {
+  // Valor pessoal é dinheiro do motorista mesmo com termo técnico:
+  // "troquei o pneu, 800 reais" é lançamento, não dúvida mecânica.
+  if (PERSONAL_VALUE.test(text)) {
     return { route: "financeira", reason: "valor_pessoal" };
   }
 

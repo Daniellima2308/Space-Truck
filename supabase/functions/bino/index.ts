@@ -8372,6 +8372,16 @@ function structuredLaunchLabel(
   return `item ${index + 1}: lançamento${value}`;
 }
 
+// Pergunta de lote incompleto emitida por structuredExpenseCategoryQuestion:
+// a resposta curta ("pneu") completa o lote e nunca é dúvida técnica.
+export function isStructuredBatchCategoryQuestion(text: string): boolean {
+  const trimmed = text.trim();
+  return /^Anotei os lançamentos: .+\. O item \d+ foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\? Não montei o lote incompleto\.$/
+    .test(trimmed) ||
+    /^Anotei os lançamentos: .+\. Os itens [\d, e]+ foram gastos com o quê\? Me fala o motivo de cada um, na ordem\. Não montei o lote incompleto\.$/
+      .test(trimmed);
+}
+
 export function structuredExpenseCategoryQuestion(
   intent: BinoStructuredIntent,
 ): string | null {
@@ -9602,6 +9612,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     const collectingSlot = Boolean(
       lastBinoForRoute &&
         (isCollectionQuestion(lastBinoForRoute.text) ||
+          isStructuredBatchCategoryQuestion(lastBinoForRoute.text) ||
           parseVehicleChoiceQuestion(lastBinoForRoute.text) !== null ||
           parseCloseTripChoiceQuestion(lastBinoForRoute.text) !== null),
     );
@@ -9613,6 +9624,8 @@ export async function handleRequest(req: Request): Promise<Response> {
         ? readPreservedLaunch(canonical.pendingAction.payload) !== null
         : false,
       collectingSlot,
+      hasOperationalIntent: isOpenTripIntent(sanitized.text) ||
+        isCloseTripIntent(sanitized.text),
     });
     if (routeDecision.route === "tecnica") {
       const docs = await fetchKbDocs(
