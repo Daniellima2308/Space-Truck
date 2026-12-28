@@ -9323,6 +9323,11 @@ Deno.test("motor1: resposta de lote e abrir viagem vetam a rota técnica", async
           },
         ],
       },
+      {
+        text: "O truck foi abastecido com gasolina por engano, o que faço?",
+        history: [],
+        technical: true,
+      },
       { text: "lança 300 de conserto do freio", history: [] },
       { text: "anota 300 pro mecânico do truck", history: [] },
       {
@@ -9366,7 +9371,7 @@ Deno.test("motor1: resposta de lote e abrir viagem vetam a rota técnica", async
       assertEquals(response.status, 200, scenario.text);
       assertEquals(
         calls.filter((call) => call.url.includes("bino_kb_docs")).length,
-        0,
+        "technical" in scenario && scenario.technical ? 1 : 0,
         scenario.text,
       );
       const usage = calls.find((call) =>
@@ -9374,7 +9379,15 @@ Deno.test("motor1: resposta de lote e abrir viagem vetam a rota técnica", async
       );
       // Abrir viagem pode fechar determinístico sem evento de uso;
       // quando há telemetria, a rota é financeira.
-      if (usage) assertEquals(usage.body.p_route, "financeira", scenario.text);
+      if (usage) {
+        assertEquals(
+          usage.body.p_route,
+          "technical" in scenario && scenario.technical
+            ? "tecnica"
+            : "financeira",
+          scenario.text,
+        );
+      }
     } finally {
       restore();
       restoreService();

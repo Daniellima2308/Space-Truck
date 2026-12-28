@@ -1325,6 +1325,21 @@ export function isLaunchIntent(text: string): boolean {
     .test(normalized) || parseMoneyValue(text) !== null;
 }
 
+// Relato de problema com pedido de ajuda não é comando de registro,
+// mesmo quando isLaunchIntent reconhece "abastecido" no relato. Valor
+// ou verbo explícito de lançar continua financeiro.
+export function isRouterLaunchIntent(text: string): boolean {
+  if (!isLaunchIntent(text)) return false;
+  const normalized = normalizeForRules(text);
+  const technicalHelp =
+    /\b(o que (faco|fazer)|como (faco|resolver|proceder)|por engano|deu problema|falha|acesa|acendeu)\b/
+      .test(normalized);
+  const explicitRecord =
+    /\b(lanca|lance|lancar|registra|registre|registrar|anota|anote|anotar|adiciona|adicione|adicionar|coloca|coloque|colocar|bota|bote|botar|poe)\b/
+      .test(normalized);
+  return !(technicalHelp && !explicitRecord && parseMoneyValue(text) === null);
+}
+
 /**
  * Pedido explícito de simulação: vai ao orquestrador (que extrai as
  * premissas) e a conta sai por código. Nunca é lançamento.
@@ -9633,7 +9648,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         ? readPreservedLaunch(canonical.pendingAction.payload) !== null
         : false,
       collectingSlot,
-      hasLaunchIntent: isLaunchIntent(sanitized.text),
+      hasLaunchIntent: isRouterLaunchIntent(sanitized.text),
       hasOperationalIntent: isOpenTripIntent(sanitized.text) ||
         isCloseTripIntent(sanitized.text),
     });
