@@ -25,6 +25,8 @@ export interface RouteBinoTurnInput {
   collectingSlot: boolean;
   /** Abrir/fechar viagem reconhecido pelos detectores do fluxo atual. */
   hasOperationalIntent?: boolean;
+  /** Lançamento reconhecido pelo detector financeiro existente. */
+  hasLaunchIntent?: boolean;
 }
 
 export interface BinoRouteDecision {
@@ -88,6 +90,9 @@ export function routeBinoTurn(input: RouteBinoTurnInput): BinoRouteDecision {
   }
   if (input.collectingSlot) {
     return { route: "financeira", reason: "coleta_em_andamento" };
+  }
+  if (input.hasLaunchIntent) {
+    return { route: "financeira", reason: "intencao_lancamento" };
   }
   if (input.hasOperationalIntent) {
     return { route: "financeira", reason: "intencao_operacional" };

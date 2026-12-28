@@ -8372,13 +8372,22 @@ function structuredLaunchLabel(
   return `item ${index + 1}: lançamento${value}`;
 }
 
-// Pergunta de lote incompleto emitida por structuredExpenseCategoryQuestion:
-// a resposta curta ("pneu") completa o lote e nunca é dúvida técnica.
-export function isStructuredBatchCategoryQuestion(text: string): boolean {
+// Perguntas emitidas por structuredLaunchQuestion: a resposta curta
+// completa o lançamento ou o lote e nunca é dúvida técnica.
+export function isStructuredLaunchQuestionText(text: string): boolean {
   const trimmed = text.trim();
-  return /^Anotei os lançamentos: .+\. O item \d+ foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\? Não montei o lote incompleto\.$/
+  return /^Anotado o valor de R\$ [\d.,]+\. Foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\?$/
     .test(trimmed) ||
+    /^Anotei os lançamentos: .+\. O item \d+ foi gasto com o quê\? Pedágio, comida, hotel, manutenção\.\.\.\? Não montei o lote incompleto\.$/
+      .test(trimmed) ||
     /^Anotei os lançamentos: .+\. Os itens [\d, e]+ foram gastos com o quê\? Me fala o motivo de cada um, na ordem\. Não montei o lote incompleto\.$/
+      .test(trimmed) ||
+    /^Anotei os lançamentos: .+\. Pra montar o lote inteiro sem descartar item nenhum, me fala .+\.$/
+      .test(trimmed) ||
+    /^Pra montar esse lançamento sem chutar, me fala .+\.$/.test(trimmed) ||
+    /^Não consegui usar .+ do jeito que veio\. Confere e me fala de novo, porque eu não vou trocar por outro número\.$/
+      .test(trimmed) ||
+    /^Você pediu \d+ lançamentos de uma vez e eu monto no máximo 5 por lote\. Me manda os 5 primeiros e depois o restante, sem eu descartar nenhum\.$/
       .test(trimmed);
 }
 
@@ -9612,7 +9621,7 @@ export async function handleRequest(req: Request): Promise<Response> {
     const collectingSlot = Boolean(
       lastBinoForRoute &&
         (isCollectionQuestion(lastBinoForRoute.text) ||
-          isStructuredBatchCategoryQuestion(lastBinoForRoute.text) ||
+          isStructuredLaunchQuestionText(lastBinoForRoute.text) ||
           parseVehicleChoiceQuestion(lastBinoForRoute.text) !== null ||
           parseCloseTripChoiceQuestion(lastBinoForRoute.text) !== null),
     );
@@ -9624,6 +9633,7 @@ export async function handleRequest(req: Request): Promise<Response> {
         ? readPreservedLaunch(canonical.pendingAction.payload) !== null
         : false,
       collectingSlot,
+      hasLaunchIntent: isLaunchIntent(sanitized.text),
       hasOperationalIntent: isOpenTripIntent(sanitized.text) ||
         isCloseTripIntent(sanitized.text),
     });

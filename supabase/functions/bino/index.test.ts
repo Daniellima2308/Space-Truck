@@ -9323,6 +9323,19 @@ Deno.test("motor1: resposta de lote e abrir viagem vetam a rota técnica", async
           },
         ],
       },
+      { text: "lança 300 de conserto do freio", history: [] },
+      { text: "anota 300 pro mecânico do truck", history: [] },
+      {
+        text: "Serra",
+        history: [
+          { role: "user", text: "lança um frete de 5000 e 200 de pedágio" },
+          {
+            role: "bino",
+            text:
+              "Anotei os lançamentos: item 1: frete R$ 5.000,00; item 2: despesa R$ 200,00. Pra montar o lote inteiro sem descartar item nenhum, me fala a origem do item 1.",
+          },
+        ],
+      },
       { text: "inicia uma viagem com o truck", history: [] },
       { text: "começa uma viagem na serra", history: [] },
     ]
