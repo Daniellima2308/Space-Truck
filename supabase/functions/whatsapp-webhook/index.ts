@@ -3,6 +3,8 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSummary,sanitizeText,transcribeAudio } from "../bino/index.ts";
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
+import { processBinoTurn } from "../_shared/bino/core.ts";
+import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardFromPayload,canonicalUndoButtons,decodeCanonicalButtonId,formatWhatsAppText,isCanonicalAllowlisted,parseCanonicalAllowlist,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,validateMediaMeta,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -116,25 +118,40 @@ Deno.serve(async(req)=>{
   if(env("WHATSAPP_ROBOT_ENABLED")!=="true")return new Response("disabled",{status:200});
   let payload:unknown; try{payload=JSON.parse(raw);}catch{return new Response("bad json",{status:400});}
   const db=createClient(env("SUPABASE_URL"),env("SUPABASE_SERVICE_ROLE_KEY"));
+  let retryBatch=false;
   for(const msg of parseMetaWebhook(payload)){
     const hash=[...new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(msg.from)))]
       .map(b=>b.toString(16).padStart(2,"0")).join("");
-    const {error:evErr}=await db.from("whatsapp_events").insert({message_id:msg.id,phone_hash:hash});
-    if(evErr?.code==="23505"){
-      const {data:ev}=await db.from("whatsapp_events").select("status,created_at").eq("message_id",msg.id).maybeSingle();
-      if(ev?.status==="done")continue;
-      if(!ev)continue;
-      if(ev.status==="processing"&&Date.now()-new Date(ev.created_at).getTime()<120000)continue;
-      const {data:claimed}=await db.from("whatsapp_events").update({status:"processing",created_at:new Date().toISOString()})
-        .eq("message_id",msg.id).eq("status",ev.status).eq("created_at",ev.created_at).select("message_id");
-      if(!claimed?.length)continue;
-    } else if(evErr){ return new Response("event store failed",{status:500}); }
+    const {data:claim,error:claimErr}=await db.rpc("whatsapp_claim_event",
+      {p_message_id:msg.id,p_phone_hash:hash,p_lease_seconds:180});
+    if(claimErr)return new Response("event store failed",{status:500});
+    if(claim?.outcome==="processing"){retryBatch=true;continue;}
+    if(claim?.outcome!=="claimed")continue;
+    const leaseToken=claim.lease_token as string;
+    const receivedAt=msg.timestampSec?new Date(msg.timestampSec*1000):new Date();
+    const {error:touchErr}=await db.rpc("whatsapp_touch_inbound",
+      {p_phone:msg.from,p_received_at:receivedAt.toISOString()});
+    if(touchErr){await db.rpc("whatsapp_finish_event",
+        {p_message_id:msg.id,p_lease_token:leaseToken,p_outcome:"failed"});
+      retryBatch=true;continue;}
+    // Janela de 24h da Meta: mensagem velha reentregue fora da
+    // janela não gera resposta livre nem template nesta fatia, e
+    // não reexecuta mutação nenhuma.
+    if(Date.now()-receivedAt.getTime()>24*3600_000){
+      await db.rpc("whatsapp_finish_event",
+        {p_message_id:msg.id,p_lease_token:leaseToken,p_outcome:"done"});
+      continue;
+    }
     try{ await processMessage(db,msg,hash); }
-    catch{ await db.from("whatsapp_events").update({status:"failed"}).eq("message_id",msg.id);
-      return new Response("processing failed",{status:500}); }
-    await db.from("whatsapp_events").update({status:"done",processed_at:new Date().toISOString()}).eq("message_id",msg.id);
+    catch{ await db.rpc("whatsapp_finish_event",
+        {p_message_id:msg.id,p_lease_token:leaseToken,p_outcome:"failed"});
+      retryBatch=true;continue; }
+    await db.rpc("whatsapp_finish_event",
+      {p_message_id:msg.id,p_lease_token:leaseToken,p_outcome:"done"});
   }
-  return new Response("ok",{status:200});
+  // 500 faz a Meta reentregar o lote; o dedupe por wamid protege
+  // quem ja concluiu e so a mensagem falha ou em lease reexecuta.
+  return new Response(retryBatch?"retry":"ok",{status:retryBatch?500:200});
 });
 function cleanCopy(text:string,hasCard=false):string{
   return enforceBinoCopy(text.replace(/\bBora lançar\b/g,"Vamos lançar"),{hasCard});
@@ -272,6 +289,102 @@ async function cancellationGate(db:Db,msg:WhatsAppInbound,ctx:WhatsAppContext|nu
       return {handled:false};
   }
 }
+
+// Adaptador fino 5.2: identidade é o vínculo Command já conferido
+// (zero JWT de usuário), eventKey é o wamid, GPS nunca entra no
+// corpo e teto/telemetria são os únicos do núcleo, canal whatsapp.
+function canonicalTurn(userId:string,msg:WhatsAppInbound,body:Record<string,unknown>){
+  return processBinoTurn({channel:"whatsapp",
+    identity:{userId,source:"whatsapp_link"},eventKey:msg.id,body});
+}
+async function renderCanonical(msg:WhatsAppInbound,payload:Record<string,unknown>,
+  confirmedCard:CanonicalCardRef|null,fallbackText:string){
+  const card=canonicalCardFromPayload(payload);
+  const reply=typeof payload.reply==="string"&&payload.reply.trim()
+    ?payload.reply
+    :typeof payload.reason==="string"&&payload.reason.trim()
+    ?payload.reason:fallbackText;
+  const text=formatWhatsAppText(cleanCopy(reply,Boolean(card)));
+  if(card){await sendButtons(msg.from,text,canonicalCardButtons(card),true);return;}
+  const undo=canonicalUndoButtons(payload,confirmedCard);
+  if(undo.length){await sendButtons(msg.from,text,undo);return;}
+  await send(msg.from,text);
+}
+async function pendingCardPayload(db:Db,userId:string,key:string){
+  const {data}=await db.from("bino_pending_actions")
+    .select("payload,status,expires_at,action_type")
+    .eq("user_id",userId).eq("idempotency_key",key)
+    .order("created_at",{ascending:false}).limit(1).maybeSingle();
+  return data as {payload:Record<string,unknown>;status:string;
+    expires_at:string;action_type:string}|null;
+}
+async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string){
+  if(msg.type==="audio"||msg.type==="image"||msg.source==="media"){
+    await send(msg.from,CANONICAL_MEDIA_NOTICE);
+    return;
+  }
+  const button=msg.source==="button"?decodeCanonicalButtonId(msg.buttonId):null;
+  if(msg.source==="button"&&!button){
+    await send(msg.from,"Esse botão já saiu de cena, então não mexi em nada. Envie o lançamento de novo se ainda quiser lançar.");
+    return;
+  }
+  if(button?.kind==="cancel"){
+    const result=await canonicalTurn(userId,msg,
+      {action:"cancelar_proposta",idempotencyKey:button.idempotencyKey,version:button.version});
+    await send(msg.from,result.payload.cancelled
+      ?"Cancelado. Nada foi salvo."
+      :"Esse cartão já saiu de cena, então não cancelei nada por ele.");
+    return;
+  }
+  if(button?.kind==="undo"){
+    const result=await canonicalTurn(userId,msg,
+      {action:"desfazer_lancamento",record:{table:button.table,id:button.id}});
+    await renderCanonical(msg,result.payload,null,
+      result.payload.ok?"Desfeito. Apaguei esse lançamento.":"Não consegui desfazer agora. Tenta de novo em alguns minutos.");
+    return;
+  }
+  if(button?.kind==="confirm"||button?.kind==="undobatch"||button?.kind==="undoskill"){
+    const pending=await pendingCardPayload(db,userId,button.idempotencyKey);
+    const payload=pending?.payload??{};
+    const {preservedLaunch:_preserved,stationLocation:_gps,...restPayload}=payload;
+    const cardPayload=Array.isArray(restPayload.items)
+      ?{...restPayload,items:(restPayload.items as Record<string,unknown>[])
+          .map(({stationLocation:_itemGps,...item})=>item)}
+      :restPayload;
+    const isBatch=Array.isArray(payload.items);
+    const isSkill=typeof payload.name==="string";
+    const card:CanonicalCardRef={kind:isBatch?"batch":isSkill?"skill":"proposal",
+      idempotencyKey:button.idempotencyKey,
+      version:typeof payload.version==="number"?payload.version:1};
+    if(button.kind==="confirm"&&(!pending||pending.status!=="pending"||
+        new Date(pending.expires_at)<=new Date()||card.version!==button.version)){
+      await send(msg.from,"Esse cartão já saiu de cena, então não salvei nada por ele. Envie o lançamento de novo se ainda quiser lançar.");
+      return;
+    }
+    const body=button.kind==="undobatch"
+      ?{action:"desfazer_lote",records:((payload.items??[]) as Record<string,unknown>[]).map(item=>({
+          table:item.kind==="abastecimento"?"fuelings":item.kind==="frete"?"freights":"expenses",
+          id:item.idempotencyKey}))}
+      :button.kind==="undoskill"
+      ?{action:"desfazer_habilidade",record:{table:"trips",id:button.idempotencyKey},
+          skill:payload.name==="fechar_viagem"?"fechar_viagem":"abrir_viagem"}
+      :isBatch?{action:"confirmar_lote",batchProposal:cardPayload}
+      :isSkill?{action:"confirmar_habilidade",skillProposal:cardPayload}
+      :{action:"confirmar_lancamento",proposal:cardPayload};
+    const result=await canonicalTurn(userId,msg,body);
+    const savedText=button.kind==="confirm"
+      ?(canonicalCardFromPayload(result.payload)
+        ?"Salvo. Montei o próximo cartão para você conferir e confirmar."
+        :"Salvo na viagem. Se foi erro, toque em Desfazer.")
+      :"Desfeito. Apaguei esse lançamento.";
+    await renderCanonical(msg,result.payload,card,savedText);
+    return;
+  }
+  const result=await canonicalTurn(userId,msg,
+    {role:"chat",text:msg.text.slice(0,4000),history:[]});
+  await renderCanonical(msg,result.payload,null,
+    "Não consegui responder agora. Tenta de novo em alguns minutos.");
+}
 async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
     const code=extractLinkCode(msg.text);
     if(code){
@@ -282,6 +395,21 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string){
     const {data:ctxRows}=await db.rpc("whatsapp_context",{p_phone:msg.from});
     const ctx=(Array.isArray(ctxRows)?ctxRows[0]:ctxRows) as WhatsAppContext;
     const linkedCommand=Boolean(ctx?.user_id&&ctx?.plan==="command");
+    // Passo 5.2: lista fechada Command fala com o núcleo canônico
+    // e nunca escreve no legado. Fora da lista, fluxo de hoje
+    // intacto. Atendimento humano e retorno ao Bino continuam
+    // determinísticos nos dois caminhos.
+    const canonicalUser=linkedCommand&&isCanonicalAllowlisted(
+      parseCanonicalAllowlist(env("WHATSAPP_CANONICAL_USER_IDS")),ctx.user_id);
+    const humanAlreadyActive=Boolean(ctx?.human_until&&new Date(ctx.human_until)>new Date());
+    const wantsHuman=humanAlreadyActive||routeIntent(msg.text,linkedCommand)==="human"||
+      (msg.source==="button"&&(msg.buttonId??"").toLowerCase()==="atendimento");
+    const wantsSupport=msg.source!=="button"&&msg.type==="text"&&
+      routeIntent(msg.text,linkedCommand)==="support";
+    if(canonicalUser&&!wantsHuman&&!wantsSupport&&msg.text.trim().toLowerCase()!=="bino"){
+      await processCanonical(db,msg,ctx.user_id);
+      return;
+    }
     let cancelGate=await cancellationGate(db,msg,ctx,linkedCommand);
     if(cancelGate.handled)return;
     let bypassCollection=Boolean(cancelGate.bypassCollection);
