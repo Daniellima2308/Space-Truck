@@ -3935,6 +3935,7 @@ export async function handleConfirmLaunch(
         : {}),
     });
   } catch (error) {
+    if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
     logBino({
       user_id: userId,
       decision: "error",
@@ -4232,6 +4233,7 @@ export async function handleConfirmBatch(
     });
     return jsonResponse({ ok: true, records });
   } catch (error) {
+    if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
     logBino({
       user_id: userId,
       decision: "error",
