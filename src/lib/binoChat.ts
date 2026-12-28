@@ -39,6 +39,8 @@ export type BinoProposalKind = "despesa" | "abastecimento" | "frete";
 export interface BinoProposal {
   kind: BinoProposalKind;
   idempotencyKey: string;
+  /** Versão do cartão; legado sem o campo vale como versão 1. */
+  version?: number;
   tripId: string;
   /** Nome da viagem como aparece na tela (ex.: "Osório → São Paulo"). */
   tripLabel: string;
@@ -133,6 +135,7 @@ export interface BinoBatchProposal {
 export interface BinoOpenTripProposal {
   name: "abrir_viagem";
   idempotencyKey: string;
+  version?: number;
   vehicleId: string;
   /** Veículo como aparece na tela (ex.: "Scania R450 2021"). */
   vehicleLabel: string;
@@ -146,6 +149,7 @@ export interface BinoPlannedFreightRef {
 export interface BinoCloseTripProposal {
   name: "fechar_viagem";
   idempotencyKey: string;
+  version?: number;
   tripId: string;
   tripLabel: string;
   vehicleLabel?: string;
@@ -576,6 +580,14 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
         .includes(data.fuelType)
     ? data.fuelType
     : undefined;
+  const version = data.version === undefined || data.version === null
+    ? undefined
+    : typeof data.version === "number" &&
+        Number.isSafeInteger(data.version) &&
+        data.version >= 1
+    ? data.version
+    : null;
+  if (version === null) return undefined;
   const stationLocation = parseBinoStationLocation(data.stationLocation);
   const origin = cleanProposalText(data.origin, 160);
   const destination = cleanProposalText(data.destination, 160);
@@ -590,6 +602,7 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
   return {
     kind: data.kind as BinoProposalKind,
     idempotencyKey: idempotencyKey.toLowerCase(),
+    ...(version !== undefined ? { version } : {}),
     tripId: tripId.toLowerCase(),
     tripLabel,
     value,
@@ -848,6 +861,14 @@ export function parseBinoSkillProposal(
   if (!idempotencyKey || !BINO_PROPOSAL_UUID_PATTERN.test(idempotencyKey)) {
     return undefined;
   }
+  const version = data.version === undefined || data.version === null
+    ? undefined
+    : typeof data.version === "number" &&
+        Number.isSafeInteger(data.version) &&
+        data.version >= 1
+    ? data.version
+    : null;
+  if (version === null) return undefined;
   if (data.name === "abrir_viagem") {
     const vehicleId = cleanProposalText(data.vehicleId, 200);
     const vehicleLabel = cleanProposalText(data.vehicleLabel, 160);
@@ -861,6 +882,7 @@ export function parseBinoSkillProposal(
     return {
       name: "abrir_viagem",
       idempotencyKey: idempotencyKey.toLowerCase(),
+      ...(version !== undefined ? { version } : {}),
       vehicleId: vehicleId.toLowerCase(),
       vehicleLabel,
     };
@@ -919,6 +941,7 @@ export function parseBinoSkillProposal(
     return {
       name: "fechar_viagem",
       idempotencyKey: idempotencyKey.toLowerCase(),
+      ...(version !== undefined ? { version } : {}),
       tripId: tripId.toLowerCase(),
       tripLabel,
       ...(vehicleLabel ? { vehicleLabel } : {}),
@@ -2977,6 +3000,8 @@ export const BINO_PROPOSAL_DEFINITIVE_ERRORS: Readonly<Record<string, string>> =
     "Esse lançamento entrou em conflito, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
   conflito_lote:
     "Esses lançamentos entraram em conflito, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
+  cartao_antigo:
+    "Esse cartão já saiu de cena, então não fiz nada por ele. Me pede de novo que eu monto um cartão atual.",
   lote_invalido:
     "Esses lançamentos vieram tortos, então não lancei nada. Me pede de novo pra eu montar outro cartão.",
   // Desfazer a abertura de viagem que já tem lançamento: a viagem
@@ -3202,8 +3227,11 @@ export async function confirmBinoProposal(
 }
 
 /** Registra o cancelamento do cartão na conversa canônica. */
-export async function cancelBinoProposal(idempotencyKey: string): Promise<void> {
-  await invokeBino({ action: "cancelar_proposta", idempotencyKey });
+export async function cancelBinoProposal(
+  idempotencyKey: string,
+  version = 1,
+): Promise<void> {
+  await invokeBino({ action: "cancelar_proposta", idempotencyKey, version });
 }
 
 /** Desfaz um lançamento já confirmado, pelo registro guardado. */

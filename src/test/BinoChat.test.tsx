@@ -7021,6 +7021,7 @@ describe("cartão de lote do Bino no chat (PR4A)", () => {
     expect(await within(card).findByText("Cancelado")).toBeInTheDocument();
     expect(cancelBinoProposalMock).toHaveBeenCalledWith(
       batchProposal.idempotencyKey,
+      batchProposal.version,
     );
     expect(confirmBinoBatchMock).not.toHaveBeenCalled();
   });
