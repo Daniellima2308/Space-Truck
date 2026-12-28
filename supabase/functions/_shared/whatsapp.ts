@@ -15,6 +15,8 @@ export interface WhatsAppInbound {
   source?: "text" | "button" | "media";
   buttonId?: string;
   mediaId?: string; mediaMimeType?: string;
+  /** Epoch em segundos da Meta, para a janela de 24h. */
+  timestampSec?: number;
 }
 export interface WhatsAppButton { id: string; title: string; }
 
@@ -115,6 +117,9 @@ export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
             ? "media"
             : "text",
           ...(buttonId !== undefined ? { buttonId } : {}),
+          ...(Number.isFinite(Number(m.timestamp)) && Number(m.timestamp) > 0
+            ? { timestampSec: Number(m.timestamp) }
+            : {}),
           mediaId: typeof media?.id === "string" ? media.id : undefined,
           mediaMimeType: typeof media?.mime_type === "string" ? media.mime_type : undefined,
         });

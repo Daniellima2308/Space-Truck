@@ -1,6 +1,6 @@
 # Bino no WhatsApp
 
-Um número oficial, dois modos. O número dedicado é +55 51 98039-1396.
+Um número oficial, dois modos. O número dedicado é +55 51 99739-1341.
 
 ## Estado real em 2026-12-22
 
@@ -11,6 +11,21 @@ Um número oficial, dois modos. O número dedicado é +55 51 98039-1396.
 - Ainda falta a bateria real completa depois da Fatia 1A: lançamento confirmado, cancelamento, desfazer, áudio, foto, mensagem ambígua, atendimento humano e reentrega duplicada.
 - Abertura de viagem e consulta de resumo pelo WhatsApp ficam para a Fatia 1B.
 - Sem forma de pagamento cadastrada na Meta, nenhuma mensagem proativa sai fora da janela de 24 horas aberta pela pessoa. Não usar modelo de mensagem nem iniciar conversa fora dessa janela até essa decisão mudar.
+
+## Adaptador canônico 5.2 (lista fechada)
+
+- Usuário Command vinculado cujo `user_id` estiver em `WHATSAPP_CANONICAL_USER_IDS` (UUIDs separados por vírgula, lista fechada de canário) conversa pelo núcleo canônico do Bino (`processBinoTurn`, canal `whatsapp`, identidade pelo vínculo, sem JWT de usuário, `eventKey` igual ao wamid). Fora da lista, o fluxo legado continua intacto e nenhuma escrita é dupla.
+- Texto e botões confirmar, cancelar e desfazer passam pelo adaptador, com chave e versão do cartão. Atendimento humano, suporte e visitante continuam determinísticos como hoje.
+- Mídia de quem está na lista recebe aviso curto sem baixar, sem IA e sem cair no legado nesta fatia. Mídia fora da lista segue o fluxo atual.
+- Dedupe durável por wamid com lease (`whatsapp_claim_event` e `whatsapp_finish_event`): reentrega da Meta não reexecuta mutação, teto nem IA. Lote de mensagens é tratado mensagem a mensagem.
+- O cartão chega com os detalhes no texto (valor, categoria, data e viagem; lote e fechamento idem), divididos em mensagens quando não cabem, antes dos botões. Se o botão interativo falhar, CONFIRMAR, CANCELAR e DESFAZER digitados agem no cartão atual.
+- O plano de saída do turno concluído fica guardado no evento (`result_payload`) antes do envio: falha ao responder reentrega só o envio que faltou, sem nova IA nem nova cota, e o fechamento do evento é conferido.
+- O plano guardado carrega a conta dona da resposta: a reentrega reconfere o vínculo do telefone antes de cada envio e descarta o resto se o vínculo foi revogado ou mudou de conta. O progresso de envio é conferido mensagem a mensagem. Se não salvar, inclusive com lease perdido, a entrega para na hora.
+- CONFIRMAR e CANCELAR digitados só agem em cartão pendente. Com rascunho preservado pendente, a palavra segue para a conversa cancelar pelo contexto. DESFAZER digitado só alcança o último cartão confirmado criado no WhatsApp, nunca lançamento do aplicativo.
+- Confirmar ou desfazer abastecimento pelo adaptador recalcula média e rateio na hora, como no aplicativo. Cartão já confirmado cuja resposta se perdeu devolve o registro salvo, sem lançar de novo.
+- `last_inbound_at` registra a última entrada e resposta livre só sai dentro da janela de 24 horas, sem template.
+- Ordem de subida: aplicar a migration `20261228180000_whatsapp_adaptador_5_2.sql` antes de deployar a função, e só então preencher `WHATSAPP_CANONICAL_USER_IDS`.
+
 
 ## Modo visitante ou não vinculado
 

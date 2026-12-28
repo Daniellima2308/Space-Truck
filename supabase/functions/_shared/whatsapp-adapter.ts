@@ -1,0 +1,542 @@
+// Adaptador fino do WhatsApp sobre o núcleo canônico (Passo 5.2).
+//
+// Aqui só mora tradução de canal, sem regra de negócio nova:
+// lista fechada de usuários Command que entram no canônico,
+// formatação Markdown -> WhatsApp e botões de cartão com chave e
+// versão. Conversa, proposta, confirmação, telemetria e teto
+// diário são do núcleo (processBinoTurn, canal whatsapp); quem
+// está fora da lista segue no fluxo legado intacto.
+
+import {
+  decodeProposalButtonId,
+  encodeProposalButtonId,
+  proposalPayloadVersion,
+} from "./bino/cancel.ts";
+import type { WhatsAppButton } from "./whatsapp.ts";
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Lista fechada (canário) de user_ids Command no canônico, vinda
+ * de WHATSAPP_CANONICAL_USER_IDS (UUIDs separados por vírgula).
+ * Vazia ou torta = ninguém entra; nunca abre para todo Command
+ * por acidente de configuração.
+ */
+export function parseCanonicalAllowlist(raw: string): Set<string> {
+  const out = new Set<string>();
+  for (const part of raw.split(",")) {
+    const id = part.trim().toLowerCase();
+    if (UUID_PATTERN.test(id)) out.add(id);
+  }
+  return out;
+}
+
+export function isCanonicalAllowlisted(
+  allowlist: Set<string>,
+  userId: string | null | undefined,
+): boolean {
+  return Boolean(userId && allowlist.has(userId.toLowerCase()));
+}
+
+/**
+ * Markdown do núcleo -> formatação do WhatsApp. Negrito de
+ * asterisco duplo vira simples, título vira negrito, link vira
+ * texto e endereço, tabela vira linha corrida e cerca de código
+ * some mantendo o conteúdo. Nada de HTML vaza para a conversa.
+ */
+export function formatWhatsAppText(text: string): string {
+  let out = text.replace(/\r\n/g, "\n");
+  out = out.replace(/```[a-zA-Z0-9_-]*\n?/g, "");
+  out = out.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1");
+  out = out.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "$1: $2");
+  out = out.replace(/^#{1,6}\s+(.+)$/gm, "*$1*");
+  out = out.replace(/\*\*([^*]+)\*\*/g, "*$1*");
+  out = out.replace(/__([^_]+)__/g, "*$1*");
+  out = out.replace(/~~([^~]+)~~/g, "~$1~");
+  out = out.replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, "");
+  out = out.replace(
+    /^\s*\|(.+)\|\s*$/gm,
+    (_m, row: string) =>
+      row.split("|").map((cell) => cell.trim()).filter(Boolean).join(" · "),
+  );
+  // Remoção em ponto fixo: uma passada só deixaria a marca
+  // reconstruída por aninhamento (ex.: <<b>b>) virar HTML de novo.
+  let previous = "";
+  while (previous !== out) {
+    previous = out;
+    out = out.replace(/<[^>]+>/g, "");
+  }
+  out = out.replace(/\n{3,}/g, "\n\n");
+  return out.trim();
+}
+
+export type CanonicalCardKind = "proposal" | "batch" | "skill";
+
+export interface CanonicalCardRef {
+  kind: CanonicalCardKind;
+  idempotencyKey: string;
+  version: number;
+}
+
+function cardRef(
+  kind: CanonicalCardKind,
+  value: unknown,
+): CanonicalCardRef | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  const key = record.idempotencyKey;
+  if (typeof key !== "string" || !UUID_PATTERN.test(key)) return null;
+  return {
+    kind,
+    idempotencyKey: key.toLowerCase(),
+    version: proposalPayloadVersion(record),
+  };
+}
+
+/** Cartão pendente do payload do núcleo, se houver. */
+export function canonicalCardFromPayload(
+  payload: Record<string, unknown>,
+): CanonicalCardRef | null {
+  return cardRef("proposal", payload.proposal) ??
+    cardRef("batch", payload.batchProposal) ??
+    cardRef("skill", payload.skillProposal);
+}
+
+/**
+ * Botões confirmar/cancelar com chave e versão do cartão, no
+ * mesmo formato que o portão 5.0 já decodifica. Título dentro
+ * dos 20 caracteres e id dentro dos 256 da Meta.
+ */
+export function canonicalCardButtons(card: CanonicalCardRef): WhatsAppButton[] {
+  return [
+    {
+      id: encodeProposalButtonId("confirm", card.idempotencyKey, card.version),
+      title: "Confirmar",
+    },
+    {
+      id: encodeProposalButtonId("cancel", card.idempotencyKey, card.version),
+      title: "Cancelar",
+    },
+  ];
+}
+
+const UNDO_TABLES = new Set(["expenses", "fuelings", "freights"]);
+
+/**
+ * Botão desfazer depois de salvar. Lançamento único carrega
+ * tabela e id; lote e habilidade carregam a chave do cartão e o
+ * adaptador reidrata os registros do pendente canônico resolvido,
+ * sem inventar dado no botão.
+ */
+export function canonicalUndoButtons(
+  payload: Record<string, unknown>,
+  confirmedCard: CanonicalCardRef | null,
+): WhatsAppButton[] {
+  const record = payload.record as Record<string, unknown> | undefined;
+  if (
+    record && typeof record.table === "string" &&
+    UNDO_TABLES.has(record.table) &&
+    typeof record.id === "string" && UUID_PATTERN.test(record.id)
+  ) {
+    return [{
+      id: `undo:${record.table}:${record.id.toLowerCase()}`,
+      title: "Desfazer",
+    }];
+  }
+  if (Array.isArray(payload.records) && confirmedCard?.kind === "batch") {
+    return [{
+      id: `undobatch:${confirmedCard.idempotencyKey}`,
+      title: "Desfazer",
+    }];
+  }
+  if (
+    record?.table === "trips" && typeof record.id === "string" &&
+    UUID_PATTERN.test(record.id) && confirmedCard?.kind === "skill"
+  ) {
+    return [{
+      id: `undoskill:${confirmedCard.idempotencyKey}`,
+      title: "Desfazer",
+    }];
+  }
+  return [];
+}
+
+export type CanonicalButtonAction =
+  | { kind: "confirm" | "cancel"; idempotencyKey: string; version: number }
+  | { kind: "undo"; table: string; id: string }
+  | { kind: "undobatch" | "undoskill"; idempotencyKey: string };
+
+/** Decodifica botão do adaptador; botão desconhecido não age. */
+export function decodeCanonicalButtonId(
+  buttonId: string | undefined,
+): CanonicalButtonAction | null {
+  if (!buttonId) return null;
+  const card = decodeProposalButtonId(buttonId);
+  if (card) {
+    return {
+      kind: card.action,
+      idempotencyKey: card.idempotencyKey,
+      version: card.version,
+    };
+  }
+  const undo = buttonId.trim().match(
+    /^undo:(expenses|fuelings|freights):([0-9a-f-]{36})$/i,
+  );
+  if (undo && UUID_PATTERN.test(undo[2])) {
+    return {
+      kind: "undo",
+      table: undo[1].toLowerCase(),
+      id: undo[2].toLowerCase(),
+    };
+  }
+  const batch = buttonId.trim().match(
+    /^(undobatch|undoskill):([0-9a-f-]{36})$/i,
+  );
+  if (batch && UUID_PATTERN.test(batch[2])) {
+    return {
+      kind: batch[1].toLowerCase() as "undobatch" | "undoskill",
+      idempotencyKey: batch[2].toLowerCase(),
+    };
+  }
+  return null;
+}
+
+/**
+ * Texto público do adaptador quando a mídia chega de quem já
+ * está na lista fechada: nesta fatia mídia não baixa, não passa
+ * por IA e não cai no legado. O aviso é honesto e curto.
+ */
+export const CANONICAL_MEDIA_NOTICE =
+  "Recebi sua mídia. Nesta etapa eu ainda não leio áudio nem foto por aqui, então nada foi salvo. Envie o lançamento por texto que eu monto a proposta para você confirmar.";
+
+// ---------------------------------------------------------------------------
+// Detalhes do cartão, divisão de mensagem longa e comando digitado.
+// O reply do núcleo aponta para o cartão da tela do app; no WhatsApp
+// os detalhes precisam ir no texto, antes dos botões, sem corte.
+// ---------------------------------------------------------------------------
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+function cleanField(value: unknown, max = 160): string {
+  return typeof value === "string"
+    ? formatWhatsAppText(value).replace(/\s+/g, " ").slice(0, max).trim()
+    : "";
+}
+function moneyField(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })
+      .format(value)
+    : "";
+}
+function dateField(value: unknown): string {
+  const match = typeof value === "string"
+    ? value.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    : null;
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+}
+function numberField(value: unknown, digits = 2): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString("pt-BR", {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    })
+    : "";
+}
+
+/** Uma linha de detalhes de um lançamento proposto, sem inventar campo. */
+export function canonicalProposalLine(
+  proposal: Record<string, unknown>,
+): string {
+  const value = moneyField(proposal.value);
+  const date = dateField(proposal.date);
+  const parts: string[] = [];
+  if (proposal.kind === "despesa") {
+    const category = cleanField(proposal.categoryLabel) ||
+      cleanField(proposal.category) || "Despesa";
+    parts.push(`Despesa de ${category}${value ? `: ${value}` : ""}`);
+    const description = cleanField(proposal.description);
+    if (description) parts.push(description);
+  } else if (proposal.kind === "abastecimento") {
+    parts.push(`Abastecimento${value ? `: ${value}` : ""}`);
+    const station = cleanField(proposal.station);
+    if (station) parts.push(station);
+    const liters = numberField(proposal.liters);
+    if (liters) parts.push(`${liters} litros`);
+    const km = numberField(proposal.kmCurrent, 0);
+    if (km && proposal.kmCurrent !== 0) parts.push(`km ${km}`);
+    if (typeof proposal.fullTank === "boolean") {
+      parts.push(proposal.fullTank ? "tanque cheio" : "tanque parcial");
+    }
+  } else if (proposal.kind === "frete") {
+    const origin = cleanField(proposal.origin);
+    const destination = cleanField(proposal.destination);
+    parts.push(
+      `Frete${origin && destination ? ` de ${origin} para ${destination}` : ""}${
+        value ? `: ${value}` : ""
+      }`,
+    );
+  } else {
+    return "";
+  }
+  if (date) parts.push(`em ${date}`);
+  return parts.join(", ");
+}
+
+/**
+ * Bloco de detalhes do cartão pendente (proposta, lote ou
+ * habilidade), para o motorista confirmar vendo valor, categoria,
+ * data e viagem. Sem cartão reconhecível, devolve null e o reply
+ * segue sozinho.
+ */
+export function canonicalCardDetails(
+  payload: Record<string, unknown>,
+): string | null {
+  const proposal = asRecord(payload.proposal);
+  if (proposal) {
+    const line = canonicalProposalLine(proposal);
+    if (!line) return null;
+    const trip = cleanField(proposal.tripLabel, 120);
+    return `Confira os detalhes:\n- ${line}${trip ? `\n- Viagem: ${trip}` : ""}`;
+  }
+  const batch = asRecord(payload.batchProposal);
+  if (batch && Array.isArray(batch.items)) {
+    const lines = batch.items
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+      .map((item) => canonicalProposalLine(item))
+      .filter(Boolean);
+    if (!lines.length) return null;
+    const trip = cleanField(batch.tripLabel, 120) ||
+      cleanField(asRecord(batch.items[0])?.tripLabel, 120);
+    const total = batch.items.reduce((sum, item) => {
+      const value = asRecord(item)?.value;
+      return sum + (typeof value === "number" && Number.isFinite(value)
+        ? value
+        : 0);
+    }, 0);
+    return [
+      `Confira os detalhes dos ${lines.length} lançamentos:`,
+      ...lines.map((line, index) => `${index + 1}. ${line}`),
+      ...(total > 0 ? [`Total: ${moneyField(total)}`] : []),
+      ...(trip ? [`Viagem: ${trip}`] : []),
+    ].join("\n");
+  }
+  const skill = asRecord(payload.skillProposal);
+  if (skill?.name === "abrir_viagem") {
+    const vehicle = cleanField(skill.vehicleLabel, 120);
+    return vehicle
+      ? `Confira os detalhes:\n- Abrir viagem no caminhão ${vehicle}`
+      : null;
+  }
+  if (skill?.name === "fechar_viagem") {
+    const lines = ["Confira os detalhes do fechamento:"];
+    const trip = cleanField(skill.tripLabel, 120);
+    if (trip) lines.push(`- Viagem: ${trip}`);
+    const vehicle = cleanField(skill.vehicleLabel, 120);
+    if (vehicle) lines.push(`- Caminhão: ${vehicle}`);
+    const arrivalKm = numberField(skill.arrivalKm, 0);
+    if (arrivalKm) lines.push(`- Km de chegada: ${arrivalKm}`);
+    const active = cleanField(skill.activeFreightLabel, 160);
+    if (active) lines.push(`- Frete em andamento que conclui junto: ${active}`);
+    const planned = Array.isArray(skill.plannedFreights)
+      ? skill.plannedFreights
+        .map((item) => cleanField(asRecord(item)?.label, 160))
+        .filter(Boolean)
+      : [];
+    if (planned.length) {
+      lines.push(
+        `- Fretes planejados que ficam fora do fechamento: ${
+          planned.join("; ")
+        }`,
+      );
+    }
+    return lines.length > 1 ? lines.join("\n") : null;
+  }
+  return null;
+}
+
+/**
+ * Divide texto longo em mensagens que cabem no limite, quebrando
+ * em linha ou espaço e só cortando no meio quando uma palavra
+ * sozinha passa do limite. Nenhum trecho é descartado.
+ */
+export function canonicalMessageChunks(text: string, limit = 3500): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  if (clean.length <= limit) return [clean];
+  const chunks: string[] = [];
+  let rest = clean;
+  while (rest.length > limit) {
+    const window = rest.slice(0, limit);
+    let cut = window.lastIndexOf("\n");
+    if (cut < limit * 0.5) cut = window.lastIndexOf(" ");
+    if (cut < limit * 0.5) cut = limit;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks.filter(Boolean);
+}
+
+export type CanonicalTypedCommand = "confirm" | "cancel" | "undo";
+
+/**
+ * Comando digitado quando o botão interativo não chega: só a
+ * palavra explícita age no cartão. "sim", "ok" e "não" continuam
+ * conversa, para não confirmar nem cancelar por acidente.
+ */
+export function canonicalTypedCommand(
+  text: string,
+): CanonicalTypedCommand | null {
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  if (["confirmar", "confirma", "pode lancar"].includes(normalized)) {
+    return "confirm";
+  }
+  if (["cancelar", "cancela"].includes(normalized)) return "cancel";
+  if (["desfazer", "desfaz"].includes(normalized)) return "undo";
+  return null;
+}
+
+/**
+ * Viagens que precisam recalcular média e rateio depois da ação,
+ * espelhando o app: confirmar abastecimento recalcula a viagem do
+ * cartão; desfazer lote obedece o needsReprocess do núcleo e, sem
+ * ele, recalcula quando o lote tinha abastecimento ou frete.
+ */
+export function canonicalReprocessTripIds(input: {
+  action: "confirm" | "undobatch";
+  cardPayload: Record<string, unknown>;
+  resultPayload: Record<string, unknown>;
+}): string[] {
+  if (input.resultPayload.ok !== true) return [];
+  const items = Array.isArray(input.cardPayload.items)
+    ? input.cardPayload.items
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+    : [];
+  const cardTrip = cleanField(input.cardPayload.tripId, 64) ||
+    cleanField(items[0]?.tripId, 64);
+  if (input.action === "confirm") {
+    const hasFueling = input.cardPayload.kind === "abastecimento" ||
+      items.some((item) => item.kind === "abastecimento");
+    return hasFueling && cardTrip ? [cardTrip] : [];
+  }
+  if (input.resultPayload.needsReprocess === true) {
+    const ids = new Set<string>();
+    if (Array.isArray(input.resultPayload.tripIds)) {
+      for (const id of input.resultPayload.tripIds) {
+        const clean = cleanField(id, 64);
+        if (clean) ids.add(clean);
+      }
+    }
+    const single = cleanField(input.resultPayload.tripId, 64);
+    if (single) ids.add(single);
+    if (!ids.size && cardTrip) ids.add(cardTrip);
+    return [...ids];
+  }
+  const touchesFuel = items.some((item) =>
+    item.kind === "abastecimento" || item.kind === "frete"
+  );
+  return touchesFuel && cardTrip ? [cardTrip] : [];
+}
+
+// ---------------------------------------------------------------------------
+// Travas da rodada de revisão: comando digitado, desfazer, reentrega
+// e progresso de envio. Funções puras para o webhook só fiar banco e
+// rede, e o comportamento ficar provado em teste sem subir a função.
+// ---------------------------------------------------------------------------
+
+/** Payload pendente é cartão (proposta, lote ou habilidade)? */
+export function isCanonicalCardPayload(
+  payload: Record<string, unknown> | null | undefined,
+): boolean {
+  return Boolean(payload && (typeof payload.kind === "string" ||
+    Array.isArray(payload.items) ||
+    typeof payload.name === "string"));
+}
+
+export type CanonicalTypedCardRoute = "card" | "missing" | "chat";
+
+/**
+ * Para onde vai CONFIRMAR/CANCELAR digitado: cartão pendente válido
+ * age no cartão; sem cartão (ou vencido) avisa; pendente que não é
+ * cartão (ex.: lançamento preservado) segue para a conversa, que
+ * sabe cancelar o rascunho pelo contexto. Nunca confirma proposta
+ * vazia no lugar do cancelamento.
+ */
+export function canonicalTypedCardRoute(
+  pending: { payload: Record<string, unknown>; expires_at: string } | null,
+  now: Date = new Date(),
+): CanonicalTypedCardRoute {
+  if (!pending) return "missing";
+  if (!isCanonicalCardPayload(pending.payload)) return "chat";
+  if (new Date(pending.expires_at) <= now) return "missing";
+  return "card";
+}
+
+/**
+ * DESFAZER digitado só alcança o último lançamento do WhatsApp:
+ * cartão confirmado criado no aplicativo não entra, mesmo sendo o
+ * mais novo da conta. A consulta já filtra o canal e esta trava
+ * confere a linha antes de apagar qualquer registro.
+ */
+export function isCanonicalWhatsAppConfirmed(
+  row: { channel?: unknown; status?: unknown } | null | undefined,
+): boolean {
+  return row?.channel === "whatsapp" && row?.status === "confirmed";
+}
+
+/**
+ * Plano guardado só reenvia para o telefone ainda vinculado à mesma
+ * conta que gerou a resposta. Vínculo revogado ou movido para outra
+ * conta (ou plano antigo sem conta guardada) não recebe detalhe
+ * financeiro de ninguém.
+ */
+export function canonicalStoredResultAllowed(
+  storedUserId: unknown,
+  currentUserId: unknown,
+): boolean {
+  return typeof storedUserId === "string" && storedUserId.length > 0 &&
+    typeof currentUserId === "string" &&
+    storedUserId.toLowerCase() === currentUserId.toLowerCase();
+}
+
+export interface CanonicalDeliveryHooks<T> {
+  send: (item: T) => Promise<boolean>;
+  saveProgress: (sent: number) => Promise<boolean>;
+  stillAllowed?: () => Promise<boolean>;
+}
+
+/**
+ * Entrega o plano mensagem a mensagem conferindo cada passo:
+ * vínculo reconferido antes de cada envio (revogou no meio, para e
+ * descarta o resto), envio falho para, e progresso que não salvou
+ * (erro ou lease perdido) para a entrega na hora, para o processo
+ * sem lease não continuar mandando nem repetir o plano inteiro na
+ * reentrega.
+ */
+export async function deliverCanonicalPlan<T>(
+  plan: T[],
+  sent: number,
+  hooks: CanonicalDeliveryHooks<T>,
+): Promise<"done" | "dropped"> {
+  for (let i = Math.max(0, sent); i < plan.length; i++) {
+    if (hooks.stillAllowed && !(await hooks.stillAllowed())) {
+      return "dropped";
+    }
+    if (!(await hooks.send(plan[i]))) {
+      throw new Error("whatsapp_send_failed");
+    }
+    if (!(await hooks.saveProgress(i + 1))) {
+      throw new Error("whatsapp_progress_store_failed");
+    }
+  }
+  return "done";
+}
