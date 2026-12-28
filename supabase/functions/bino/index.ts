@@ -3709,6 +3709,7 @@ export async function handleConfirmLaunch(
   }
   const proposal = validated.proposal;
   const table = proposalTable(proposal.kind);
+  let cardClaimed = false;
 
   try {
     // Confirmação repetida primeiro: se o registro com essa
@@ -3813,6 +3814,10 @@ export async function handleConfirmLaunch(
     // lançamento entra com a viagem aberta, ou é recusado; nunca
     // entra depois do encerramento. Repetição exata devolve
     // alreadySaved mesmo com a viagem já fechada.
+    if (!(await claimCanonicalCard(userId, proposal.idempotencyKey, proposal.version ?? 1))) {
+      return staleCardResponse("lancamento");
+    }
+    cardClaimed = true;
     const inserted = await postgrest("rpc/bino_confirm_launch", token, {
       method: "POST",
       body: { p_table: table, p_row: row },
@@ -3841,6 +3846,7 @@ export async function handleConfirmLaunch(
       });
     }
     if (outcome === "trip_not_found") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -3851,6 +3857,7 @@ export async function handleConfirmLaunch(
       );
     }
     if (outcome === "trip_closed") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -3861,6 +3868,7 @@ export async function handleConfirmLaunch(
       );
     }
     if (outcome === "conflict") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -3871,6 +3879,7 @@ export async function handleConfirmLaunch(
       );
     }
     if (inserted.status < 200 || inserted.status >= 300 || outcome !== "inserted") {
+      if (cardClaimed) await releaseCanonicalCardClaim(userId, proposal.idempotencyKey);
       logBino({
         user_id: userId,
         decision: "error",
@@ -4061,6 +4070,7 @@ export async function handleConfirmBatch(
     );
   }
   const batch = validated.batchProposal;
+  let batchClaimed = false;
   const records: BinoSavedRecord[] = batch.items.map((item) => ({
     table: proposalTable(item.kind),
     id: item.idempotencyKey,
@@ -4110,6 +4120,10 @@ export async function handleConfirmBatch(
     // Viagem encerrada ou sumida ainda passa pelo RPC: se o lote
     // inteiro já tinha entrado, a repetição recupera o resultado;
     // se faltava item, o RPC recusa sem gravar nada.
+    if (!superseded && !(await claimCanonicalCard(userId, batch.idempotencyKey, batch.version))) {
+      return staleCardResponse("lancamento");
+    }
+    batchClaimed = !superseded;
     const inserted = await postgrest("rpc/bino_confirm_batch", token, {
       method: "POST",
       body: {
@@ -4136,6 +4150,7 @@ export async function handleConfirmBatch(
       return jsonResponse({ ok: true, records, alreadySaved: true });
     }
     if (outcome === "trip_not_found") {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -4146,6 +4161,7 @@ export async function handleConfirmBatch(
       );
     }
     if (outcome === "trip_closed") {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -4161,6 +4177,7 @@ export async function handleConfirmBatch(
       (typeof data?.message === "string" &&
         data.message.includes("conflito_lancamento"))
     ) {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       return jsonResponse(
         {
           ok: false,
@@ -4176,6 +4193,7 @@ export async function handleConfirmBatch(
       inserted.status < 200 || inserted.status >= 300 ||
       outcome !== "inserted"
     ) {
+      if (batchClaimed) await releaseCanonicalCardClaim(userId, batch.idempotencyKey);
       logBino({
         user_id: userId,
         decision: "error",
@@ -8399,6 +8417,65 @@ export async function canonicalCardState(
   return proposalPayloadVersion(pending.payload) === version
     ? "current"
     : "stale";
+}
+
+
+/**
+ * Reivindicação atômica do cartão antes de gravar: o resolve
+ * condicional (só sai de pending uma vez) serializa confirmar e
+ * cancelar. Quem reivindica grava; cancelamento que chega depois
+ * falha honesto, e confirmação depois do cancelamento não grava.
+ * Sem linha canônica, o fluxo determinístico antigo continua.
+ */
+async function claimCanonicalCard(
+  userId: string,
+  idempotencyKey: string,
+  version = 1,
+): Promise<boolean> {
+  const db = canonicalDb();
+  if (!db) return true;
+  const pending = await getPendingActionByIdempotencyKey(db, userId, idempotencyKey);
+  if (!pending) return true;
+  if (pending.status === "confirmed") return true;
+  if (pending.status !== "pending") return false;
+  if (pending.expires_at && new Date(pending.expires_at).getTime() <= Date.now()) return false;
+  if (proposalPayloadVersion(pending.payload) !== version) return false;
+  try {
+    await resolvePendingAction(db, userId, pending.id, "confirmed", {
+      claim: true,
+      version,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function releaseCanonicalCardClaim(
+  userId: string,
+  idempotencyKey: string,
+): Promise<void> {
+  const db = canonicalDb();
+  if (!db) return;
+  try {
+    await db.from("bino_pending_actions").update({
+      status: "pending",
+      result: null,
+      resolved_at: null,
+      updated_at: new Date().toISOString(),
+    }).eq("user_id", userId)
+      .eq("idempotency_key", idempotencyKey)
+      .eq("status", "confirmed")
+      .filter("result->>claim", "eq", "true")
+      .select("id");
+  } catch (error) {
+    logBino({
+      user_id: userId,
+      decision: "error",
+      reason: "cartao_claim_devolucao_falhou",
+      error: error instanceof Error ? error.name : "unknown",
+    });
+  }
 }
 
 export function staleCardResponse(kind: "lancamento" | "viagem" | "fechar_viagem") {

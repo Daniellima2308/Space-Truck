@@ -123,9 +123,10 @@ Deno.serve(async(req)=>{
     if(evErr?.code==="23505"){
       const {data:ev}=await db.from("whatsapp_events").select("status,created_at").eq("message_id",msg.id).maybeSingle();
       if(ev?.status==="done")continue;
-      if(ev?.status==="processing"&&Date.now()-new Date(ev.created_at).getTime()<120000)continue;
+      if(!ev)continue;
+      if(ev.status==="processing"&&Date.now()-new Date(ev.created_at).getTime()<120000)continue;
       const {data:claimed}=await db.from("whatsapp_events").update({status:"processing",created_at:new Date().toISOString()})
-        .eq("message_id",msg.id).eq("status",ev!.status).eq("created_at",ev!.created_at).select("message_id");
+        .eq("message_id",msg.id).eq("status",ev.status).eq("created_at",ev.created_at).select("message_id");
       if(!claimed?.length)continue;
     } else if(evErr){ return new Response("event store failed",{status:500}); }
     try{ await processMessage(db,msg,hash); }
@@ -220,10 +221,13 @@ async function cancellationGate(db:Db,msg:WhatsAppInbound,ctx:WhatsAppContext|nu
       if(pending&&ctx)await confirmPending(db,msg,ctx,pending);
       return {handled:true};
     case "cancel-current":
-    case "cancel-typed":
-      await clearPendingAtomic(db,msg,ctx);
-      await send(msg.from,"Cancelado. Nada foi salvo.");
+    case "cancel-typed": {
+      const cleared=await clearPendingAtomic(db,msg,ctx);
+      await send(msg.from,cleared
+        ?"Cancelado. Nada foi salvo."
+        :"O pendente mudou agora há pouco, então não limpei o cartão novo. Confira o cartão atual e responda CANCELAR se quiser descartar.");
       return {handled:true};
+    }
     case "stale-button":
       if(decision.clearExpired)await clearPendingAtomic(db,msg,ctx).catch(()=>false);
       await send(msg.from,pendingValid
