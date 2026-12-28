@@ -11,3 +11,4 @@ export * from "./orchestrator.ts";
 export * from "./tools.ts";
 export * from "./router.ts";
 export * from "./kb.ts";
+export * from "./webSearch.ts";

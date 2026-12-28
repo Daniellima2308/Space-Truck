@@ -6,6 +6,11 @@ import {
   type BinoRole,
   SYSTEM_PROMPTS,
 } from "./persona.ts";
+import {
+  BINO_WEB_SEARCH_TIMEOUT_MS,
+  groundingSources,
+  type WebSearchSource,
+} from "./webSearch.ts";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite";
 // Modelo padrão do Groq. O ID inclui o prefixo "openai/" — é o ID que o
@@ -45,6 +50,8 @@ export interface BrainResult {
   /** Provedores tentados, na ordem (para o log — nunca vai para o usuário). */
   attempts?: string[];
   usage?: { inputTokens?: number; outputTokens?: number };
+  /** Fontes do groundingMetadata (busca web), nunca do texto do modelo. */
+  groundingSources?: WebSearchSource[];
 }
 
 // ---------------------------------------------------------------------------
@@ -242,6 +249,97 @@ async function callGemini(
 
   if (!text) return { ok: false, provider: "gemini", model: config.model };
   return { ok: true, text, provider: "gemini", model: config.model, usage: geminiUsage(data) };
+}
+
+/**
+ * Busca web sob demanda (PR 4.2): Gemini com a ferramenta
+ * google_search, sem histórico e sem contexto — só o prompt técnico
+ * já sanitizado. Sucesso exige texto E fontes no groundingMetadata;
+ * sem grounding, 403/429 ou timeout, devolve falha tratável para o
+ * orquestrador cair na biblioteca com aviso, sem inventar e sem
+ * debitar o subteto. Nenhuma reserva entra nesta rota.
+ */
+export async function callGeminiWebSearch(
+  prompt: string,
+): Promise<BrainResult> {
+  const config = getProviderConfigs().find((provider) =>
+    provider.name === "gemini"
+  );
+  if (!config?.apiKey) {
+    return { ok: false, provider: "gemini", status: 503, attempts: [] };
+  }
+  const url =
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config.model)}:generateContent`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": config.apiKey,
+      },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: SYSTEM_PROMPTS.chat }] },
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        tools: [{ google_search: {} }],
+        generationConfig: {
+          temperature: BRAIN_TEMPERATURE.chat,
+          maxOutputTokens: 500,
+        },
+      }),
+      signal: AbortSignal.timeout(BINO_WEB_SEARCH_TIMEOUT_MS),
+    });
+  } catch {
+    // Timeout ou rede: fallback da biblioteca, nunca 5xx para o motorista.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: config.model,
+      attempts: ["gemini"],
+    };
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: config.model,
+      status: response.status,
+      attempts: ["gemini"],
+    };
+  }
+  let data: unknown;
+  try {
+    data = await response.json();
+  } catch {
+    return {
+      ok: false,
+      provider: "gemini",
+      model: config.model,
+      status: 503,
+      attempts: ["gemini"],
+    };
+  }
+  const text = geminiResponseText(data);
+  const sources = groundingSources(data);
+  if (!text || sources.length === 0) {
+    // Resposta sem grounding não é busca: não debita e não cita fonte.
+    return {
+      ok: false,
+      provider: "gemini",
+      model: config.model,
+      attempts: ["gemini"],
+      usage: geminiUsage(data),
+    };
+  }
+  return {
+    ok: true,
+    text,
+    provider: "gemini",
+    model: config.model,
+    attempts: ["gemini"],
+    usage: geminiUsage(data),
+    groundingSources: sources,
+  };
 }
 
 async function callGroq(

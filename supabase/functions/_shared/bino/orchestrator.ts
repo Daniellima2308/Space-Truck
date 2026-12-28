@@ -19,6 +19,11 @@ import type {
 } from "./conversation.ts";
 import { buildTechnicalPrompt, type BinoKbDoc } from "./kb.ts";
 import {
+  decideWebSearch,
+  sanitizeWebQuery,
+  type WebSearchSource,
+} from "./webSearch.ts";
+import {
   BINO_BATCH_MAX_ITEMS,
   type BinoStructuredSimulation,
 } from "./tools.ts";
@@ -82,6 +87,7 @@ export interface BinoModelResult {
   reasonCode?: string;
   attempts?: string[];
   usage?: BinoModelUsage;
+  groundingSources?: WebSearchSource[];
 }
 
 export interface OrchestratorTurnInput {
@@ -550,13 +556,25 @@ export async function runOrchestratorTurn(
   };
 }
 
+export interface TechnicalWebSearchDeps {
+  /** Kill-switch já resolvido por quem chama (ambiente ou override). */
+  enabled: boolean;
+  reserve: () => Promise<{ allowed: boolean }>;
+  commit: () => Promise<void>;
+  release: () => Promise<void>;
+  callWebModel: (prompt: string) => Promise<BinoModelResult>;
+}
+
 export interface TechnicalTurnInput {
   channel: BinoChannel;
   mediaKind: BinoMediaKind;
   usageMediaKind?: BinoMediaKind;
   message: string;
   docs: BinoKbDoc[];
+  /** Cobertura forte da biblioteca; sem isso, busca pode entrar. */
+  kbSufficient?: boolean;
   eventKey: string;
+  webSearch?: TechnicalWebSearchDeps;
 }
 
 export type TechnicalTurnResult =
@@ -564,6 +582,8 @@ export type TechnicalTurnResult =
     ok: true;
     reply: string;
     kbSlugs: string[];
+    webSearchStatus?: "sucesso" | "fallback" | "limite" | null;
+    webSources?: WebSearchSource[];
     provider?: string;
     model?: string;
     attempts?: string[];
@@ -601,10 +621,79 @@ export async function runTechnicalTurn(
     };
   }
   const kbSlugs = input.docs.map((doc) => doc.slug).slice(0, 3);
-  const model = await deps.callModel(
-    buildTechnicalPrompt({ message: input.message, docs: input.docs }),
-    [],
-  );
+
+  // Busca web (PR 4.2): só nesta rota, com kill-switch, reserva
+  // atômica do subteto e consulta sanitizada. Falha, limite ou
+  // grounding vazio caem na biblioteca com aviso, sem debitar e sem
+  // inventar dado atual. Ficha forte sem atualidade nem tenta.
+  const web = input.webSearch;
+  const decision = decideWebSearch({
+    message: input.message,
+    kbSufficient: input.kbSufficient ?? input.docs.length > 0,
+    enabled: web?.enabled ?? false,
+  });
+  let model: BinoModelResult | null = null;
+  let webSearchStatus: "sucesso" | "fallback" | "limite" | null = null;
+  let webSources: WebSearchSource[] = [];
+  // Uso da chamada de busca que caiu em fallback: os tokens foram
+  // consumidos de verdade e entram na telemetria somados aos da
+  // chamada seguinte, sem desaparecer do custo.
+  let discardedWebUsage: BinoModelResult["usage"];
+  if (web && decision.shouldSearch) {
+    let reserved = false;
+    try {
+      reserved = (await web.reserve()).allowed;
+    } catch {
+      reserved = false;
+    }
+    if (!reserved) {
+      webSearchStatus = "limite";
+    } else {
+      const prompt = buildTechnicalPrompt({
+        message: sanitizeWebQuery(input.message),
+        docs: input.docs,
+        webSearch: true,
+      });
+      let webModel: BinoModelResult;
+      try {
+        webModel = await web.callWebModel(prompt);
+      } catch {
+        webModel = { ok: false, provider: "gemini" };
+      }
+      if (
+        webModel.ok && webModel.text?.trim() &&
+        (webModel.groundingSources?.length ?? 0) > 0
+      ) {
+        model = webModel;
+        webSources = (webModel.groundingSources ?? []).slice(0, 3);
+        webSearchStatus = "sucesso";
+        try {
+          await web.commit();
+        } catch {
+          // A reserva já segurou a vaga; falha ao confirmar não
+          // derruba a resposta nem libera busca extra.
+        }
+      } else {
+        webSearchStatus = "fallback";
+        discardedWebUsage = webModel.usage;
+        try {
+          await web.release();
+        } catch {
+          // Estorno é best effort; a vaga volta no dia seguinte.
+        }
+      }
+    }
+  }
+  if (!model) {
+    model = await deps.callModel(
+      buildTechnicalPrompt({
+        message: input.message,
+        docs: input.docs,
+        webSearchUnavailable: webSearchStatus !== null,
+      }),
+      [],
+    );
+  }
   try {
     await deps.recordUsage({
       eventKey: input.eventKey,
@@ -612,17 +701,27 @@ export async function runTechnicalTurn(
       mediaKind: input.usageMediaKind ?? input.mediaKind,
       provider: model.provider ?? null,
       model: model.model ?? null,
-      inputTokens: model.usage?.inputTokens ?? 0,
-      outputTokens: model.usage?.outputTokens ?? 0,
+      inputTokens: (model.usage?.inputTokens ?? 0) +
+        (discardedWebUsage?.inputTokens ?? 0),
+      outputTokens: (model.usage?.outputTokens ?? 0) +
+        (discardedWebUsage?.outputTokens ?? 0),
       estimatedCostMicroUsd: estimateAiCostMicroUsd({
         provider: model.provider,
         model: model.model,
         mediaKind: input.usageMediaKind ?? input.mediaKind,
         inputTokens: model.usage?.inputTokens,
         outputTokens: model.usage?.outputTokens,
+      }) + estimateAiCostMicroUsd({
+        provider: "gemini",
+        mediaKind: input.usageMediaKind ?? input.mediaKind,
+        inputTokens: discardedWebUsage?.inputTokens,
+        outputTokens: discardedWebUsage?.outputTokens,
       }),
       route: "tecnica",
       kbSlugs,
+      webSearch: webSearchStatus === "sucesso",
+      webSearchStatus,
+      webSources: webSources.map((source) => source.domain),
     });
   } catch {
     // Telemetria é best effort, igual ao turno financeiro.
@@ -640,7 +739,7 @@ export async function runTechnicalTurn(
       attempts: model.attempts,
     };
   }
-  const reply = enforceBinoCopy(
+  let reply = enforceBinoCopy(
     sanitizeText(removeTrailingClosingPhrase(model.text)).text.trim(),
   );
   if (!reply) {
@@ -655,10 +754,27 @@ export async function runTechnicalTurn(
       attempts: model.attempts,
     };
   }
+  if (webSearchStatus === "fallback" || webSearchStatus === "limite") {
+    // Aviso determinístico dentro do último bloco: a busca ao vivo
+    // não respondeu ou o subteto acabou, e a resposta é só biblioteca.
+    if (!/ao vivo/i.test(reply)) {
+      reply +=
+        " Não consegui consultar a fonte ao vivo agora, então respondi só com a biblioteca técnica.";
+    }
+  }
+  if (webSearchStatus === "sucesso" && webSources.length > 0) {
+    // Fontes só do groundingMetadata, título e domínio, no máximo 3.
+    const fontes = webSources
+      .map((source) => `${source.title} (${source.domain})`)
+      .join("; ");
+    reply += "\n\nFontes: " + fontes + ".";
+  }
   return {
     ok: true,
     reply,
     kbSlugs,
+    webSearchStatus,
+    webSources,
     provider: model.provider,
     model: model.model,
     attempts: model.attempts,

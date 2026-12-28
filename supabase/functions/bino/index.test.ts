@@ -817,6 +817,7 @@ type FetchHandler = (call: CapturedCall) => Response | Error;
 
 const FALLBACK_ENV_KEYS = [
   "BINO_DAILY_LIMIT_CHAT",
+  "BINO_WEB_SEARCH_ENABLED",
   "GEMINI_API_KEY",
   "GROQ_API_KEY",
   "OPENROUTER_API_KEY",
@@ -9395,4 +9396,241 @@ Deno.test("motor1: resposta de lote e abrir viagem vetam a rota técnica", async
       restoreEnv();
     }
   }
+});
+
+
+// ---------------------------------------------------------------------------
+// Motor 1 PR 4.2: busca web sob demanda só na rota técnica
+// ---------------------------------------------------------------------------
+
+function geminiGroundingOk(text: string): Response {
+  return new Response(
+    JSON.stringify({
+      candidates: [{
+        content: { parts: [{ text }] },
+        groundingMetadata: {
+          groundingChunks: [
+            { web: { uri: "https://www.gov.br/antt", title: "ANTT oficial" } },
+          ],
+          webSearchQueries: ["multa tacografo valor atual"],
+        },
+      }],
+      usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40 },
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } },
+  );
+}
+
+const KB_ARLA_ROW = {
+  slug: "arla-32",
+  tema: "Arla 32 e luz no painel",
+  body: "Luz do Arla acesa pede conferir nível e qualidade do produto.",
+  tags: ["arla", "painel"],
+  fonte: "Biblioteca técnica Space-Truck v1",
+  versao: 1,
+  vigencia_inicio: "2026-12-27",
+  vigencia_fim: null,
+};
+
+async function motor1WebScenario(input: {
+  text: string;
+  enabled: boolean;
+  reserveAllowed?: boolean;
+  webStatus?: number;
+  webNoSources?: boolean;
+  pending?: boolean;
+}) {
+  resetRateLimits();
+  const restoreEnv = setFallbackEnv({
+    ...FALLBACK_KEYS,
+    ...(input.enabled ? { BINO_WEB_SEARCH_ENABLED: "true" } : {}),
+  });
+  const restoreSupabase = setSupabaseEnv();
+  const restoreService = setServiceEnv();
+  const { calls, restore } = stubFetch({
+    ...canonicalHandlers(CLOSE_USER, {
+      ...(input.pending
+        ? {
+          "bino_pending_actions": () =>
+            jsonOk({
+              id: "99999999-9999-4999-8999-999999999999",
+              user_id: CLOSE_USER,
+              conversation_id: CLOSE_CONVERSATION,
+              channel: "app",
+              action_type: "montar_lancamento",
+              status: "pending",
+              idempotency_key: CLOSE_KEY,
+              payload: {},
+              attachment_id: null,
+              expires_at: "2999-01-01T00:00:00.000Z",
+              created_at: "2026-12-27T12:00:00.000Z",
+            }),
+          ...semDadosHandlers(),
+          "profiles?": () => jsonOk([]),
+        }
+        : {}),
+      "bino_kb_docs": () => jsonOk([KB_ARLA_ROW]),
+      "rpc/bino_reserve_web_search": () =>
+        jsonOk([{
+          allowed: input.reserveAllowed ?? true,
+          web_search_turns: 1,
+          usage_date: "2026-12-28",
+        }]),
+      "rpc/bino_commit_web_search": () => jsonOk(true),
+      "rpc/bino_release_web_search": () => jsonOk(true),
+      "rpc/bino_record_usage": () =>
+        jsonOk("00000000-0000-4000-8000-000000000010"),
+      "generativelanguage.googleapis.com": (call) => {
+        const tools = (call.body as { tools?: unknown }).tools;
+        if (tools) {
+          if (input.webNoSources) {
+            return new Response(JSON.stringify({
+              candidates: [{ content: { parts: [{ text: "sem fonte" }] } }],
+              usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 40 },
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
+          return input.webStatus
+            ? httpError(input.webStatus)
+            : geminiGroundingOk(
+              "Bloco 1: o valor vigente está na norma atual. Bloco 2: confira o enquadramento no auto. Bloco 3: confirme na fonte oficial antes de pagar.",
+            );
+        }
+        return geminiOk(
+          input.pending
+            ? '{"reply":"Estou aqui com você nessa.","intent":{"kind":"conversa","launch":null,"launches":[],"simulation":null,"question":null}}'
+            : "Bloco 1: confira o nível do Arla. Bloco 2: complete com produto certificado. Bloco 3: se a luz seguir acesa, procure oficina com scanner.",
+        );
+      },
+    }),
+  });
+  try {
+    const response = await handleRequest(binoChatRequest(CLOSE_USER, {
+      role: "chat",
+      text: input.text,
+      history: [],
+    }));
+    const body = await response.json() as Record<string, unknown>;
+    return { response, body, calls };
+  } finally {
+    restore();
+    restoreService();
+    restoreSupabase();
+    restoreEnv();
+  }
+}
+
+Deno.test("motor1 web: dado vivo com kill-switch ligado busca, cita fonte do metadata e debita no sucesso", async () => {
+  const { response, body, calls } = await motor1WebScenario({
+    text: "estava em -29.9004, -50.2221, qual o valor atual da multa do tacografo?",
+    enabled: true,
+  });
+  assertEquals(response.status, 200);
+  assert(String(body.reply).includes("Fontes: ANTT oficial (gov.br)"));
+  const webCall = calls.find((call) =>
+    call.url.includes("generativelanguage") &&
+    (call.body as { tools?: unknown }).tools
+  );
+  assert(webCall, "chamada com google_search");
+  const promptText = JSON.stringify(webCall.body);
+  assert(promptText.includes("google_search"));
+  // Consulta sanitizada: coordenada não sai, contexto financeiro também não.
+  assert(!promptText.includes("-29.9004"));
+  assert(!promptText.includes("viagem aberta"));
+  assert(calls.some((call) => call.url.includes("rpc/bino_reserve_web_search")));
+  assert(calls.some((call) => call.url.includes("rpc/bino_commit_web_search")));
+  assert(!calls.some((call) => call.url.includes("rpc/bino_release_web_search")));
+  const usage = calls.find((call) => call.url.includes("rpc/bino_record_usage"));
+  assertEquals(usage?.body.p_web_search, true);
+  assertEquals(usage?.body.p_web_search_status, "sucesso");
+  assertEquals(usage?.body.p_web_sources, ["gov.br"]);
+});
+
+Deno.test("motor1 web: kill-switch desligado por padrão nunca busca", async () => {
+  const { response, calls } = await motor1WebScenario({
+    text: "qual o valor atual da multa do tacografo?",
+    enabled: false,
+  });
+  assertEquals(response.status, 200);
+  assert(!calls.some((call) => call.url.includes("bino_reserve_web_search")));
+  assert(
+    !calls.some((call) =>
+      JSON.stringify(call.body).includes("google_search")
+    ),
+  );
+  const usage = calls.find((call) => call.url.includes("rpc/bino_record_usage"));
+  assertEquals(usage?.body.p_web_search, false);
+  assertEquals(usage?.body.p_web_search_status, null);
+});
+
+Deno.test("motor1 web: ficha forte sem dado vivo fica só na biblioteca mesmo ligada", async () => {
+  const { response, calls } = await motor1WebScenario({
+    text: "O que significa a luz do arla acesa no painel?",
+    enabled: true,
+  });
+  assertEquals(response.status, 200);
+  assert(!calls.some((call) => call.url.includes("bino_reserve_web_search")));
+});
+
+Deno.test("motor1 web: 403 do grounding cai na biblioteca com aviso, sem debitar e sem 5xx", async () => {
+  const { response, body, calls } = await motor1WebScenario({
+    text: "qual o valor atual da multa do tacografo?",
+    enabled: true,
+    webStatus: 403,
+  });
+  assertEquals(response.status, 200);
+  assert(String(body.reply).includes("ao vivo"));
+  assert(calls.some((call) => call.url.includes("rpc/bino_release_web_search")));
+  assert(!calls.some((call) => call.url.includes("rpc/bino_commit_web_search")));
+  const usage = calls.find((call) => call.url.includes("rpc/bino_record_usage"));
+  assertEquals(usage?.body.p_web_search, false);
+  assertEquals(usage?.body.p_web_search_status, "fallback");
+});
+
+Deno.test("motor1 web: subteto cheio responde pela biblioteca com aviso, sem chamar a busca", async () => {
+  const { response, body, calls } = await motor1WebScenario({
+    text: "qual o valor atual da multa do tacografo?",
+    enabled: true,
+    reserveAllowed: false,
+  });
+  assertEquals(response.status, 200);
+  assert(String(body.reply).includes("ao vivo"));
+  assert(
+    !calls.some((call) =>
+      JSON.stringify(call.body).includes("google_search")
+    ),
+  );
+  const usage = calls.find((call) => call.url.includes("rpc/bino_record_usage"));
+  assertEquals(usage?.body.p_web_search_status, "limite");
+});
+
+Deno.test("motor1 web: proposta pendente veta técnica e busca mesmo ligada", async () => {
+  const { response, calls } = await motor1WebScenario({
+    text: "qual o valor atual da multa do tacografo?",
+    enabled: true,
+    pending: true,
+  });
+  assertEquals(response.status, 200);
+  assertEquals(
+    calls.filter((call) => call.url.includes("bino_kb_docs")).length,
+    0,
+  );
+  assert(!calls.some((call) => call.url.includes("bino_reserve_web_search")));
+  assert(
+    !calls.some((call) =>
+      JSON.stringify(call.body).includes("google_search")
+    ),
+  );
+});
+
+Deno.test("motor1 web: fallback sem fontes preserva tokens da chamada de busca", async () => {
+  const { response, calls } = await motor1WebScenario({
+    text: "qual o valor atual da multa do tacografo?",
+    enabled: true,
+    webNoSources: true,
+  });
+  assertEquals(response.status, 200);
+  const usage = calls.find((call) => call.url.includes("rpc/bino_record_usage"));
+  assertEquals(usage?.body.p_web_search_status, "fallback");
+  assertEquals(usage?.body.p_input_tokens, 100);
+  assertEquals(usage?.body.p_output_tokens, 40);
 });

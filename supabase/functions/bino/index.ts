@@ -167,7 +167,12 @@ import {
   runOrchestratorTurn,
   runTechnicalTurn,
   routeBinoTurn,
-  fetchKbDocs,
+  fetchKbCoverage,
+  isWebSearchEnabled,
+  callGeminiWebSearch,
+  reserveWebSearch,
+  commitWebSearch,
+  releaseWebSearch,
   uploadTemporaryAttachment,
   BINO_ESTILO_PX,
   BINO_PERSONA_BASE,
@@ -9653,11 +9658,13 @@ export async function handleRequest(req: Request): Promise<Response> {
         isCloseTripIntent(sanitized.text),
     });
     if (routeDecision.route === "tecnica") {
-      const docs = await fetchKbDocs(
+      const coverage = await fetchKbCoverage(
         canonical.db,
         sanitized.text,
         todaySaoPaulo(),
       );
+      const docs = coverage.docs;
+      const webEventKey = `${turnEventKey}:tecnica:web`;
       const technical = await runTechnicalTurn(
         {
           channel: "app",
@@ -9665,7 +9672,26 @@ export async function handleRequest(req: Request): Promise<Response> {
           usageMediaKind: "text",
           message: sanitized.text,
           docs,
+          kbSufficient: coverage.sufficient,
           eventKey: `${turnEventKey}:tecnica`,
+          // Busca web (PR 4.2): kill-switch nasce desligado; só a
+          // rota técnica chega aqui, com consulta sanitizada e
+          // subteto atômico. Sem contexto, histórico ou perfil.
+          webSearch: {
+            enabled: isWebSearchEnabled(
+              Deno.env.get("BINO_WEB_SEARCH_ENABLED"),
+            ),
+            reserve: async () =>
+              await reserveWebSearch(canonical.db, userId, webEventKey),
+            commit: async () => {
+              await commitWebSearch(canonical.db, userId, webEventKey);
+            },
+            release: async () => {
+              await releaseWebSearch(canonical.db, userId, webEventKey);
+            },
+            callWebModel: async (modelPrompt) =>
+              await callGeminiWebSearch(modelPrompt),
+          },
         },
         {
           // Áudio já consumiu o turno na transcrição; texto consome
@@ -9714,6 +9740,10 @@ export async function handleRequest(req: Request): Promise<Response> {
         decision: "allow",
         route: "tecnica",
         kb_slugs: technical.kbSlugs,
+        web_search_status: technical.webSearchStatus ?? null,
+        web_sources: (technical.webSources ?? []).map((source) =>
+          source.domain
+        ),
         provider: technical.provider ?? null,
         model: technical.model ?? null,
       });

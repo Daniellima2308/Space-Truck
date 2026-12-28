@@ -23,6 +23,8 @@ export type BinoMediaKind = "text" | "audio" | "image";
 export const BINO_DAILY_TURN_LIMIT = 40;
 export const BINO_DAILY_AUDIO_LIMIT = 8;
 export const BINO_DAILY_IMAGE_LIMIT = 5;
+// Subteto de busca web dentro do teto de 40 turnos (PR 4.2).
+export const BINO_DAILY_WEB_SEARCH_LIMIT = 6;
 
 // Validade curta da proposta pendente e do anexo temporário.
 export const BINO_PENDING_TTL_MINUTES = 30;
@@ -760,6 +762,67 @@ export async function refundAiTurn(
   unwrap(result, "estornar turno de IA");
 }
 
+export interface WebSearchAllowance {
+  allowed: boolean;
+  webSearchTurns: number;
+  usageDate: string;
+}
+
+/**
+ * Reserva atômica de uma busca web no subteto diário: segura a vaga
+ * antes da chamada externa para chamadas paralelas não furarem o
+ * teto. A reserva é idempotente pela chave do evento. Se o grounding
+ * falhar, releaseWebSearch devolve a vaga: débito só no sucesso.
+ */
+export async function reserveWebSearch(
+  db: BinoDb,
+  userId: string,
+  eventKey: string,
+): Promise<WebSearchAllowance> {
+  assertValidatedUserId(userId);
+  const result = await db.rpc("bino_reserve_web_search", {
+    p_user_id: userId,
+    p_event_key: eventKey,
+    p_limit: BINO_DAILY_WEB_SEARCH_LIMIT,
+  });
+  const data = unwrap(result, "reservar busca web");
+  const row = (Array.isArray(data) ? data[0] : data) as
+    | Record<string, unknown>
+    | undefined;
+  if (!row) throw new Error("contador de busca web não respondeu");
+  return {
+    allowed: row.allowed === true,
+    webSearchTurns: Number(row.web_search_turns ?? 0),
+    usageDate: String(row.usage_date ?? ""),
+  };
+}
+
+export async function commitWebSearch(
+  db: BinoDb,
+  userId: string,
+  eventKey: string,
+): Promise<void> {
+  assertValidatedUserId(userId);
+  const result = await db.rpc("bino_commit_web_search", {
+    p_user_id: userId,
+    p_event_key: eventKey,
+  });
+  unwrap(result, "confirmar busca web");
+}
+
+export async function releaseWebSearch(
+  db: BinoDb,
+  userId: string,
+  eventKey: string,
+): Promise<void> {
+  assertValidatedUserId(userId);
+  const result = await db.rpc("bino_release_web_search", {
+    p_user_id: userId,
+    p_event_key: eventKey,
+  });
+  unwrap(result, "devolver busca web");
+}
+
 export interface RecordAiUsageInput {
   // Chave única do evento: repetição após resposta perdida não duplica
   // custo nem contador.
@@ -774,6 +837,11 @@ export interface RecordAiUsageInput {
   // Rota do porteiro do Motor 1 e fichas usadas na rota técnica.
   route?: "financeira" | "tecnica" | null;
   kbSlugs?: string[];
+  // Busca web da rota técnica: sucesso, fallback ou limite, com os
+  // domínios das fontes do groundingMetadata. Sem texto da consulta.
+  webSearch?: boolean;
+  webSearchStatus?: "sucesso" | "fallback" | "limite" | null;
+  webSources?: string[];
 }
 
 export async function recordAiUsage(
@@ -799,6 +867,9 @@ export async function recordAiUsage(
     p_event_key: input.eventKey,
     p_route: input.route ?? null,
     p_kb_slugs: (input.kbSlugs ?? []).slice(0, 3),
+    p_web_search: input.webSearch ?? false,
+    p_web_search_status: input.webSearchStatus ?? null,
+    p_web_sources: (input.webSources ?? []).slice(0, 3),
   });
   unwrap(result, "registrar uso de IA");
 }
