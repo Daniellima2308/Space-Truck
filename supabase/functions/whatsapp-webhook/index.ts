@@ -122,8 +122,8 @@ Deno.serve(async(req)=>{
     const {error:evErr}=await db.from("whatsapp_events").insert({message_id:msg.id,phone_hash:hash});
     if(evErr?.code==="23505"){
       const {data:ev}=await db.from("whatsapp_events").select("status,created_at").eq("message_id",msg.id).maybeSingle();
-      if(ev?.status==="done")return new Response("ok",{status:200});
-      if(ev?.status==="processing"&&Date.now()-new Date(ev.created_at).getTime()<120000)return new Response("ok",{status:200});
+      if(ev?.status==="done")continue;
+      if(ev?.status==="processing"&&Date.now()-new Date(ev.created_at).getTime()<120000)continue;
       const {data:claimed}=await db.from("whatsapp_events").update({status:"processing",created_at:new Date().toISOString()})
         .eq("message_id",msg.id).eq("status",ev!.status).eq("created_at",ev!.created_at).select("message_id");
       if(!claimed?.length)continue;

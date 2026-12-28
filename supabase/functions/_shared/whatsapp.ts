@@ -342,6 +342,7 @@ export function whatsappCancellationDecision(
           : "cancel-current",
       };
     }
+    if (!hasState && !linkedCommand) return { kind: "none" };
     return {
       kind: "stale-button",
       // Só limpa vencido quando nenhum estado válido coexiste:
@@ -364,7 +365,13 @@ export function whatsappCancellationDecision(
       ? { kind: "bypass-collection" }
       : { kind: "none" };
   }
-  if (kind === "negated") return { kind: "preserve-negated" };
+  if (kind === "negated") {
+    // Sem vínculo e sem pendência, cai no fluxo do visitante e no
+    // teto diário dele: repetir "não cancela" não fura o limite.
+    return hasState || linkedCommand
+      ? { kind: "preserve-negated" }
+      : { kind: "none" };
+  }
   if (kind === "withdrawal" && (hasState || linkedCommand)) {
     if (msg.type === "image" && !hasState) return { kind: "none" };
     return { kind: "clear-all" };

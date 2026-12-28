@@ -160,6 +160,11 @@ Deno.test("5.0 WhatsApp: vencido coexistindo com válido não é limpo por botã
   if(bothExpired.kind==="stale-button")assertEquals(bothExpired.clearExpired,true);
   assertEquals(whatsappCancellationDecision(text("não cancela"),
     {pending:null,pendingValid:false,ambiguous:null,ambiguousValid:false},true).kind,"preserve-negated");
+  // Visitante sem vínculo e sem pendência cai no teto diário dele.
+  assertEquals(whatsappCancellationDecision(text("não cancela"),
+    {pending:null,pendingValid:false,ambiguous:null,ambiguousValid:false},false).kind,"none");
+  assertEquals(whatsappCancellationDecision(button("cancelar"),
+    {pending:null,pendingValid:false,ambiguous:null,ambiguousValid:false},false).kind,"none");
 });
 
 Deno.test("5.0 WhatsApp: assinatura natural vai ao humano sem criar ambiguidade",()=>{

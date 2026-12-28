@@ -580,13 +580,18 @@ export function parseBinoProposal(raw: unknown): BinoProposal | undefined {
         .includes(data.fuelType)
     ? data.fuelType
     : undefined;
-  const version = data.version === undefined || data.version === null
-    ? undefined
-    : typeof data.version === "number" &&
-        Number.isSafeInteger(data.version) &&
-        data.version >= 1
-    ? data.version
-    : null;
+  let version: number | undefined | null;
+  if (data.version === undefined || data.version === null) {
+    version = undefined;
+  } else if (
+    typeof data.version === "number" &&
+    Number.isSafeInteger(data.version) &&
+    data.version >= 1
+  ) {
+    version = data.version;
+  } else {
+    version = null;
+  }
   if (version === null) return undefined;
   const stationLocation = parseBinoStationLocation(data.stationLocation);
   const origin = cleanProposalText(data.origin, 160);
@@ -861,13 +866,18 @@ export function parseBinoSkillProposal(
   if (!idempotencyKey || !BINO_PROPOSAL_UUID_PATTERN.test(idempotencyKey)) {
     return undefined;
   }
-  const version = data.version === undefined || data.version === null
-    ? undefined
-    : typeof data.version === "number" &&
-        Number.isSafeInteger(data.version) &&
-        data.version >= 1
-    ? data.version
-    : null;
+  let version: number | undefined | null;
+  if (data.version === undefined || data.version === null) {
+    version = undefined;
+  } else if (
+    typeof data.version === "number" &&
+    Number.isSafeInteger(data.version) &&
+    data.version >= 1
+  ) {
+    version = data.version;
+  } else {
+    version = null;
+  }
   if (version === null) return undefined;
   if (data.name === "abrir_viagem") {
     const vehicleId = cleanProposalText(data.vehicleId, 200);
