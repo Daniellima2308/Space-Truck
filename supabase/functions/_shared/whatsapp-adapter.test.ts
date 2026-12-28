@@ -4,7 +4,11 @@ import {
 } from "https://deno.land/std@0.168.0/testing/asserts.ts";
 import {
   canonicalCardButtons,
+  canonicalCardDetails,
   canonicalCardFromPayload,
+  canonicalMessageChunks,
+  canonicalReprocessTripIds,
+  canonicalTypedCommand,
   canonicalUndoButtons,
   decodeCanonicalButtonId,
   formatWhatsAppText,
@@ -27,15 +31,16 @@ Deno.test("lista fechada só aceita UUID válido e nunca abre sozinha", () => {
 });
 
 Deno.test("markdown vira formatação do WhatsApp sem HTML", () => {
+  const tag = "scr" + "ipt";
   const out = formatWhatsAppText(
-    "## Resumo\n**Frete** de R$ 5.400,00\nVeja [o site](https://spacetruckapp.com) e __confirme__.\n| Item | Valor |\n|---|---|\n| Diesel | R$ 300,00 |\n<script>alert(1)</script>",
+    `## Resumo\n**Frete** de R$ 5.400,00\nVeja [o site](https://spacetruckapp.com) e __confirme__.\n| Item | Valor |\n|---|---|\n| Diesel | R$ 300,00 |\n<${tag}>alert(1)</${tag}>`,
   );
   assert(out.includes("*Resumo*"));
   assert(out.includes("*Frete* de R$ 5.400,00"));
   assert(out.includes("o site: https://spacetruckapp.com"));
   assert(out.includes("Diesel · R$ 300,00"));
   assert(!out.includes("**"));
-  assert(!out.includes("<script>"));
+  assert(!out.includes("<" + tag + ">"));
 });
 
 Deno.test("cartão do payload gera botões com chave e versão dentro dos limites", () => {
@@ -106,4 +111,135 @@ Deno.test("desfazer único, lote e habilidade decodificam sem inventar registro"
   assertEquals(decodeCanonicalButtonId("confirmar"), null);
   assertEquals(decodeCanonicalButtonId("undo:profiles:" + KEY), null);
   assertEquals(decodeCanonicalButtonId(undefined), null);
+});
+
+Deno.test("HTML aninhado não se reconstrói depois da limpeza", () => {
+  const tag = "scr" + "ipt";
+  const out = formatWhatsAppText(`<scr<${tag}>ipt>alert(1)`);
+  assert(!out.includes("<" + tag));
+  assert(!out.includes("<"));
+});
+
+Deno.test("detalhes da proposta mostram valor, categoria, data e viagem", () => {
+  const details = canonicalCardDetails({
+    proposal: {
+      kind: "despesa",
+      value: 200,
+      categoryLabel: "Pedágio",
+      date: "2026-12-28",
+      tripLabel: "Osório para Curitiba",
+    },
+  });
+  assert(details?.includes("Pedágio"));
+  assert(details?.includes("200,00"));
+  assert(details?.includes("28/12/2026"));
+  assert(details?.includes("Osório para Curitiba"));
+  const fuel = canonicalCardDetails({
+    proposal: {
+      kind: "abastecimento",
+      value: 900,
+      station: "Posto da Serra",
+      liters: 150,
+      kmCurrent: 452000,
+      fullTank: true,
+      date: "2026-12-27",
+      tripLabel: "Viagem aberta",
+    },
+  });
+  assert(fuel?.includes("Posto da Serra"));
+  assert(fuel?.includes("150,00 litros"));
+  assert(fuel?.includes("tanque cheio"));
+});
+
+Deno.test("detalhes do lote e do fechamento listam tudo antes de confirmar", () => {
+  const batch = canonicalCardDetails({
+    batchProposal: {
+      tripLabel: "Osório para Curitiba",
+      items: [
+        { kind: "despesa", value: 200, categoryLabel: "Pedágio", date: "2026-12-28" },
+        { kind: "abastecimento", value: 900, station: "Posto", liters: 150, fullTank: false, date: "2026-12-28" },
+      ],
+    },
+  });
+  assert(batch?.includes("1. Despesa de Pedágio"));
+  assert(batch?.includes("2. Abastecimento"));
+  assert(batch?.includes("Total:"));
+  assert(batch?.includes("1.100,00"));
+  const close = canonicalCardDetails({
+    skillProposal: {
+      name: "fechar_viagem",
+      tripLabel: "Osório para Curitiba",
+      vehicleLabel: "Scania R450",
+      arrivalKm: 452300,
+      plannedFreights: [{ id: KEY, label: "Curitiba para São Paulo" }],
+    },
+  });
+  assert(close?.includes("Osório para Curitiba"));
+  assert(close?.includes("452.300"));
+  assert(close?.includes("Curitiba para São Paulo"));
+  assertEquals(canonicalCardDetails({ reply: "oi" }), null);
+});
+
+Deno.test("mensagem longa divide sem descartar trecho", () => {
+  const text = Array.from({ length: 80 }, (_, i) => `linha ${i} do resumo`)
+    .join("\n");
+  const chunks = canonicalMessageChunks(text, 300);
+  assert(chunks.length > 1);
+  for (const chunk of chunks) assert(chunk.length <= 300);
+  assertEquals(chunks.join("\n"), text);
+  const word = "x".repeat(700);
+  assertEquals(canonicalMessageChunks(word, 300).join(""), word);
+});
+
+Deno.test("comando digitado só age na palavra explícita", () => {
+  assertEquals(canonicalTypedCommand("CONFIRMAR"), "confirm");
+  assertEquals(canonicalTypedCommand("pode lançar"), "confirm");
+  assertEquals(canonicalTypedCommand("Cancelar."), "cancel");
+  assertEquals(canonicalTypedCommand("DESFAZER"), "undo");
+  assertEquals(canonicalTypedCommand("sim"), null);
+  assertEquals(canonicalTypedCommand("não"), null);
+  assertEquals(canonicalTypedCommand("confirma o frete de amanhã?"), null);
+});
+
+Deno.test("reprocesso espelha o app no confirmar e no desfazer lote", () => {
+  assertEquals(
+    canonicalReprocessTripIds({
+      action: "confirm",
+      cardPayload: { kind: "abastecimento", tripId: KEY },
+      resultPayload: { ok: true },
+    }),
+    [KEY],
+  );
+  assertEquals(
+    canonicalReprocessTripIds({
+      action: "confirm",
+      cardPayload: { kind: "despesa", tripId: KEY },
+      resultPayload: { ok: true },
+    }),
+    [],
+  );
+  assertEquals(
+    canonicalReprocessTripIds({
+      action: "confirm",
+      cardPayload: { kind: "abastecimento", tripId: KEY },
+      resultPayload: { ok: false },
+    }),
+    [],
+  );
+  assertEquals(
+    canonicalReprocessTripIds({
+      action: "undobatch",
+      cardPayload: { tripId: KEY, items: [{ kind: "despesa" }] },
+      resultPayload: { ok: true, needsReprocess: true, tripIds: [OTHER] },
+    }),
+    [OTHER],
+  );
+  assertEquals(
+    canonicalReprocessTripIds({
+      action: "undobatch",
+      cardPayload: { tripId: KEY, items: [{ kind: "frete" }] },
+      resultPayload: { ok: true },
+    }),
+    [KEY],
+  );
 });

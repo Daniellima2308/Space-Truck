@@ -10,15 +10,23 @@
 -- resposta livre só dentro da janela de 24h da Meta, sem template
 -- nesta fatia.
 --
--- Rollback: DROP FUNCTION das três RPCs abaixo e DROP COLUMN de
--- lease_token, lease_expires_at, attempts e last_inbound_at.
+-- result_payload guarda o plano de saída já concluído (mensagens
+-- e quantas já foram): se o envio falhar depois do turno, a
+-- reentrega só reenvia o que faltou, sem repetir IA nem cota.
+--
+-- Rollback: DROP FUNCTION das quatro RPCs abaixo e DROP COLUMN de
+-- lease_token, lease_expires_at, attempts, result_payload e
+-- last_inbound_at.
 -- Nenhum dado de conversa ou lançamento é tocado.
 
 ALTER TABLE public.whatsapp_events
   ADD COLUMN IF NOT EXISTS lease_token uuid,
   ADD COLUMN IF NOT EXISTS lease_expires_at timestamptz,
   ADD COLUMN IF NOT EXISTS attempts integer NOT NULL DEFAULT 0
-    CHECK (attempts >= 0);
+    CHECK (attempts >= 0),
+  ADD COLUMN IF NOT EXISTS result_payload jsonb
+    CHECK (result_payload IS NULL
+      OR pg_catalog.jsonb_typeof(result_payload) = 'object');
 
 ALTER TABLE public.whatsapp_sessions
   ADD COLUMN IF NOT EXISTS last_inbound_at timestamptz;
@@ -62,7 +70,8 @@ BEGIN
 
   IF FOUND THEN
     RETURN pg_catalog.jsonb_build_object(
-      'outcome', 'claimed', 'lease_token', v_token, 'attempts', 1
+      'outcome', 'claimed', 'lease_token', v_token, 'attempts', 1,
+      'result_payload', NULL
     );
   END IF;
 
@@ -93,7 +102,8 @@ BEGIN
   RETURN pg_catalog.jsonb_build_object(
     'outcome', 'claimed',
     'lease_token', v_token,
-    'attempts', v_row.attempts
+    'attempts', v_row.attempts,
+    'result_payload', v_row.result_payload
   );
 END;
 $$;
@@ -120,6 +130,34 @@ BEGIN
            THEN pg_catalog.now() ELSE processed_at END,
          lease_token = NULL,
          lease_expires_at = NULL
+   WHERE message_id = p_message_id
+     AND status = 'processing'
+     AND lease_token = p_lease_token;
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated > 0;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.whatsapp_save_event_result(
+  p_message_id text,
+  p_lease_token uuid,
+  p_result jsonb
+)
+RETURNS boolean
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+DECLARE
+  v_updated integer;
+BEGIN
+  IF p_lease_token IS NULL OR p_result IS NULL
+     OR pg_catalog.jsonb_typeof(p_result) <> 'object'
+     OR pg_catalog.char_length(p_result::text) > 262144 THEN
+    RAISE EXCEPTION 'whatsapp_event_invalid' USING ERRCODE = '22023';
+  END IF;
+  UPDATE public.whatsapp_events
+     SET result_payload = p_result
    WHERE message_id = p_message_id
      AND status = 'processing'
      AND lease_token = p_lease_token;
@@ -163,6 +201,11 @@ GRANT EXECUTE ON FUNCTION public.whatsapp_claim_event(text, text, integer)
 REVOKE ALL ON FUNCTION public.whatsapp_finish_event(text, uuid, text)
   FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.whatsapp_finish_event(text, uuid, text)
+  TO service_role;
+
+REVOKE ALL ON FUNCTION public.whatsapp_save_event_result(text, uuid, jsonb)
+  FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.whatsapp_save_event_result(text, uuid, jsonb)
   TO service_role;
 
 REVOKE ALL ON FUNCTION public.whatsapp_touch_inbound(text, timestamptz)

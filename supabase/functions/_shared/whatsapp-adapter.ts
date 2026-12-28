@@ -60,7 +60,13 @@ export function formatWhatsAppText(text: string): string {
     (_m, row: string) =>
       row.split("|").map((cell) => cell.trim()).filter(Boolean).join(" · "),
   );
-  out = out.replace(/<[^>]+>/g, "");
+  // Remoção em ponto fixo: uma passada só deixaria a marca
+  // reconstruída por aninhamento (ex.: <<b>b>) virar HTML de novo.
+  let previous = "";
+  while (previous !== out) {
+    previous = out;
+    out = out.replace(/<[^>]+>/g, "");
+  }
   out = out.replace(/\n{3,}/g, "\n\n");
   return out.trim();
 }
@@ -205,3 +211,238 @@ export function decodeCanonicalButtonId(
  */
 export const CANONICAL_MEDIA_NOTICE =
   "Recebi sua mídia. Nesta etapa eu ainda não leio áudio nem foto por aqui, então nada foi salvo. Envie o lançamento por texto que eu monto a proposta para você confirmar.";
+
+// ---------------------------------------------------------------------------
+// Detalhes do cartão, divisão de mensagem longa e comando digitado.
+// O reply do núcleo aponta para o cartão da tela do app; no WhatsApp
+// os detalhes precisam ir no texto, antes dos botões, sem corte.
+// ---------------------------------------------------------------------------
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+function cleanField(value: unknown, max = 160): string {
+  return typeof value === "string"
+    ? formatWhatsAppText(value).replace(/\s+/g, " ").slice(0, max).trim()
+    : "";
+}
+function moneyField(value: unknown): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })
+      .format(value)
+    : "";
+}
+function dateField(value: unknown): string {
+  const match = typeof value === "string"
+    ? value.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    : null;
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : "";
+}
+function numberField(value: unknown, digits = 2): string {
+  return typeof value === "number" && Number.isFinite(value)
+    ? value.toLocaleString("pt-BR", {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    })
+    : "";
+}
+
+/** Uma linha de detalhes de um lançamento proposto, sem inventar campo. */
+export function canonicalProposalLine(
+  proposal: Record<string, unknown>,
+): string {
+  const value = moneyField(proposal.value);
+  const date = dateField(proposal.date);
+  const parts: string[] = [];
+  if (proposal.kind === "despesa") {
+    const category = cleanField(proposal.categoryLabel) ||
+      cleanField(proposal.category) || "Despesa";
+    parts.push(`Despesa de ${category}${value ? `: ${value}` : ""}`);
+    const description = cleanField(proposal.description);
+    if (description) parts.push(description);
+  } else if (proposal.kind === "abastecimento") {
+    parts.push(`Abastecimento${value ? `: ${value}` : ""}`);
+    const station = cleanField(proposal.station);
+    if (station) parts.push(station);
+    const liters = numberField(proposal.liters);
+    if (liters) parts.push(`${liters} litros`);
+    const km = numberField(proposal.kmCurrent, 0);
+    if (km && proposal.kmCurrent !== 0) parts.push(`km ${km}`);
+    if (typeof proposal.fullTank === "boolean") {
+      parts.push(proposal.fullTank ? "tanque cheio" : "tanque parcial");
+    }
+  } else if (proposal.kind === "frete") {
+    const origin = cleanField(proposal.origin);
+    const destination = cleanField(proposal.destination);
+    parts.push(
+      `Frete${origin && destination ? ` de ${origin} para ${destination}` : ""}${
+        value ? `: ${value}` : ""
+      }`,
+    );
+  } else {
+    return "";
+  }
+  if (date) parts.push(`em ${date}`);
+  return parts.join(", ");
+}
+
+/**
+ * Bloco de detalhes do cartão pendente (proposta, lote ou
+ * habilidade), para o motorista confirmar vendo valor, categoria,
+ * data e viagem. Sem cartão reconhecível, devolve null e o reply
+ * segue sozinho.
+ */
+export function canonicalCardDetails(
+  payload: Record<string, unknown>,
+): string | null {
+  const proposal = asRecord(payload.proposal);
+  if (proposal) {
+    const line = canonicalProposalLine(proposal);
+    if (!line) return null;
+    const trip = cleanField(proposal.tripLabel, 120);
+    return `Confira os detalhes:\n- ${line}${trip ? `\n- Viagem: ${trip}` : ""}`;
+  }
+  const batch = asRecord(payload.batchProposal);
+  if (batch && Array.isArray(batch.items)) {
+    const lines = batch.items
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+      .map((item) => canonicalProposalLine(item))
+      .filter(Boolean);
+    if (!lines.length) return null;
+    const trip = cleanField(batch.tripLabel, 120) ||
+      cleanField(asRecord(batch.items[0])?.tripLabel, 120);
+    const total = batch.items.reduce((sum, item) => {
+      const value = asRecord(item)?.value;
+      return sum + (typeof value === "number" && Number.isFinite(value)
+        ? value
+        : 0);
+    }, 0);
+    return [
+      `Confira os detalhes dos ${lines.length} lançamentos:`,
+      ...lines.map((line, index) => `${index + 1}. ${line}`),
+      ...(total > 0 ? [`Total: ${moneyField(total)}`] : []),
+      ...(trip ? [`Viagem: ${trip}`] : []),
+    ].join("\n");
+  }
+  const skill = asRecord(payload.skillProposal);
+  if (skill?.name === "abrir_viagem") {
+    const vehicle = cleanField(skill.vehicleLabel, 120);
+    return vehicle
+      ? `Confira os detalhes:\n- Abrir viagem no caminhão ${vehicle}`
+      : null;
+  }
+  if (skill?.name === "fechar_viagem") {
+    const lines = ["Confira os detalhes do fechamento:"];
+    const trip = cleanField(skill.tripLabel, 120);
+    if (trip) lines.push(`- Viagem: ${trip}`);
+    const vehicle = cleanField(skill.vehicleLabel, 120);
+    if (vehicle) lines.push(`- Caminhão: ${vehicle}`);
+    const arrivalKm = numberField(skill.arrivalKm, 0);
+    if (arrivalKm) lines.push(`- Km de chegada: ${arrivalKm}`);
+    const active = cleanField(skill.activeFreightLabel, 160);
+    if (active) lines.push(`- Frete em andamento que conclui junto: ${active}`);
+    const planned = Array.isArray(skill.plannedFreights)
+      ? skill.plannedFreights
+        .map((item) => cleanField(asRecord(item)?.label, 160))
+        .filter(Boolean)
+      : [];
+    if (planned.length) {
+      lines.push(
+        `- Fretes planejados que ficam fora do fechamento: ${
+          planned.join("; ")
+        }`,
+      );
+    }
+    return lines.length > 1 ? lines.join("\n") : null;
+  }
+  return null;
+}
+
+/**
+ * Divide texto longo em mensagens que cabem no limite, quebrando
+ * em linha ou espaço e só cortando no meio quando uma palavra
+ * sozinha passa do limite. Nenhum trecho é descartado.
+ */
+export function canonicalMessageChunks(text: string, limit = 3500): string[] {
+  const clean = text.trim();
+  if (!clean) return [];
+  if (clean.length <= limit) return [clean];
+  const chunks: string[] = [];
+  let rest = clean;
+  while (rest.length > limit) {
+    const window = rest.slice(0, limit);
+    let cut = window.lastIndexOf("\n");
+    if (cut < limit * 0.5) cut = window.lastIndexOf(" ");
+    if (cut < limit * 0.5) cut = limit;
+    chunks.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) chunks.push(rest);
+  return chunks.filter(Boolean);
+}
+
+export type CanonicalTypedCommand = "confirm" | "cancel" | "undo";
+
+/**
+ * Comando digitado quando o botão interativo não chega: só a
+ * palavra explícita age no cartão. "sim", "ok" e "não" continuam
+ * conversa, para não confirmar nem cancelar por acidente.
+ */
+export function canonicalTypedCommand(
+  text: string,
+): CanonicalTypedCommand | null {
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+  if (["confirmar", "confirma", "pode lancar"].includes(normalized)) {
+    return "confirm";
+  }
+  if (["cancelar", "cancela"].includes(normalized)) return "cancel";
+  if (["desfazer", "desfaz"].includes(normalized)) return "undo";
+  return null;
+}
+
+/**
+ * Viagens que precisam recalcular média e rateio depois da ação,
+ * espelhando o app: confirmar abastecimento recalcula a viagem do
+ * cartão; desfazer lote obedece o needsReprocess do núcleo e, sem
+ * ele, recalcula quando o lote tinha abastecimento ou frete.
+ */
+export function canonicalReprocessTripIds(input: {
+  action: "confirm" | "undobatch";
+  cardPayload: Record<string, unknown>;
+  resultPayload: Record<string, unknown>;
+}): string[] {
+  if (input.resultPayload.ok !== true) return [];
+  const items = Array.isArray(input.cardPayload.items)
+    ? input.cardPayload.items
+      .map((item) => asRecord(item))
+      .filter((item): item is Record<string, unknown> => Boolean(item))
+    : [];
+  const cardTrip = cleanField(input.cardPayload.tripId, 64) ||
+    cleanField(items[0]?.tripId, 64);
+  if (input.action === "confirm") {
+    const hasFueling = input.cardPayload.kind === "abastecimento" ||
+      items.some((item) => item.kind === "abastecimento");
+    return hasFueling && cardTrip ? [cardTrip] : [];
+  }
+  if (input.resultPayload.needsReprocess === true) {
+    const ids = new Set<string>();
+    if (Array.isArray(input.resultPayload.tripIds)) {
+      for (const id of input.resultPayload.tripIds) {
+        const clean = cleanField(id, 64);
+        if (clean) ids.add(clean);
+      }
+    }
+    const single = cleanField(input.resultPayload.tripId, 64);
+    if (single) ids.add(single);
+    if (!ids.size && cardTrip) ids.add(cardTrip);
+    return [...ids];
+  }
+  const touchesFuel = items.some((item) =>
+    item.kind === "abastecimento" || item.kind === "frete"
+  );
+  return touchesFuel && cardTrip ? [cardTrip] : [];
+}

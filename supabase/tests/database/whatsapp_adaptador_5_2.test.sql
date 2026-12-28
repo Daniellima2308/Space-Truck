@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(12);
+SELECT plan(16);
 
 -- Dedupe durável por wamid com lease (Passo 5.2). Tudo volta no
 -- ROLLBACK; nenhum usuário real é tocado.
@@ -107,6 +107,45 @@ SELECT is(
   (SELECT last_inbound_at FROM public.whatsapp_sessions
     WHERE phone_e164 = '5551000000520'),
   'mensagem antiga não volta o relógio da janela'
+);
+
+-- Resultado concluído guardado: falha de envio reentrega só o
+-- plano, sem repetir o turno. Token errado não grava resultado.
+CREATE TEMP TABLE claim_result_52 ON COMMIT DROP AS
+SELECT (public.whatsapp_claim_event(
+  'wamid.teste-5-2-resultado', repeat('c', 64), 120
+) ->> 'lease_token')::uuid AS token;
+SELECT is(
+  public.whatsapp_save_event_result(
+    'wamid.teste-5-2-resultado',
+    '00000000-0000-4000-8000-000000000520'::uuid,
+    '{"messages":[{"body":"oi"}],"sent":0}'::jsonb
+  ),
+  false,
+  'resultado com token errado não grava'
+);
+SELECT is(
+  public.whatsapp_save_event_result(
+    'wamid.teste-5-2-resultado', (SELECT token FROM claim_result_52),
+    '{"messages":[{"body":"oi"}],"sent":0}'::jsonb
+  ),
+  true,
+  'resultado concluído grava com o token do lease'
+);
+SELECT is(
+  public.whatsapp_finish_event(
+    'wamid.teste-5-2-resultado', (SELECT token FROM claim_result_52),
+    'failed'
+  ),
+  true,
+  'falha de envio marca o evento para reentrega'
+);
+SELECT is(
+  (public.whatsapp_claim_event(
+    'wamid.teste-5-2-resultado', repeat('c', 64), 120
+  ) -> 'result_payload' -> 'messages' -> 0 ->> 'body'),
+  'oi',
+  'reentrega devolve o plano guardado sem repetir o turno'
 );
 
 SELECT * FROM finish();
