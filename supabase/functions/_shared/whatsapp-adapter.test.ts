@@ -53,6 +53,8 @@ Deno.test("drenagem legada só termina trabalho existente", () => {
   assert(!legacyHandoffFinishesExisting({ ...base, text: "gastei 200 de pedágio", collection: true }));
   assert(!legacyHandoffFinishesExisting({ ...base, type: "image", text: "" }));
   assert(!legacyHandoffFinishesExisting({ ...base, type: "audio", text: "" }));
+  assert(legacyHandoffFinishesExisting({ ...base, type: "interactive", source: "button", buttonId: `confirm:${KEY}:1`, text: "Confirmar" }));
+  assert(legacyHandoffFinishesExisting({ ...base, text: "foi no painel 412500" }));
 });
 
 Deno.test("markdown vira formatação do WhatsApp sem HTML", () => {

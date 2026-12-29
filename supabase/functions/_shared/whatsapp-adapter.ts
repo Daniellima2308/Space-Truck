@@ -40,13 +40,13 @@ export function legacyHandoffFinishesExisting(input: {
   text: string;
   collection: boolean;
 }): boolean {
-  if (input.type !== "text") return false;
   const button = (input.buttonId ?? "").toLowerCase();
   if (input.source === "button") {
     return ["confirmar", "cancelar", "desfazer", "lancamento", "duvida"]
-      .includes(button) || button.startsWith("confirmar:") ||
-      button.startsWith("cancelar:");
+      .includes(button) || button.startsWith("confirm:") ||
+      button.startsWith("cancel:");
   }
+  if (input.type !== "text") return false;
   const text = input.text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
     .toLowerCase().trim();
   if (/^(confirmar|confirma|sim|isso|ok|pode lancar|cancelar|cancela|desfazer|desfaz|apaga o ultimo|remove o ultimo|nao)$/.test(text)) {
@@ -55,7 +55,8 @@ export function legacyHandoffFinishesExisting(input: {
   if (/^(cancela isso|nao quero mais|deixa pra la|deixa quieto|esquece|para com isso)$/.test(text)) {
     return true;
   }
-  const correction = /^(muda|mudar|altera|alterar|corrige|corrigir|troca|trocar|nao e|o valor|valor|data|posto|litros|km|quilometragem)\b/.test(text);
+  const correction = /\b(muda|mudar|altera|alterar|corrige|corrigir|troca|trocar|nao e|na verdade|era|foi no painel|painel|tanque cheio|parcial|litros|quilometragem)\b/.test(text) &&
+    !/\b(gastei|paguei|abasteci|recebi)\b/.test(text);
   if (correction) return true;
   // Resposta de coleta é curta e não abre lançamento novo com
   // verbo de gasto/recebimento; lançamento novo vai ao núcleo.
