@@ -4,7 +4,7 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,decodeCanonicalButtonId,deliverCanonicalPlan,formatWhatsAppText,isCanonicalAllowlisted,isCanonicalWhatsAppConfirmed,parseCanonicalAllowlist,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,validateMediaMeta,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -215,6 +215,8 @@ interface WhatsAppContext{
   user_id:string;plan?:string;mode?:string;
   pending_proposal:WhatsAppProposal|null;pending_expires_at:string|null;
   pending_ambiguous_text:string|null;pending_ambiguous_expires_at:string|null;
+  last_record_table:string|null;last_record_id:string|null;
+  last_record_at:string|null;
   human_until:string|null;session_updated_at:string;
 }
 const pendingClearFields=()=>({pending_proposal:null,pending_expires_at:null,
@@ -377,7 +379,7 @@ function planCanonical(payload:Record<string,unknown>,
 }
 interface PendingRow{payload:Record<string,unknown>;status:string;
   expires_at:string;action_type:string;idempotency_key:string;
-  channel?:string}
+  channel?:string;updated_at?:string}
 async function pendingCardPayload(db:Db,userId:string,key:string){
   const {data}=await db.from("bino_pending_actions")
     .select("payload,status,expires_at,action_type,idempotency_key")
@@ -388,7 +390,7 @@ async function pendingCardPayload(db:Db,userId:string,key:string){
 async function latestPendingCard(db:Db,userId:string,status:string,
   sinceHours?:number,channel?:string){
   let query=db.from("bino_pending_actions")
-    .select("payload,status,expires_at,action_type,idempotency_key,channel")
+    .select("payload,status,expires_at,action_type,idempotency_key,channel,updated_at")
     .eq("user_id",userId).eq("status",status);
   if(channel)query=query.eq("channel",channel);
   if(sinceHours)
@@ -563,18 +565,41 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
     const {data:ctxRows}=await db.rpc("whatsapp_context",{p_phone:msg.from});
     const ctx=(Array.isArray(ctxRows)?ctxRows[0]:ctxRows) as WhatsAppContext;
     const linkedCommand=Boolean(ctx?.user_id&&ctx?.plan==="command");
-    // Passo 5.2: lista fechada Command fala com o núcleo canônico
-    // e nunca escreve no legado. Fora da lista, fluxo de hoje
-    // intacto. Atendimento humano e retorno ao Bino continuam
-    // determinísticos nos dois caminhos.
-    const canonicalUser=linkedCommand&&isCanonicalAllowlisted(
-      parseCanonicalAllowlist(env("WHATSAPP_CANONICAL_USER_IDS")),ctx.user_id);
+    // Command vinculado fala com o núcleo canônico e nunca
+    // escreve no legado, sem lista em variável de ambiente: a
+    // lista fechada derrubava o teste real no legado em silêncio
+    // quando o UUID não estava preenchido. Visitante,
+    // não-Command, humano, suporte e retorno "bino" continuam
+    // determinísticos.
     const humanAlreadyActive=Boolean(ctx?.human_until&&new Date(ctx.human_until)>new Date());
     const wantsHuman=humanAlreadyActive||routeIntent(msg.text,linkedCommand)==="human"||
       (msg.source==="button"&&(msg.buttonId??"").toLowerCase()==="atendimento");
     const wantsSupport=msg.source!=="button"&&msg.type==="text"&&
       routeIntent(msg.text,linkedCommand)==="support";
-    if(canonicalUser&&!wantsHuman&&!wantsSupport&&msg.text.trim().toLowerCase()!=="bino"){
+    // Transição segura do deploy: proposta/coleta legada válida
+    // termina no fluxo antigo (expira em 10 minutos) e DESFAZER
+    // digitado do último lançamento legado dentro de 24 horas só
+    // cai no legado se ele for mais novo que qualquer cartão
+    // canônico confirmado. Sem isso, CONFIRMAR/DESFAZER de quem
+    // tinha estado pré-deploy quebrava no canônico.
+    const legacyPendingValid=Boolean(
+      (ctx?.pending_proposal&&ctx.pending_expires_at&&
+        new Date(ctx.pending_expires_at)>new Date())||
+      (ctx?.pending_ambiguous_text&&ctx.pending_ambiguous_expires_at&&
+        new Date(ctx.pending_ambiguous_expires_at)>new Date()));
+    let legacyHandoff=legacyPendingValid&&legacyHandoffFinishesExisting({
+      type:msg.type,source:msg.source,buttonId:msg.buttonId,text:msg.text,
+      collection:Boolean(ctx?.pending_ambiguous_text?.startsWith("WA_COLETA:"))});
+    if(linkedCommand&&!legacyHandoff&&isUndo(msg.text)&&
+      (msg.source!=="button"||msg.buttonId==="desfazer")&&
+      ctx?.last_record_id&&ctx.last_record_at&&
+      new Date(ctx.last_record_at)>new Date(Date.now()-24*3600_000)){
+      const canonical=await latestPendingCard(db,ctx.user_id,"confirmed",24,"whatsapp");
+      legacyHandoff=!canonical?.updated_at||
+        new Date(ctx.last_record_at)>new Date(canonical.updated_at);
+    }
+    if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,text:msg.text,legacyHandoff})){
+      if(legacyPendingValid&&msg.type==="text")await clearPendingAtomic(db,msg,ctx).catch(()=>false);
       // A conta dona do plano vai junto: a reentrega só reenvia
       // se o telefone continuar vinculado a ela.
       return {messages:await processCanonical(db,msg,ctx.user_id),

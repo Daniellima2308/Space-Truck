@@ -1,11 +1,10 @@
 // Adaptador fino do WhatsApp sobre o núcleo canônico (Passo 5.2).
 //
 // Aqui só mora tradução de canal, sem regra de negócio nova:
-// lista fechada de usuários Command que entram no canônico,
-// formatação Markdown -> WhatsApp e botões de cartão com chave e
-// versão. Conversa, proposta, confirmação, telemetria e teto
-// diário são do núcleo (processBinoTurn, canal whatsapp); quem
-// está fora da lista segue no fluxo legado intacto.
+// decisão de entrada no canônico, formatação Markdown ->
+// WhatsApp e botões de cartão com chave e versão. Conversa,
+// proposta, confirmação, telemetria e teto diário são do núcleo
+// (processBinoTurn, canal whatsapp).
 
 import {
   decodeProposalButtonId,
@@ -18,25 +17,70 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Lista fechada (canário) de user_ids Command no canônico, vinda
- * de WHATSAPP_CANONICAL_USER_IDS (UUIDs separados por vírgula).
- * Vazia ou torta = ninguém entra; nunca abre para todo Command
- * por acidente de configuração.
+ * Entrada no núcleo canônico: todo Command vinculado entra, sem
+ * lista em variável de ambiente. A lista fechada da 5.2 fazia o
+ * teste real cair no legado em silêncio quando o ambiente não
+ * tinha o UUID preenchido, e nenhum turno chegava ao núcleo.
+ * Fora do canônico ficam só as saídas determinísticas: visitante
+ * ou não-Command, atendimento humano, suporte e o retorno
+ * digitado "bino". O núcleo reconfere vínculo + Command no
+ * banco antes de ler, gravar ou chamar IA.
  */
-export function parseCanonicalAllowlist(raw: string): Set<string> {
-  const out = new Set<string>();
-  for (const part of raw.split(",")) {
-    const id = part.trim().toLowerCase();
-    if (UUID_PATTERN.test(id)) out.add(id);
+/**
+ * Drenagem legada só termina trabalho que já existia no deploy:
+ * botão legado, confirmar/cancelar/desfazer explícito, escolha da
+ * ambiguidade, resposta curta de coleta ou correção explícita da
+ * proposta. Mídia e lançamento novo nunca renovam o legado: vão
+ * ao núcleo, com teto, telemetria e aviso de mídia da 5.2.
+ */
+export function legacyHandoffFinishesExisting(input: {
+  type: string;
+  source?: string;
+  buttonId?: string | null;
+  text: string;
+  collection: boolean;
+}): boolean {
+  const button = (input.buttonId ?? "").toLowerCase();
+  if (input.source === "button") {
+    return ["confirmar", "cancelar", "desfazer", "lancamento", "duvida"]
+      .includes(button) || button.startsWith("confirm:") ||
+      button.startsWith("cancel:");
   }
-  return out;
+  if (input.type !== "text") return false;
+  const text = input.text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().trim();
+  if (/^(confirmar|confirma|sim|isso|ok|pode lancar|cancelar|cancela|desfazer|desfaz|apaga o ultimo|remove o ultimo|nao)$/.test(text)) {
+    return true;
+  }
+  if (/^(cancela isso|nao quero mais|deixa pra la|deixa quieto|esquece|para com isso)$/.test(text)) {
+    return true;
+  }
+  const correction = /\b(muda|mudar|altera|alterar|corrige|corrigir|troca|trocar|nao e|na verdade|era|foi no painel|painel|tanque cheio|parcial|litros|quilometragem)\b/.test(text) &&
+    !/\b(gastei|paguei|abasteci|recebi)\b/.test(text);
+  if (correction) return true;
+  // Resposta de coleta é curta e não abre lançamento novo com
+  // verbo de gasto/recebimento; lançamento novo vai ao núcleo.
+  const freshLaunch = /\b(gastei|paguei|abasteci|recebi|frete de|pedagio de|almoco de|janta de)\b/.test(text);
+  return input.collection && !freshLaunch && text.length <= 80;
 }
 
-export function isCanonicalAllowlisted(
-  allowlist: Set<string>,
-  userId: string | null | undefined,
-): boolean {
-  return Boolean(userId && allowlist.has(userId.toLowerCase()));
+export function canonicalWhatsAppEntry(input: {
+  linkedCommand: boolean;
+  wantsHuman: boolean;
+  wantsSupport: boolean;
+  text: string;
+  /**
+   * Transição segura: proposta/coleta legada ainda válida, ou
+   * DESFAZER do último lançamento legado dentro de 24 horas,
+   * termina no fluxo antigo em vez de quebrar no canônico, que
+   * não enxerga whatsapp_sessions. Estado legado novo não nasce
+   * para Command: ele só drena o que já existia no deploy.
+   */
+  legacyHandoff?: boolean;
+}): boolean {
+  return input.linkedCommand && !input.wantsHuman &&
+    !input.wantsSupport && !input.legacyHandoff &&
+    input.text.trim().toLowerCase() !== "bino";
 }
 
 /**
