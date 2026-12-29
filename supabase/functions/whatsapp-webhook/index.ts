@@ -599,7 +599,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         new Date(ctx.last_record_at)>new Date(canonical.updated_at);
     }
     if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,text:msg.text,legacyHandoff})){
-      if(legacyPendingValid)await clearPendingAtomic(db,msg,ctx).catch(()=>false);
+      if(legacyPendingValid&&msg.type==="text")await clearPendingAtomic(db,msg,ctx).catch(()=>false);
       // A conta dona do plano vai junto: a reentrega só reenvia
       // se o telefone continuar vinculado a ela.
       return {messages:await processCanonical(db,msg,ctx.user_id),
