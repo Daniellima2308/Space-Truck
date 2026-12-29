@@ -4,7 +4,7 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,decodeCanonicalButtonId,deliverCanonicalPlan,formatWhatsAppText,isCanonicalAllowlisted,isCanonicalWhatsAppConfirmed,parseCanonicalAllowlist,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,validateMediaMeta,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -563,18 +563,18 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
     const {data:ctxRows}=await db.rpc("whatsapp_context",{p_phone:msg.from});
     const ctx=(Array.isArray(ctxRows)?ctxRows[0]:ctxRows) as WhatsAppContext;
     const linkedCommand=Boolean(ctx?.user_id&&ctx?.plan==="command");
-    // Passo 5.2: lista fechada Command fala com o núcleo canônico
-    // e nunca escreve no legado. Fora da lista, fluxo de hoje
-    // intacto. Atendimento humano e retorno ao Bino continuam
-    // determinísticos nos dois caminhos.
-    const canonicalUser=linkedCommand&&isCanonicalAllowlisted(
-      parseCanonicalAllowlist(env("WHATSAPP_CANONICAL_USER_IDS")),ctx.user_id);
+    // Command vinculado fala com o núcleo canônico e nunca
+    // escreve no legado, sem lista em variável de ambiente: a
+    // lista fechada derrubava o teste real no legado em silêncio
+    // quando o UUID não estava preenchido. Visitante,
+    // não-Command, humano, suporte e retorno "bino" continuam
+    // determinísticos.
     const humanAlreadyActive=Boolean(ctx?.human_until&&new Date(ctx.human_until)>new Date());
     const wantsHuman=humanAlreadyActive||routeIntent(msg.text,linkedCommand)==="human"||
       (msg.source==="button"&&(msg.buttonId??"").toLowerCase()==="atendimento");
     const wantsSupport=msg.source!=="button"&&msg.type==="text"&&
       routeIntent(msg.text,linkedCommand)==="support";
-    if(canonicalUser&&!wantsHuman&&!wantsSupport&&msg.text.trim().toLowerCase()!=="bino"){
+    if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,text:msg.text})){
       // A conta dona do plano vai junto: a reentrega só reenvia
       // se o telefone continuar vinculado a ela.
       return {messages:await processCanonical(db,msg,ctx.user_id),

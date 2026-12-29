@@ -1,11 +1,10 @@
 // Adaptador fino do WhatsApp sobre o núcleo canônico (Passo 5.2).
 //
 // Aqui só mora tradução de canal, sem regra de negócio nova:
-// lista fechada de usuários Command que entram no canônico,
-// formatação Markdown -> WhatsApp e botões de cartão com chave e
-// versão. Conversa, proposta, confirmação, telemetria e teto
-// diário são do núcleo (processBinoTurn, canal whatsapp); quem
-// está fora da lista segue no fluxo legado intacto.
+// decisão de entrada no canônico, formatação Markdown ->
+// WhatsApp e botões de cartão com chave e versão. Conversa,
+// proposta, confirmação, telemetria e teto diário são do núcleo
+// (processBinoTurn, canal whatsapp).
 
 import {
   decodeProposalButtonId,
@@ -18,25 +17,24 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
- * Lista fechada (canário) de user_ids Command no canônico, vinda
- * de WHATSAPP_CANONICAL_USER_IDS (UUIDs separados por vírgula).
- * Vazia ou torta = ninguém entra; nunca abre para todo Command
- * por acidente de configuração.
+ * Entrada no núcleo canônico: todo Command vinculado entra, sem
+ * lista em variável de ambiente. A lista fechada da 5.2 fazia o
+ * teste real cair no legado em silêncio quando o ambiente não
+ * tinha o UUID preenchido, e nenhum turno chegava ao núcleo.
+ * Fora do canônico ficam só as saídas determinísticas: visitante
+ * ou não-Command, atendimento humano, suporte e o retorno
+ * digitado "bino". O núcleo reconfere vínculo + Command no
+ * banco antes de ler, gravar ou chamar IA.
  */
-export function parseCanonicalAllowlist(raw: string): Set<string> {
-  const out = new Set<string>();
-  for (const part of raw.split(",")) {
-    const id = part.trim().toLowerCase();
-    if (UUID_PATTERN.test(id)) out.add(id);
-  }
-  return out;
-}
-
-export function isCanonicalAllowlisted(
-  allowlist: Set<string>,
-  userId: string | null | undefined,
-): boolean {
-  return Boolean(userId && allowlist.has(userId.toLowerCase()));
+export function canonicalWhatsAppEntry(input: {
+  linkedCommand: boolean;
+  wantsHuman: boolean;
+  wantsSupport: boolean;
+  text: string;
+}): boolean {
+  return input.linkedCommand && !input.wantsHuman &&
+    !input.wantsSupport &&
+    input.text.trim().toLowerCase() !== "bino";
 }
 
 /**

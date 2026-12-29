@@ -17,23 +17,25 @@ import {
   deliverCanonicalPlan,
   formatWhatsAppText,
   isCanonicalCardPayload,
+  canonicalWhatsAppEntry,
   isCanonicalWhatsAppConfirmed,
-  isCanonicalAllowlisted,
-  parseCanonicalAllowlist,
 } from "./whatsapp-adapter.ts";
 
 const KEY = "11111111-2222-4333-8444-555555555555";
 const OTHER = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 
-Deno.test("lista fechada só aceita UUID válido e nunca abre sozinha", () => {
-  const list = parseCanonicalAllowlist(
-    ` ${KEY.toUpperCase()} , lixo, ,${OTHER} `,
-  );
-  assertEquals(list.size, 2);
-  assert(isCanonicalAllowlisted(list, KEY));
-  assert(!isCanonicalAllowlisted(list, "99999999-8888-4777-8666-555555555555"));
-  assert(!isCanonicalAllowlisted(parseCanonicalAllowlist(""), KEY));
-  assert(!isCanonicalAllowlisted(list, null));
+Deno.test("Command vinculado entra no núcleo sem lista de ambiente", () => {
+  // Regressão do teste real da 5.2: sem WHATSAPP_CANONICAL_USER_IDS
+  // preenchido, nenhum turno chegava ao núcleo e tudo caía no
+  // legado. A entrada não pode depender de configuração externa.
+  const base = { linkedCommand: true, wantsHuman: false, wantsSupport: false };
+  assert(canonicalWhatsAppEntry({ ...base, text: "gastei 200 de pedágio" }));
+  assert(canonicalWhatsAppEntry({ ...base, text: "qual a multa do tacógrafo?" }));
+  assert(canonicalWhatsAppEntry({ ...base, text: "" })); // botão/mídia
+  assert(!canonicalWhatsAppEntry({ ...base, linkedCommand: false, text: "gastei 200" }));
+  assert(!canonicalWhatsAppEntry({ ...base, wantsHuman: true, text: "atendimento" }));
+  assert(!canonicalWhatsAppEntry({ ...base, wantsSupport: true, text: "qual o preço?" }));
+  assert(!canonicalWhatsAppEntry({ ...base, text: " bino " }));
 });
 
 Deno.test("markdown vira formatação do WhatsApp sem HTML", () => {
