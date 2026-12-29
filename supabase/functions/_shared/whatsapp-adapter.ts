@@ -26,6 +26,43 @@ const UUID_PATTERN =
  * digitado "bino". O núcleo reconfere vínculo + Command no
  * banco antes de ler, gravar ou chamar IA.
  */
+/**
+ * Drenagem legada só termina trabalho que já existia no deploy:
+ * botão legado, confirmar/cancelar/desfazer explícito, escolha da
+ * ambiguidade, resposta curta de coleta ou correção explícita da
+ * proposta. Mídia e lançamento novo nunca renovam o legado: vão
+ * ao núcleo, com teto, telemetria e aviso de mídia da 5.2.
+ */
+export function legacyHandoffFinishesExisting(input: {
+  type: string;
+  source?: string;
+  buttonId?: string | null;
+  text: string;
+  collection: boolean;
+}): boolean {
+  if (input.type !== "text") return false;
+  const button = (input.buttonId ?? "").toLowerCase();
+  if (input.source === "button") {
+    return ["confirmar", "cancelar", "desfazer", "lancamento", "duvida"]
+      .includes(button) || button.startsWith("confirmar:") ||
+      button.startsWith("cancelar:");
+  }
+  const text = input.text.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().trim();
+  if (/^(confirmar|confirma|sim|isso|ok|pode lancar|cancelar|cancela|desfazer|desfaz|apaga o ultimo|remove o ultimo|nao)$/.test(text)) {
+    return true;
+  }
+  if (/^(cancela isso|nao quero mais|deixa pra la|deixa quieto|esquece|para com isso)$/.test(text)) {
+    return true;
+  }
+  const correction = /^(muda|mudar|altera|alterar|corrige|corrigir|troca|trocar|nao e|o valor|valor|data|posto|litros|km|quilometragem)\b/.test(text);
+  if (correction) return true;
+  // Resposta de coleta é curta e não abre lançamento novo com
+  // verbo de gasto/recebimento; lançamento novo vai ao núcleo.
+  const freshLaunch = /\b(gastei|paguei|abasteci|recebi|frete de|pedagio de|almoco de|janta de)\b/.test(text);
+  return input.collection && !freshLaunch && text.length <= 80;
+}
+
 export function canonicalWhatsAppEntry(input: {
   linkedCommand: boolean;
   wantsHuman: boolean;

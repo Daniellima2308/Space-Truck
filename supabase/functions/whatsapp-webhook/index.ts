@@ -4,7 +4,7 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,validateMediaMeta,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -587,7 +587,9 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         new Date(ctx.pending_expires_at)>new Date())||
       (ctx?.pending_ambiguous_text&&ctx.pending_ambiguous_expires_at&&
         new Date(ctx.pending_ambiguous_expires_at)>new Date()));
-    let legacyHandoff=legacyPendingValid;
+    let legacyHandoff=legacyPendingValid&&legacyHandoffFinishesExisting({
+      type:msg.type,source:msg.source,buttonId:msg.buttonId,text:msg.text,
+      collection:Boolean(ctx?.pending_ambiguous_text?.startsWith("WA_COLETA:"))});
     if(linkedCommand&&!legacyHandoff&&isUndo(msg.text)&&
       (msg.source!=="button"||msg.buttonId==="desfazer")&&
       ctx?.last_record_id&&ctx.last_record_at&&

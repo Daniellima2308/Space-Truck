@@ -18,6 +18,7 @@ import {
   formatWhatsAppText,
   isCanonicalCardPayload,
   canonicalWhatsAppEntry,
+  legacyHandoffFinishesExisting,
   isCanonicalWhatsAppConfirmed,
 } from "./whatsapp-adapter.ts";
 
@@ -40,6 +41,18 @@ Deno.test("Command vinculado entra no núcleo sem lista de ambiente", () => {
   // no fluxo antigo; sem estado legado, tudo é canônico.
   assert(!canonicalWhatsAppEntry({ ...base, text: "confirmar", legacyHandoff: true }));
   assert(canonicalWhatsAppEntry({ ...base, text: "confirmar", legacyHandoff: false }));
+});
+
+Deno.test("drenagem legada só termina trabalho existente", () => {
+  const base = { type: "text", source: "text", collection: false };
+  assert(legacyHandoffFinishesExisting({ ...base, text: "confirmar" }));
+  assert(legacyHandoffFinishesExisting({ ...base, text: "cancela isso" }));
+  assert(legacyHandoffFinishesExisting({ ...base, text: "muda o valor pra 300" }));
+  assert(legacyHandoffFinishesExisting({ ...base, text: "200 litros", collection: true }));
+  assert(!legacyHandoffFinishesExisting({ ...base, text: "gastei 200 de pedágio" }));
+  assert(!legacyHandoffFinishesExisting({ ...base, text: "gastei 200 de pedágio", collection: true }));
+  assert(!legacyHandoffFinishesExisting({ ...base, type: "image", text: "" }));
+  assert(!legacyHandoffFinishesExisting({ ...base, type: "audio", text: "" }));
 });
 
 Deno.test("markdown vira formatação do WhatsApp sem HTML", () => {
