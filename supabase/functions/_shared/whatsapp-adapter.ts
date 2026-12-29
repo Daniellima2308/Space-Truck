@@ -31,9 +31,17 @@ export function canonicalWhatsAppEntry(input: {
   wantsHuman: boolean;
   wantsSupport: boolean;
   text: string;
+  /**
+   * Transição segura: proposta/coleta legada ainda válida, ou
+   * DESFAZER do último lançamento legado dentro de 24 horas,
+   * termina no fluxo antigo em vez de quebrar no canônico, que
+   * não enxerga whatsapp_sessions. Estado legado novo não nasce
+   * para Command: ele só drena o que já existia no deploy.
+   */
+  legacyHandoff?: boolean;
 }): boolean {
   return input.linkedCommand && !input.wantsHuman &&
-    !input.wantsSupport &&
+    !input.wantsSupport && !input.legacyHandoff &&
     input.text.trim().toLowerCase() !== "bino";
 }
 

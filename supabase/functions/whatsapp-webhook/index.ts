@@ -215,6 +215,8 @@ interface WhatsAppContext{
   user_id:string;plan?:string;mode?:string;
   pending_proposal:WhatsAppProposal|null;pending_expires_at:string|null;
   pending_ambiguous_text:string|null;pending_ambiguous_expires_at:string|null;
+  last_record_table:string|null;last_record_id:string|null;
+  last_record_at:string|null;
   human_until:string|null;session_updated_at:string;
 }
 const pendingClearFields=()=>({pending_proposal:null,pending_expires_at:null,
@@ -377,7 +379,7 @@ function planCanonical(payload:Record<string,unknown>,
 }
 interface PendingRow{payload:Record<string,unknown>;status:string;
   expires_at:string;action_type:string;idempotency_key:string;
-  channel?:string}
+  channel?:string;updated_at?:string}
 async function pendingCardPayload(db:Db,userId:string,key:string){
   const {data}=await db.from("bino_pending_actions")
     .select("payload,status,expires_at,action_type,idempotency_key")
@@ -388,7 +390,7 @@ async function pendingCardPayload(db:Db,userId:string,key:string){
 async function latestPendingCard(db:Db,userId:string,status:string,
   sinceHours?:number,channel?:string){
   let query=db.from("bino_pending_actions")
-    .select("payload,status,expires_at,action_type,idempotency_key,channel")
+    .select("payload,status,expires_at,action_type,idempotency_key,channel,updated_at")
     .eq("user_id",userId).eq("status",status);
   if(channel)query=query.eq("channel",channel);
   if(sinceHours)
@@ -574,7 +576,27 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
       (msg.source==="button"&&(msg.buttonId??"").toLowerCase()==="atendimento");
     const wantsSupport=msg.source!=="button"&&msg.type==="text"&&
       routeIntent(msg.text,linkedCommand)==="support";
-    if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,text:msg.text})){
+    // Transição segura do deploy: proposta/coleta legada válida
+    // termina no fluxo antigo (expira em 10 minutos) e DESFAZER
+    // digitado do último lançamento legado dentro de 24 horas só
+    // cai no legado se ele for mais novo que qualquer cartão
+    // canônico confirmado. Sem isso, CONFIRMAR/DESFAZER de quem
+    // tinha estado pré-deploy quebrava no canônico.
+    const legacyPendingValid=Boolean(
+      (ctx?.pending_proposal&&ctx.pending_expires_at&&
+        new Date(ctx.pending_expires_at)>new Date())||
+      (ctx?.pending_ambiguous_text&&ctx.pending_ambiguous_expires_at&&
+        new Date(ctx.pending_ambiguous_expires_at)>new Date()));
+    let legacyHandoff=legacyPendingValid;
+    if(linkedCommand&&!legacyHandoff&&isUndo(msg.text)&&
+      (msg.source!=="button"||msg.buttonId==="desfazer")&&
+      ctx?.last_record_id&&ctx.last_record_at&&
+      new Date(ctx.last_record_at)>new Date(Date.now()-24*3600_000)){
+      const canonical=await latestPendingCard(db,ctx.user_id,"confirmed",24,"whatsapp");
+      legacyHandoff=!canonical?.updated_at||
+        new Date(ctx.last_record_at)>new Date(canonical.updated_at);
+    }
+    if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,text:msg.text,legacyHandoff})){
       // A conta dona do plano vai junto: a reentrega só reenvia
       // se o telefone continuar vinculado a ela.
       return {messages:await processCanonical(db,msg,ctx.user_id),
