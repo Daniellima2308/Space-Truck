@@ -40,3 +40,11 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 **Pendências** — Validar o APK e medir o retorno em #422. A sessão da aba do navegador não se transfere automaticamente ao APK. Na #438, expor a mensagem de carregamento ao leitor de tela.
 
 **Próxima ação** — Corrigir o painel estreito da #439. Conferir junto com o cenário de manutenção de #440 em ambiente isolado. Em seguida, tratar os comentários das PRs #434, #435, #436 e #438.
+
+## 05 · uso do painel em telas estreitas
+
+#439 · PR #442 · `fix/painel-compacto` · `046697aed6`. Passaram 41 testes Vitest, 11 Playwright, lint e build. A cópia de teste com os arquivos da #440 foi montada fora do Git para reproduzir o alerta sem juntar as branches. Com dados fictícios houve quatro downloads de PDF após rolar e escolher Todos, em 320 e 390 px, claro e escuro. O limite direito do PDF em 320 px passou de 487 para 304 px. Na posição padrão, entre a ação de viagem e o Bino restaram 15 px.
+
+**Pendências** — Posição personalizada do Bino, Android real e revisão de CI. Sem alteração do cálculo do relatório ou de produção.
+
+**Próxima ação** — Retomar #434, #435, #436 e #438 pelos comentários nas linhas. Preservar a #433 como dependência da #434. Verificar #440 e #441 novamente.
