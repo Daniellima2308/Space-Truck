@@ -4,7 +4,6 @@ import SupportTicketsPage from "@/pages/SupportTicketsPage";
 import { listSupportTickets, type SupportTicketListItem } from "@/features/help/supportTicketService";
 
 const mockedNavigate = vi.fn();
-const mockedToast = vi.fn();
 const authMock = vi.hoisted(() => ({
   user: { id: "user-123", email: "motorista@spacetruck.test" } as { id: string; email: string } | null,
   session: null,
@@ -23,10 +22,6 @@ vi.mock("@/context/auth-context", () => ({
     loading: authMock.loading,
     signOut: authMock.signOut,
   }),
-}));
-
-vi.mock("@/components/ui/use-toast", () => ({
-  useToast: () => ({ toast: mockedToast }),
 }));
 
 vi.mock("@/features/help/supportTicketService", () => ({
@@ -60,7 +55,6 @@ beforeEach(() => {
   authMock.loading = false;
   authMock.signOut.mockReset();
   mockedNavigate.mockClear();
-  mockedToast.mockClear();
   mockedListSupportTickets.mockReset();
   mockedListSupportTickets.mockResolvedValue([ticket]);
 });
@@ -69,7 +63,7 @@ describe("SupportTicketsPage", () => {
   it("shows loading state and then renders ticket history", async () => {
     render(<SupportTicketsPage />);
 
-    expect(screen.getByText("Carregando suas solicitações...")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando suas solicitações...");
 
     expect(await screen.findByText("ST-123")).toBeInTheDocument();
     expect(screen.getByText("Ajuda com viagem")).toBeInTheDocument();
@@ -83,7 +77,7 @@ describe("SupportTicketsPage", () => {
     render(<SupportTicketsPage />);
 
     expect(screen.getByText("Carregando suas solicitações...")).toBeInTheDocument();
-    expect(screen.queryByText("Nenhum ticket ainda")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nenhuma solicitação ainda")).not.toBeInTheDocument();
     expect(mockedListSupportTickets).not.toHaveBeenCalled();
   });
 
@@ -92,7 +86,7 @@ describe("SupportTicketsPage", () => {
 
     render(<SupportTicketsPage />);
 
-    expect(await screen.findByText("Nenhum ticket ainda")).toBeInTheDocument();
+    expect(await screen.findByText("Nenhuma solicitação ainda")).toBeInTheDocument();
     expect(screen.getByText("Quando você abrir uma solicitação, ela vai aparecer aqui.")).toBeInTheDocument();
   });
 
@@ -101,7 +95,7 @@ describe("SupportTicketsPage", () => {
 
     render(<SupportTicketsPage />);
 
-    expect(await screen.findByText("Nenhum ticket ainda")).toBeInTheDocument();
+    expect(await screen.findByText("Nenhuma solicitação ainda")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Atualizar/i }));
 
@@ -142,20 +136,53 @@ describe("SupportTicketsPage", () => {
     });
   });
 
-  it("shows a safe toast when loading fails", async () => {
-    mockedListSupportTickets.mockRejectedValueOnce(new Error("Falha ao carregar"));
+  it("não exibe tickets da conta anterior quando a nova consulta falha", async () => {
+    mockedListSupportTickets.mockResolvedValueOnce([ticket]).mockRejectedValueOnce(new Error("falha local"));
+    const { rerender } = render(<SupportTicketsPage />);
+    expect(await screen.findByText("ST-123")).toBeInTheDocument();
 
+    authMock.user = { id: "user-456", email: "segundo@spacetruck.test" };
+    rerender(<SupportTicketsPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível consultar o histórico.");
+    expect(screen.queryByText("ST-123")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nenhuma solicitação ainda")).not.toBeInTheDocument();
+
+    mockedListSupportTickets.mockResolvedValueOnce([secondUserTicket]);
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar" }));
+    expect(await screen.findByText("ST-456")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("informa falha inicial sem mensagem técnica ou falso histórico vazio", async () => {
+    mockedListSupportTickets.mockRejectedValueOnce(new Error("internal_error_123"));
     render(<SupportTicketsPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Confira a conexão e toque em Atualizar.");
+    expect(screen.queryByText("Nenhuma solicitação ainda")).not.toBeInTheDocument();
+    expect(screen.queryByText(/internal_error_123/)).not.toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      expect(mockedToast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: "Não deu para carregar",
-          description: "Falha ao carregar",
-          variant: "destructive",
-        }),
-      );
-    });
+  it("mantém a lista da mesma conta se uma atualização falhar", async () => {
+    mockedListSupportTickets.mockResolvedValueOnce([ticket]).mockRejectedValueOnce(new Error("offline"));
+    render(<SupportTicketsPage />);
+    expect(await screen.findByText("ST-123")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Atualizar" }));
+    expect(await screen.findByText("Mostrando a última consulta desta conta.")).toBeInTheDocument();
+    expect(screen.getByText("ST-123")).toBeInTheDocument();
+  });
+
+  it("ignora a falha de uma consulta encerrada ao sair", async () => {
+    let fail!: (error: Error) => void;
+    mockedListSupportTickets.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const { rerender } = render(<SupportTicketsPage />);
+    authMock.user = null;
+    rerender(<SupportTicketsPage />);
+    authMock.user = { id: "user-456", email: "segundo@spacetruck.test" };
+    mockedListSupportTickets.mockResolvedValueOnce([secondUserTicket]);
+    rerender(<SupportTicketsPage />);
+    expect(await screen.findByText("ST-456")).toBeInTheDocument();
+    await act(async () => { fail(new Error("resposta antiga")); });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("ST-456")).toBeInTheDocument();
   });
 
   it("does not fetch tickets without an authenticated user", async () => {
@@ -163,7 +190,7 @@ describe("SupportTicketsPage", () => {
 
     render(<SupportTicketsPage />);
 
-    expect(await screen.findByText("Nenhum ticket ainda")).toBeInTheDocument();
+    expect(await screen.findByText("Nenhuma solicitação ainda")).toBeInTheDocument();
     expect(mockedListSupportTickets).not.toHaveBeenCalled();
   });
 
