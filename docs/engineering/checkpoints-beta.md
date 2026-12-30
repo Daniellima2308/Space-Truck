@@ -76,3 +76,13 @@ Os oito diffs dos commits registrados foram aplicados em arquivos temporários e
 **Pendências** — Conferir o resultado da cobertura da cópia temporária. Somente o teste de tipos separado permite avaliar diagnósticos TS. O build sozinho não verifica o contrato.
 
 **Próxima ação** — ChatGPT (Codex) assume #430 em `fix/tipos-vitest-e-viagem` a partir de `fda2c1d`. Corrigir o ambiente de teste e unificar o tipo de retorno do fechamento com o que já é retornado. Não alterar a lógica de gravação, o banco ou a fila. Medir o que sobrar e registrar na PR e na continuidade.
+
+## 09 · cobertura integrada e resultado do fechamento
+
+O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arquivos, 13 Playwright, 5 testes Node, build e lint. A cobertura local foi de 74,83% de linhas e 69,21% de ramificações no escopo do Vitest, com LCOV. Não representa um resultado remoto do Codecov.
+
+#430 · PR #443 · `fix/tipos-vitest-e-viagem` · `1d61e88f7a`. A integração correta de jest-dom com Vitest e o tipo de retorno comum de finishTrip reduziram os diagnósticos de 1.118 para 38. Nenhum diagnóstico novo ao comparar por arquivo, código e mensagem. Passaram 1.620 testes, build e lint nessa branch.
+
+**Pendências** — A checagem TypeScript ainda falha com 20 diagnósticos fora dos testes e 18 nos testes. Continuar pela #430. O novo comentário da #442 pede cobertura automatizada do layout.
+
+**Próxima ação** — Retomar #442 em `fix/painel-compacto` e incluir a prova de navegador em 320 e 390 px. Repetir o ensaio do conjunto, verificar os checks e abrir a PR dos checkpoints.
