@@ -1,0 +1,27 @@
+name: Issue da PR
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: pr-issue-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          persist-credentials: false
+      - run: node --test scripts/pr-issue.test.mjs
+      - name: Conferir vínculo com issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pr-issue.mjs
