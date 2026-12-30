@@ -251,3 +251,13 @@ No modelo ensaiado, uma leitura sem linha ou indisponível não confirmou o lan�
 **Pendências** — A #451 ainda não contém o identificador nem o comparador. A consulta atual de repetição offline em `offlineSync.ts` confere ID e usuário. Confirmar também a viagem e os campos da operação exige uma alteração específica. Ainda falta autorização para a integração e prova de persistência entre reaberturas.
 
 **Próxima ação** — Enquanto a alteração da integração da #424 aguarda autorização, retomar a [#425](https://github.com/Daniellima2308/Space-Truck/issues/425). O laboratório fixado em 29/12 às 22h30 de São Paulo comprovou que o Diário sugeria 30/12. O mesmo cálculo em UTC foi localizado em `ExpenseTab.tsx` e `FuelTab.tsx`. Isolar a data sugerida na interface, manter as datas de edição e não reescrever lançamentos.
+
+## 24 · calendário local dos três formulários
+
+Referência #425 · base `fda2c1d5c9` · continuidade anterior `609c813da2` na #450. O [commit d17d5e0806](https://github.com/Daniellima2308/Space-Truck/commit/d17d5e080662ec700c4b6ca2f747821a2cf033a6) da [#451](https://github.com/Daniellima2308/Space-Truck/pull/451), branch `fix/diario-envio-unico`, corrige a data sugerida ao abrir o Diário. O teste inicial manteve 30/12 ao abrir o formulário em 31/12. O teste corrigido preserva 29/12 na gravação mesmo após a virada do ano e sugere 01/01 no próximo lançamento. O teste offline confere a data manual na fila. Passaram 16 Playwright, 32 Vitest dirigidos, build e lint nessa branch.
+
+Em `fix/data-local-viagem` · [c151e1fcc8](https://github.com/Daniellima2308/Space-Truck/commit/c151e1fcc8f558a10e8ee858fbe00ec078833755) · `ExpenseTab.tsx`, `FuelTab.tsx` e seus testes. Antes da correção, 4 de 22 testes falharam no horário de São Paulo, na virada do ano e no dia 29 de fevereiro. Agora a sugestão usa o calendário do aparelho ao montar o formulário e mantém o valor recebido na edição. Os mesmos 22 testes passaram nos fusos America/Sao_Paulo, America/Manaus, America/Rio_Branco, UTC e Asia/Tokyo. Build e 11 Playwright passaram. Nenhum registro existente foi reescrito.
+
+**Pendências** — Concluir o lint e a suíte completa da segunda branch, conferir o ensaio integrado das 14 entregas e os checks remotos. A gravação de #424 continua sem a garantia do laboratório. Não houve autorização específica para alterar a integração.
+
+**Próxima ação** — Abrir ou conferir a PR de `fix/data-local-viagem` com referência à #425. Confirmar o último SHA da #451 e o da nova PR. Verificar a simulação conjunta e comparar os diagnósticos de tipos com #430. Salvar o resultado e o atalho de retomada no fim deste arquivo.
