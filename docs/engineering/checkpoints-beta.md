@@ -68,3 +68,11 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 **Pendências** — Ainda falta ouvir no TalkBack de um aparelho real. O CI nos commits novos e os comentários dos revisores precisam ser conferidos. Não há liberação para merge.
 
 **Próxima ação** — Ensaiar o conjunto dos oito PRs em cópia temporária com dados fictícios, sem alterar branches. Verificar novamente os checks, registrar o resultado e abrir a PR de continuidade da #437.
+
+## 08 · ensaio das oito entregas e início da tipagem
+
+Os oito diffs dos commits registrados foram aplicados em arquivos temporários extraídos de `fda2c1d`, sem merge. Os cinco testes de vínculo, o Arch-contract, o Biome em 408 arquivos, o build e 13 testes de navegador passaram. A suíte com cobertura foi iniciada. A comparação da base com o tipo Vitest de jest-dom expôs um problema da configuração de testes e a divergência entre o contrato de fechamento e o retorno já implementado.
+
+**Pendências** — Conferir o resultado da cobertura da cópia temporária. Somente o teste de tipos separado permite avaliar diagnósticos TS. O build sozinho não verifica o contrato.
+
+**Próxima ação** — ChatGPT (Codex) assume #430 em `fix/tipos-vitest-e-viagem` a partir de `fda2c1d`. Corrigir o ambiente de teste e unificar o tipo de retorno do fechamento com o que já é retornado. Não alterar a lógica de gravação, o banco ou a fila. Medir o que sobrar e registrar na PR e na continuidade.
