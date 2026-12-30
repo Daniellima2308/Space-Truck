@@ -104,3 +104,11 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 **Pendências** — Testar a troca em aparelho real. Não há alteração no banco, na política de acesso ou em produção.
 
 **Próxima ação** — Seguir pela #445, branch `feat/espera-listas-space-px` a partir de `fda2c1d`. Conferir feed, comentários, comunidades e avisos. Depois executar o ensaio integrado e publicar o documento de continuidade.
+
+## 12 · quatro cenários do Space PX antes da correção
+
+#445 · `feat/espera-listas-space-px` · base `fda2c1d`. Em 42 testes de Space PX, 38 passaram e quatro casos novos falharam antes do ajuste. O feed, os comentários e os avisos pedem mensagem de espera acessível. Comunidades também precisa de indicação visual decorativa. O log foi preservado na área temporária. O ambiente de execução foi reiniciado e não conservou o diretório de trabalho. A versão de main e o checkpoint 11 foram verificados no GitHub.
+
+**Pendências** — Ainda não há commit remoto da #445. Recuperar apenas a cópia canônica que desapareceu e as três alterações de teste, mantendo o restante das PRs intacto.
+
+**Próxima ação** — Usar o caminho canônico e os testes de SpacePXHomePage, SpacePXNoticesPage e SpacePXCommunitiesPage. Criar a apresentação comum de espera, conferir as transições e validar os quatro casos, sem alterar o carregamento dos dados. Publicar a branch, a PR e um novo registro.
