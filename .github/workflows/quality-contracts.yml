@@ -1,0 +1,40 @@
+name: Contratos de qualidade
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-contracts-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: .github/quality/package-lock.json
+      - name: Instalar somente validadores de CI
+        run: |
+          npm ci --ignore-scripts --prefix .github/quality
+          npm audit --prefix .github/quality --audit-level=high
+      - name: Verificar mensagens dos commits da PR
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/quality/node_modules/.bin/commitlint --from "$BASE_SHA" --to "$HEAD_SHA"
+      - name: Verificar fronteiras da operação
+        run: .github/quality/node_modules/.bin/arch-contract check
+      - name: Verificar correção e acessibilidade com Biome
+        run: .github/quality/node_modules/.bin/biome ci src tests/e2e
