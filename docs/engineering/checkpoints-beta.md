@@ -241,3 +241,13 @@ Em todas as cinco execuções a segunda conta simulada viu zero linhas da primei
 **Pendências** — O resultado prova que o identificador evitou duplicidade nesse laboratório. Não comprova confirmação automática, recuperação após reabrir nem equivalência com o serviço real. A #424 continua P1. O identificador e o contrato de confirmação no cliente precisam de autorização específica para alterar a integração. Não tratar conflito isolado como prova de sucesso.
 
 **Próxima ação** — Conferir primeiro se houve autorização para a etapa de escrita da #424. Se autorizada, criar PR separada, preservar o identificador entre tentativas e validar conta, viagem e campos antes de reconhecer a gravação. Sem essa autorização, continuar com ensaio local de reconciliação, incluindo resposta tardia, conta e viagem diferentes, campos divergentes e leitura indisponível. A #425 é a pendência independente de data local. Não repetir a análise geral.
+
+## 23 · confronto de dados antes de confirmar a gravação
+
+Referência #424 · teste de laboratório, separado da implementação da [#451](https://github.com/Daniellima2308/Space-Truck/pull/451) · `fix/diario-envio-unico` · `cb491cfb61`. Registro anterior `4c0c05545d` na `docs/checkpoints-beta` (#450). Foram aprovadas 15 verificações no PostgreSQL 17 descartável. Duas conexões disputaram a mesma chave. A segunda aguardou a primeira e o reenvio não acrescentou linha. Enquanto a primeira transação estava aberta, a consulta ficou pendente. Após a confirmação, outra conexão encontrou a gravação original.
+
+No modelo ensaiado, uma leitura sem linha ou indisponível não confirmou o lançamento. Trocas de conta e de viagem invalidaram o contexto. Alterar viagem, valor, descrição, categoria ou data mantendo a chave não confirmou o rascunho. A segunda conta viu zero linhas. Total com uma identidade de operação de R$ 37,50 e com duas identidades de R$ 75,00. O teste usou uma falha de leitura simulada e um comparador experimental, sem alterar a integração. O banco local foi desligado.
+
+**Pendências** — A #451 ainda não contém o identificador nem o comparador. A consulta atual de repetição offline em `offlineSync.ts` confere ID e usuário. Confirmar também a viagem e os campos da operação exige uma alteração específica. Ainda falta autorização para a integração e prova de persistência entre reaberturas.
+
+**Próxima ação** — Enquanto a alteração da integração da #424 aguarda autorização, retomar a [#425](https://github.com/Daniellima2308/Space-Truck/issues/425). O laboratório fixado em 29/12 às 22h30 de São Paulo comprovou que o Diário sugeria 30/12. O mesmo cálculo em UTC foi localizado em `ExpenseTab.tsx` e `FuelTab.tsx`. Isolar a data sugerida na interface, manter as datas de edição e não reescrever lançamentos.
