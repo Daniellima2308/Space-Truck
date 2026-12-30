@@ -223,3 +223,21 @@ O ensaio combinado das versões do checkpoint 16, com #449 em `80a156d894` e #45
 **Pendências** — A #424 continua bloqueadora para o beta. Faltam identidade estável, reconciliação por conta e viagem e recuperação após reabertura. Não liberar merge. Faltam também aparelho real, UI Tests, #430 e #432. O Sourcery informou limite mensal. O CodeRabbit não iniciou revisão automática. Não acionar Gitar ou comprar créditos.
 
 **Próxima ação** — Testar a mesma interrupção em laboratório descartável com um identificador por operação e unicidade no servidor simulado. Confrontar com dois lançamentos legítimos. O escopo da #451 não inclui mudança no envio ao Supabase. Conferir autorização explícita antes de alterar essa integração, registrar a decisão e manter a #424 aberta até comprovar a recuperação.
+
+## 22 · identificador único no laboratório PostgreSQL
+
+Em PR · [#450](https://github.com/Daniellima2308/Space-Truck/pull/450) · `docs/checkpoints-beta` · registro anterior `eb05fe0a08`. O ambiente foi reiniciado. Restaurei o clone canônico ausente a partir da main `fda2c1d5c9`, conferi o documento remoto e restaurei a [#451](https://github.com/Daniellima2308/Space-Truck/pull/451) em `fix/diario-envio-unico` · `cb491cfb61`. Instalação limpa, build e `git diff --check` passaram. O GitHub indicava 32 execuções bem-sucedidas para esse commit da #451, sem falha ativa observada e com UI Tests pendente.
+
+Ensaio de #424 em Chromium e PostgreSQL 17.12 local descartável, encerrado ao final. Usei o trecho de `20260227013548_d42c7875-3145-4381-ac9e-53083d5c82d5.sql` que cria `personal_expenses` com chave primária e políticas de usuário, viagem fictícia e uma função de identidade simulada. O servidor de laboratório recebeu o pedido, aguardou 800 ms, gravou e interrompeu a conexão antes da resposta. No controle, o servidor atribuiu identificadores distintos. Na variante, o instrumento de teste incluiu um UUID no corpo antes de o navegador enviar o POST. O servidor de teste simulou conflito 409 para uma chave já gravada.
+
+| Cenário | Envios observados no JS | Pedidos recebidos | Linhas no banco | Total |
+| --- | --- | --- | --- | --- |
+| Controle com perda de resposta | 1 | 2 | 2 | R$ 75,00 |
+| ID por operação e perda de resposta, 3 de 3 repetições | 1 | 2 | 1 | R$ 37,50 |
+| Dois lançamentos iguais intencionais | 2 | 2 | 2 | R$ 75,00 |
+
+Em todas as cinco execuções a segunda conta simulada viu zero linhas da primeira. Nos três retornos de conflito o app permaneceu com o rascunho. O identificador foi injetado apenas no teste. Não alterei o código da #451, o serviço remoto, a fila ou a produção.
+
+**Pendências** — O resultado prova que o identificador evitou duplicidade nesse laboratório. Não comprova confirmação automática, recuperação após reabrir nem equivalência com o serviço real. A #424 continua P1. O identificador e o contrato de confirmação no cliente precisam de autorização específica para alterar a integração. Não tratar conflito isolado como prova de sucesso.
+
+**Próxima ação** — Conferir primeiro se houve autorização para a etapa de escrita da #424. Se autorizada, criar PR separada, preservar o identificador entre tentativas e validar conta, viagem e campos antes de reconhecer a gravação. Sem essa autorização, continuar com ensaio local de reconciliação, incluindo resposta tardia, conta e viagem diferentes, campos divergentes e leitura indisponível. A #425 é a pendência independente de data local. Não repetir a análise geral.
