@@ -6,6 +6,7 @@ import { ReceiptUpload } from "@/components/ReceiptUpload";
 import { DeleteConfirmDialog } from "@/components/trip/DeleteConfirmDialog";
 import { FontAwesomeIcon, iconLoader2, iconPencil, iconPlus, iconTrash2 } from "@/lib/icons";
 import { suggestExpenseCategory } from "@/domain/operation/expenseCategory";
+import { OptionsField } from "@/components/ui/OptionsField";
 
 interface ExpenseTabProps {
   trip: Trip;
@@ -87,10 +88,15 @@ function ExpenseForm({
   return (
     <form onSubmit={handleSubmit} className="gradient-card rounded-xl p-4 space-y-3">
       <div className="grid grid-cols-2 gap-3">
-        <select aria-label="Categoria da despesa" value={cat} onChange={(e) => { setCat(e.target.value as ExpenseCategory); setCatTouched(true); }} className="input-field col-span-2" disabled={isSubmitting}>
-          <option value="" disabled>Escolhe a categoria</option>
-          {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-        </select>
+        <OptionsField
+          label="Categoria da despesa"
+          value={cat}
+          placeholder="Escolhe a categoria"
+          className="col-span-2"
+          disabled={isSubmitting}
+          onChange={value => { setCat(value as ExpenseCategory); setCatTouched(true); }}
+          options={Object.entries(EXPENSE_CATEGORY_LABELS).map(([value, label]) => ({ value, label }))}
+        />
         {!cat && (
           <p className="col-span-2 text-xs font-semibold text-warning">
             Escolhe a categoria pra salvar a despesa.

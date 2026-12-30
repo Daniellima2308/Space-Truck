@@ -1,3 +1,4 @@
+import { OptionsField } from "@/components/ui/OptionsField";
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { getRouteInfo } from "@/lib/routeApi";
 import { calculateToll } from "@/lib/tollApi";
@@ -560,19 +561,21 @@ const FreightAnalysisPage = () => {
               </div>
               <div>
                 <label className="text-xs text-muted-foreground">Tipo de Carga</label>
-                <select value={cargoType} onChange={(e) => setCargoType(e.target.value)} className="input-field">
-                  {CARGO_TYPES.map((ct) => (
-                    <option key={ct.value} value={ct.value}>{ct.label}</option>
-                  ))}
-                </select>
+                <OptionsField
+                  label="Tipo de Carga"
+                  value={cargoType}
+                  onChange={setCargoType}
+                  options={CARGO_TYPES}
+                />
               </div>
               <div>
                 <label className="text-xs text-muted-foreground">Nº de Eixos</label>
-                <select value={axles} onChange={(e) => setAxles(Number(e.target.value))} className="input-field">
-                  {AXLE_OPTIONS.map((a) => (
-                    <option key={a} value={a}>{a} eixos</option>
-                  ))}
-                </select>
+                <OptionsField
+                  label="Nº de Eixos"
+                  value={String(axles)}
+                  onChange={value => setAxles(Number(value))}
+                  options={AXLE_OPTIONS.map(count => ({ value: String(count), label: `${count} eixos` }))}
+                />
               </div>
               <div>
                 <label className="text-xs text-muted-foreground">Velocidade média (km/h)</label>
