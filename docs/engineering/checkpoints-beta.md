@@ -211,3 +211,15 @@ Referência #424 · `fix/diario-envio-unico` · [commit cb491cfb61](https://gith
 **Pendências** — A proteção só vale no formulário montado. O rascunho é temporário. Não há reconciliação por identificador entre reaberturas, abas ou repetição do transporte. Nenhum teste físico. A #424 permanece aberta.
 
 **Próxima ação** — Verificar a suíte completa da branch e o ensaio combinado das 13 entregas. Abrir ou conferir a PR do commit acima com Refs #424. Revalidar as revisões e os checks da #450 e do diário. Registrar a fronteira entre proteção local e garantia de gravação única.
+
+## 21 · validação do diário e reprodução de reenvio pelo transporte
+
+Em PR · [#451](https://github.com/Daniellima2308/Space-Truck/pull/451) · #424 · `fix/diario-envio-unico` · `cb491cfb61` sobre `fda2c1d5c9`. Passaram build, lint, 1.624 testes Vitest e 15 Playwright da branch. Encontradas 22 execuções bem-sucedidas no GitHub Actions, inclusive CI e Sonar, e uma execução cancelada de Danger substituída por outra bem-sucedida. O aviso sobre credenciais do teste refere-se ao acesso fictício interceptado em localhost. Não há chave de serviço nesse teste.
+
+O ensaio combinado das versões do checkpoint 16, com #449 em `80a156d894` e #451 em `cb491cfb61`, passou em instalação limpa, 5 testes Node, 1.642 Vitest (131 arquivos), 21 Playwright, build, lint, Arch-contract e Biome em 413 arquivos. Cobertura local de 10.615/14.137 linhas (75,08%) e 69,41% das ramificações. O TypeScript ainda relata 38 diagnósticos, sem novos por arquivo e código em relação à rodada anterior. A [#452](https://github.com/Daniellima2308/Space-Truck/issues/452) separa tamanho de arquivos gerados de volume transferido por tela.
+
+**Risco P1 reproduzido no commit da PR** — Em 3 de 3 execuções no Chromium com um toque, o servidor local recebeu o POST, gravou a despesa e encerrou a conexão sem resposta. Houve uma chamada observada no JavaScript e duas gravações fictícias no servidor, com total incorreto de R$ 75,00. O formulário já bloqueia dois toques e trata retorno 504, mas não controla a repetição abaixo da aplicação. Nenhum dado real foi usado.
+
+**Pendências** — A #424 continua bloqueadora para o beta. Faltam identidade estável, reconciliação por conta e viagem e recuperação após reabertura. Não liberar merge. Faltam também aparelho real, UI Tests, #430 e #432. O Sourcery informou limite mensal. O CodeRabbit não iniciou revisão automática. Não acionar Gitar ou comprar créditos.
+
+**Próxima ação** — Testar a mesma interrupção em laboratório descartável com um identificador por operação e unicidade no servidor simulado. Confrontar com dois lançamentos legítimos. O escopo da #451 não inclui mudança no envio ao Supabase. Conferir autorização explícita antes de alterar essa integração, registrar a decisão e manter a #424 aberta até comprovar a recuperação.
