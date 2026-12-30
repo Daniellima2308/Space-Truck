@@ -58,3 +58,13 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 **Pendências** — Acompanhar o novo CI e manter os comentários dos revisores disponíveis. Não alterar ou dispensar UI Tests.
 
 **Próxima ação** — Na #436 provar o tempo de gravação por relógio controlado. Na #438 deixar a mensagem de espera acessível. Conferir em seguida o conjunto local das entregas.
+
+## 07 · tempo medido e mensagem de espera
+
+#436 · `feat/diagnostico-local-beta` · `f97d888440`. Relógio controlado, uma confirmação de 37 ms e duas falhas de 13 e 5 ms, com total exigido de 55 ms. Passaram 253 testes Vitest, build, lint e auditoria das dependências de execução. A dependência OpenTelemetry corresponde à solicitação expressa de observabilidade e está isolada na #436. O ensaio de exportação segue na #432.
+
+#438 · `feat/movimento-e-carregamento` · `b6cc91fc7d`. Os três casos falharam com a mensagem dentro de aria-hidden. Com a correção, 25 testes Vitest, 11 Playwright, build e lint passaram. Em Chromium, o indicador ficou estático na preferência de movimento reduzido.
+
+**Pendências** — Ainda falta ouvir no TalkBack de um aparelho real. O CI nos commits novos e os comentários dos revisores precisam ser conferidos. Não há liberação para merge.
+
+**Próxima ação** — Ensaiar o conjunto dos oito PRs em cópia temporária com dados fictícios, sem alterar branches. Verificar novamente os checks, registrar o resultado e abrir a PR de continuidade da #437.
