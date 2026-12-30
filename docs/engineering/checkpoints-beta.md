@@ -150,3 +150,30 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 **Pendências** — O mapa distingue cenários testados de critérios futuros. Não declarar uma família inteira validada por ter uma rota com skeleton. Os doze diffs foram conferidos pelo SHA e preparados em cópia descartável sem merge.
 
 **Próxima ação** — Confirmar resultados da suíte integrada, compilador e CI. Em seguida publicar o documento na PR da #437, verificando o conteúdo remoto.
+
+## 16 · validação integrada e ponto de retomada
+
+Em PR · 30/12/2026. A base verificada continua em `fda2c1d5c9`. Estas são as versões usadas, em ordem de aplicação na cópia de teste. Nenhuma foi integrada à main.
+
+| Issue | PR | Branch | Commit do GitHub |
+| --- | --- | --- | --- |
+| [#415](https://github.com/Daniellima2308/Space-Truck/issues/415) | [#433](https://github.com/Daniellima2308/Space-Truck/pull/433) | `docs/fluxo-beta-por-issue` | `3d26cb9853` |
+| [#416](https://github.com/Daniellima2308/Space-Truck/issues/416) | [#434](https://github.com/Daniellima2308/Space-Truck/pull/434) | `ci/vinculo-issue-pr` | `10c7995633` |
+| [#417](https://github.com/Daniellima2308/Space-Truck/issues/417) | [#435](https://github.com/Daniellima2308/Space-Truck/pull/435) | `ci/qualidade-beta` | `e3335d66cd` |
+| [#418](https://github.com/Daniellima2308/Space-Truck/issues/418) | [#436](https://github.com/Daniellima2308/Space-Truck/pull/436) | `feat/diagnostico-local-beta` | `f97d888440` |
+| [#419](https://github.com/Daniellima2308/Space-Truck/issues/419) | [#438](https://github.com/Daniellima2308/Space-Truck/pull/438) | `feat/movimento-e-carregamento` | `b6cc91fc7d` |
+| [#420](https://github.com/Daniellima2308/Space-Truck/issues/420) | [#440](https://github.com/Daniellima2308/Space-Truck/pull/440) | `fix/alertas-no-momento-certo` | `2af6d5c015` |
+| [#421](https://github.com/Daniellima2308/Space-Truck/issues/421) | [#441](https://github.com/Daniellima2308/Space-Truck/pull/441) | `feat/primeiro-frete-sem-login` | `da243e66a1` |
+| [#439](https://github.com/Daniellima2308/Space-Truck/issues/439) | [#442](https://github.com/Daniellima2308/Space-Truck/pull/442) | `fix/painel-compacto` | `d97eb7affb` |
+| [#430](https://github.com/Daniellima2308/Space-Truck/issues/430) | [#443](https://github.com/Daniellima2308/Space-Truck/pull/443) | `fix/tipos-vitest-e-viagem` | `1d61e88f7a` |
+| [#444](https://github.com/Daniellima2308/Space-Truck/issues/444) | [#446](https://github.com/Daniellima2308/Space-Truck/pull/446) | `fix/solicitacoes-por-conta` | `ce079b2259` |
+| [#445](https://github.com/Daniellima2308/Space-Truck/issues/445) | [#447](https://github.com/Daniellima2308/Space-Truck/pull/447) | `feat/espera-listas-space-px` | `7fd85b8fc6` |
+| [#448](https://github.com/Daniellima2308/Space-Truck/issues/448) | [#449](https://github.com/Daniellima2308/Space-Truck/pull/449) | `fix/px-navegacao-e-busca` | `13e7303ea0` |
+
+Em pasta temporária, extraí a base e apliquei os doze diffs independentes conferidos pelo GitHub. Instalação limpa, build, 5 testes Node, 1.638 testes Vitest em 130 arquivos, 17 Playwright no Chromium local, Arch-contract, Biome em 411 arquivos e lint passaram. O LCOV local cobre 10.545 de 14.109 linhas (74,73%) e 69,23% das ramificações. Os ensaios adicionais repetiram o posicionamento do Bino, as quatro esperas do PX, falha e recuperação de atendimento nos temas claro e escuro.
+
+A verificação separada `node_modules/.bin/tsc -p tsconfig.app.json --noEmit --pretty false` ainda falhou com 38 diagnósticos, 20 fora dos testes e 18 em testes. Nenhum novo por arquivo e código de erro na comparação com a base. A #430 permanece aberta.
+
+**Pendências** — Verificar GitHub Actions e comentários nos commits acima. UI Tests do Chromatic permanece pendente. O alerta de versão na #435 foi confrontado com a instalação e o [CI no commit revisado](https://github.com/Daniellima2308/Space-Truck/actions/runs/52706455886). O apontamento da dependência na #436 segue visível, e o pedido de OpenTelemetry é explícito. O app não exporta telemetria. A #432 aguarda destino de teste autorizado. Não há teste em celular físico, validação de retenção ou autorização de merge e produção.
+
+**Próxima ação** — Conferir a PR da #437 e os checks. Antes de outra alteração de interface, priorizar a #424. Repetir em laboratório a despesa fictícia de R$ 37,50 com atraso de 800 ms e depois com perda da resposta. Garantir que uma operação não duplique e que dois gastos legítimos iguais continuem possíveis. Preservar a separação entre alteração de interface e qualquer mudança de regra de negócio ou de banco que exija autorização. Depois seguir #425 a #429. Para voltar ao visual, retomar o mapa do checkpoint 15.
