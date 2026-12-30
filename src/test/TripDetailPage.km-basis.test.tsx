@@ -131,6 +131,7 @@ function buildContext(tripOverride: Trip = trip): AppContextType {
     addVehicle: vi.fn(),
     updateVehicle: vi.fn(),
     deleteVehicle: vi.fn(),
+    getVehicleTripCounts: vi.fn(),
     updateVehicleKm: vi.fn(),
     addTrip: vi.fn(),
     finishTrip: vi.fn(),

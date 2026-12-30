@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import type { FinishTripResult } from "../app-context";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { getFinishTripOperationId, clearFinishTripOperationId } from "@/lib/finishTripOperation";
@@ -100,12 +101,7 @@ export function useTripMutations({ user, data, fetchData }: TripMutationsParams)
         arrivalKm?: number;
         allowPendingPlanned?: boolean;
       },
-    ): Promise<{
-      completed: boolean;
-      queued: boolean;
-      autoCompletedFreightId?: string | null;
-      pendingPlannedFreights: number;
-    }> => {
+    ): Promise<FinishTripResult> => {
       if (!user) {
         showActionError(
           "Não foi possível finalizar a viagem",
