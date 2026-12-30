@@ -287,3 +287,11 @@ Retomada em 30/12 no código oficial, base fda2c1d. Daniel autorizou continuar #
 **Pendências** — Validar cancelamento e confirmação, seletores, prevenção de lançamento duplicado #424. Preservar permissões e arquivos sob controle do sistema.
 
 **Próxima ação** — Testar as telas da #454 e salvar o código na branch antes de avançar.
+
+## 27 · Dez confirmações do Space Truck
+
+Issue #454, PR #456, fix/confirmacoes-space-truck em 72c0c6578, base fda2c1d. Substituí as dez confirmações nativas e o exemplo do catálogo. Build e lint de código, CSS e Markdown passaram. Vitest 107/107. Playwright 4/4 em 320 px claro com movimento reduzido e 390 px escuro com animação, Escape, foco em Cancelar e só uma exclusão simulada. Corrigi uma corrida no teste, que consultava o resultado antes do fim da animação.
+
+**Pendências** — Revisar CI no commit e validar Voltar no Android físico. #455 em fix/selecoes-space-truck, depois #424 na PR #451. Não tocar em produção, permissões ou seleção de arquivos.
+
+**Próxima ação** — Migrar as opções de carga, eixos, categoria de viagem e comunidade. A categoria do diário será ajustada na própria #451 para evitar editar a mesma linha em duas PRs.
