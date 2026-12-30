@@ -6700,7 +6700,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           data-side={medallionOnLeft ? "left" : "right"}
           className={`bino-motion-scope fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
           style={{
-            ...(medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - MEDALLION_SIZE), bottom: Math.max(84, window.innerHeight - medallionPos.y - MEDALLION_SIZE) } : { right: 16, bottom: 84 }),
+            right: medallionPos ? Math.max(8, window.innerWidth - medallionPos.x - MEDALLION_SIZE) : 16,
+            bottom: medallionPos
+              ? `max(var(--bino-min-bottom, 84px), ${window.innerHeight - medallionPos.y - MEDALLION_SIZE}px)`
+              : "var(--bino-min-bottom, 84px)",
             willChange: "transform",
           }}
         >

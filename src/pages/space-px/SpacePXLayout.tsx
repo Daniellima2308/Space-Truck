@@ -16,7 +16,7 @@ import {
 // Navegação interna do Space PX (cap. 15 da especificação): cinco abas
 // grandes, pensadas para uso com uma mão só. A barra é INTERNA à área do
 // PX — o BottomNav global não é tocado e continua visível abaixo dela.
-// A barra fica presa 64px acima do rodapé da viewport (sticky bottom-16),
+// A barra respeita os 64px do rodapé e a área segura do aparelho,
 // exatamente sobre o BottomNav global (64px), sem sobrepor nada: como ela
 // está no fluxo da página, o conteúdo rola por baixo dela e fica todo
 // acessível no fim da rolagem.
@@ -47,7 +47,7 @@ const SpacePXLayout = () => {
         {tabBarVisible && (
           <nav
             aria-label="Navegação do Space PX"
-            className="sticky bottom-16 z-30 border-t border-border"
+            className="space-px-tabs sticky z-30 border-t border-border"
             style={{ background: "hsl(var(--card) / 0.97)", backdropFilter: "blur(20px)" }}
           >
             <div className="flex items-stretch justify-around h-[68px] max-w-lg mx-auto">
