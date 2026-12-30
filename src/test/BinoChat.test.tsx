@@ -4619,6 +4619,11 @@ describe("cobertura do chat do Bino", () => {
     const saved = JSON.parse(localStorage.getItem("bino-medallion-pos") ?? "null") as { x: number; y: number } | null;
     // jsdom: medalhão nasce em 0,0; uma seta anda 16 px e salva.
     expect(saved?.x).toBe(16);
+    // O jsdom não recalcula a geometria depois da primeira seta.
+    vi.spyOn(btn, "getBoundingClientRect").mockReturnValue({
+      x: 16, y: 8, left: 16, top: 8, right: 86, bottom: 78, width: 70, height: 70,
+      toJSON: () => ({}),
+    });
     fireEvent.keyDown(btn, { key: "ArrowRight" });
     const saved2 = JSON.parse(localStorage.getItem("bino-medallion-pos") ?? "null") as { x: number; y: number } | null;
     expect(saved2?.x).toBe(32);

@@ -63,5 +63,16 @@ for (const width of [320, 390]) {
     await expect(bino).toBeVisible();
     expect(await bino.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)).toBe(84);
     expect(await page.evaluate(() => localStorage.getItem("bino-medallion-pos"))).toBe(saved);
+
+    // A posição salva sob a barra só deve mudar quando o usuário reposiciona o Bino.
+    await page.goto("/app/px/comunidades");
+    await expect(nav).toBeVisible();
+    const button = page.getByTestId("bino-chat-button");
+    const top = () => button.evaluate(el => el.getBoundingClientRect().top);
+    const start = await top();
+    await button.press("ArrowUp");
+    await expect.poll(top).toBe(start - 16);
+    await button.press("ArrowUp");
+    await expect.poll(top).toBe(start - 32);
   });
 }
