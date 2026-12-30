@@ -195,3 +195,11 @@ Com a revisão `80a156d894` da #449, a cópia temporária das 12 entregas passou
 **Pendências** — A #430 mantém 38 diagnósticos de tipos, 20 fora dos testes. Conferir os checks no último commit da #450. Continuam pendentes o Chromatic, a validação em aparelho, o estudo de retenção com usuários e os serviços externos da #432. Sem autorização para merge ou produção.
 
 **Próxima ação** — Para retomar, ler a última entrada deste arquivo e conferir o SHA remoto da #450. O próximo risco P1 é a [#424](https://github.com/Daniellima2308/Space-Truck/issues/424). Em laboratório sem rede externa, medir envios e gravações de uma única despesa fictícia de R$ 37,50 sob toque duplo e resposta perdida, comparando com duas despesas intencionais iguais. Isolar a proteção da interface de qualquer alteração de persistência, banco ou regra financeira.
+
+## 19 · reprodução da duplicidade no Diário de Gastos
+
+Em PR na #450 · registro anterior `8663b8bdc0`, com 24 execuções bem-sucedidas no GitHub Actions e UI Tests pendente. A [#424](https://github.com/Daniellima2308/Space-Truck/issues/424) registra ChatGPT (Codex) em `fix/diario-envio-unico`, base `fda2c1d5c9`. Instalação limpa e build da base concluídos. O ensaio Playwright local com respostas simuladas após 800 ms reproduziu duas linhas de R$ 37,50 e total de R$ 75,00 depois de um único clique duplo. Quando o servidor simulado registrou a despesa e devolveu 504, o formulário sumiu. O teste novo está em preparação em `tests/e2e/personal-expenses.spec.ts`.
+
+**Pendências** — Impedir submissões concorrentes na tela. O método atual encerra tanto casos de erro quanto gravações confirmadas com o mesmo retorno. Não tratar o caso de rede sem confirmação como recusa garantida. Nenhuma mudança no banco ou na fila.
+
+**Próxima ação** — Separar o retorno de validação, gravação, fila e incerteza. Preservar o rascunho, permitir consultar a lista sem reenviar e validar o controle com duas despesas intencionais iguais. Confirmar os testes e a versão da PR antes de considerar o escopo de interface coberto.
