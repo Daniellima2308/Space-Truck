@@ -1,3 +1,4 @@
+import { startWriteMeasurement } from "./appDiagnostics";
 import { createElement } from "react";
 import { ToastAction } from "@/components/ui/toast";
 import { toast } from "@/hooks/use-toast";
@@ -9,15 +10,17 @@ export const OPERATION_UNCONFIRMED =
 export async function confirmOperationalWrite(
   request: PromiseLike<{ data: unknown; error: unknown }>,
 ): Promise<void> {
-  let result: { data: unknown; error: unknown };
+  const finish = startWriteMeasurement();
+  let confirmed = false;
   try {
-    result = await request;
+    const result = await request;
+    confirmed = !result.error && Array.isArray(result.data) && result.data.length === 1;
   } catch {
     throw new Error(OPERATION_UNCONFIRMED);
+  } finally {
+    finish(confirmed);
   }
-  if (result.error || !Array.isArray(result.data) || result.data.length !== 1) {
-    throw new Error(OPERATION_UNCONFIRMED);
-  }
+  if (!confirmed) throw new Error(OPERATION_UNCONFIRMED);
 }
 
 export function operationalFailureToast(title: string, description = OPERATION_UNCONFIRMED): Parameters<typeof toast>[0] {

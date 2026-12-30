@@ -3,7 +3,11 @@ import { ThemeProvider } from "@/context/ThemeContext";
 import App from "./App.tsx";
 import "./index.css";
 import { isNativeApp } from "@/lib/nativeBridge";
+import { observeApp } from "@/lib/appDiagnostics";
 import { initOtaUpdates } from "@/lib/otaUpdate";
+
+const stopObserving = observeApp(window);
+if (import.meta.hot) import.meta.hot.dispose(stopObserving);
 
 // OTA do APK: confirma o pacote atual e procura versão nova
 // (na web é no-op). Antes do render pra não atrasar o rollback.
