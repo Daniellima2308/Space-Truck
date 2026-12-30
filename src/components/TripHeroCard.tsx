@@ -71,7 +71,7 @@ export function TripHeroCard({ trip, vehicle }: TripHeroCardProps) {
 
           {shouldShowArrivalEstimate ? (
             <>
-              <Progress value={progressPercent} className="h-2.5 bg-secondary" />
+              <Progress aria-label="Distância percorrida no frete" value={progressPercent} className="h-2.5 bg-secondary" />
               <div className="space-y-1.5">
                 
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-foreground">

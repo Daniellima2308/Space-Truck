@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/ScreenLoading";
 import { useState, useMemo } from "react";
 import { useApp } from "@/context/app-context";
 import { SummaryCards } from "@/components/SummaryCards";
@@ -110,15 +111,7 @@ const Dashboard = () => {
     });
   };
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background px-4 pt-6" role="status" aria-busy="true" aria-label="Carregando">
-        <div className="h-7 w-40 animate-pulse rounded-[12px] bg-muted" />
-        <div className="mt-5 h-44 animate-pulse rounded-[12px] bg-muted" />
-        <div className="mt-4 h-36 animate-pulse rounded-[12px] bg-muted" />
-      </div>
-    );
-  }
+  if (loading) return <ScreenLoading label="Carregando painel" />;
 
   return (
     <div className="min-h-screen bg-background pb-44">

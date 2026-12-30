@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/ScreenLoading";
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useApp } from "@/context/app-context";
@@ -26,7 +27,7 @@ const ActiveTripRedirectPage = () => {
     navigate(`/trip/${activeTrip.id}`, { replace: true });
   }, [data.trips, loading, navigate]);
 
-  return <div className="min-h-screen bg-background" />;
+  return <ScreenLoading label="Buscando viagem ativa" />;
 };
 
 export default ActiveTripRedirectPage;

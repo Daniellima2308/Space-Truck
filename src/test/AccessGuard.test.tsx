@@ -152,8 +152,9 @@ describe("AccessGuard", () => {
   it("shows loading while access profile is loading", () => {
     accessProfileMock.isLoading = true;
 
-    const { container } = renderGuard();
+    renderGuard();
 
-    expect(container.querySelector(".animate-spin")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Verificando acesso" })).toBeInTheDocument();
+    expect(screen.queryByText("Área interna liberada")).not.toBeInTheDocument();
   });
 });

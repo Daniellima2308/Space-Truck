@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/ScreenLoading";
 import { useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useNavigate, Link, Navigate } from "react-router-dom";
@@ -18,13 +19,7 @@ const LoginPage = () => {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center" role="status" aria-label="Carregando">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
+  if (loading) return <ScreenLoading layout="account" label="Preparando acesso" />;
 
   if (user) return <Navigate to="/" replace />;
 

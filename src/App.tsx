@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/ScreenLoading";
 import { lazy, Suspense, useEffect } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -121,19 +122,10 @@ function NativeAuthCallbackListener() {
 }
 
 function RouteFallback() {
-  return (
-    <div
-      role="status"
-      aria-label="Carregando"
-      className="min-h-screen bg-background flex items-center justify-center"
-    >
-      <div
-        aria-hidden="true"
-        className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin"
-      />
-      <span className="sr-only">Carregando</span>
-    </div>
-  );
+  const { pathname } = useLocation();
+  if (!pathname.startsWith("/app")) return <ScreenLoading layout="account" label="Preparando acesso" />;
+  const panel = ["/app", "/app/", "/app/operation"].includes(pathname);
+  return <ScreenLoading layout={panel ? "panel" : "list"} />;
 }
 
 const LEGACY_INTERNAL_ROUTES = [

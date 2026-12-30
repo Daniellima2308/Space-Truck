@@ -103,9 +103,10 @@ describe("App route namespace wiring", () => {
   it("shows root auth loading state before deciding between landing and app", () => {
     authMock.loading = true;
 
-    const { container } = render(<App />);
+    render(<App />);
 
-    expect(container.querySelector(".animate-spin")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "Preparando acesso" })).toBeInTheDocument();
+    expect(screen.queryByText("Dashboard page")).not.toBeInTheDocument();
     expect(screen.queryByText("Login page")).not.toBeInTheDocument();
   });
 
