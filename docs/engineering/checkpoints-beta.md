@@ -120,3 +120,11 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 **Pendências** — A inspeção de telas mostrou o atalho do Bino na frente de Perfil e a lupa sobre o texto da busca. Aparelho real pendente.
 
 **Próxima ação** — Registrar a correção da sobreposição no Space PX em issue e branch próprias. Validar a navegação e os estados de busca. Em seguida, montar uma cópia de teste com os diffs finais, atualizar o documento e abrir a PR de continuidade.
+
+## 14 · navegação do PX em 320 e 390 px
+
+#448 · `fix/px-navegacao-e-busca` · base `fda2c1d`. Seis ensaios com Bino na posição padrão, esquerda e direita nos dois tamanhos. Antes, o atalho invadia a barra em 49 px e a lupa invadia o texto em 14 px. Após reservar espaço enquanto a barra aparece, ficaram 19 px e 12 px de folga. Conferi os centros de toque das cinco abas, digitação, rolagem, ida ao perfil, volta ao painel e preservação das coordenadas salvas em memória local.
+
+**Pendências** — Ainda sem commit remoto da #448. Validar os dois testes Playwright adicionados e reexecutar regressões e lint. A verificação do rodapé deve esperar a troca de tela terminar antes de medir a posição do atalho.
+
+**Próxima ação** — Após os testes, enviar #448 ao GitHub como PR, verificar os revisores e todas as entregas juntas em cópia de ensaio. Depois concluir o registro da #437.
