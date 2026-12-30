@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { SpacePXLoading } from "./SpacePXLoading";
 import { useAuth } from "@/context/auth-context";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { toast } from "@/hooks/use-toast";
@@ -211,7 +212,7 @@ const SpacePXNoticesPage = () => {
       </section>
 
       {loading ? (
-        <p className="px-4 py-10 text-center text-sm text-muted-foreground">Carregando os avisos…</p>
+        <SpacePXLoading list="notices" />
       ) : loadError ? (
         <div className="px-4 py-10 text-center">
           <p className="text-sm text-muted-foreground">
@@ -233,7 +234,7 @@ const SpacePXNoticesPage = () => {
           next="Aviso sem confirmação expira sozinho: polícia 2h, fila 1h, buraco 12h, assalto 6h."
         />
       ) : (
-        <ul className="mx-4 mt-4 space-y-3">
+        <ul className="mx-4 mt-4 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150">
           {alerts.map((alert) => (
             <li key={alert.id} className="rounded-2xl border border-border bg-card p-4">
               <div className="flex items-start justify-between gap-3">
