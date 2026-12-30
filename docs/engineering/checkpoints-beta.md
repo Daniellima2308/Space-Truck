@@ -86,3 +86,13 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 **Pendências** — A checagem TypeScript ainda falha com 20 diagnósticos fora dos testes e 18 nos testes. Continuar pela #430. O novo comentário da #442 pede cobertura automatizada do layout.
 
 **Próxima ação** — Retomar #442 em `fix/painel-compacto` e incluir a prova de navegador em 320 e 390 px. Repetir o ensaio do conjunto, verificar os checks e abrir a PR dos checkpoints.
+
+## 10 · regressão visual e prioridade de privacidade
+
+#442 · `fix/painel-compacto` · `d97eb7affb`. Os testes novos de 320 e 390 px falharam no layout antigo e passaram com a correção, inclusive PDF. Na cópia das nove entregas até #443, a suíte passou com 1.635 testes Vitest, 15 Playwright, 5 testes Node, Arch-contract, Biome, build e lint. Cobertura local de 74,71% de linhas e 69,14% de ramificações. O compilador ainda aponta 38 diagnósticos.
+
+#444 · `fix/solicitacoes-por-conta` · base `fda2c1d` · código em andamento. Reproduzi em SupportTicketsPage com duas contas fictícias uma lista anterior reaparecendo após a consulta seguinte falhar. Cinco casos falharam antes da correção, incluindo troca de conta, atualização, erro inicial, mensagem de espera e resposta depois de sair.
+
+**Pendências** — Corrigir a retenção na interface. Sem evidência de acesso indevido no banco ou de ocorrência em produção. Não mexer na autenticação, consultas ou políticas.
+
+**Próxima ação** — Isolar a lista pela identidade atual e invalidar respostas tardias. Distinguir falha inicial de histórico realmente vazio. Reexecutar testes e conferir nos dois temas. Depois validar o conjunto atualizado.
