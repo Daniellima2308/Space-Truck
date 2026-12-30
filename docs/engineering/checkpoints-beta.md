@@ -303,3 +303,11 @@ Issue #455, PR #457, fix/selecoes-space-truck em de1ce30eb. Quatro listas migrad
 **Pendências** — #456 revisão automática apontou fechamento indesejado por referência nova com dados iguais. Quinta lista ficará em #451 junto com o tratamento da #424. Aparelho real e CI pendentes.
 
 **Próxima ação** — Ajustar o contexto de confirmação na PR #456 e validar uma atualização dos dados com e sem alteração do saldo.
+
+## 29 · Dados atualizados durante uma confirmação
+
+PR #456 de #454, fix/confirmacoes-space-truck em cdb79ac51. Corrigi o fechamento indesejado da pergunta quando os dados são recarregados sem mudança. A pergunta expira se o valor ou os dados de quitação mudarem. Vitest 108/108, Playwright 2/2, ESLint dos arquivos e build passaram. Etapa do cliente registrada na #424, PR #451 em b03e49c56.
+
+**Pendências** — Garanti apenas a mudança do app em branch. Revisar CI, conferir aparelho real e concluir quinta lista e proteção do diário. Sem merge ou produção.
+
+**Próxima ação** — Continuar fix/diario-envio-unico a partir de b03e49c56. Testar reabertura, queda de conexão, isolamento, reenvio e dois gastos intencionais iguais.
