@@ -39,3 +39,49 @@ test.describe("Space Truck app smoke", () => {
     await expect(page).toHaveURL(/\/login$/);
   });
 });
+
+test("simula pelo login sem cadastro e só leva valores com consentimento", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await resetBrowserState(page);
+  await page.goto("/login");
+  await page.getByRole("link", { name: /Simular sem cadastro/i }).click();
+  await expect(page).toHaveURL(/\/#instrumento$/);
+
+  const consent = page.locator(".cta .ponte-check");
+  const saved = () => page.evaluate(() => sessionStorage.getItem("space-truck:simulacao-ponte:v1"));
+  await expect(consent).toBeHidden();
+  await page.locator("#ajustar").click();
+  await page.locator("#num-frete").fill("6200");
+  await page.getByRole("button", { name: "Ver resultado" }).press("Enter");
+  await expect(page.locator("#controles")).toBeHidden();
+  await expect(page.locator("#instrumento .resultado")).toBeFocused();
+  await expect(page.locator("#saldo")).toContainText("2.061");
+  await expect(consent).toBeVisible();
+  await expect(consent).not.toBeChecked();
+  expect(await saved()).toBeNull();
+
+  await consent.check();
+  await page.locator('[data-preset="curta"]').click();
+  await expect(consent).toBeHidden();
+  await page.locator("#ajustar").click();
+  await page.locator("#num-frete").fill("3100");
+  await page.locator("#verResultado").click();
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await page.locator(".cta .cta-fila").click();
+  await expect(page).toHaveURL(/\/register$/);
+  expect(JSON.parse((await saved()) ?? "null")).toMatchObject({ v: 1, carga: 3100 });
+});
+
+test("entrar na fila sem marcar a opção mantém a simulação fora da conta", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await resetBrowserState(page);
+  await page.locator("#ajustar").click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.locator("#num-frete").fill("3900");
+  await page.locator("#verResultado").click();
+  await page.locator(".cta .cta-fila").click();
+  await expect(page).toHaveURL(/\/register$/);
+  expect(await page.evaluate(() => sessionStorage.getItem("space-truck:simulacao-ponte:v1"))).toBeNull();
+});
