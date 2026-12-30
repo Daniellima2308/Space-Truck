@@ -50,7 +50,6 @@ describe("indicador de armazenamento e conexão", () => {
 
   it("recuperação assistida confirma conta original e mostra só contagens", async () => {
     vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     localStorage.setItem("copiloto-offline-queue", '[{"id":"legacy"}]');
     recoveryMocks.readLegacyRecoveryInventory.mockReturnValue({
       total: 2, unreadable: false, items: [],
@@ -59,6 +58,7 @@ describe("indicador de armazenamento e conexão", () => {
     recoveryMocks.adoptVerifiedLegacyActions.mockResolvedValue({ adopted: 1, preserved: 1 });
     render(<ConnectionIndicator />);
     fireEvent.click(screen.getByRole("button", { name: "Conferir recuperação" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sim, conferir registros" }));
     await waitFor(() => {
       expect(screen.getByText(/1 registro\(s\) comprovado/)).toBeInTheDocument();
     });

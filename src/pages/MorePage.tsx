@@ -1,3 +1,4 @@
+import { useActionConfirmation } from "@/hooks/useActionConfirmation";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "next-themes";
@@ -15,6 +16,7 @@ export default function MorePage() {
   const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const { user, signOut } = useAuth();
+  const { ask, dialog } = useActionConfirmation(user?.id);
 
   const [profile, setProfile] = useState<{
     display_name: string | null;
@@ -93,13 +95,11 @@ export default function MorePage() {
 
   const handleDeleteStationLocations = async () => {
     if (!user || stationActionBusy) return;
-    if (
-      !window.confirm(
-        "Você quer apagar a localização guardada de todos os postos?",
-      )
-    ) {
-      return;
-    }
+    if (!await ask({
+      title: "Apagar localizações?",
+      description: "Isso apaga as localizações guardadas de todos os postos da sua conta.",
+      action: "Apagar localizações",
+    })) return;
     setStationActionBusy(true);
     let error: unknown = null;
     try {
@@ -156,6 +156,7 @@ export default function MorePage() {
 
   return (
     <div className="min-h-screen bg-background pb-44">
+      {dialog}
       <header className="px-4 pt-6 pb-2">
         <h1 className="text-2xl font-black tracking-tight">Configurações</h1>
       </header>

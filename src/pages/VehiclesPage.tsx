@@ -1,3 +1,4 @@
+import { useActionConfirmation } from "@/hooks/useActionConfirmation";
 import { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/context/app-context";
 import { useNavigate } from "react-router-dom";
@@ -41,6 +42,7 @@ const VehiclesPage = () => {
   const { data, addVehicle, updateVehicle, deleteVehicle, getVehicleTripCounts, refreshData } =
     useApp();
   const navigate = useNavigate();
+  const { ask, dialog } = useActionConfirmation(data.vehicles.map(vehicle => vehicle.id).join(","));
   const { toast } = useToast();
   const [showForm, setShowForm] = useState(false);
   const [brand, setBrand] = useState("");
@@ -248,16 +250,14 @@ const VehiclesPage = () => {
     }
     const finishedTripsCount = remoteCounts.finishedCount;
     const allowFinishedTrips = finishedTripsCount > 0;
-    if (allowFinishedTrips) {
-      if (
-        !confirm(
-          `Este veículo tem ${finishedTripsCount} ${finishedTripsCount === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?`,
-        )
-      ) {
-        setIsDeletingVehicleId(null);
-        return;
-      }
-    } else if (!confirm("Excluir veículo?")) {
+    const askToDelete = (count: number) => ask({
+      title: "Excluir veículo?",
+      description: count > 0
+        ? `Este veículo tem ${count} ${count === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico.`
+        : "O veículo será removido da sua conta. Essa ação não pode ser desfeita.",
+      action: count > 0 ? "Excluir veículo e histórico" : "Excluir veículo",
+    });
+    if (!await askToDelete(finishedTripsCount)) {
       setIsDeletingVehicleId(null);
       return;
     }
@@ -278,11 +278,7 @@ const VehiclesPage = () => {
       )?.finishedTripsCount;
       if (typeof remoteFinishedCount === "number" && remoteFinishedCount > 0) {
         await refreshData();
-        if (
-          confirm(
-            `Este veículo tem ${remoteFinishedCount} ${remoteFinishedCount === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?`,
-          )
-        ) {
+        if (await askToDelete(remoteFinishedCount)) {
           try {
             await deleteVehicle(vehicleId, { allowFinishedTrips: true });
             toast({ title: "Veículo excluído com sucesso." });
@@ -311,6 +307,7 @@ const VehiclesPage = () => {
 
   return (
     <div className="min-h-screen bg-background pb-44 relative overflow-x-hidden">
+      {dialog}
       {showCelebration && (
         <div className="pointer-events-none fixed right-6 top-20 z-50 flex gap-2" aria-hidden>
           <span className="h-3 w-3 rounded-full bg-profit animate-ping" />
