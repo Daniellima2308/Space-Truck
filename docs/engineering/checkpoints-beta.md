@@ -32,3 +32,11 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 **Pendências** — Permissão real no Android. O ensaio revelou a exportação fora dos limites e o atalho sobre a ação de viagem em tela estreita. Registrar a solução em #439, sem misturar com #420.
 
 **Próxima ação** — Retomar #421 na branch `feat/primeiro-frete-sem-login`. Depois #439 e revisões das PRs. Preservar as regras de cálculo e a escolha de transferir números.
+
+## 04 · primeira simulação antes da conta
+
+#421 · PR #441 · `feat/primeiro-frete-sem-login` · `da243e66a1` · Login e site apontam para a calculadora. O valor da carga de teste mudou de 5.400 para 6.200 e a sobra exibida foi 2.061. Consentimento opcional, desmarcado ao trocar o trecho. Foram aprovados 31 testes Vitest, 13 Playwright em Chromium, build e lint. Em 320, 390 e 900 px, a largura do documento coube na tela após corrigir o menu, a demonstração e o halo do Bino.
+
+**Pendências** — Validar o APK e medir o retorno em #422. A sessão da aba do navegador não se transfere automaticamente ao APK. Na #438, expor a mensagem de carregamento ao leitor de tela.
+
+**Próxima ação** — Corrigir o painel estreito da #439. Conferir junto com o cenário de manutenção de #440 em ambiente isolado. Em seguida, tratar os comentários das PRs #434, #435, #436 e #438.
