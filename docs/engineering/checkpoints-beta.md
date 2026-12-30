@@ -128,3 +128,25 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 **Pendências** — Ainda sem commit remoto da #448. Validar os dois testes Playwright adicionados e reexecutar regressões e lint. A verificação do rodapé deve esperar a troca de tela terminar antes de medir a posição do atalho.
 
 **Próxima ação** — Após os testes, enviar #448 ao GitHub como PR, verificar os revisores e todas as entregas juntas em cópia de ensaio. Depois concluir o registro da #437.
+
+## 15 · navegação e mapa da interface
+
+#448 · PR #449 · `fix/px-navegacao-e-busca` · `13e7303ea0`. As medições do checkpoint 14 foram repetidas. Passaram 335 testes Vitest e 13 Playwright, inclusive dois casos novos de geometria, navegação e posição salva. Build e lint passaram. Na primeira tentativa o ensaio de volta mediu a barra da tela que ainda estava saindo. A verificação agora espera a desmontagem e a presença do painel antes de medir.
+
+### Cobertura por fluxo da #423
+
+| Fluxo e referência | Evidência até aqui | Verificação ainda necessária |
+| --- | --- | --- |
+| Site e acesso · #421, #422 | Simulação pública, login, cadastro, recuperação e escolha de manter a simulação na aba. | Verificar teclado ampliado, recusa, retorno e tempo para chegar ao primeiro resultado em amostra autorizada. |
+| Sessão e espera · #419 | Rotas sob demanda, espera de conta, painel e lista, redução de movimento e progresso determinado e indeterminado. | Medir a transição de telas internas e diálogos, saída, retorno de foco e avisos no TalkBack. |
+| Painel e manutenção · #420, #439 | Alerta existente antes do convite, recusa, toque em viagem, filtro e PDF em largura estreita. | Verificar o pedido nativo no aparelho, o fechamento dos avisos e a resposta com texto ampliado. |
+| Operação, detalhes, histórico e veículos · #419, #430 | Entrada de rotas e contrato de retorno da finalização testados. | Conferir esperas locais de anexos e salvamento, lista vazia, bloqueio de toque repetido e retorno ao registro após erro. |
+| Despesas, abastecimentos e reconexão · #424 a #429 | Casos de integridade separados da alteração visual. | Comparar pendente, confirmado e resultado incerto com internet intermitente. Nunca dar a entender que um registro na fila já chegou ao servidor. |
+| Ferramentas, frete, perfil e Bino · #423 | Rotas sob demanda. Posição do assistente conferida no painel e no PX. | Conferir resposta lenta de rota, pedágio, avatar e áudio. Manter o último dado útil e a digitação ao cancelar ou tentar novamente. |
+| Ajuda e solicitações · #444 | Espera, vazio, erro, troca de identidade e nova tentativa. | Verificar o envio do formulário e o ciclo de perda de sinal com digitação preservada. |
+| Comunidade · #445, #448 | Listas, comentários, busca e abas em duas larguras. | Testar edição, envio, retirada das abas no detalhe e navegação com gestos no WebView. |
+| Espera de aprovação e administração · #423 | Cobertura compartilhada das rotas. | Verificar bloqueios e acesso autorizado com perfis de ensaio separados, mensagens e atualização de estado. |
+
+**Pendências** — O mapa distingue cenários testados de critérios futuros. Não declarar uma família inteira validada por ter uma rota com skeleton. Os doze diffs foram conferidos pelo SHA e preparados em cópia descartável sem merge.
+
+**Próxima ação** — Confirmar resultados da suíte integrada, compilador e CI. Em seguida publicar o documento na PR da #437, verificando o conteúdo remoto.
