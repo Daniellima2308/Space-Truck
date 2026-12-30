@@ -6,6 +6,8 @@ import { Progress } from "@/components/ui/progress";
 test.each(["account", "panel", "list"] as const)("espera de %s não inventa números nem ações", layout => {
   render(<ScreenLoading layout={layout} label="Carregando painel" />);
   expect(screen.getByRole("status", { name: "Carregando painel" })).toBeInTheDocument();
+  const message = screen.getByText("Carregando painel…");
+  expect(message.closest('[aria-hidden="true"]')).toBeNull();
   expect(screen.queryByRole("progressbar")).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByText(/R\$|%/)).toBeNull();

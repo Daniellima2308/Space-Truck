@@ -10,13 +10,13 @@ export function ScreenLoading({ layout = "panel", label = "Carregando" }: {
   const account = layout === "account";
   return (
     <div role="status" aria-label={label} className="min-h-screen bg-background">
-      <div aria-hidden="true" className="screen-loading mx-auto max-w-xl px-5 pt-6">
+      <div className="screen-loading mx-auto max-w-xl px-5 pt-6">
         <div className="flex items-center gap-3 text-sm font-semibold text-muted-foreground">
           <span>{label}…</span>
-          <Progress className="h-1 w-20 bg-muted" />
+          <Progress aria-hidden="true" className="h-1 w-20 bg-muted" />
         </div>
         {account ? (
-          <div className="mx-auto mt-12 max-w-sm space-y-5">
+          <div aria-hidden="true" className="mx-auto mt-12 max-w-sm space-y-5">
             <Skeleton className="mx-auto h-20 w-20 rounded-full" />
             <Skeleton className="mx-auto h-6 w-40" />
             <Skeleton className="h-14 rounded-xl" />
@@ -24,7 +24,7 @@ export function ScreenLoading({ layout = "panel", label = "Carregando" }: {
             <Skeleton className="h-12 rounded-xl" />
           </div>
         ) : (
-          <div className="mt-6 space-y-4">
+          <div aria-hidden="true" className="mt-6 space-y-4">
             <Skeleton className="h-7 w-44" />
             {layout === "panel" && <Skeleton className="h-44 rounded-2xl" />}
             {[1, 2, 3].map(row => (
