@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/ScreenLoading";
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "@/hooks/use-toast";
@@ -21,11 +22,7 @@ const PXInvitePage = () => {
     }
   }, [channelId, navigate]);
 
-  return (
-    <div className="min-h-screen bg-background flex items-center justify-center">
-      <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-    </div>
-  );
+  return <ScreenLoading layout="list" label="Abrindo convite" />;
 };
 
 export default PXInvitePage;

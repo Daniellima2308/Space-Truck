@@ -1,3 +1,4 @@
+import { ScreenLoading } from "@/components/ScreenLoading";
 import { useAuth } from "@/context/auth-context";
 import { isApprovedAccessProfile } from "@/features/access/accessTypes";
 import { useAccessProfile } from "@/features/access/useAccessProfile";
@@ -6,11 +7,7 @@ import { FontAwesomeIcon, iconRefreshCw } from "@/lib/icons";
 import { Navigate, useLocation } from "react-router-dom";
 
 function LoadingScreen() {
-  return (
-    <div className="flex min-h-screen items-center justify-center bg-background">
-      <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-    </div>
-  );
+  return <ScreenLoading layout="account" label="Verificando acesso" />;
 }
 
 function AccessCheckErrorScreen({ onRetry }: { onRetry: () => void }) {
