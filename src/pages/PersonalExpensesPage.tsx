@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { formatISO } from "date-fns/formatISO";
 import { useApp } from "@/context/app-context";
 import { Link, useNavigate } from "react-router-dom";
 import { PERSONAL_EXPENSE_LABELS, PersonalExpenseCategory } from "@/types";
@@ -85,9 +86,16 @@ function PersonalExpenseEntry({ tripId }: { tripId: string }) {
   const [cat, setCat] = useState<PersonalExpenseCategory>("almoco_janta");
   const [desc, setDesc] = useState("");
   const [value, setValue] = useState("");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState("");
+
+  const open = () => {
+    // O diário pode ter ficado aberto durante a virada do dia.
+    if (!date) setDate(formatISO(new Date(), { representation: "date" }));
+    setState("editing");
+  };
 
   const close = () => {
+    setDate("");
     setCheckError("");
     setDesc("");
     setValue("");
@@ -137,7 +145,7 @@ function PersonalExpenseEntry({ tripId }: { tripId: string }) {
 
   if (state === "closed") {
     return (
-      <button onClick={() => setState("editing")}
+      <button onClick={open}
         className="w-full border border-dashed border-border rounded-lg p-3 flex items-center justify-center gap-2 text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors text-sm font-medium">
         <FontAwesomeIcon icon={iconPlus} className="w-4 h-4" /> Novo Gasto Pessoal
       </button>

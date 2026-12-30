@@ -11,7 +11,7 @@ async function openDiary(page: Page, baseURL: string | undefined, loseResponse =
   const user = { id: "00000000-0000-4000-8000-000000000042", email: "diario@example.invalid", role: "authenticated" };
   const created_at = "2026-01-02T12:00:00Z";
   const vehicle = { id: "vehicle-1", user_id: user.id, model: "Teste", plate: "LAB0000", current_km: 1000, created_at };
-  const entries: { id: string; value: number }[] = [];
+  const entries: { id: string; value: number; date: string }[] = [];
   const tables: Record<string, unknown[]> = {
     profiles: [{ user_id: user.id, role: "user", access_status: "approved", has_seen_tutorial: true, personal_expenses_enabled: true }],
     vehicles: [vehicle],
@@ -104,6 +104,7 @@ test("dois gastos iguais e intencionais continuam possíveis", async ({ page, ba
 test("sem sinal, o toque duplo cria um só item na fila da conta", async ({ page, baseURL }) => {
   const entries = await openDiary(page, baseURL);
   const save = await fillExpense(page);
+  await page.getByLabel("Data do gasto").fill("2026-02-28");
   await page.context().setOffline(true);
   await save.dblclick();
   await expect(page.getByRole("button", { name: "Novo Gasto Pessoal" })).toBeVisible();
@@ -111,6 +112,27 @@ test("sem sinal, o toque duplo cria um só item na fila da conta", async ({ page
     localStorage.getItem("copiloto-offline-queue:v2:00000000-0000-4000-8000-000000000042") || "[]",
   ));
   expect(queue).toHaveLength(1);
-  expect(queue[0]).toMatchObject({ type: "addPersonalExpense", payload: { trip_id: "trip-1", value: 37.5 } });
+  expect(queue[0]).toMatchObject({ type: "addPersonalExpense", payload: { trip_id: "trip-1", value: 37.5, date: "2026-02-28" } });
   expect(entries).toHaveLength(0);
+});
+
+test.describe("calendário do motorista", () => {
+  test.use({ timezoneId: "America/Sao_Paulo", locale: "pt-BR" });
+
+  test("sugere o dia local ao abrir e preserva a data escolhida após a virada", async ({ page, baseURL }) => {
+    await page.clock.setFixedTime(new Date("2026-12-30T16:30:00-03:00"));
+    const entries = await openDiary(page, baseURL);
+    await expect(page.getByRole("button", { name: "Novo Gasto Pessoal" })).toBeVisible();
+    await page.clock.setFixedTime(new Date("2026-12-31T22:30:00-03:00"));
+    const save = await fillExpense(page);
+    const date = page.getByLabel("Data do gasto");
+    await expect(date).toHaveValue("2026-12-31");
+    await date.fill("2026-12-29");
+    await page.clock.setFixedTime(new Date("2027-01-01T00:05:00-03:00"));
+    await save.click();
+    await expect(page.getByText("Janta LAB", { exact: true })).toBeVisible();
+    expect(entries.map(entry => entry.date)).toEqual(["2026-12-29"]);
+    await page.getByRole("button", { name: "Novo Gasto Pessoal" }).click();
+    await expect(date).toHaveValue("2027-01-01");
+  });
 });
