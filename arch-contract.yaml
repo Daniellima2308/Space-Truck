@@ -7,7 +7,7 @@ paths:
   exclude: ['src/test/**', '**/*.test.*', '**/*.stories.*', '**/*.d.ts']
 layers:
   - name: operacao
-    match: ['src/domain/operation/**/*.ts']
+    match: ['src/domain/operation/**/*.ts', 'src/domain/operation/**/*.tsx']
   - name: interface
     match: ['src/pages/**', 'src/components/**']
   - name: estado
