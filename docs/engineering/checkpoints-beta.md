@@ -261,3 +261,21 @@ Em `fix/data-local-viagem` · [c151e1fcc8](https://github.com/Daniellima2308/Spa
 **Pendências** — Concluir o lint e a suíte completa da segunda branch, conferir o ensaio integrado das 14 entregas e os checks remotos. A gravação de #424 continua sem a garantia do laboratório. Não houve autorização específica para alterar a integração.
 
 **Próxima ação** — Abrir ou conferir a PR de `fix/data-local-viagem` com referência à #425. Confirmar o último SHA da #451 e o da nova PR. Verificar a simulação conjunta e comparar os diagnósticos de tipos com #430. Salvar o resultado e o atalho de retomada no fim deste arquivo.
+
+## 25 · datas, reconexão e estado final das 14 entregas
+
+Em PR · 30/12/2026 · #437 · [#450](https://github.com/Daniellima2308/Space-Truck/pull/450) · `docs/checkpoints-beta` · versão anterior `98da3d68b4` · main verificada `fda2c1d5c9`. Para reconstituir o conjunto, manter as primeiras 11 linhas do checkpoint 16 e usar as três referências abaixo. A documentação tem PR própria. Não houve merge.
+
+| Issue e PR | Branch | Commit e evidência |
+| --- | --- | --- |
+| #448 · [#449](https://github.com/Daniellima2308/Space-Truck/pull/449) | `fix/px-navegacao-e-busca` | [80a156d894](https://github.com/Daniellima2308/Space-Truck/commit/80a156d8943d78abd873555789bf5f59db02b347) · posição visível do Bino e duas teclas de seta |
+| #424 e #425 · [#451](https://github.com/Daniellima2308/Space-Truck/pull/451) | `fix/diario-envio-unico` | [b03e49c564](https://github.com/Daniellima2308/Space-Truck/commit/b03e49c564900a044a66744bd6eaf352e6fb58c3) · 33 Vitest dirigidos, 16 Playwright, build e lint. Após consultar, o motorista pode comparar o rascunho com a lista. Uma leitura de lista vazia ou com outro gasto igual não confirma a gravação, por isso a tela não descarta automaticamente. |
+| #425 · [#453](https://github.com/Daniellima2308/Space-Truck/pull/453) | `fix/data-local-viagem` | [b171ec9e86](https://github.com/Daniellima2308/Space-Truck/commit/b171ec9e86e4881f96c1692df913b0a6aa6b9458) · 1.626 Vitest, 11 Playwright, build e lint em `c151e1fcc8`. O último commit só adicionou uma etapa ao CI. Extraí e executei os comandos do YAML na branch e na cópia integrada, com 22 testes aprovados por fuso em São Paulo e Tóquio. |
+
+Reconexão no Chromium local, fuso America/Sao_Paulo, Service Worker ativo e servidor simulado. Em 31/12 às 22h30 o Diário sugeriu 31/12. Escolhi 29/12 e toquei duas vezes sem sinal. Antes da reconexão havia um item na fila e nenhuma gravação no servidor. Ao reconectar às 00h05 de 01/01, a fila esvaziou, o servidor recebeu uma única despesa de R$ 37,50 com a data de 29/12 e o mesmo ID da fila, e a lista exibiu uma linha. Na primeira montagem do ensaio a sessão fictícia expirava antes da simulação. Ajustei apenas a validade da sessão de teste. Esse cenário é diferente do corte da conexão após gravar descrito no checkpoint 21.
+
+Cópia temporária das 14 entregas sobre a mesma base, com arquivos revisados conferidos contra os commits. Passaram 5 Node, 1.649 Vitest em 131 arquivos, 22 Playwright, build, lint, Arch-contract e Biome em 413 arquivos. LCOV local de 10.605/14.143 linhas (74,98%) e 69,36% das ramificações. A checagem `tsc -p tsconfig.app.json --noEmit --pretty false` continuou com 38 diagnósticos na #430, 20 fora dos testes, sem novos por arquivo e código. Não há aprovação para merge ou validação física.
+
+**Pendências** — A #424 continua P1. O protótipo dos checkpoints 22 e 23 ainda não integra o app. O rascunho em memória pode ser perdido ao sair e o transporte pode repetir uma gravação online. Conferir os checks remotos no SHA atual de #450 e #453. O Chromatic continua pendente e os comentários não foram marcados como resolvidos. Validar #425 em aparelho físico e em ciclos de reconexão de despesa e abastecimento. Outras pendências seguem no mapa do checkpoint 15.
+
+**Próxima ação** — Conferir o HEAD de #450, #451 e #453 e os comentários posteriores a este registro. Retomar a #424 pela decisão de autorização específica para a integração no cliente. Se autorizada, usar branch isolada e validar a identidade por lançamento, a reconciliação dos campos e a recuperação ao reabrir. Sem autorização, manter essa parte no laboratório e seguir as verificações locais da #425 e o diagnóstico de interface da #426. Não editar produção nem fazer merge.
