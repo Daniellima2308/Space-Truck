@@ -424,6 +424,7 @@ describe("AppContext trip mutations", () => {
     const result = await app.finishTrip("trip-1");
 
     expect(result.completed).toBe(false);
+    expect(result.queued).toBe(false);
     expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain(description);
     expect(localStorage.getItem("space-truck:finish-trip-operation:v1:user-1:trip-1")).toBeNull();
     expect(dbState.trips[0].status).toBe("open");
@@ -437,6 +438,7 @@ describe("AppContext trip mutations", () => {
     const result = await app.finishTrip("trip-1");
 
     expect(result.completed).toBe(true);
+    expect(result.queued).toBe(false);
     expect(JSON.stringify(sharedMocks.toastMock.mock.calls)).toContain("Fechamento concluído com o consolidado final da viagem.");
     unmount();
   });

@@ -1,4 +1,4 @@
-import "@testing-library/jest-dom";
+import "@testing-library/jest-dom/vitest";
 import type {} from "vitest/jsdom";
 import { vi, beforeEach } from "vitest";
 import { mockOfflineQueueWebLocks } from "./mockOfflineQueueWebLocks";

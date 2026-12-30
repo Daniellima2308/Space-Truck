@@ -11,6 +11,13 @@ import type {
   PersonalExpense,
 } from "@/types";
 
+export interface FinishTripResult {
+  completed: boolean;
+  queued: boolean;
+  autoCompletedFreightId?: string | null;
+  pendingPlannedFreights: number;
+}
+
 export interface FreightUpdateResult {
   status: "updated" | "route_refreshed" | "saved_without_route" | "blocked";
   userMessage?: string;
@@ -46,10 +53,7 @@ export interface AppContextType {
       arrivalKm?: number;
       allowPendingPlanned?: boolean;
     },
-  ) => Promise<{
-    autoCompletedFreightId?: string | null;
-    pendingPlannedFreights?: number;
-  }>;
+  ) => Promise<FinishTripResult>;
   deleteTrip: (id: string) => Promise<void>;
   getActiveTrips: () => Trip[];
   addFreight: (
