@@ -203,3 +203,11 @@ Em PR na #450 · registro anterior `8663b8bdc0`, com 24 execuções bem-sucedida
 **Pendências** — Impedir submissões concorrentes na tela. O método atual encerra tanto casos de erro quanto gravações confirmadas com o mesmo retorno. Não tratar o caso de rede sem confirmação como recusa garantida. Nenhuma mudança no banco ou na fila.
 
 **Próxima ação** — Separar o retorno de validação, gravação, fila e incerteza. Preservar o rascunho, permitir consultar a lista sem reenviar e validar o controle com duas despesas intencionais iguais. Confirmar os testes e a versão da PR antes de considerar o escopo de interface coberto.
+
+## 20 · proteção do formulário e revisão em tela estreita
+
+Referência #424 · `fix/diario-envio-unico` · [commit cb491cfb61](https://github.com/Daniellima2308/Space-Truck/commit/cb491cfb618bb8f0e1be710573e75bb0013e2970). O formulário bloqueia envio simultâneo, diferencia validação, fila local, gravação e incerteza. Um resultado incerto mantém os dados visíveis num rascunho desta tela com consulta à lista e suporte. As chamadas de gravação, o banco e a fila permanecem como na base. Antes, falharam 2 de 3 cenários de navegador. Após o ajuste, passaram o toque duplo, o retorno 504 com consulta sem reenvio, duas despesas intencionais e um só item offline. Rodada dirigida de 32 testes Vitest aprovada, incluindo resposta tardia ao trocar de viagem. Build e lint passaram. Ensaio visual em Chromium de 320 e 390 px, claro e escuro. Um aviso sobreposto e o Bino cobriam controles em tela estreita. Após reposicionamento, o teste verifica se a ação de descarte fica acima do Bino em 320 × 640.
+
+**Pendências** — A proteção só vale no formulário montado. O rascunho é temporário. Não há reconciliação por identificador entre reaberturas, abas ou repetição do transporte. Nenhum teste físico. A #424 permanece aberta.
+
+**Próxima ação** — Verificar a suíte completa da branch e o ensaio combinado das 13 entregas. Abrir ou conferir a PR do commit acima com Refs #424. Revalidar as revisões e os checks da #450 e do diário. Registrar a fronteira entre proteção local e garantia de gravação única.
