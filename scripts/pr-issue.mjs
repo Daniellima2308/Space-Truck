@@ -3,9 +3,10 @@ import { pathToFileURL } from "node:url";
 
 export function issueNumbers(body) {
   // O modelo tem instruções ocultas. Trechos de exemplo não vinculam trabalho.
-  const lines = (body ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "").split(/\r?\n/);
+  const lines = (body ?? "").split(/\r?\n/);
   const numbers = new Set();
   let fence = "";
+  let comment = false;
   for (const line of lines) {
     if (fence) {
       const trimmed = line.trimEnd().trimStart();
@@ -13,8 +14,21 @@ export function issueNumbers(body) {
       continue;
     }
     const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (marker) {
+    if (!comment && marker) {
       fence = marker[1];
+      continue;
+    }
+    // Um delimitador escrito em um exemplo não muda o estado do outro.
+    // Só aceitamos referências em linha própria, sem marcação HTML.
+    if (comment || line.includes("<!--")) {
+      let offset = 0;
+      while (offset < line.length) {
+        const token = comment ? "-->" : "<!--";
+        const index = line.indexOf(token, offset);
+        if (index < 0) break;
+        comment = !comment;
+        offset = index + token.length;
+      }
       continue;
     }
     const match = /^ {0,3}(?:Refs|Closes)[ \t]+#([1-9]\d{0,9})[ \t]*$/i.exec(line);

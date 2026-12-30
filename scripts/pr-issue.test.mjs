@@ -25,3 +25,13 @@ test("falta de referência, PR, número divergente e indisponibilidade falham", 
   await assert.rejects(validateIssues("Refs #12", () => ({ number: 13 })), /issue/);
   await assert.rejects(validateIssues("Refs #12", () => Promise.reject(new Error("offline"))), /offline/);
 });
+
+test("comentário aberto em exemplo não apaga a vinculação seguinte", () => {
+  const body = ["```html", "<!--", "Refs #7", "```", "Closes #416"].join("\n");
+  assert.deepEqual(issueNumbers(body), [416]);
+});
+
+test("marcadores dentro de comentário não iniciam código nem criam vínculos", () => {
+  const body = ["<!--", "~~~", "Refs #7", "-->", "Refs #13", "<!-- Refs #14 -->", "Refs #15"].join("\n");
+  assert.deepEqual(issueNumbers(body), [13, 15]);
+});
