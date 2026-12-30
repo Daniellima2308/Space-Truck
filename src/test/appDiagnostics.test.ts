@@ -19,15 +19,22 @@ function capture() {
 it("mede confirmações e falhas sem transmitir os objetos da requisição", async () => {
   const { add, record } = capture();
   const before = diagnosticSnapshot();
+  const clock = vi.spyOn(performance, "now");
+  clock.mockReturnValueOnce(120).mockReturnValueOnce(157);
   await confirmOperationalWrite(Promise.resolve({ data: [{ id: "privado" }], error: null }));
+  clock.mockReturnValueOnce(200).mockReturnValueOnce(213);
   await expect(confirmOperationalWrite(Promise.reject(new Error("privado")))).rejects.toThrow(OPERATION_UNCONFIRMED);
+  clock.mockReturnValueOnce(270).mockReturnValueOnce(275);
   await expect(confirmOperationalWrite(Promise.resolve({ data: [], error: null }))).rejects.toThrow(OPERATION_UNCONFIRMED);
   const after = diagnosticSnapshot();
   expect(after.confirmed - before.confirmed).toBe(1);
   expect(after.unconfirmed - before.unconfirmed).toBe(2);
-  expect(record).toHaveBeenCalledTimes(3);
-  expect(record).toHaveBeenCalledWith(expect.any(Number), { signal: "unconfirmed" });
-  expect(after.totalWriteMs).toBeGreaterThanOrEqual(before.totalWriteMs);
+  expect(record.mock.calls).toEqual([
+    [37, { signal: "confirmed" }],
+    [13, { signal: "unconfirmed" }],
+    [5, { signal: "unconfirmed" }],
+  ]);
+  expect(after.totalWriteMs - before.totalWriteMs).toBe(55);
   expect(JSON.stringify([record.mock.calls, add.mock.calls, after])).not.toContain("privado");
 });
 
