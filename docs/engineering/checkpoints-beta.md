@@ -48,3 +48,13 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 **Pendências** — Posição personalizada do Bino, Android real e revisão de CI. Sem alteração do cálculo do relatório ou de produção.
 
 **Próxima ação** — Retomar #434, #435, #436 e #438 pelos comentários nas linhas. Preservar a #433 como dependência da #434. Verificar #440 e #441 novamente.
+
+## 06 · revisão dos validadores
+
+#434 · `ci/vinculo-issue-pr` · `10c7995633`. A regressão com comentário HTML dentro de exemplo falhou antes e passou após a correção. Cinco testes Node, build e lint passaram. O modelo que explica o formato é a #433 e deve preceder a #434.
+
+#435 · `ci/qualidade-beta` · `e3335d66cd`. Um TSX de laboratório com duas importações proibidas produziu zero apontamentos antes e dois após o ajuste. Projeto aprovado localmente em Arch-contract, Biome em 403 arquivos, Commitlint, build e lint. Mantido Zod 4.6.7, instalado e verificado com o lock da PR e zero alertas na auditoria do pacote de CI.
+
+**Pendências** — Acompanhar o novo CI e manter os comentários dos revisores disponíveis. Não alterar ou dispensar UI Tests.
+
+**Próxima ação** — Na #436 provar o tempo de gravação por relógio controlado. Na #438 deixar a mensagem de espera acessível. Conferir em seguida o conjunto local das entregas.
