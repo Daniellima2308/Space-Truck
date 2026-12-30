@@ -24,3 +24,11 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 **Pendências** — Aparelho físico e estados locais por tela na #423. Rever os apontamentos de parsing de exemplos na #434, cobertura TSX na #435 e medição de tempo na #436.
 
 **Próxima ação** — Executar #420 em `fix/alertas-no-momento-certo` usando o alerta de manutenção como condição. Em seguida, #421 e as correções de revisão.
+
+## 03 · permissão de manutenção
+
+#420 · PR #440 · `fix/alertas-no-momento-certo` · `2af6d5c015` · Em PR. Nenhuma consulta sem um alerta. Pedido ao sistema por toque e alerta preservado após recusa. Passaram 56 testes Vitest, 11 Playwright, lint e build. O ensaio de permissão com dados fictícios conferiu o fluxo em 320 e 390 px, claro e escuro.
+
+**Pendências** — Permissão real no Android. O ensaio revelou a exportação fora dos limites e o atalho sobre a ação de viagem em tela estreita. Registrar a solução em #439, sem misturar com #420.
+
+**Próxima ação** — Retomar #421 na branch `feat/primeiro-frete-sem-login`. Depois #439 e revisões das PRs. Preservar as regras de cálculo e a escolha de transferir números.
