@@ -24,9 +24,16 @@ describe("Fintech fatia 1", () => {
 
   it("PeriodFilter troca o período", () => {
     const onChange = vi.fn();
-    render(<PeriodFilter value="month" onChange={onChange} />);
+    const { rerender } = render(<PeriodFilter value="month" onChange={onChange} />);
+    expect(screen.getByRole("group", { name: "Período do resumo" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mês", pressed: true })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Hoje" }));
     expect(onChange).toHaveBeenCalledWith("today");
+    rerender(<PeriodFilter value="today" onChange={onChange} />);
+    expect(screen.getByRole("button", { name: "Hoje", pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mês", pressed: false })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Todos" }));
+    expect(onChange).toHaveBeenLastCalledWith("all");
   });
 
   it("MaintenanceAlerts mostra alerta e some sem alertas", () => {

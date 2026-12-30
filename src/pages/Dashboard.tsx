@@ -181,7 +181,7 @@ const Dashboard = () => {
                 </Select>
               )}
               <div className="flex items-center gap-2">
-                <div className="flex-1">
+                <div className="min-w-0 flex-1">
                   <PeriodFilter value={period} onChange={setPeriod} />
                 </div>
                 {hasPeriodResults && (
@@ -193,7 +193,7 @@ const Dashboard = () => {
                         PERIOD_DISPLAY[period] || period
                       )
                     }
-                    className="flex h-12 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[12px] border border-border bg-card px-4 text-sm font-bold text-foreground transition-colors hover:bg-accent"
+                    className="flex h-12 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-[12px] border border-border bg-card px-3 sm:px-4 text-sm font-bold text-foreground transition-colors hover:bg-accent"
                     title={`Exportar relatório — ${PERIOD_DISPLAY[period] || period}`}
                   >
                     <FontAwesomeIcon icon={iconFileDown} className="w-4 h-4" /> PDF

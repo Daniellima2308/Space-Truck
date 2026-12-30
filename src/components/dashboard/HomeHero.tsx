@@ -87,11 +87,13 @@ export function HomeHero({
         <p className="text-sm leading-relaxed text-muted-foreground">{content.subtitle}</p>
       </div>
 
+      {/* Deixa espaço para o atalho do Bino na posição inicial em telas estreitas. */}
       <button
+        type="button"
         onClick={onCta}
-        className="flex h-[52px] w-full items-center justify-center gap-2 rounded-[12px] bg-primary text-base font-extrabold text-primary-foreground transition-transform hover:bg-primary/90 active:scale-[0.98]"
+        className="flex min-h-[52px] w-full max-w-[calc(100%-4rem)] items-center justify-center gap-2 rounded-[12px] bg-primary px-2 py-2 text-sm font-extrabold text-primary-foreground hover:bg-primary/90 motion-safe:transition-transform motion-safe:active:scale-[0.98] min-[370px]:text-base sm:max-w-none"
       >
-        <FontAwesomeIcon icon={content.ctaIcon} className="w-4 h-4" />
+        <FontAwesomeIcon icon={content.ctaIcon} className="h-4 w-4 shrink-0" />
         {content.ctaLabel}
       </button>
     </div>
