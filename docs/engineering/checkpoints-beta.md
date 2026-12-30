@@ -185,3 +185,13 @@ PR #449 · `fix/px-navegacao-e-busca` · `80a156d894` substitui o SHA da linha #
 **Pendências** — Conferir a rodada integrada com o novo commit da #449. A rodada do checkpoint 16 corresponde ao código anterior à revisão do teclado. O roteiro de aparelhos físicos ainda está pendente.
 
 **Próxima ação** — Rever o resultado integrado e os checks dos commits, validar a documentação localmente e abrir a PR de #437 contra main. Ao retomar depois dela, seguir o cenário isolado da #424 registrado no checkpoint 16.
+
+## 18 · resultado integrado e entrega da continuidade
+
+Em PR · #437 · [PR #450](https://github.com/Daniellima2308/Space-Truck/pull/450) · `docs/checkpoints-beta` · abertura em `f8cc248ff9` sobre `fda2c1d5c9`. Os 13 PRs estavam abertos, sem merge, com os respectivos commits e vínculos de issue verificados. Na comparação com a base, esta branch altera só este documento. O lint, o build e `git diff --check` passaram antes da abertura.
+
+Com a revisão `80a156d894` da #449, a cópia temporária das 12 entregas passou em 1.638 testes Vitest (130 arquivos), 17 Playwright, 5 Node, build, lint, Arch-contract e Biome em 411 arquivos. Cobertura de 74,73% das linhas e 69,23% das ramificações. A #449 tinha 24 execuções bem-sucedidas no GitHub Actions, sem falha observada e com UI Tests pendente. A simulação local é descartável e não alterou a main.
+
+**Pendências** — A #430 mantém 38 diagnósticos de tipos, 20 fora dos testes. Conferir os checks no último commit da #450. Continuam pendentes o Chromatic, a validação em aparelho, o estudo de retenção com usuários e os serviços externos da #432. Sem autorização para merge ou produção.
+
+**Próxima ação** — Para retomar, ler a última entrada deste arquivo e conferir o SHA remoto da #450. O próximo risco P1 é a [#424](https://github.com/Daniellima2308/Space-Truck/issues/424). Em laboratório sem rede externa, medir envios e gravações de uma única despesa fictícia de R$ 37,50 sob toque duplo e resposta perdida, comparando com duas despesas intencionais iguais. Isolar a proteção da interface de qualquer alteração de persistência, banco ou regra financeira.
