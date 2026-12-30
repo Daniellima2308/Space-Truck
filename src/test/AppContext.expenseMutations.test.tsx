@@ -618,12 +618,13 @@ describe("AppContext expense mutations", () => {
   it("addPersonalExpense offline enfileira", async () => {
     offlineState.online = false;
     const { app, unmount } = await renderApp();
-    await app.addPersonalExpense("trip-1", {
+    const result = await app.addPersonalExpense("trip-1", {
       category: "banho",
       description: "Banho no posto",
       value: 30,
       date: "2026-03-22",
     });
+    expect(result).toBe("queued");
     expect(offlineState.queue).toHaveLength(1);
     expect(offlineState.queue[0].type).toBe("addPersonalExpense");
     unmount();
@@ -632,12 +633,13 @@ describe("AppContext expense mutations", () => {
   it("addPersonalExpense online persiste e mostra sucesso", async () => {
     const before = dbState.personal_expenses.length;
     const { app, unmount } = await renderApp();
-    await app.addPersonalExpense("trip-1", {
+    const result = await app.addPersonalExpense("trip-1", {
       category: "banho",
       description: "Banho no posto",
       value: 30,
       date: "2026-03-22",
     });
+    expect(result).toBe("saved");
     expect(dbState.personal_expenses.length).toBeGreaterThan(before);
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ title: "Gasto pessoal salvo" }),
@@ -650,23 +652,16 @@ describe("AppContext expense mutations", () => {
     const before = dbState.personal_expenses.length;
     const { app, unmount } = await renderApp();
 
-    await app.addPersonalExpense("trip-1", {
+    const result = await app.addPersonalExpense("trip-1", {
       category: "banho",
       description: "Banho no posto",
       value: 30,
       date: "2026-03-22",
     });
+    expect(result).toBe("unconfirmed");
 
     expect(dbState.personal_expenses.length).toBe(before);
-    expect(sharedMocks.toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Não foi possível salvar o gasto pessoal",
-        variant: "destructive",
-      }),
-    );
-    expect(sharedMocks.toastMock).not.toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Gasto pessoal salvo" }),
-    );
+    expect(sharedMocks.toastMock).not.toHaveBeenCalled();
     unmount();
   });
 
@@ -679,12 +674,13 @@ describe("AppContext expense mutations", () => {
 
     const before = dbState.personal_expenses.length;
     const { app, unmount } = await renderApp();
-    await app.addPersonalExpense("trip-1", {
+    const result = await app.addPersonalExpense("trip-1", {
       category: "banho",
       description: "Banho",
       value: 0,
       date: "2026-03-22",
     });
+    expect(result).toBe("invalid");
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
     );
