@@ -279,3 +279,11 @@ Cópia temporária das 14 entregas sobre a mesma base, com arquivos revisados co
 **Pendências** — A #424 continua P1. O protótipo dos checkpoints 22 e 23 ainda não integra o app. O rascunho em memória pode ser perdido ao sair e o transporte pode repetir uma gravação online. Conferir os checks remotos no SHA atual de #450 e #453. O Chromatic continua pendente e os comentários não foram marcados como resolvidos. Validar #425 em aparelho físico e em ciclos de reconexão de despesa e abastecimento. Outras pendências seguem no mapa do checkpoint 15.
 
 **Próxima ação** — Conferir o HEAD de #450, #451 e #453 e os comentários posteriores a este registro. Retomar a #424 pela decisão de autorização específica para a integração no cliente. Se autorizada, usar branch isolada e validar a identidade por lançamento, a reconciliação dos campos e a recuperação ao reabrir. Sem autorização, manter essa parte no laboratório e seguir as verificações locais da #425 e o diagnóstico de interface da #426. Não editar produção nem fazer merge.
+
+## 26 · Confirmações e escolhas no app
+
+Retomada em 30/12 no código oficial, base fda2c1d. Daniel autorizou continuar #424 no cliente, sem alterar o banco em produção. Registrei #454 em fix/confirmacoes-space-truck e #455 em fix/selecoes-space-truck. Busca no código encontrou 10 confirmações em 8 arquivos e 5 seletores do navegador. Dependências instaladas com npm ci. Primeira troca das confirmações local, ainda sem validação.
+
+**Pendências** — Validar cancelamento e confirmação, seletores, prevenção de lançamento duplicado #424. Preservar permissões e arquivos sob controle do sistema.
+
+**Próxima ação** — Testar as telas da #454 e salvar o código na branch antes de avançar.
