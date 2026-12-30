@@ -295,3 +295,11 @@ Issue #454, PR #456, fix/confirmacoes-space-truck em 72c0c6578, base fda2c1d. Su
 **Pendências** — Revisar CI no commit e validar Voltar no Android físico. #455 em fix/selecoes-space-truck, depois #424 na PR #451. Não tocar em produção, permissões ou seleção de arquivos.
 
 **Próxima ação** — Migrar as opções de carga, eixos, categoria de viagem e comunidade. A categoria do diário será ajustada na própria #451 para evitar editar a mesma linha em duas PRs.
+
+## 28 · Escolhas de viagem, frete e Space PX
+
+Issue #455, PR #457, fix/selecoes-space-truck em de1ce30eb. Quatro listas migradas. Mantidas a sugestão da categoria e a escolha manual. Voltar prioriza a lista. Vitest 25/25 incluindo destino da postagem fictícia, Playwright 2/2 em 320 e 390 px testando toque, teclado e cancelamento. Build, ESLint dos arquivos e git diff --check passaram.
+
+**Pendências** — #456 revisão automática apontou fechamento indesejado por referência nova com dados iguais. Quinta lista ficará em #451 junto com o tratamento da #424. Aparelho real e CI pendentes.
+
+**Próxima ação** — Ajustar o contexto de confirmação na PR #456 e validar uma atualização dos dados com e sem alteração do saldo.
