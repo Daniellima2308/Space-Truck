@@ -138,3 +138,18 @@ test.describe("calendário do motorista", () => {
     await expect(date).toHaveValue("2027-01-01");
   });
 });
+
+test("escolhe a categoria sem abrir uma janela nativa", async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const entries = await openDiary(page, baseURL);
+  const save = await fillExpense(page);
+  const category = page.getByRole("combobox", { name: "Categoria" });
+  await category.tap();
+  await expect(page.getByRole("listbox")).toBeInViewport({ ratio: 1 });
+  await page.getByRole("option", { name: /Banho/ }).tap();
+  await expect(category).toContainText("Banho");
+  await save.click();
+  await expect(category).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Novo Gasto Pessoal" })).toBeVisible();
+  expect(entries).toMatchObject([{ category: "banho" }]);
+});

@@ -1,3 +1,4 @@
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useRef, useState } from "react";
 import { formatISO } from "date-fns/formatISO";
 import { useApp } from "@/context/app-context";
@@ -194,9 +195,21 @@ function PersonalExpenseEntry({ tripId }: { tripId: string }) {
         </div>
       ) : (
         <fieldset disabled={saving} className="min-w-0 space-y-3">
-          <select aria-label="Categoria" value={cat} onChange={e => setCat(e.target.value as PersonalExpenseCategory)} className="input-field">
-            {Object.entries(PERSONAL_EXPENSE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
+          <Select value={cat} disabled={saving} onValueChange={value => {
+            if (Object.hasOwn(PERSONAL_EXPENSE_LABELS, value)) setCat(value as PersonalExpenseCategory);
+          }}>
+            <SelectTrigger aria-label="Categoria" className="min-h-12 rounded-xl bg-card text-base">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent aria-label="Categoria" collisionPadding={12}
+              className="z-[150] max-h-[min(22rem,var(--radix-select-content-available-height))] rounded-xl motion-reduce:!animate-none">
+              {Object.entries(PERSONAL_EXPENSE_LABELS).map(([key, label]) => (
+                <SelectItem key={key} value={key} className="min-h-12 cursor-pointer rounded-lg text-base data-[state=checked]:font-bold">
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <input aria-label="Descrição" placeholder="Descrição (opcional)" value={desc} onChange={e => setDesc(e.target.value)} className="input-field" />
           <div className="grid min-[400px]:grid-cols-2 gap-3">
             <input aria-label="Valor em reais" placeholder="Valor (R$)" type="number" step="0.01" value={value} onChange={e => setValue(e.target.value)} className="input-field min-w-0" />
