@@ -744,7 +744,8 @@ html[data-tema=claro] .bino img{-webkit-mask-image:linear-gradient(180deg,#000 9
 .publico .resolve{font-size:15.5px;line-height:1.65;color:var(--muted);max-width:56ch}
 .publico .resolve b{color:var(--fg);font-weight:600}
 @media(min-width:900px){
- .publicos{grid-template-columns:repeat(3,1fr);gap:44px}
+ .publicos{grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,44px)}
+ .publico,.publico-tag{min-width:0;white-space:normal;overflow-wrap:anywhere}
  .publico{padding:30px 0 6px}
 }
 .zap-grid{display:grid;gap:34px;margin-top:30px}
@@ -848,6 +849,69 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
 @media(min-width:900px){.ponte-consent{max-width:440px}}
 @media(max-width:899px){.cta .btn{font-size:15px;white-space:nowrap}}
 @media (prefers-reduced-motion:reduce){.selo i{animation:none}}
+/* Reserva o espaço do Bino sem encobrir o texto ou a navegação. */
+@media(max-width:899px){
+ #instrumento::before{right:-12px;max-width:100%}
+ .trabalha-grid{grid-template-columns:minmax(0,1fr)}
+ #instrumento .bino{width:clamp(88px,28vw,120px);top:auto;bottom:calc(100% - 32px);right:-12px}
+ .copia .apoio,.copia .bino-legenda{max-width:min(27ch,calc(100% - clamp(80px,26vw,116px)))}
+ .fecho>div{min-width:0}
+ .fecho .btn{white-space:normal;text-align:center;padding:12px}
+}
+@media(max-width:540px){
+ .fecho{display:block}
+ .fecho .bino-fila{float:right;width:26%;margin:0 0 8px 12px}
+ .fecho .btn{clear:both}
+}
+@media(max-width:380px){
+ .faixa{grid-template-columns:1.25fr 1fr 1fr}
+ .faixa .faixa-rosto{display:none}
+ .faixa .f-empate{padding-left:6px}
+ .faixa b,.faixa small{white-space:normal;overflow-wrap:anywhere}
+ .trabalha-grid .det-linha{white-space:normal}
+ .entrada,.lancamento{padding:14px}
+ .topo{padding-inline:10px;gap:4px}
+ .topo .marca{gap:4px}
+ .topo .marca img{width:32px}
+ .topo .marca b{font-size:12px;letter-spacing:.07em}
+ .topo .entrar{padding-inline:6px}
+}
+@media(min-width:900px) and (max-width:1060px){
+ .ancora{padding-inline:6px}
+}
+/* O primeiro resultado vem antes do cadastro. */
+#instrumento{scroll-margin-top:76px}
+#instrumento .ajustar{width:calc(100% - 32px);margin:12px 16px 10px;padding:0 16px;min-height:50px;border-radius:14px;background:var(--lime);color:var(--lime-fg);font-weight:800;transition:transform .14s cubic-bezier(.2,.8,.2,1)}
+#instrumento .ajustar svg{color:currentColor;transition:transform .18s cubic-bezier(.2,.8,.2,1)}
+#instrumento .ajustar:active{transform:scale(.985)}
+#instrumento .presets{flex-wrap:wrap;gap:6px;padding:12px 16px 0}
+#instrumento .chip{flex:1;padding:0 8px}
+#instrumento .chip[aria-pressed=true]{background:var(--fg);color:var(--bg)}
+#instrumento .ctrl label small,#instrumento .barra-rot{white-space:normal}
+#instrumento .ctrl-cab{grid-template-columns:minmax(0,1fr) auto}
+#instrumento .disp-cab{flex-wrap:wrap}
+#instrumento .saldo{white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#instrumento .metricas :is(small,b,span){white-space:normal;overflow-wrap:anywhere}
+#instrumento .resultado:focus-visible{outline:2px solid var(--profit);outline-offset:-3px}
+#instrumento .card-perto{margin:0 16px 16px}
+#instrumento #verResultado{width:100%;min-height:48px;margin:10px 0}
+.cta .cta-fila{background:var(--card);color:var(--fg);border:1px solid var(--border);white-space:normal;line-height:1.35;text-align:center}
+.ponte-consent[hidden]{display:none}
+.ponte-consent{margin:0 0 14px}
+@media(max-width:380px){
+ #instrumento .presets .rot{width:100%}
+ #instrumento .ctrl-cab{column-gap:6px}
+ #instrumento .metrica b{font-size:14px}
+ .cta .cta-fila{padding:12px}
+}
+@media(prefers-reduced-motion:no-preference){
+ #controles:not([hidden]){animation:abrir-conta .2s cubic-bezier(.22,1,.36,1)}
+ @keyframes abrir-conta{from{opacity:.4;transform:translateY(-5px)}to{opacity:1;transform:translateY(0)}}
+}
+@media(prefers-reduced-motion:reduce){
+ #instrumento *,#instrumento *::before,#instrumento *::after{animation:none!important;transition:none!important}
+ #instrumento .ajustar:active{transform:none}
+}
 </style>
 
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Space Truck","applicationCategory":"BusinessApplication","operatingSystem":"Web, Android","url":"https://spacetruckapp.com/","inLanguage":"pt-BR","description":"App pra quem vive da estrada saber se a viagem deu lucro de verdade: frete, diesel, pedágio, comissão, custo por km e o Bino lançando por foto, áudio e texto.","offers":{"@type":"Offer","price":"0","priceCurrency":"BRL"}}</script>
@@ -885,10 +949,10 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
  <div class="ceu" aria-hidden="true"></div>
  <div class="wrap hero-grid">
   <div class="copia">
-   <p class="selo entra d1"><i></i>Fila do acesso antecipado</p>
+   <p class="selo entra d1"><i></i>Simulador sem cadastro</p>
    <h1 class="entra d2">Saiba se a viagem deu lucro de verdade.</h1>
-   <p class="apoio entra d3">Frete, diesel, pedágio e comissão num lugar só, <strong>sem chute.</strong></p>
-   <p class="bino-legenda entra d3">Esse é o <b>Bino</b>, teu copiloto. Lança por áudio e foto da notinha.</p>
+   <p class="apoio entra d3">Escolhe um trecho ou <strong>usa teus valores.</strong> A conta muda na hora.</p>
+   <p class="bino-legenda entra d3">O <b>Bino</b> te mostra o que sobra depois dos gastos.</p>
   </div>
 
   <div class="palco" id="instrumento">
@@ -898,9 +962,9 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
    <img class="e-prejuizo" data-src="/site/bino-prejuizo-360.webp" data-srcset="/site/bino-prejuizo-360.webp 360w, /site/bino-prejuizo.webp 520w" sizes="(min-width:900px) 200px, 132px" alt="" width="520" height="706">
   </div>
    <div class="instrumento" role="group" aria-label="Calculadora: quanto sobra da tua viagem">
-    <div class="resultado">
+    <div class="resultado" tabindex="-1" role="group" aria-labelledby="dispRot saldo">
      <div class="disp-cab"><span class="rot" id="dispRot">QUANTO SOBROU</span><span class="exemplo" id="exemplo">EXEMPLO</span><span class="estado-selo" id="estadoSelo" aria-hidden="true">Sobrou bem</span></div>
-     <div class="saldo" id="saldo">+ R$ 1.397</div>
+     <div class="saldo" id="saldo" aria-live="polite" aria-atomic="true">+ R$ 1.397</div>
      <div class="metricas">
       <div class="metrica"><span>Margem</span><b id="margem">25,9%</b><small>do valor da carga</small></div>
       <div class="metrica"><span>Custo por km</span><b id="custoKm">R$ 3,22</b><small id="custoKmNota">em 1.245 km</small></div>
@@ -918,7 +982,7 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
      <button class="chip" type="button" data-preset="longa" aria-pressed="false">Longa</button>
     </div>
     <button class="ajustar" id="ajustar" type="button" aria-expanded="false" aria-controls="controles">
-     Ajustar os teus números
+     <span id="textoAjustar">Simular meu frete</span>
      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
     </button>
     <div class="controles" id="controles" hidden></div>
@@ -933,10 +997,10 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
   </div>
 
   <div class="cta">
+   <label class="ponte-consent" hidden><input type="checkbox" class="ponte-check"><span>Levar esses números pra tua conta<small>Ao entrar na fila, a simulação fica só nesta aba por até 7 dias. Se fechar a aba, tu pode perder os números.</small></span></label>
    <a class="btn btn-grande cta-fila" href="/register">Entrar na fila do acesso antecipado
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></a>
    <p class="confianca">Você não paga para esperar e não pedimos cartão.</p>
-   <label class="ponte-consent"><input type="checkbox" class="ponte-check"><span>Levar esses números pra tua conta<small>Só vale se tu ajustar os números. Fica guardado neste aparelho por até 7 dias e some depois que tu usar. Se trocar de aparelho, não vai junto.</small></span></label>
    <a class="pista" href="#bino-trabalhando">Rola pra ver o Bino trabalhando <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v15M6 13l6 6 6-6"/></svg></a>
   </div>
 
@@ -1338,10 +1402,10 @@ html[data-tema=claro] .kicker,html[data-tema=claro] .grupo-ferr summary,html[dat
   <div>
    <h2>Bora saber quanto sobra da próxima viagem?</h2>
    <p>Entre na fila do acesso antecipado para rodar com o Bino ao seu lado na boleia desde o começo.</p>
+   <label class="ponte-consent ponte-consent-fecho" hidden><input type="checkbox" class="ponte-check"><span>Levar esses números pra tua conta<small>Ao entrar na fila, a simulação fica só nesta aba por até 7 dias. Se fechar a aba, tu pode perder os números.</small></span></label>
    <a class="btn cta-fila" href="/register">Entrar na fila do acesso antecipado
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h15M13 6l6 6-6 6"/></svg></a>
    <p class="confianca" style="text-align:left">Seu lugar fica guardado. Esperar na fila não custa nada.</p>
-   <label class="ponte-consent ponte-consent-fecho"><input type="checkbox" class="ponte-check"><span>Levar esses números pra tua conta<small>Só vale se tu ajustar os números na calculadora. Guardado neste aparelho por até 7 dias.</small></span></label>
   </div>
  </div>
 </section>
@@ -1455,7 +1519,11 @@ function render(){
  $('#leitura').innerHTML=leituraHTML(c);
  const der=document.getElementById('comissaoDerivada');
  if(der)der.textContent=`· = ${brl(c.comissao)}`;
- if(editado)$('#exemplo').textContent='TEUS NÚMEROS';
+ $('#exemplo').textContent=editado?'SIMULAÇÃO':'EXEMPLO';
+ for(const box of document.querySelectorAll('.ponte-consent')){
+  box.hidden=!editado;
+  if(!editado)box.querySelector('input').checked=false;
+ }
 }
 
 const campos=[
@@ -1503,12 +1571,28 @@ for(const chip of document.querySelectorAll('[data-preset]')){
  });
 }
 const ajustar=$('#ajustar');
+const verResultado=document.createElement('button');
+verResultado.id='verResultado';
+verResultado.type='button';
+verResultado.className='btn';
+verResultado.textContent='Ver resultado';
+caixa.appendChild(verResultado);
+verResultado.addEventListener('click',()=>{
+ abrirControles(false);
+ const resultado=$('#instrumento .resultado');
+ resultado.focus({preventScroll:true});
+ $('#instrumento').scrollIntoView({block:'start'});
+});
 function abrirControles(abrir){
  caixa.hidden=!abrir;
+ $('#textoAjustar').textContent=abrir?'Fechar ajustes':'Simular meu frete';
  ajustar.setAttribute('aria-expanded',String(abrir));
  if(typeof atualizarFaixa==='function')atualizarFaixa();
 }
-ajustar.addEventListener('click',()=>abrirControles(caixa.hidden));
+ajustar.addEventListener('click',()=>{
+ abrirControles(caixa.hidden);
+ if(!caixa.hidden)ajustar.scrollIntoView({block:'center'});
+});
 
 const faixa=$('#faixa');
 function atualizarFaixa(){
@@ -1629,7 +1713,6 @@ menuPainel.addEventListener('click',e=>{if(e.target.closest('a')){menuPainel.hid
 document.addEventListener('click',e=>{
  if(!menuPainel.hidden&&!e.target.closest('#menuPainel,#menuBtn')){menuPainel.hidden=true;menuBtn.setAttribute('aria-expanded','false')}
 });
-sincronizar();render();atualizarFaixa();
 {const selo=document.getElementById('estadoSelo');selo.classList.add('mostra')}
 new IntersectionObserver(es=>{
  if(es[0].isIntersecting&&seloPendente){seloPendente=false;
