@@ -34,6 +34,31 @@ const tripBase: Trip = {
 };
 
 describe("FuelTab", () => {
+  it.each([
+    [new Date(2026, 11, 31, 22, 30), "2026-12-31"],
+    [new Date(2027, 0, 1, 0, 5), "2027-01-01"],
+    [new Date(2028, 1, 29, 23, 45), "2028-02-29"],
+  ] as const)("sugere a data local em %s", (now, expected) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(now);
+      render(
+        <FuelTab
+          trip={tripBase}
+          isOpen
+          addFueling={vi.fn()}
+          updateFueling={vi.fn().mockResolvedValue(undefined)}
+          deleteFueling={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: /Adicionar abastecimento/i }));
+      expect(screen.getByLabelText("Data do abastecimento")).toHaveValue(expected);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("salva abastecimento novo com parsing correto dos campos", async () => {
     const addFueling = vi.fn().mockResolvedValue(undefined);
     render(
@@ -51,6 +76,7 @@ describe("FuelTab", () => {
     fireEvent.change(screen.getByPlaceholderText("Valor Total (R$)"), { target: { value: "123456" } });
     fireEvent.change(screen.getByPlaceholderText("Litros"), { target: { value: "505" } });
     fireEvent.change(screen.getByPlaceholderText("Odômetro Atual (KM)"), { target: { value: "12345" } });
+    fireEvent.change(screen.getByLabelText("Data do abastecimento"), { target: { value: "2026-11-30" } });
     fireEvent.click(screen.getByText("mock-receipt"));
     // Pergunta sempre: sem escolher tanque, salvar fica travado.
     expect(screen.getByRole("button", { name: "Salvar abastecimento" })).toBeDisabled();
@@ -63,6 +89,7 @@ describe("FuelTab", () => {
         expect.objectContaining({
           stationName: "Posto BR",
           totalValue: 1234.56,
+          date: "2026-11-30",
           liters: 505,
           kmCurrent: 12345,
           fullTank: true,
@@ -203,7 +230,7 @@ describe("FuelTab - tanque cheio ou parcial", () => {
       expect(updateFueling).toHaveBeenCalledWith(
         "trip-1",
         "fuel-1",
-        expect.objectContaining({ fullTank: true }),
+        expect.objectContaining({ fullTank: true, date: "2026-12-14" }),
       );
     });
   });

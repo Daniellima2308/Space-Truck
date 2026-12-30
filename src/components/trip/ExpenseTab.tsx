@@ -1,3 +1,4 @@
+import { formatISO } from "date-fns/formatISO";
 import { useRef, useState } from "react";
 import { projectExpenseChanges, type PendingExpenseChange } from "@/lib/pendingExpenseChanges";
 import { Trip, Expense, ExpenseCategory, EXPENSE_CATEGORY_LABELS } from "@/types";
@@ -38,7 +39,7 @@ function ExpenseForm({
   const [catTouched, setCatTouched] = useState(!!initial?.category);
   const [desc, setDesc] = useState(initial?.description ?? "");
   const [value, setValue] = useState(initial?.value != null ? formatCurrency(initial.value) : "");
-  const [date, setDate] = useState(initial?.date ?? new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => initial?.date ?? formatISO(new Date(), { representation: "date" }));
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(initial?.receiptUrl);
   const [receiptBusy, setReceiptBusy] = useState(false);
 
@@ -114,7 +115,7 @@ function ExpenseForm({
           className="input-field"
           disabled={isSubmitting}
         />
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="input-field" disabled={isSubmitting} />
+        <input aria-label="Data da despesa" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="input-field" disabled={isSubmitting} />
       </div>
       <ReceiptUpload value={receiptUrl} onChange={setReceiptUrl} onBusyChange={setReceiptBusy} disabled={isSubmitting} />
       <div className="flex gap-2">

@@ -1,3 +1,4 @@
+import { formatISO } from "date-fns/formatISO";
 import { useRef, useState } from "react";
 import { projectFuelingCreations, type PendingFuelingCreation } from "@/lib/pendingExpenseChanges";
 import { Trip, Fueling } from "@/types";
@@ -51,7 +52,7 @@ function FuelForm({
       ? Number(initial.kmCurrent).toLocaleString("pt-BR", { maximumFractionDigits: 0 })
       : "",
   );
-  const [date, setDate] = useState(initial?.date || new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => initial?.date || formatISO(new Date(), { representation: "date" }));
   // Pergunta sempre, sem chavinha esquecida (Daniel, 2026-12-16):
   // lançamento novo nasce sem escolha e só salva depois de tocar
   // num dos dois botões. Na edição, o valor já gravado vem marcado
@@ -213,7 +214,7 @@ function FuelForm({
           className="input-field"
           disabled={isSubmitting}
         />
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="input-field" disabled={isSubmitting} />
+        <input aria-label="Data do abastecimento" type="date" value={date} onChange={(e) => setDate(e.target.value)} className="input-field" disabled={isSubmitting} />
       </div>
       {calcPricePerLiter() && (
         <div className="flex items-center gap-2 px-1 py-1.5 rounded-md bg-profit/10">
