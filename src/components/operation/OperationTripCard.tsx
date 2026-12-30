@@ -76,7 +76,7 @@ const PRIORITY_META: Record<
  */
 export function OperationTripCard({ trip }: OperationTripCardProps) {
   const { data, finishTrip, deleteTrip } = useApp();
-  const { ask, dialog } = useActionConfirmation(trip);
+  const { ask, dialog } = useActionConfirmation(trip.id, trip.status);
   const navigate = useNavigate();
   const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
   const gross = getTripGrossRevenue(trip);

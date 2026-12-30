@@ -23,12 +23,15 @@ const COMMON_SERVICES = [
 
 const MaintenancePage = () => {
   const { data, addMaintenanceService, deleteMaintenanceService } = useApp();
-  const { ask, dialog } = useActionConfirmation(data.maintenanceServices);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialVehicleId = searchParams.get("vehicleId") || data.vehicles[0]?.id || "";
   const [showForm, setShowForm] = useState(false);
   const [vehicleId, setVehicleId] = useState(initialVehicleId);
+  const { ask, dialog } = useActionConfirmation(vehicleId, JSON.stringify(
+    data.maintenanceServices.filter(service => service.vehicleId === vehicleId)
+      .map(service => [service.id, service.serviceName]),
+  ));
   const [serviceName, setServiceName] = useState("");
   const [customName, setCustomName] = useState("");
   const [lastKm, setLastKm] = useState("");

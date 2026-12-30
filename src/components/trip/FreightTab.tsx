@@ -298,7 +298,17 @@ export function FreightTab({
     [trip.freights, pendingCreations, trip.id],
   );
 
-  const { ask, dialog } = useActionConfirmation(trip, [...pendingIds].sort().join(","));
+  // Uma nova leitura com os mesmos dados mantém a pergunta aberta.
+  // Alterações no valor ou nos campos gravados invalidam o aceite anterior.
+  const settlementScope = useMemo(() => JSON.stringify([
+    trip.id, trip.status, trip.freights.map(f => [
+      f.id, f.status, f.origin, f.destination, f.kmInitial, f.grossValue,
+      f.paymentDueDate, f.amountReceived, f.advanceAmount, f.payerName,
+      f.deliveryProofStatus, f.balanceReleaseMode, f.balanceAdjustments,
+      f.receivablePlanType, f.commissionPercent,
+    ]),
+  ]), [trip.id, trip.status, trip.freights]);
+  const { ask, dialog } = useActionConfirmation(settlementScope, [...pendingIds].sort().join(","));
 
   const setFreightSettlingState = (freightId: string, isSettling: boolean) => {
     const current = settlingFreightIdsRef.current;

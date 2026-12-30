@@ -6,8 +6,9 @@ import { FontAwesomeIcon, iconTrash2 } from "@/lib/icons";
 
 const HistoryPage = () => {
   const { data, clearHistory } = useApp();
-  const { ask, dialog } = useActionConfirmation(data.trips);
   const finishedTrips = useMemo(() => data.trips.filter((t) => t.status === "finished"), [data.trips]);
+
+  const { ask, dialog } = useActionConfirmation(finishedTrips.map(t => t.id).sort().join(","));
 
   return (
     <div className="min-h-screen bg-background pb-44">

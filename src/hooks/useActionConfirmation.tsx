@@ -16,7 +16,7 @@ export const deleteTripRequest: Request = {
 };
 
 // A decisão pertence à tela e aos dados que estavam visíveis ao abrir.
-export function useActionConfirmation(scope?: unknown, pendingKey?: string) {
+export function useActionConfirmation(scope?: string, pendingKey?: string) {
   const [request, setRequest] = useState<Request | null>(null);
   const [open, setOpen] = useState(false);
   const current = useRef<((accepted: boolean) => void) | null>(null);
@@ -37,7 +37,7 @@ export function useActionConfirmation(scope?: unknown, pendingKey?: string) {
 
   function ask(options: Request): Promise<boolean> {
     if (current.current || !active.current ||
-      !Object.is(scope, context.current.scope) || pendingKey !== context.current.pendingKey) {
+      scope !== context.current.scope || pendingKey !== context.current.pendingKey) {
       return Promise.resolve(false);
     }
     origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;

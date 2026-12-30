@@ -1160,6 +1160,33 @@ describe("FreightTab", () => {
     expect(screen.getByText("Necessário enviar foto do canhoto")).toBeInTheDocument();
   });
 
+  it("mantém a pergunta com dados iguais, mas cancela se o valor mudar", async () => {
+    const updateFreight = vi.fn();
+    const freight = makeFreight("f-1", "completed", new Date().toISOString());
+    const example = (grossValue: number) => (
+      <FreightTab
+        trip={{ ...tripBase, freights: [{ ...freight, grossValue, receivablePlanType: "advance_value", advanceAmount: 500, amountReceived: 500 }] }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn()}
+        updateFreight={updateFreight}
+        deleteFreight={vi.fn()}
+        startFreight={vi.fn()}
+        completeFreight={vi.fn()}
+      />
+    );
+    const { rerender } = render(example(4500));
+    fireEvent.click(screen.getByRole("button", { name: "Recebi o saldo" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    rerender(example(4500));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    rerender(example(4300));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(updateFreight).not.toHaveBeenCalled();
+  });
+
   it("permite marcar saldo como pago após conclusão e fecha o recebimento", async () => {
     const updateFreight = vi.fn().mockResolvedValue({ status: "updated" });
     render(
