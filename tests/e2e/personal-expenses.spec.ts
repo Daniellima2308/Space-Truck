@@ -80,6 +80,8 @@ test("resposta incerta mantém o rascunho e consultar a lista não repete a grav
   await expect(page.getByText(/LAB_internal_error/)).toHaveCount(0);
   await page.getByRole("button", { name: "Atualizar lista" }).click();
   await expect(page.getByRole("list", { name: "Gastos da viagem" }).getByText("Janta LAB")).toHaveCount(1);
+  await expect(page.getByText("Compare com a lista")).toBeVisible();
+  await expect(page.getByText("Descartar só remove o rascunho.")).toBeVisible();
   await expect(draft).toBeVisible();
   const discard = page.getByRole("button", { name: "Descartar rascunho" });
   const bino = page.getByTestId("bino-medallion-wrap");

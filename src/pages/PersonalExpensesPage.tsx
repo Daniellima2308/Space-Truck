@@ -76,7 +76,7 @@ const PersonalExpensesPage = () => {
   );
 };
 
-type EntryState = "closed" | "editing" | "saving" | "unconfirmed" | "refreshing";
+type EntryState = "closed" | "editing" | "saving" | "unconfirmed" | "refreshing" | "compare";
 
 function PersonalExpenseEntry({ tripId }: { tripId: string }) {
   const { addPersonalExpense, refreshData } = useApp();
@@ -125,8 +125,9 @@ function PersonalExpenseEntry({ tripId }: { tripId: string }) {
   };
 
   const checkList = async () => {
-    if (busy.current || state !== "unconfirmed") return;
+    if (busy.current || (state !== "unconfirmed" && state !== "compare")) return;
     if (!navigator.onLine) {
+      setState("unconfirmed");
       setCheckError("Sem sinal. Atualize a lista quando a conexão voltar.");
       return;
     }
@@ -135,10 +136,12 @@ function PersonalExpenseEntry({ tripId }: { tripId: string }) {
     setCheckError("");
     try {
       await refreshData({ throwOnError: true });
+      // A consulta, por si só, não identifica qual lançamento corresponde ao rascunho.
+      setState("compare");
     } catch {
+      setState("unconfirmed");
       setCheckError("Não foi possível atualizar a lista. O gasto pode ter sido salvo.");
     } finally {
-      setState("unconfirmed");
       busy.current = false;
     }
   };
@@ -154,17 +157,22 @@ function PersonalExpenseEntry({ tripId }: { tripId: string }) {
 
   const saving = state === "saving";
   const refreshing = state === "refreshing";
-  const reviewing = state === "unconfirmed" || refreshing;
+  const comparing = state === "compare";
+  const reviewing = state === "unconfirmed" || refreshing || comparing;
   return (
     <form onSubmit={handleSubmit} aria-label="Gasto pessoal" aria-busy={saving || refreshing}
       className="gradient-card rounded-xl p-4 space-y-3">
       {reviewing ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-x-2 border-l-4 border-warning pl-3 text-sm">
-            <p className="font-bold">Gasto sem confirmação</p>
+            <p className="font-bold">{comparing ? "Compare com a lista" : "Gasto sem confirmação"}</p>
             <Link to={appPath(createSupportRequestPath("problema"))} target="_blank" rel="noopener noreferrer"
               className="inline-flex min-h-11 items-center px-1 underline underline-offset-4">Suporte</Link>
-            <p role="alert">{checkError || "Confira a lista antes de repetir."}</p>
+            {comparing ? (
+              <p role="status">Descartar só remove o rascunho.</p>
+            ) : (
+              <p role="alert">{checkError || "Confira a lista antes de repetir."}</p>
+            )}
           </div>
           <div className="grid grid-cols-2 gap-2 text-sm">
             <button type="button" disabled={refreshing} onClick={checkList}

@@ -87,6 +87,20 @@ describe("Diário de Gastos", () => {
     expect(app.add).toHaveBeenCalledTimes(1);
   });
 
+  it("uma consulta bem-sucedida sem linha não descarta o gasto nem confirma a gravação", async () => {
+    app.add.mockResolvedValueOnce("unconfirmed");
+    app.refresh.mockResolvedValueOnce(undefined);
+    render(diary());
+    fireEvent.submit(fillForm());
+    const refresh = await screen.findByRole("button", { name: "Atualizar lista" });
+    fireEvent.click(refresh);
+    await screen.findByText("Compare com a lista");
+    expect(screen.getByRole("group", { name: "Rascunho" })).toHaveTextContent("Janta");
+    expect(screen.queryByText("Gasto pessoal salvo")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Salvar" })).toBeNull();
+    expect(app.add).toHaveBeenCalledTimes(1);
+  });
+
   it("uma resposta tardia da viagem anterior não fecha o novo formulário", async () => {
     let finish!: () => void;
     app.add.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve("saved"); }));
