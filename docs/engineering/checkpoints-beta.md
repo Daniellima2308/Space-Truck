@@ -96,3 +96,11 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 **Pendências** — Corrigir a retenção na interface. Sem evidência de acesso indevido no banco ou de ocorrência em produção. Não mexer na autenticação, consultas ou políticas.
 
 **Próxima ação** — Isolar a lista pela identidade atual e invalidar respostas tardias. Distinguir falha inicial de histórico realmente vazio. Reexecutar testes e conferir nos dois temas. Depois validar o conjunto atualizado.
+
+## 11 · histórico independente por conta
+
+#444 · PR #446 · `fix/solicitacoes-por-conta` · `ce079b2259`. A conta anterior desaparece na troca mesmo se a consulta da próxima falhar. Erro, espera e histórico vazio agora têm apresentações distintas. Teste de saída com falha atrasada e nova sessão passou. No Chromium, o primeiro ensaio revelou um aviso que continuava após a recuperação. A mensagem foi movida para o histórico e o segundo ensaio confirmou sua remoção. Em 320 e 390 px nos dois temas, o conteúdo ficou dentro da tela. Passaram 51 testes Vitest, 11 Playwright, build e lint.
+
+**Pendências** — Testar a troca em aparelho real. Não há alteração no banco, na política de acesso ou em produção.
+
+**Próxima ação** — Seguir pela #445, branch `feat/espera-listas-space-px` a partir de `fda2c1d`. Conferir feed, comentários, comunidades e avisos. Depois executar o ensaio integrado e publicar o documento de continuidade.
