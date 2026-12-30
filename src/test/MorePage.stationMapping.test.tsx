@@ -64,6 +64,7 @@ vi.mock("@/lib/icons", () => {
     iconMonitor: icon,
     iconMoon: icon,
     iconShield: icon,
+    iconTrash2: icon,
     iconSun: icon,
     iconUser: icon,
   };
@@ -111,12 +112,12 @@ describe("Configurações: mapeamento de postos", () => {
     );
     await waitFor(() => expect(toggle).not.toBeChecked());
 
-    vi.stubGlobal("confirm", () => true);
     fireEvent.click(
       screen.getByRole("button", {
         name: "Apagar localização guardada dos postos",
       }),
     );
+    fireEvent.click(await screen.findByRole("button", { name: "Apagar localizações" }));
     await waitFor(() =>
       expect(rpcMock).toHaveBeenCalledWith("bino_delete_station_locations")
     );

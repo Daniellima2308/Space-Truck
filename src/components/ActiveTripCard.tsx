@@ -1,3 +1,4 @@
+import { useActionConfirmation, deleteTripRequest } from "@/hooks/useActionConfirmation";
 import { Trip, Vehicle } from "@/types";
 import { useApp } from "@/context/app-context";
 import { getTripGrossRevenue, getLastDestination, formatCurrency } from "@/lib/calculations";
@@ -12,6 +13,7 @@ interface ActiveTripCardProps {
 
 export function ActiveTripCard({ trip }: ActiveTripCardProps) {
   const { data, finishTrip, deleteTrip } = useApp();
+  const { ask, dialog } = useActionConfirmation(trip);
   const navigate = useNavigate();
   const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
   const gross = getTripGrossRevenue(trip);
@@ -42,6 +44,7 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
 
   return (
     <>
+      {dialog}
       <div className="rounded-[12px] border border-border bg-card p-4 transition-colors hover:bg-accent/40">
         <button type="button" aria-label="Abrir viagem ativa" onClick={() => navigate(`/trip/${trip.id}`)}
           className="block w-full cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -74,7 +77,9 @@ export function ActiveTripCard({ trip }: ActiveTripCardProps) {
               className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-profit/40 px-4 text-sm font-bold text-profit transition-colors hover:bg-profit/10">
               <FontAwesomeIcon icon={iconCheckCircle} className="w-4 h-4" /> Finalizar
             </button>
-            <button onClick={() => { if (confirm("Excluir viagem e todos os dados vinculados?")) deleteTrip(trip.id); }}
+            <button onClick={async () => {
+                if (await ask(deleteTripRequest)) await deleteTrip(trip.id);
+              }}
               className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-border px-3 text-sm font-bold text-expense transition-colors hover:bg-expense/10">
               <FontAwesomeIcon icon={iconTrash2} className="w-4 h-4" /> Excluir
             </button>

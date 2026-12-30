@@ -5,7 +5,16 @@ import VehiclesPage from "@/pages/VehiclesPage";
 import type { AppData, Trip, Vehicle } from "@/types";
 
 const toastMock = vi.hoisted(() => vi.fn());
-const confirmMock = vi.hoisted(() => vi.fn(() => true));
+async function decide(count = 0, accept = true) {
+  const box = within(await screen.findByRole("alertdialog"));
+  expect(box.getByRole("heading", { name: "Excluir veículo?" })).toBeInTheDocument();
+  const action = count ? "Excluir veículo e histórico" : "Excluir veículo";
+  const button = await box.findByRole("button", { name: action });
+  if (count) {
+    expect(box.getByText(`Este veículo tem ${count} ${count === 1 ? "viagem finalizada" : "viagens finalizadas"} no histórico. Excluir o veículo apagará esse histórico.`)).toBeInTheDocument();
+  }
+  fireEvent.click(accept ? button : box.getByRole("button", { name: "Cancelar" }));
+}
 const deleteVehicleMock = vi.hoisted(() => vi.fn());
 const refreshDataMock = vi.hoisted(() => vi.fn());
 const getVehicleTripCountsMock = vi.hoisted(() => vi.fn());
@@ -89,8 +98,6 @@ function getDeleteButton() {
 
 describe("VehiclesPage — exclusão de veículo (B1)", () => {
   beforeEach(() => {
-    vi.stubGlobal("confirm", confirmMock);
-    confirmMock.mockReturnValue(true);
     toastMock.mockReset();
     deleteVehicleMock.mockReset();
     refreshDataMock.mockReset();
@@ -108,9 +115,7 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     renderPage([]);
     fireEvent.click(getDeleteButton());
 
-    await waitFor(() => {
-      expect(confirmMock).toHaveBeenCalledWith("Excluir veículo?");
-    });
+    await decide();
     await waitFor(() => {
       expect(deleteVehicleMock).toHaveBeenCalledWith("vehicle-1", undefined);
     });
@@ -133,19 +138,17 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     expect(button).toBeDisabled();
 
     resolveCounts({ openCount: 0, finishedCount: 0 });
+    await decide();
     await waitFor(() => {
       expect(deleteVehicleMock).toHaveBeenCalledTimes(1);
     });
   });
 
   it("não exclui se o motorista recusar a confirmação", async () => {
-    confirmMock.mockReturnValue(false);
     renderPage([]);
     fireEvent.click(getDeleteButton());
 
-    await waitFor(() => {
-      expect(confirmMock).toHaveBeenCalledWith("Excluir veículo?");
-    });
+    await decide(0, false);
     expect(deleteVehicleMock).not.toHaveBeenCalled();
   });
 
@@ -162,7 +165,7 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
         }),
       );
     });
-    expect(confirmMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(deleteVehicleMock).not.toHaveBeenCalled();
   });
 
@@ -170,11 +173,7 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     renderPage([trip("trip-1", "finished"), trip("trip-2", "finished")]);
     fireEvent.click(getDeleteButton());
 
-    await waitFor(() => {
-      expect(confirmMock).toHaveBeenCalledWith(
-        "Este veículo tem 2 viagens finalizadas no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?",
-      );
-    });
+    await decide(2);
     await waitFor(() => {
       expect(deleteVehicleMock).toHaveBeenCalledWith("vehicle-1", {
         allowFinishedTrips: true,
@@ -186,15 +185,10 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
   });
 
   it("não exclui com viagens finalizadas se o motorista recusar", async () => {
-    confirmMock.mockReturnValue(false);
     renderPage([trip("trip-1", "finished")]);
     fireEvent.click(getDeleteButton());
 
-    await waitFor(() => {
-      expect(confirmMock).toHaveBeenCalledWith(
-        "Este veículo tem 1 viagem finalizada no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?",
-      );
-    });
+    await decide(1, false);
     expect(deleteVehicleMock).not.toHaveBeenCalled();
   });
 
@@ -202,6 +196,7 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     deleteVehicleMock.mockRejectedValueOnce(new Error("Falha ao excluir o veículo. Tente novamente."));
     renderPage([]);
     fireEvent.click(getDeleteButton());
+    await decide();
 
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith(
@@ -227,16 +222,12 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     fireEvent.click(getDeleteButton());
 
     // Primeira tentativa: confirmação simples, mutação barra.
-    await waitFor(() => {
-      expect(confirmMock).toHaveBeenCalledWith("Excluir veículo?");
-    });
+    await decide();
     await waitFor(() => {
       expect(refreshDataMock).toHaveBeenCalled();
     });
     // Segunda tentativa: confirmação com a contagem remota e retry.
-    expect(confirmMock).toHaveBeenCalledWith(
-      "Este veículo tem 2 viagens finalizadas no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?",
-    );
+    await decide(2);
     await waitFor(() => {
       expect(deleteVehicleMock).toHaveBeenCalledTimes(2);
       expect(deleteVehicleMock).toHaveBeenNthCalledWith(2, "vehicle-1", {
@@ -255,10 +246,11 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     (finishedTripsError as Error & { finishedTripsCount?: number }).finishedTripsCount = 1;
     deleteVehicleMock.mockRejectedValueOnce(finishedTripsError);
     // Primeira confirmação (simples) aceita; segunda (com contagem) recusa.
-    confirmMock.mockReturnValueOnce(true).mockReturnValueOnce(false);
 
     renderPage([]);
     fireEvent.click(getDeleteButton());
+    await decide();
+    await decide(1, false);
 
     await waitFor(() => {
       expect(refreshDataMock).toHaveBeenCalled();
@@ -280,6 +272,8 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
 
     renderPage([]);
     fireEvent.click(getDeleteButton());
+    await decide();
+    await decide(1);
 
     await waitFor(() => {
       expect(deleteVehicleMock).toHaveBeenCalledTimes(2);
@@ -298,11 +292,7 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
     renderPage([trip("trip-1", "finished")], { openCount: 0, finishedCount: 3 });
     fireEvent.click(getDeleteButton());
 
-    await waitFor(() => {
-      expect(confirmMock).toHaveBeenCalledWith(
-        "Este veículo tem 3 viagens finalizadas no histórico. Excluir o veículo apagará esse histórico. Deseja continuar?",
-      );
-    });
+    await decide(3);
     await waitFor(() => {
       expect(deleteVehicleMock).toHaveBeenCalledWith("vehicle-1", {
         allowFinishedTrips: true,
@@ -326,7 +316,7 @@ describe("VehiclesPage — exclusão de veículo (B1)", () => {
         }),
       );
     });
-    expect(confirmMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(deleteVehicleMock).not.toHaveBeenCalled();
   });
 });

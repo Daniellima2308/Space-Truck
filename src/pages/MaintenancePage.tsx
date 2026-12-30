@@ -1,3 +1,4 @@
+import { useActionConfirmation } from "@/hooks/useActionConfirmation";
 import { useState } from "react";
 import { useApp } from "@/context/app-context";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -22,6 +23,7 @@ const COMMON_SERVICES = [
 
 const MaintenancePage = () => {
   const { data, addMaintenanceService, deleteMaintenanceService } = useApp();
+  const { ask, dialog } = useActionConfirmation(data.maintenanceServices);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialVehicleId = searchParams.get("vehicleId") || data.vehicles[0]?.id || "";
@@ -89,6 +91,7 @@ const MaintenancePage = () => {
 
   return (
     <div className="min-h-screen bg-background pb-44">
+      {dialog}
       <header className="px-4 pt-6 pb-4 flex items-center gap-3">
         <button onClick={() => navigate("/")} className="p-2 rounded-lg bg-secondary hover:bg-accent transition-colors">
           <FontAwesomeIcon icon={iconArrowLeft} className="w-5 h-5" />
@@ -146,7 +149,13 @@ const MaintenancePage = () => {
                   <FontAwesomeIcon icon={iconWrench} className={`w-4 h-4 ${isOverdue ? "text-expense" : isWarning ? "text-warning" : "text-muted-foreground"}`} />
                   <span className="text-sm font-semibold">{s.serviceName}</span>
                 </div>
-                <button onClick={async () => { if (confirm("Excluir serviço?")) await deleteMaintenanceService(s.id); }}
+                <button aria-label={"Excluir " + s.serviceName} onClick={async () => {
+                  if (await ask({
+                    title: "Excluir serviço?",
+                    description: "O registro de " + s.serviceName + " será removido da manutenção deste veículo.",
+                    action: "Excluir serviço",
+                  })) await deleteMaintenanceService(s.id);
+                }}
                   className="p-1.5 rounded-lg hover:bg-expense/10">
                   <FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" />
                 </button>

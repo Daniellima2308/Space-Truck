@@ -1162,7 +1162,6 @@ describe("FreightTab", () => {
 
   it("permite marcar saldo como pago após conclusão e fecha o recebimento", async () => {
     const updateFreight = vi.fn().mockResolvedValue({ status: "updated" });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(
       <FreightTab
         trip={{
@@ -1191,6 +1190,7 @@ describe("FreightTab", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: /Recebimento/i })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Marcar saldo como pago" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirmar recebimento" }));
 
     await waitFor(() => {
       expect(updateFreight).toHaveBeenCalledWith(
@@ -1204,7 +1204,6 @@ describe("FreightTab", () => {
   });
 
   it("mostra erro claro quando falha ao marcar saldo como pago", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const updateFreight = vi.fn().mockRejectedValue(new Error("falha quitação"));
     render(
       <FreightTab
@@ -1234,6 +1233,7 @@ describe("FreightTab", () => {
 
     fireEvent.click(screen.getAllByRole("button", { name: /Recebimento/i })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Marcar saldo como pago" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirmar recebimento" }));
 
     await waitFor(() => {
       expect(toastMock).toHaveBeenCalledWith(
@@ -1247,7 +1247,6 @@ describe("FreightTab", () => {
   });
 
   it("serializa quitação de saldo e bloqueia nova ação enquanto uma quitação está pendente", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     let resolver: (() => void) | null = null;
     const updateFreight = vi.fn().mockImplementation(
       () =>
@@ -1290,6 +1289,7 @@ describe("FreightTab", () => {
 
     const settleButtons = screen.getAllByRole("button", { name: "Recebi o saldo" });
     fireEvent.click(settleButtons[0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirmar recebimento" }));
 
     await waitFor(() => {
       expect(screen.getAllByRole("button", { name: /Quitando\.\.\.|Recebi o saldo/ })).toHaveLength(2);
@@ -2808,8 +2808,7 @@ describe("FreightTab", () => {
   it("guarda do handler impede quitar saldo de frete pendente mesmo se o botão for acionado (B4)", () => {
     // O botão desabilitado não dispara onClick nem com fireEvent neste
     // ambiente, então o teste remove o atributo disabled para isolar a
-    // guarda: sem ela, o updateFreight seria chamado (confirm é true).
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    // guarda: sem ela, o updateFreight seria chamado.
     const pendingFreight = {
       id: "freight-pending-1",
       tripId: tripBase.id,

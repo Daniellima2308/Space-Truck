@@ -106,16 +106,16 @@ describe("ActiveTripCard finish flow", () => {
     expect(screen.getByText("Detalhes da viagem")).toBeInTheDocument();
   });
 
-  it("exclui a viagem somente após confirmação", () => {
+  it("exclui a viagem somente após confirmação", async () => {
     const deleteTrip = vi.fn();
-    const originalConfirm = globalThis.confirm;
-    vi.stubGlobal("confirm", () => true);
-    try {
-      renderCard(vi.fn(), deleteTrip);
-      fireEvent.click(screen.getByRole("button", { name: "Excluir" }));
-      expect(deleteTrip).toHaveBeenCalledWith("trip-1");
-    } finally {
-      vi.stubGlobal("confirm", originalConfirm);
-    }
+    renderCard(vi.fn(), deleteTrip);
+    fireEvent.click(screen.getByRole("button", { name: "Excluir" }));
+    expect(deleteTrip).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(deleteTrip).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Excluir" }));
+    fireEvent.click(screen.getByRole("button", { name: "Excluir viagem" }));
+    await waitFor(() => expect(deleteTrip).toHaveBeenCalledWith("trip-1"));
+    expect(deleteTrip).toHaveBeenCalledTimes(1);
   });
 });

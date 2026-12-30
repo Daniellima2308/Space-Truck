@@ -1,3 +1,4 @@
+import { useActionConfirmation } from "@/hooks/useActionConfirmation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/ui/use-toast";
 import { Trip, Freight, Vehicle, FREIGHT_STATUS_LABELS, ReceivablePlanType } from "@/types";
@@ -296,6 +297,8 @@ export function FreightTab({
     () => projectFreightCreations(trip.freights, pendingCreations, trip.id),
     [trip.freights, pendingCreations, trip.id],
   );
+
+  const { ask, dialog } = useActionConfirmation(trip, [...pendingIds].sort().join(","));
 
   const setFreightSettlingState = (freightId: string, isSettling: boolean) => {
     const current = settlingFreightIdsRef.current;
@@ -1376,7 +1379,12 @@ export function FreightTab({
     const remainingBalance = getFreightRemainingBalance(latestFreight);
     if (remainingBalance <= 0) return;
     if (options?.requireConfirm !== false) {
-      const confirmed = window.confirm("Confirmar quitação do saldo deste frete?");
+      const confirmed = await ask({
+        title: "Confirmar recebimento?",
+        description: `O saldo de ${formatCurrency(remainingBalance)} do frete de ${latestFreight.origin} para ${latestFreight.destination} será marcado como recebido.`,
+        action: "Confirmar recebimento",
+        kind: "payment",
+      });
       if (!confirmed) return;
     }
 
@@ -1497,6 +1505,7 @@ export function FreightTab({
   return (
     <>
       <div className="space-y-2">
+      {dialog}
         {pendingIds.size > 0 && <output className="block text-xs text-muted-foreground rounded-lg border border-border p-3">Fretes salvos no celular. Aguardando sincronização. Distância, odômetro e totais serão atualizados após a confirmação.</output>}
         {visibleFreights.length === 0 && (
           <div className="gradient-card rounded-xl border border-dashed border-border/70 p-4">

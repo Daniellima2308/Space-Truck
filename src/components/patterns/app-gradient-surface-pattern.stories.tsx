@@ -1,3 +1,4 @@
+import { useActionConfirmation } from "@/hooks/useActionConfirmation";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { MemoryRouter } from "react-router-dom";
 
@@ -51,7 +52,8 @@ export const MaintenanceOdometerCard: Story = {
 };
 
 export const MaintenanceServiceCard: Story = {
-  render: () => {
+  render: function MaintenanceExample() {
+    const { ask, dialog } = useActionConfirmation();
     const lastChangeKm = 530000;
     const intervalKm = 10000;
     const currentKm = 539500;
@@ -69,8 +71,14 @@ export const MaintenanceServiceCard: Story = {
             <FontAwesomeIcon icon={iconWrench} className={`w-4 h-4 ${isOverdue ? "text-expense" : isWarning ? "text-warning" : "text-muted-foreground"}`} />
             <span className="text-sm font-semibold">Óleo de Motor</span>
           </div>
+          {dialog}
           <button
-            onClick={() => alert("Excluir serviço?")}
+            aria-label="Excluir serviço"
+            onClick={() => void ask({
+              title: "Excluir serviço?",
+              description: "Exemplo de exclusão do serviço de óleo de motor.",
+              action: "Excluir serviço",
+            })}
             className="p-1.5 rounded-lg hover:bg-expense/10"
           >
             <FontAwesomeIcon icon={iconTrash2} className="w-3.5 h-3.5 text-expense" />

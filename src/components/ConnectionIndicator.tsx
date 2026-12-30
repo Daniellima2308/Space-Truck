@@ -1,3 +1,4 @@
+import { useActionConfirmation } from "@/hooks/useActionConfirmation";
 import { useState, useEffect } from "react";
 import { usePendingOfflineCount } from "@/hooks/usePendingOfflineCount";
 import { useAuth } from "@/context/auth-context";
@@ -9,6 +10,8 @@ export function ConnectionIndicator() {
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
   const { user } = useAuth();
   const { count: pendingCount, legacy, unreadable } = usePendingOfflineCount(user?.id);
+
+  const { ask, dialog } = useActionConfirmation(user?.id, String(legacy));
 
   useEffect(() => {
     const handleOnline = () => setOnline(true);
@@ -39,11 +42,13 @@ export function ConnectionIndicator() {
       setRecoveryMessage("Os registros antigos estão ilegíveis e foram preservados. Procure o suporte sem limpar os dados.");
       return;
     }
-    const confirmed = window.confirm(
-      `Foram encontrados ${inventory.total} registro(s) offline antigo(s) sem conta identificada neste aparelho.\n\n` +
-      "Só continue se esta conta conectada for a conta original que criou esses registros. " +
-      "Vamos conferir no servidor quais pertencem a esta conta; os demais continuam preservados, sem serem apagados nem atribuídos a outra conta.",
-    );
+    const confirmed = await ask({
+      title: "Esta é a conta original?",
+      description: "Há " + inventory.total + " registro(s) antigos sem conta identificada neste aparelho. " +
+        "Continue só se foram criados nesta conta. Vamos conferir quais pertencem a ela e preservar os demais.",
+      action: "Sim, conferir registros",
+      kind: "recovery",
+    });
     if (!confirmed) return;
     setRecovering(true);
     try {
@@ -64,6 +69,7 @@ export function ConnectionIndicator() {
 
   return (
     <div className="flex flex-wrap items-center gap-1.5">
+      {dialog}
       {!online && (
         <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning/15 text-warning text-[10px] font-semibold">
           <FontAwesomeIcon icon={iconCloudOff} className="w-3.5 h-3.5" />

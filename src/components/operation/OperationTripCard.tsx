@@ -1,3 +1,4 @@
+import { useActionConfirmation, deleteTripRequest } from "@/hooks/useActionConfirmation";
 import { Trip } from "@/types";
 import { useApp } from "@/context/app-context";
 import { getTripGrossRevenue, getTripNetRevenue, getLastDestination, formatCurrency } from "@/lib/calculations";
@@ -75,6 +76,7 @@ const PRIORITY_META: Record<
  */
 export function OperationTripCard({ trip }: OperationTripCardProps) {
   const { data, finishTrip, deleteTrip } = useApp();
+  const { ask, dialog } = useActionConfirmation(trip);
   const navigate = useNavigate();
   const vehicle = data.vehicles.find((v) => v.id === trip.vehicleId);
   const gross = getTripGrossRevenue(trip);
@@ -114,6 +116,7 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
 
   return (
     <>
+      {dialog}
       <div
         className="cursor-pointer rounded-[12px] border border-border bg-card transition-colors hover:bg-accent/40"
         onClick={() => navigate(`/trip/${trip.id}`)}
@@ -234,8 +237,8 @@ export function OperationTripCard({ trip }: OperationTripCardProps) {
               </button>
             )}
             <button
-              onClick={() => {
-                if (confirm("Excluir viagem e todos os dados vinculados?")) deleteTrip(trip.id);
+              onClick={async () => {
+                if (await ask(deleteTripRequest)) await deleteTrip(trip.id);
               }}
               className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-[12px] border border-border px-3 text-sm font-bold text-expense transition-colors hover:bg-expense/10"
             >
