@@ -112,3 +112,11 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 **Pendências** — Ainda não há commit remoto da #445. Recuperar apenas a cópia canônica que desapareceu e as três alterações de teste, mantendo o restante das PRs intacto.
 
 **Próxima ação** — Usar o caminho canônico e os testes de SpacePXHomePage, SpacePXNoticesPage e SpacePXCommunitiesPage. Criar a apresentação comum de espera, conferir as transições e validar os quatro casos, sem alterar o carregamento dos dados. Publicar a branch, a PR e um novo registro.
+
+## 13 · quatro esperas do Space PX
+
+#445 · PR #447 · `feat/espera-listas-space-px` · `7fd85b8fc6`. Recuperei os testes com os mesmos quatro resultados negativos do checkpoint 12. Após a mudança passaram 102 testes Vitest, 11 Playwright, build e lint. No Chromium com servidor local, feed, comentários, comunidades e avisos anunciaram a espera. Em 390 px com tema escuro houve pulso e em 320 px no tema claro com redução de movimento não houve animação.
+
+**Pendências** — A inspeção de telas mostrou o atalho do Bino na frente de Perfil e a lupa sobre o texto da busca. Aparelho real pendente.
+
+**Próxima ação** — Registrar a correção da sobreposição no Space PX em issue e branch próprias. Validar a navegação e os estados de busca. Em seguida, montar uma cópia de teste com os diffs finais, atualizar o documento e abrir a PR de continuidade.
