@@ -19,7 +19,7 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 
 ## 02 · carregamento e transições
 
-#419 · PR #438 · `feat/movimento-e-carregamento` · `8011ce98d0` · Em PR. As rotas sob demanda têm espera contextual. O progresso real chega ao leitor de tela. Os testes verificam que o acesso pendente não revela o conteúdo interno. Lint, build, 1.624 testes Vitest, 11 Playwright e Storybook passaram. O Storybook precisou de um adaptador local de rede. No Chromium a 360 px, com 1,9 s de atraso, conferi os temas claro e escuro e a preferência de movimento reduzido.
+Referência #419 · PR #438 · `feat/movimento-e-carregamento` · `8011ce98d0` · Em PR. As rotas sob demanda têm espera contextual. O progresso real chega ao leitor de tela. Os testes verificam que o acesso pendente não revela o conteúdo interno. Lint, build, 1.624 testes Vitest, 11 Playwright e Storybook passaram. O Storybook precisou de um adaptador local de rede. No Chromium a 360 px, com 1,9 s de atraso, conferi os temas claro e escuro e a preferência de movimento reduzido.
 
 **Pendências** — Aparelho físico e estados locais por tela na #423. Rever os apontamentos de parsing de exemplos na #434, cobertura TSX na #435 e medição de tempo na #436.
 
@@ -27,7 +27,7 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 
 ## 03 · permissão de manutenção
 
-#420 · PR #440 · `fix/alertas-no-momento-certo` · `2af6d5c015` · Em PR. Nenhuma consulta sem um alerta. Pedido ao sistema por toque e alerta preservado após recusa. Passaram 56 testes Vitest, 11 Playwright, lint e build. O ensaio de permissão com dados fictícios conferiu o fluxo em 320 e 390 px, claro e escuro.
+Referência #420 · PR #440 · `fix/alertas-no-momento-certo` · `2af6d5c015` · Em PR. Nenhuma consulta sem um alerta. Pedido ao sistema por toque e alerta preservado após recusa. Passaram 56 testes Vitest, 11 Playwright, lint e build. O ensaio de permissão com dados fictícios conferiu o fluxo em 320 e 390 px, claro e escuro.
 
 **Pendências** — Permissão real no Android. O ensaio revelou a exportação fora dos limites e o atalho sobre a ação de viagem em tela estreita. Registrar a solução em #439, sem misturar com #420.
 
@@ -35,7 +35,7 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 
 ## 04 · primeira simulação antes da conta
 
-#421 · PR #441 · `feat/primeiro-frete-sem-login` · `da243e66a1` · Login e site apontam para a calculadora. O valor da carga de teste mudou de 5.400 para 6.200 e a sobra exibida foi 2.061. Consentimento opcional, desmarcado ao trocar o trecho. Foram aprovados 31 testes Vitest, 13 Playwright em Chromium, build e lint. Em 320, 390 e 900 px, a largura do documento coube na tela após corrigir o menu, a demonstração e o halo do Bino.
+Referência #421 · PR #441 · `feat/primeiro-frete-sem-login` · `da243e66a1` · Login e site apontam para a calculadora. O valor da carga de teste mudou de 5.400 para 6.200 e a sobra exibida foi 2.061. Consentimento opcional, desmarcado ao trocar o trecho. Foram aprovados 31 testes Vitest, 13 Playwright em Chromium, build e lint. Em 320, 390 e 900 px, a largura do documento coube na tela após corrigir o menu, a demonstração e o halo do Bino.
 
 **Pendências** — Validar o APK e medir o retorno em #422. A sessão da aba do navegador não se transfere automaticamente ao APK. Na #438, expor a mensagem de carregamento ao leitor de tela.
 
@@ -43,7 +43,7 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 
 ## 05 · uso do painel em telas estreitas
 
-#439 · PR #442 · `fix/painel-compacto` · `046697aed6`. Passaram 41 testes Vitest, 11 Playwright, lint e build. A cópia de teste com os arquivos da #440 foi montada fora do Git para reproduzir o alerta sem juntar as branches. Com dados fictícios houve quatro downloads de PDF após rolar e escolher Todos, em 320 e 390 px, claro e escuro. O limite direito do PDF em 320 px passou de 487 para 304 px. Na posição padrão, entre a ação de viagem e o Bino restaram 15 px.
+Referência #439 · PR #442 · `fix/painel-compacto` · `046697aed6`. Passaram 41 testes Vitest, 11 Playwright, lint e build. A cópia de teste com os arquivos da #440 foi montada fora do Git para reproduzir o alerta sem juntar as branches. Com dados fictícios houve quatro downloads de PDF após rolar e escolher Todos, em 320 e 390 px, claro e escuro. O limite direito do PDF em 320 px passou de 487 para 304 px. Na posição padrão, entre a ação de viagem e o Bino restaram 15 px.
 
 **Pendências** — Posição personalizada do Bino, Android real e revisão de CI. Sem alteração do cálculo do relatório ou de produção.
 
@@ -51,9 +51,9 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 
 ## 06 · revisão dos validadores
 
-#434 · `ci/vinculo-issue-pr` · `10c7995633`. A regressão com comentário HTML dentro de exemplo falhou antes e passou após a correção. Cinco testes Node, build e lint passaram. O modelo que explica o formato é a #433 e deve preceder a #434.
+Referência #434 · `ci/vinculo-issue-pr` · `10c7995633`. A regressão com comentário HTML dentro de exemplo falhou antes e passou após a correção. Cinco testes Node, build e lint passaram. O modelo que explica o formato é a #433 e deve preceder a #434.
 
-#435 · `ci/qualidade-beta` · `e3335d66cd`. Um TSX de laboratório com duas importações proibidas produziu zero apontamentos antes e dois após o ajuste. Projeto aprovado localmente em Arch-contract, Biome em 403 arquivos, Commitlint, build e lint. Mantido Zod 4.6.7, instalado e verificado com o lock da PR e zero alertas na auditoria do pacote de CI.
+Referência #435 · `ci/qualidade-beta` · `e3335d66cd`. Um TSX de laboratório com duas importações proibidas produziu zero apontamentos antes e dois após o ajuste. Projeto aprovado localmente em Arch-contract, Biome em 403 arquivos, Commitlint, build e lint. Mantido Zod 4.6.7, instalado e verificado com o lock da PR e zero alertas na auditoria do pacote de CI.
 
 **Pendências** — Acompanhar o novo CI e manter os comentários dos revisores disponíveis. Não alterar ou dispensar UI Tests.
 
@@ -61,9 +61,9 @@ As issues #415 a #432 registram as tarefas e os critérios do beta. Os resultado
 
 ## 07 · tempo medido e mensagem de espera
 
-#436 · `feat/diagnostico-local-beta` · `f97d888440`. Relógio controlado, uma confirmação de 37 ms e duas falhas de 13 e 5 ms, com total exigido de 55 ms. Passaram 253 testes Vitest, build, lint e auditoria das dependências de execução. A dependência OpenTelemetry corresponde à solicitação expressa de observabilidade e está isolada na #436. O ensaio de exportação segue na #432.
+Referência #436 · `feat/diagnostico-local-beta` · `f97d888440`. Relógio controlado, uma confirmação de 37 ms e duas falhas de 13 e 5 ms, com total exigido de 55 ms. Passaram 253 testes Vitest, build, lint e auditoria das dependências de execução. A dependência OpenTelemetry corresponde à solicitação expressa de observabilidade e está isolada na #436. O ensaio de exportação segue na #432.
 
-#438 · `feat/movimento-e-carregamento` · `b6cc91fc7d`. Os três casos falharam com a mensagem dentro de aria-hidden. Com a correção, 25 testes Vitest, 11 Playwright, build e lint passaram. Em Chromium, o indicador ficou estático na preferência de movimento reduzido.
+Referência #438 · `feat/movimento-e-carregamento` · `b6cc91fc7d`. Os três casos falharam com a mensagem dentro de aria-hidden. Com a correção, 25 testes Vitest, 11 Playwright, build e lint passaram. Em Chromium, o indicador ficou estático na preferência de movimento reduzido.
 
 **Pendências** — Ainda falta ouvir no TalkBack de um aparelho real. O CI nos commits novos e os comentários dos revisores precisam ser conferidos. Não há liberação para merge.
 
@@ -81,7 +81,7 @@ Os oito diffs dos commits registrados foram aplicados em arquivos temporários e
 
 O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arquivos, 13 Playwright, 5 testes Node, build e lint. A cobertura local foi de 74,83% de linhas e 69,21% de ramificações no escopo do Vitest, com LCOV. Não representa um resultado remoto do Codecov.
 
-#430 · PR #443 · `fix/tipos-vitest-e-viagem` · `1d61e88f7a`. A integração correta de jest-dom com Vitest e o tipo de retorno comum de finishTrip reduziram os diagnósticos de 1.118 para 38. Nenhum diagnóstico novo ao comparar por arquivo, código e mensagem. Passaram 1.620 testes, build e lint nessa branch.
+Referência #430 · PR #443 · `fix/tipos-vitest-e-viagem` · `1d61e88f7a`. A integração correta de jest-dom com Vitest e o tipo de retorno comum de finishTrip reduziram os diagnósticos de 1.118 para 38. Nenhum diagnóstico novo ao comparar por arquivo, código e mensagem. Passaram 1.620 testes, build e lint nessa branch.
 
 **Pendências** — A checagem TypeScript ainda falha com 20 diagnósticos fora dos testes e 18 nos testes. Continuar pela #430. O novo comentário da #442 pede cobertura automatizada do layout.
 
@@ -89,9 +89,9 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 
 ## 10 · regressão visual e prioridade de privacidade
 
-#442 · `fix/painel-compacto` · `d97eb7affb`. Os testes novos de 320 e 390 px falharam no layout antigo e passaram com a correção, inclusive PDF. Na cópia das nove entregas até #443, a suíte passou com 1.635 testes Vitest, 15 Playwright, 5 testes Node, Arch-contract, Biome, build e lint. Cobertura local de 74,71% de linhas e 69,14% de ramificações. O compilador ainda aponta 38 diagnósticos.
+Referência #442 · `fix/painel-compacto` · `d97eb7affb`. Os testes novos de 320 e 390 px falharam no layout antigo e passaram com a correção, inclusive PDF. Na cópia das nove entregas até #443, a suíte passou com 1.635 testes Vitest, 15 Playwright, 5 testes Node, Arch-contract, Biome, build e lint. Cobertura local de 74,71% de linhas e 69,14% de ramificações. O compilador ainda aponta 38 diagnósticos.
 
-#444 · `fix/solicitacoes-por-conta` · base `fda2c1d` · código em andamento. Reproduzi em SupportTicketsPage com duas contas fictícias uma lista anterior reaparecendo após a consulta seguinte falhar. Cinco casos falharam antes da correção, incluindo troca de conta, atualização, erro inicial, mensagem de espera e resposta depois de sair.
+Referência #444 · `fix/solicitacoes-por-conta` · base `fda2c1d` · código em andamento. Reproduzi em SupportTicketsPage com duas contas fictícias uma lista anterior reaparecendo após a consulta seguinte falhar. Cinco casos falharam antes da correção, incluindo troca de conta, atualização, erro inicial, mensagem de espera e resposta depois de sair.
 
 **Pendências** — Corrigir a retenção na interface. Sem evidência de acesso indevido no banco ou de ocorrência em produção. Não mexer na autenticação, consultas ou políticas.
 
@@ -99,7 +99,7 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 
 ## 11 · histórico independente por conta
 
-#444 · PR #446 · `fix/solicitacoes-por-conta` · `ce079b2259`. A conta anterior desaparece na troca mesmo se a consulta da próxima falhar. Erro, espera e histórico vazio agora têm apresentações distintas. Teste de saída com falha atrasada e nova sessão passou. No Chromium, o primeiro ensaio revelou um aviso que continuava após a recuperação. A mensagem foi movida para o histórico e o segundo ensaio confirmou sua remoção. Em 320 e 390 px nos dois temas, o conteúdo ficou dentro da tela. Passaram 51 testes Vitest, 11 Playwright, build e lint.
+Referência #444 · PR #446 · `fix/solicitacoes-por-conta` · `ce079b2259`. A conta anterior desaparece na troca mesmo se a consulta da próxima falhar. Erro, espera e histórico vazio agora têm apresentações distintas. Teste de saída com falha atrasada e nova sessão passou. No Chromium, o primeiro ensaio revelou um aviso que continuava após a recuperação. A mensagem foi movida para o histórico e o segundo ensaio confirmou sua remoção. Em 320 e 390 px nos dois temas, o conteúdo ficou dentro da tela. Passaram 51 testes Vitest, 11 Playwright, build e lint.
 
 **Pendências** — Testar a troca em aparelho real. Não há alteração no banco, na política de acesso ou em produção.
 
@@ -107,7 +107,7 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 
 ## 12 · quatro cenários do Space PX antes da correção
 
-#445 · `feat/espera-listas-space-px` · base `fda2c1d`. Em 42 testes de Space PX, 38 passaram e quatro casos novos falharam antes do ajuste. O feed, os comentários e os avisos pedem mensagem de espera acessível. Comunidades também precisa de indicação visual decorativa. O log foi preservado na área temporária. O ambiente de execução foi reiniciado e não conservou o diretório de trabalho. A versão de main e o checkpoint 11 foram verificados no GitHub.
+Referência #445 · `feat/espera-listas-space-px` · base `fda2c1d`. Em 42 testes de Space PX, 38 passaram e quatro casos novos falharam antes do ajuste. O feed, os comentários e os avisos pedem mensagem de espera acessível. Comunidades também precisa de indicação visual decorativa. O log foi preservado na área temporária. O ambiente de execução foi reiniciado e não conservou o diretório de trabalho. A versão de main e o checkpoint 11 foram verificados no GitHub.
 
 **Pendências** — Ainda não há commit remoto da #445. Recuperar apenas a cópia canônica que desapareceu e as três alterações de teste, mantendo o restante das PRs intacto.
 
@@ -115,7 +115,7 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 
 ## 13 · quatro esperas do Space PX
 
-#445 · PR #447 · `feat/espera-listas-space-px` · `7fd85b8fc6`. Recuperei os testes com os mesmos quatro resultados negativos do checkpoint 12. Após a mudança passaram 102 testes Vitest, 11 Playwright, build e lint. No Chromium com servidor local, feed, comentários, comunidades e avisos anunciaram a espera. Em 390 px com tema escuro houve pulso e em 320 px no tema claro com redução de movimento não houve animação.
+Referência #445 · PR #447 · `feat/espera-listas-space-px` · `7fd85b8fc6`. Recuperei os testes com os mesmos quatro resultados negativos do checkpoint 12. Após a mudança passaram 102 testes Vitest, 11 Playwright, build e lint. No Chromium com servidor local, feed, comentários, comunidades e avisos anunciaram a espera. Em 390 px com tema escuro houve pulso e em 320 px no tema claro com redução de movimento não houve animação.
 
 **Pendências** — A inspeção de telas mostrou o atalho do Bino na frente de Perfil e a lupa sobre o texto da busca. Aparelho real pendente.
 
@@ -123,7 +123,7 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 
 ## 14 · navegação do PX em 320 e 390 px
 
-#448 · `fix/px-navegacao-e-busca` · base `fda2c1d`. Seis ensaios com Bino na posição padrão, esquerda e direita nos dois tamanhos. Antes, o atalho invadia a barra em 49 px e a lupa invadia o texto em 14 px. Após reservar espaço enquanto a barra aparece, ficaram 19 px e 12 px de folga. Conferi os centros de toque das cinco abas, digitação, rolagem, ida ao perfil, volta ao painel e preservação das coordenadas salvas em memória local.
+Referência #448 · `fix/px-navegacao-e-busca` · base `fda2c1d`. Seis ensaios com Bino na posição padrão, esquerda e direita nos dois tamanhos. Antes, o atalho invadia a barra em 49 px e a lupa invadia o texto em 14 px. Após reservar espaço enquanto a barra aparece, ficaram 19 px e 12 px de folga. Conferi os centros de toque das cinco abas, digitação, rolagem, ida ao perfil, volta ao painel e preservação das coordenadas salvas em memória local.
 
 **Pendências** — Ainda sem commit remoto da #448. Validar os dois testes Playwright adicionados e reexecutar regressões e lint. A verificação do rodapé deve esperar a troca de tela terminar antes de medir a posição do atalho.
 
@@ -131,7 +131,7 @@ O ensaio do checkpoint 08 terminou com 1.635 testes Vitest aprovados em 130 arqu
 
 ## 15 · navegação e mapa da interface
 
-#448 · PR #449 · `fix/px-navegacao-e-busca` · `13e7303ea0`. As medições do checkpoint 14 foram repetidas. Passaram 335 testes Vitest e 13 Playwright, inclusive dois casos novos de geometria, navegação e posição salva. Build e lint passaram. Na primeira tentativa o ensaio de volta mediu a barra da tela que ainda estava saindo. A verificação agora espera a desmontagem e a presença do painel antes de medir.
+Referência #448 · PR #449 · `fix/px-navegacao-e-busca` · `13e7303ea0`. As medições do checkpoint 14 foram repetidas. Passaram 335 testes Vitest e 13 Playwright, inclusive dois casos novos de geometria, navegação e posição salva. Build e lint passaram. Na primeira tentativa o ensaio de volta mediu a barra da tela que ainda estava saindo. A verificação agora espera a desmontagem e a presença do painel antes de medir.
 
 ### Cobertura por fluxo da #423
 
@@ -177,3 +177,11 @@ A verificação separada `node_modules/.bin/tsc -p tsconfig.app.json --noEmit --
 **Pendências** — Verificar GitHub Actions e comentários nos commits acima. UI Tests do Chromatic permanece pendente. O alerta de versão na #435 foi confrontado com a instalação e o [CI no commit revisado](https://github.com/Daniellima2308/Space-Truck/actions/runs/52706455886). O apontamento da dependência na #436 segue visível, e o pedido de OpenTelemetry é explícito. O app não exporta telemetria. A #432 aguarda destino de teste autorizado. Não há teste em celular físico, validação de retenção ou autorização de merge e produção.
 
 **Próxima ação** — Conferir a PR da #437 e os checks. Antes de outra alteração de interface, priorizar a #424. Repetir em laboratório a despesa fictícia de R$ 37,50 com atraso de 800 ms e depois com perda da resposta. Garantir que uma operação não duplique e que dois gastos legítimos iguais continuem possíveis. Preservar a separação entre alteração de interface e qualquer mudança de regra de negócio ou de banco que exija autorização. Depois seguir #425 a #429. Para voltar ao visual, retomar o mapa do checkpoint 15.
+
+## 17 · teclado do Bino e revisão documental
+
+PR #449 · `fix/px-navegacao-e-busca` · `80a156d894` substitui o SHA da linha #449 no checkpoint 16. A primeira tecla de seta para cima deveria levar o Bino ao ponto 512 da tela, mas ele permanecia em 528. Corrigi o cálculo para usar a posição exibida. Conferidas as duas primeiras teclas no navegador. O teste unitário passou a informar a geometria do botão porque o ambiente de testes não calcula o layout. Na branch, passaram 237 testes Vitest, 13 Playwright, build e lint. Ajustei o início de 16 parágrafos do registro para distinguir referências de títulos Markdown.
+
+**Pendências** — Conferir a rodada integrada com o novo commit da #449. A rodada do checkpoint 16 corresponde ao código anterior à revisão do teclado. O roteiro de aparelhos físicos ainda está pendente.
+
+**Próxima ação** — Rever o resultado integrado e os checks dos commits, validar a documentação localmente e abrir a PR de #437 contra main. Ao retomar depois dela, seguir o cenário isolado da #424 registrado no checkpoint 16.
