@@ -52,6 +52,11 @@ jobs:
       - name: Test with coverage
         run: npm run test:coverage
 
+      - name: Check expense and fueling dates across time zones
+        run: |
+          TZ=America/Sao_Paulo npm test -- src/test/ExpenseTab.test.tsx src/test/FuelTab.test.tsx
+          TZ=Asia/Tokyo npm test -- src/test/ExpenseTab.test.tsx src/test/FuelTab.test.tsx
+
       - name: Print coverage summary
         run: node scripts/print-coverage-summary.mjs
 
