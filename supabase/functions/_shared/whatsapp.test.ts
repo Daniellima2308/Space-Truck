@@ -33,11 +33,11 @@ Deno.test("botões viram comando e mídia traz id/mime",()=>{
   const msgs=parseMetaWebhook({entry:[{changes:[{value:{messages:[
     {id:"3",from:"5551980391396",type:"interactive",interactive:{button_reply:{id:"confirmar",title:"Confirmar"}}},
     {id:"4",from:"5551980391396",type:"audio",audio:{id:"media1",mime_type:"audio/ogg; codecs=opus"}},
-    {id:"5",from:"5551980391396",type:"image",image:{id:"media2",mime_type:"image/jpeg",caption:"comprovante",sha256:"A".repeat(64)}},
+    {id:"5",from:"5551980391396",type:"image",image:{id:"media2",mime_type:"image/jpeg",caption:"comprovante",sha256:"qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo="}},
   ]}}]}]});
   assertEquals(msgs[0].text,"CONFIRMAR");
   assertEquals([msgs[1].mediaId,msgs[1].mediaMimeType],["media1","audio/ogg; codecs=opus"]);
-  assertEquals([msgs[2].text,msgs[2].mediaId,msgs[2].mediaSha256],["comprovante","media2","a".repeat(64)]);
+  assertEquals([msgs[2].text,msgs[2].mediaId,msgs[2].mediaSha256],["comprovante","media2","aa".repeat(32)]);
   const payload=buildButtonsPayload("5551980391396","Confere?",[
     {id:"confirmar",title:"Confirmar"},{id:"cancelar",title:"Cancelar"}]);
   assertEquals(payload.interactive.action.buttons.length,2);

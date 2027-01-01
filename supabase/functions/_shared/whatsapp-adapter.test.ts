@@ -38,6 +38,10 @@ Deno.test("Command vinculado entra no núcleo sem lista de ambiente", () => {
   assert(!canonicalWhatsAppEntry({ ...base, wantsHuman: true, text: "atendimento" }));
   assert(!canonicalWhatsAppEntry({ ...base, wantsSupport: true, text: "qual o preço?" }));
   assert(!canonicalWhatsAppEntry({ ...base, text: " bino " }));
+  // Legenda de foto "bino" é mídia, não retorno digitado: entra
+  // no núcleo em vez de cair no legado.
+  assert(canonicalWhatsAppEntry({ ...base, text: "bino", type: "image" }));
+  assert(canonicalWhatsAppEntry({ ...base, text: "bino", type: "audio" }));
   // Transição: pendência legada válida e desfazer legado drenam
   // no fluxo antigo; sem estado legado, tudo é canônico.
   assert(!canonicalWhatsAppEntry({ ...base, text: "confirmar", legacyHandoff: true }));
