@@ -7,6 +7,7 @@ import {
   canonicalCardButtons,
   canonicalCardDetails,
   canonicalCardFromPayload,
+  canonicalMediaBody,
   canonicalMessageChunks,
   canonicalReprocessTripIds,
   canonicalStoredResultAllowed,
@@ -41,6 +42,37 @@ Deno.test("Command vinculado entra no núcleo sem lista de ambiente", () => {
   // no fluxo antigo; sem estado legado, tudo é canônico.
   assert(!canonicalWhatsAppEntry({ ...base, text: "confirmar", legacyHandoff: true }));
   assert(canonicalWhatsAppEntry({ ...base, text: "confirmar", legacyHandoff: false }));
+});
+
+Deno.test("áudio e foto viram contrato do núcleo sem GPS nem histórico", () => {
+  assertEquals(
+    canonicalMediaBody({
+      kind: "audio",
+      media: { data: "abc", mimeType: "audio/ogg" },
+      caption: "ignora",
+    }),
+    { role: "chat", history: [], audio: { data: "abc", mimeType: "audio/ogg" } },
+  );
+  assertEquals(
+    canonicalMediaBody({
+      kind: "image",
+      media: { data: "xyz", mimeType: "image/jpeg" },
+      caption: "  comprovante do diesel  ",
+    }),
+    {
+      role: "chat",
+      history: [],
+      image: { data: "xyz", mimeType: "image/jpeg" },
+      message: "comprovante do diesel",
+    },
+  );
+  const noCaption = canonicalMediaBody({
+    kind: "image",
+    media: { data: "xyz", mimeType: "image/jpeg" },
+    caption: "   ",
+  });
+  assert(!("message" in noCaption));
+  assert(!JSON.stringify(noCaption).includes("stationLocation"));
 });
 
 Deno.test("drenagem legada só termina trabalho existente", () => {

@@ -249,12 +249,34 @@ export function decodeCanonicalButtonId(
 }
 
 /**
- * Texto público do adaptador quando a mídia chega de quem já
- * está na lista fechada: nesta fatia mídia não baixa, não passa
- * por IA e não cai no legado. O aviso é honesto e curto.
+ * Mídia do Command vinculado entra no mesmo núcleo do aplicativo:
+ * o adaptador só traduz o arquivo baixado da Meta para o contrato
+ * canônico. Transcrição, leitura do comprovante, teto de mídia,
+ * anexo privado, CNPJ sem GPS e proposta continuam sendo do
+ * núcleo, sem regra paralela no webhook.
  */
-export const CANONICAL_MEDIA_NOTICE =
-  "Recebi sua mídia. Nesta etapa eu ainda não leio áudio nem foto por aqui, então nada foi salvo. Envie o lançamento por texto que eu monto a proposta para você confirmar.";
+export function canonicalMediaBody(input: {
+  kind: "audio" | "image";
+  media: { data: string; mimeType: string };
+  caption?: string;
+}): Record<string, unknown> {
+  if (input.kind === "audio") {
+    return { role: "chat", history: [], audio: input.media };
+  }
+  const caption = (input.caption ?? "").trim().slice(0, 4000);
+  return {
+    role: "chat",
+    history: [],
+    image: input.media,
+    ...(caption ? { message: caption } : {}),
+  };
+}
+
+export const CANONICAL_MEDIA_FAILURE_NOTICE =
+  "Não consegui baixar essa mídia com segurança, então nada foi salvo. Envie de novo ou digite o lançamento que eu monto a proposta para você confirmar.";
+
+export const CANONICAL_UNSUPPORTED_MEDIA_NOTICE =
+  "Por aqui eu leio texto, áudio e foto. Esse tipo de arquivo eu ainda não consigo abrir, então nada foi salvo. Envie o lançamento por texto, áudio ou foto do comprovante.";
 
 // ---------------------------------------------------------------------------
 // Detalhes do cartão, divisão de mensagem longa e comando digitado.

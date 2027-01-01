@@ -4,7 +4,7 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { CANONICAL_MEDIA_FAILURE_NOTICE,CANONICAL_UNSUPPORTED_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMediaBody,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,validateMediaMeta,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
@@ -31,17 +31,23 @@ async function sendButtons(to:string,body:string,buttons:WhatsAppButton[],hasCar
   return send(to,body+"\n\nResponda: "+labels.join(" ou ")+".",hasCard);
 }
 const MAX_MEDIA_BYTES=MAX_WHATSAPP_MEDIA_BYTES;
-async function downloadMedia(mediaId:string,kind:"audio"|"image"):Promise<{data:string;mimeType:string}|null>{
-  const token=env("WHATSAPP_ACCESS_TOKEN"); if(!token||!/^[A-Za-z0-9_-]{1,128}$/.test(mediaId))return null;
-  const metaRes=await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(mediaId)}`,
-    {headers:{Authorization:`Bearer ${token}`}}).catch(()=>null);
+async function downloadMedia(mediaId:string,kind:"audio"|"image",expectedSha256?:string):Promise<{data:string;mimeType:string}|null>{
+  const token=env("WHATSAPP_ACCESS_TOKEN"),phoneId=env("WHATSAPP_PHONE_NUMBER_ID");
+  if(!token||!/^[A-Za-z0-9_-]{1,128}$/.test(mediaId))return null;
+  // A URL da mídia vence em minutos: resolve e baixa na mesma
+  // execução, nunca guarda URL para depois. phone_number_id faz a
+  // Meta conferir que a mídia pertence ao número oficial.
+  const metaUrl=new URL(`https://graph.facebook.com/v23.0/${encodeURIComponent(mediaId)}`);
+  if(phoneId)metaUrl.searchParams.set("phone_number_id",phoneId);
+  const metaRes=await fetch(metaUrl,
+    {headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.timeout(15_000)}).catch(()=>null);
   if(!metaRes?.ok)return null;
-  const meta=await metaRes.json().catch(()=>null) as {url?:unknown;mime_type?:unknown;file_size?:unknown}|null;
+  const meta=await metaRes.json().catch(()=>null) as {url?:unknown;mime_type?:unknown;file_size?:unknown;sha256?:unknown}|null;
   const mimeType=validateMediaMeta(kind,meta?.mime_type,meta?.file_size);
   if(!mimeType||typeof meta?.url!=="string")return null;
   let mediaUrl:URL; try{mediaUrl=new URL(meta.url);}catch{return null;}
   if(mediaUrl.protocol!=="https:")return null;
-  const fileRes=await fetch(mediaUrl,{headers:{Authorization:`Bearer ${token}`}}).catch(()=>null);
+  const fileRes=await fetch(mediaUrl,{headers:{Authorization:`Bearer ${token}`},signal:AbortSignal.timeout(30_000)}).catch(()=>null);
   if(!fileRes?.ok)return null;
   const declared=Number(fileRes.headers.get("content-length")??0);
   if(declared>MAX_MEDIA_BYTES||!fileRes.body)return null;
@@ -58,6 +64,12 @@ async function downloadMedia(mediaId:string,kind:"audio"|"image"):Promise<{data:
   if(!total)return null;
   const bytes=new Uint8Array(total); let offset=0;
   for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  const expected=(expectedSha256??(typeof meta.sha256==="string"?meta.sha256:"")).toLowerCase();
+  if(/^[0-9a-f]{64}$/.test(expected)){
+    const digest=[...new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))]
+      .map(b=>b.toString(16).padStart(2,"0")).join("");
+    if(digest!==expected)return null;
+  }
   let binary=""; for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
   return {data:btoa(binary),mimeType};
 }
@@ -506,8 +518,23 @@ async function typedUndo(db:Db,msg:WhatsAppInbound,userId:string):Promise<Outbou
   return undoSingle(db,msg,userId,table,key);
 }
 async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string):Promise<Outbound[]>{
-  if(msg.type==="audio"||msg.type==="image"||msg.source==="media")
-    return [{body:CANONICAL_MEDIA_NOTICE}];
+  if(msg.type==="audio"||msg.type==="image"){
+    // Só chega aqui Command vinculado: visitante, suporte e
+    // humano foram desviados antes, sem download. O núcleo
+    // reconfere vínculo e Command, aplica o subteto de mídia e
+    // trata áudio/foto como no aplicativo, com GPS sempre nulo.
+    if(!msg.mediaId)return [{body:CANONICAL_MEDIA_FAILURE_NOTICE}];
+    const media=await downloadMedia(msg.mediaId,msg.type,msg.mediaSha256);
+    if(!media)return [{body:CANONICAL_MEDIA_FAILURE_NOTICE}];
+    const result=await canonicalTurn(userId,msg,canonicalMediaBody({
+      kind:msg.type,media,
+      caption:msg.type==="image"?sanitizeText(msg.text).text:undefined,
+    }));
+    return planCanonical(result.payload,null,
+      "Não consegui ler essa mídia agora. Tenta de novo em alguns minutos ou digite o lançamento.");
+  }
+  if(msg.type!=="text"&&msg.source!=="button")
+    return [{body:CANONICAL_UNSUPPORTED_MEDIA_NOTICE}];
   const button=msg.source==="button"?decodeCanonicalButtonId(msg.buttonId):null;
   if(msg.source==="button"&&!button)
     return [{body:"Esse botão já saiu de cena, então não mexi em nada. Envie o lançamento de novo se ainda quiser lançar."}];
