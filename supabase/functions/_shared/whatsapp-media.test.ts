@@ -30,7 +30,7 @@ function mockFetch(input: {
   return ((url: string | URL, init?: RequestInit) => {
     const href = String(url);
     input.calls?.push(href);
-    if (href.includes("graph.facebook.com")) {
+    if (new URL(href).hostname === "graph.facebook.com") {
       return Promise.resolve(Response.json({
         url: "https://media.example.invalid/file",
         mime_type: "image/jpeg",
