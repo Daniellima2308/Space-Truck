@@ -72,7 +72,7 @@ describe("Fintech fatia 1", () => {
     sessionStorage.removeItem("notif-dismissed");
     render(<NotificationPrompt />);
     expect(await screen.findByText("Alertas de manutenção")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Não" }));
+    fireEvent.click(screen.getByRole("button", { name: "Agora não" }));
     expect(screen.queryByText("Alertas de manutenção")).not.toBeInTheDocument();
     vi.unstubAllGlobals();
   });

@@ -1,49 +1,87 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { FontAwesomeIcon, iconBell } from "@/lib/icons";
-import {
-  notificationPermissionState,
-  requestNotificationPermission,
-  showLocalNotification,
-} from "@/lib/nativeNotifications";
+import { notificationPermissionState, requestNotificationPermission } from "@/lib/nativeNotifications";
+
+const DISMISSED = "notif-dismissed";
+type Step = "hidden" | "offer" | "requesting" | "granted" | "declined" | "failed";
+
+function dismissForSession() {
+  try {
+    sessionStorage.setItem(DISMISSED, "1");
+  } catch {
+    // A escolha ainda vale para o convite aberto se o navegador restringir armazenamento.
+  }
+}
 
 export function NotificationPrompt() {
-  const [show, setShow] = useState(false);
+  const [step, setStep] = useState<Step>("hidden");
+  const requesting = useRef(false);
 
   useEffect(() => {
+    let active = true;
+    try {
+      if (sessionStorage.getItem(DISMISSED)) return;
+    } catch {
+      // Sem acesso à preferência, não insistir.
+      return;
+    }
     void notificationPermissionState()
-      .then((state) => {
-        if (state === "prompt" && !sessionStorage.getItem("notif-dismissed")) {
-          setShow(true);
-        }
+      .then(state => {
+        if (active && state === "prompt") setStep("offer");
       })
       .catch(() => undefined);
+    return () => { active = false; };
   }, []);
 
   const handleEnable = async () => {
-    if (await requestNotificationPermission()) {
-      await showLocalNotification("Space Truck 🚛", "Alertas de manutenção ativados!");
+    if (requesting.current) return;
+    requesting.current = true;
+    setStep("requesting");
+    try {
+      const granted = await requestNotificationPermission();
+      if (!granted) dismissForSession();
+      setStep(granted ? "granted" : "declined");
+    } catch {
+      setStep("failed");
+    } finally {
+      requesting.current = false;
     }
-    setShow(false);
   };
 
-  const handleDismiss = () => {
-    sessionStorage.setItem("notif-dismissed", "1");
-    setShow(false);
-  };
+  if (step === "hidden") return null;
+  if (step === "granted" || step === "declined") {
+    return (
+      <p role="status" className="rounded-xl bg-secondary p-3 text-sm text-foreground">
+        {step === "granted"
+          ? "Notificações permitidas neste aparelho."
+          : "Sem problema. Os avisos continuam aqui no painel."}
+      </p>
+    );
+  }
 
-  if (!show) return null;
-
+  const busy = step === "requesting";
   return (
-    <div className="flex items-center gap-3 rounded-[12px] border border-border bg-card p-4">
-<FontAwesomeIcon icon={iconBell} className="h-5 w-5 shrink-0 text-foreground" />
-      <div className="flex-1">
-        <p className="text-sm font-semibold">Alertas de manutenção</p>
-        <p className="text-xs text-muted-foreground">Deseja receber alertas quando a manutenção do seu caminhão estiver próxima?</p>
+    <section aria-label="Preferência de notificações" className="rounded-xl border bg-card p-4 motion-safe:animate-in motion-safe:fade-in">
+      <div className="flex items-center gap-2">
+        <FontAwesomeIcon icon={iconBell} aria-hidden="true" className="h-4 w-4 text-primary-text" />
+        <h2 className="text-base font-bold">Alertas de manutenção</h2>
       </div>
-      <div className="flex gap-2">
-        <button onClick={handleDismiss} className="h-12 px-3 text-sm font-semibold text-muted-foreground">Não</button>
-        <button onClick={handleEnable} className="h-12 rounded-[12px] bg-foreground px-4 text-sm font-bold text-background">Ativar</button>
+      <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+        Quando tu atualizar a quilometragem, podemos avisar neste aparelho se uma manutenção estiver próxima ou vencida.
+      </p>
+      {step === "failed" && (
+        <p role="status" className="mt-2 text-sm">Não deu pra ativar agora. Os avisos continuam no painel.</p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => { dismissForSession(); setStep("hidden"); }}
+          className="min-h-12 flex-1 rounded-xl border px-3 py-2 text-sm font-semibold text-foreground">
+          Agora não
+        </button>
+        <button type="button" disabled={busy} onClick={handleEnable}
+          className="min-h-12 flex-1 rounded-xl bg-foreground px-3 py-2 text-sm font-bold text-background disabled:opacity-70">
+          {busy ? "Aguardando…" : "Ativar avisos"}
+        </button>
       </div>
-    </div>
+    </section>
   );
 }

@@ -1,3 +1,4 @@
+import { NotificationPrompt } from "@/components/NotificationPrompt";
 import { MaintenanceAlert } from "@/types";
 import { FontAwesomeIcon, iconAlertTriangle, iconWrench } from "@/lib/icons";
 
@@ -41,6 +42,7 @@ export function MaintenanceAlerts({ alerts }: Props) {
           </div>
         );
       })}
+      <NotificationPrompt />
     </section>
   );
 }

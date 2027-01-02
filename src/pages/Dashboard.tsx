@@ -4,7 +4,6 @@ import { SummaryCards } from "@/components/SummaryCards";
 import { ActiveTripCard } from "@/components/ActiveTripCard";
 import { PeriodFilter } from "@/components/PeriodFilter";
 import { MaintenanceAlerts } from "@/components/MaintenanceAlerts";
-import { NotificationPrompt } from "@/components/NotificationPrompt";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { HomeHero, type HomeHeroScenario } from "@/components/dashboard/HomeHero";
 import { DashboardHistoryPreview } from "@/components/dashboard/DashboardHistoryPreview";
@@ -132,11 +131,7 @@ const Dashboard = () => {
 
       <div className="space-y-6 px-4 pt-2">
 
-        {/* Attention zone: notifications + maintenance alerts */}
-        <div className="space-y-2">
-          <NotificationPrompt />
-          <MaintenanceAlerts alerts={maintenanceAlerts} />
-        </div>
+        <MaintenanceAlerts alerts={maintenanceAlerts} />
 
         {/* ── Hero: contextual main block ── */}
         <HomeHero
