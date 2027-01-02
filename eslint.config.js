@@ -42,8 +42,10 @@ export default tseslint.config(
         "error",
         { logger: "logger de @/lib/logger" },
       ],
+      // Burndown opção B: zerado em 2027-01-02 (12 -> 0) e promovido a
+      // "error" como catraca: acesso direto novo quebra o lint.
       "quality/no-direct-data-access": [
-        "warn", // baseline: 12 violations
+        "error",
         {
           modules: ["@/integrations/supabase/client"],
           bindings: ["supabase"],

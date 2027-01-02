@@ -1,7 +1,12 @@
 import { useState, useEffect, useRef } from "react";
 import { useAuth } from "@/context/auth-context";
 import { useApp } from "@/context/app-context";
-import { supabase } from "@/integrations/supabase/client";
+import {
+  getProfileSummary,
+  updateDisplayName,
+  updatePhone,
+  uploadAvatar,
+} from "@/features/profile/profileService";
 import { toast } from "@/hooks/use-toast";
 import { useNavigate } from "react-router-dom";
 import { Switch } from "@/components/ui/switch";
@@ -26,14 +31,13 @@ const ProfilePage = () => {
 
   useEffect(() => {
     if (!user) return;
-    supabase.from("profiles").select("display_name, avatar_url, phone").eq("user_id", user.id).single()
-      .then(({ data }) => {
-        if (data) {
-          setProfile(data);
-          setEditName(data.display_name || "");
-          setEditPhone(data.phone || "");
-        }
-      });
+    getProfileSummary(user.id).then(({ data }) => {
+      if (data) {
+        setProfile(data);
+        setEditName(data.display_name || "");
+        setEditPhone(data.phone || "");
+      }
+    });
   }, [user]);
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -45,14 +49,7 @@ const ProfilePage = () => {
     }
     setUploadingAvatar(true);
     try {
-      const ext = file.name.split(".").pop() || "jpg";
-      const filePath = `${user.id}/avatar.${ext}`;
-      const { error: uploadError } = await supabase.storage.from("avatars").upload(filePath, file, { upsert: true });
-      if (uploadError) throw uploadError;
-      const { data: urlData } = supabase.storage.from("avatars").getPublicUrl(filePath);
-      const avatarUrl = `${urlData.publicUrl}?t=${Date.now()}`;
-      const { error: updateError } = await supabase.from("profiles").update({ avatar_url: avatarUrl }).eq("user_id", user.id);
-      if (updateError) throw updateError;
+      const avatarUrl = await uploadAvatar(user.id, file);
       setProfile((p) => ({ ...p, avatar_url: avatarUrl }));
       toast({ title: "Foto atualizada!" });
     } catch (err: unknown) {
@@ -66,7 +63,7 @@ const ProfilePage = () => {
   const handleUpdateName = async () => {
     if (!editName.trim() || !user) return;
     setSubmitting(true);
-    const { error } = await supabase.from("profiles").update({ display_name: editName.trim() }).eq("user_id", user.id);
+    const { error } = await updateDisplayName(user.id, editName.trim());
     if (error) {
       toast({ title: "Erro", description: error.message, variant: "destructive" });
     } else {
@@ -80,7 +77,7 @@ const ProfilePage = () => {
   const handleUpdatePhone = async () => {
     if (!user) return;
     setSubmitting(true);
-    const { error } = await supabase.from("profiles").update({ phone: editPhone.trim() || null }).eq("user_id", user.id);
+    const { error } = await updatePhone(user.id, editPhone.trim() || null);
     if (error) {
       toast({ title: "Erro", description: error.message, variant: "destructive" });
     } else {

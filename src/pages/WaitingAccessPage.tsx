@@ -15,8 +15,8 @@ import {
   type WaitlistGift,
 } from "@/features/access/waitlistGift";
 import { FontAwesomeIcon, iconCheck, iconCopy, iconLogOut, iconShare2 } from "@/lib/icons";
-import { supabase } from "@/integrations/supabase/client";
 import { flushPendingLegalAcceptance } from "@/features/auth/legalAcceptance";
+import { updateAuthUser } from "@/features/auth/authService";
 import { LEGAL_MICRO } from "@/lib/legalConfig";
 import { toast } from "@/hooks/use-toast";
 import { useBrandAsset } from "@/hooks/use-brand-asset";
@@ -70,7 +70,7 @@ const WaitingAccessPage = () => {
 
   useEffect(() => {
     if (!user) return;
-    void flushPendingLegalAcceptance((attrs) => supabase.auth.updateUser(attrs));
+    void flushPendingLegalAcceptance((attrs) => updateAuthUser(attrs));
   }, [user]);
 
   useEffect(() => {

@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { useNavigate, Link, Navigate } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "@/hooks/use-toast";
@@ -9,6 +8,7 @@ import { GoogleButton } from "@/components/auth/GoogleButton";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
 import { signInWithGoogle } from "@/features/auth/nativeOAuth";
+import { signInWithPassword } from "@/features/auth/authService";
 
 const LoginPage = () => {
   const { user, loading } = useAuth();
@@ -41,7 +41,7 @@ const LoginPage = () => {
     e.preventDefault();
     if (!email || !password) return;
     setSubmitting(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    const { error } = await signInWithPassword(email, password);
     if (error) {
       toast({ title: "Erro ao entrar", description: authErrorMessage(error), variant: "destructive" });
       setSubmitting(false);

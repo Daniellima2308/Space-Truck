@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { Link } from "react-router-dom";
 import { toast } from "@/hooks/use-toast";
 import { useBrandAsset } from "@/hooks/use-brand-asset";
 import { authErrorMessage } from "@/features/auth/authErrors";
+import { requestPasswordReset } from "@/features/auth/authService";
 import { isNativeApp, NATIVE_AUTH_REDIRECT_URL } from "@/features/auth/nativeOAuth";
 
 const ForgotPasswordPage = () => {
@@ -16,9 +16,10 @@ const ForgotPasswordPage = () => {
     e.preventDefault();
     if (!email) return;
     setSubmitting(true);
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: isNativeApp() ? NATIVE_AUTH_REDIRECT_URL : `${window.location.origin}/reset-password`,
-    });
+    const { error } = await requestPasswordReset(
+      email,
+      isNativeApp() ? NATIVE_AUTH_REDIRECT_URL : `${window.location.origin}/reset-password`,
+    );
     if (error) {
       toast({ title: "Não deu pra enviar", description: authErrorMessage(error), variant: "destructive" });
     } else {

@@ -1,10 +1,10 @@
 import { useState, useEffect } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "@/hooks/use-toast";
 import { useBrandAsset } from "@/hooks/use-brand-asset";
 import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
+import { onAuthStateChange, updatePassword } from "@/features/auth/authService";
 
 const ResetPasswordPage = () => {
   const navigate = useNavigate();
@@ -21,17 +21,16 @@ const ResetPasswordPage = () => {
       setReady(true);
       return;
     }
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+    return onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") setReady(true);
     });
-    return () => subscription.unsubscribe();
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!password || password.length < 6) return;
     setSubmitting(true);
-    const { error } = await supabase.auth.updateUser({ password });
+    const { error } = await updatePassword(password);
     if (error) {
       toast({ title: "Não deu pra trocar a senha", description: authErrorMessage(error), variant: "destructive" });
       setSubmitting(false);

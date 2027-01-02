@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/context/auth-context";
-import { supabase } from "@/integrations/supabase/client";
+import {
+  getHasSeenTutorial,
+  markTutorialSeen,
+} from "@/features/profile/profileService";
 import { toast } from "@/hooks/use-toast";
 
 interface TourStep {
@@ -49,12 +52,11 @@ export function OnboardingTour() {
 
   useEffect(() => {
     if (!user) return;
-    supabase.from("profiles").select("has_seen_tutorial").eq("user_id", user.id).single()
-      .then(({ data }) => {
-        if (data && !data.has_seen_tutorial) {
-          setStep(0);
-        }
-      });
+    getHasSeenTutorial(user.id).then(({ data }) => {
+      if (data && !data.has_seen_tutorial) {
+        setStep(0);
+      }
+    });
   }, [user]);
 
   const updateTargetRect = useCallback((targetId: string) => {
@@ -79,7 +81,7 @@ export function OnboardingTour() {
   const finishTour = async () => {
     setStep(-1);
     if (user) {
-      await supabase.from("profiles").update({ has_seen_tutorial: true }).eq("user_id", user.id);
+      await markTutorialSeen(user.id);
     }
     toast({ title: "Tour finalizado! 🎉", description: "Cadastre seu veículo para começar." });
   };

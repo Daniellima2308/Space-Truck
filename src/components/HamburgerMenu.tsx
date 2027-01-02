@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
-import { supabase } from "@/integrations/supabase/client";
+import { updatePassword } from "@/features/auth/authService";
 import { SupportModal } from "@/components/SupportModals";
 import { toast } from "@/hooks/use-toast";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
@@ -30,7 +30,7 @@ export function HamburgerMenu() {
       return;
     }
     setSubmitting(true);
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    const { error } = await updatePassword(newPassword);
     if (error) {
       toast({ title: "Erro", description: error.message, variant: "destructive" });
     } else {
