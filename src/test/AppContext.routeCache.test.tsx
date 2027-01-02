@@ -24,6 +24,7 @@ const offlineState = vi.hoisted(() => ({
   failQueueRemovalId: null as string | null,
   expenseInsertAttempts: 0,
   failOdometerUpdate: false,
+  failTripDistanceUpdate: false,
   odometerUpdateAttempts: 0,
 }));
 
@@ -272,6 +273,9 @@ function makeBuilder(table: TableName) {
       if (table === "freights" && state.updateValues.amount_received === 100 && offlineState.failOlderFreightEdit) {
         return { data: [], error: { message: "Falha transitória na edição do frete" } };
       }
+      if (table === "trips" && "estimated_distance" in state.updateValues && offlineState.failTripDistanceUpdate) {
+        return { data: [], error: { message: "Falha simulada na distância da viagem" } };
+      }
       if (table === "vehicles" && "current_km" in state.updateValues) {
         offlineState.odometerUpdateAttempts++;
         if (offlineState.failOdometerUpdate) {
@@ -437,6 +441,7 @@ describe("AppContext route cache flows", () => {
     offlineState.failQueueRemovalId = null;
     offlineState.expenseInsertAttempts = 0;
     offlineState.failOdometerUpdate = false;
+    offlineState.failTripDistanceUpdate = false;
     offlineState.odometerUpdateAttempts = 0;
     localStorage.clear();
     sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockReset();
@@ -755,6 +760,12 @@ describe("AppContext route cache flows", () => {
       distanceKm: 320, reason: null, source: "provider",
     });
     const { app, unmount } = await renderApp();
+    offlineState.failFreightDelete = true;
+    await act(async () => {
+      await expect(app.deleteFreight("freight-1")).rejects.toThrow("Falha simulada ao excluir frete");
+    });
+    expect(errorSpy).toHaveBeenCalledWith("Falha ao excluir frete", expect.anything());
+    offlineState.failFreightDelete = false;
     await act(async () => {
       await app.addFreight("trip-1", {
         origin: "Curitiba", destination: "Joinville", kmInitial: 120,
@@ -772,6 +783,14 @@ describe("AppContext route cache flows", () => {
     await syncOfflineQueue("user-1", () => false);
     expect(syncErrorSpy).toHaveBeenCalledWith(
       "Falha no recálculo do veículo após sincronização offline", expect.anything(),
+    );
+    offlineState.failOdometerUpdate = false;
+    offlineState.failTripDistanceUpdate = true;
+    dbState.trips[0].estimated_distance = 999;
+    saveOfflineRecalculation("user-1", "trip-recalc", "trip-1");
+    await syncOfflineQueue("user-1", () => false);
+    expect(syncErrorSpy).toHaveBeenCalledWith(
+      "Falha no recálculo da viagem após sincronização offline", expect.anything(),
     );
     syncErrorSpy.mockRestore();
   });
