@@ -76,12 +76,12 @@ describe("quality/no-direct-console", () => {
 
 describe("quality/no-direct-data-access", () => {
   it("pega alias, relativo, dinâmico e reexportação na tela", () => {
-    const file = "/home/user/repo/src/pages/Home.tsx";
-    expect(lint("import { supabase } from '@/integrations/supabase/client';", file, dataRule)).toHaveLength(1);
-    expect(lint("import { supabase } from '../integrations/supabase/client';", file, dataRule)).toHaveLength(1);
-    expect(lint("await import('@/integrations/supabase/client');", file, dataRule)).toHaveLength(1);
-    expect(lint("export { supabase } from '@/integrations/supabase/client';", file, dataRule)).toHaveLength(1);
-    expect(lint("export * from '../integrations/supabase/client.ts';", file, dataRule)).toHaveLength(1);
+    const file = `${process.cwd()}/src/pages/Home.tsx`;
+    expect(lint("import { supabase } from '@/integrations/supabase/client';", file, dataRule).map((m) => m.ruleId)).toEqual(["quality/no-direct-data-access"]);
+    expect(lint("import { supabase } from '../integrations/supabase/client';", file, dataRule).map((m) => m.ruleId)).toEqual(["quality/no-direct-data-access"]);
+    expect(lint("await import('@/integrations/supabase/client');", file, dataRule).map((m) => m.ruleId)).toEqual(["quality/no-direct-data-access"]);
+    expect(lint("export { supabase } from '@/integrations/supabase/client';", file, dataRule).map((m) => m.ruleId)).toEqual(["quality/no-direct-data-access"]);
+    expect(lint("export * from '../integrations/supabase/client.ts';", file, dataRule).map((m) => m.ruleId)).toEqual(["quality/no-direct-data-access"]);
   });
 
   it("não pega camada de dados nem ajudante de teste", () => {
