@@ -24,7 +24,9 @@
     "test:a11y": "playwright test tests/e2e/accessibility-smoke.spec.ts --config=playwright.config.ts",
     "build:mobile": "vite build && node scripts/prepare-mobile.mjs && cap sync android",
     "cap:sync": "cap sync android",
-    "package:ota": "node scripts/package-ota.mjs"
+    "package:ota": "node scripts/package-ota.mjs",
+    "lint:fix": "eslint . --fix",
+    "lint:typed": "eslint --config eslint.typed.config.mjs ."
   },
   "dependencies": {
     "@capacitor/android": "^9.2.0",
