@@ -762,7 +762,7 @@ describe("AppContext route cache flows", () => {
     const { app, unmount } = await renderApp();
     offlineState.failFreightDelete = true;
     await act(async () => {
-      await expect(app.deleteFreight("freight-1")).rejects.toThrow("Falha simulada ao excluir frete");
+      await expect(app.deleteFreight("trip-1", "freight-1")).rejects.toThrow("Falha simulada ao excluir frete");
     });
     expect(errorSpy).toHaveBeenCalledWith("Falha ao excluir frete", expect.anything());
     offlineState.failFreightDelete = false;
