@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { useNavigate, Link, Navigate } from "react-router-dom";
 import { useAuth } from "@/context/auth-context";
 import { toast } from "@/hooks/use-toast";
@@ -9,6 +8,7 @@ import { PasswordField } from "@/components/auth/PasswordField";
 import { authErrorMessage } from "@/features/auth/authErrors";
 import { isNativeApp, NATIVE_AUTH_REDIRECT_URL, signInWithGoogle } from "@/features/auth/nativeOAuth";
 import { buildLegalAcceptance, storePendingLegalAcceptance } from "@/features/auth/legalAcceptance";
+import { signUpWithPassword } from "@/features/auth/authService";
 import { LEGAL_MICRO } from "@/lib/legalConfig";
 import {
   readSignupMarksFromSearch,
@@ -63,7 +63,7 @@ const acceptanceOrigin = signupMarks.origin ?? (signupMarks.referralCode ? "indi
     e.preventDefault();
     if (!email || !password || !name || !accepted) return;
     setSubmitting(true);
-    const { error } = await supabase.auth.signUp({
+    const { error } = await signUpWithPassword({
       email,
       password,
       options: {

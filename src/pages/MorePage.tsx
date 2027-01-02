@@ -2,7 +2,14 @@ import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTheme } from "next-themes";
 import { useAuth } from "@/context/auth-context";
-import { supabase } from "@/integrations/supabase/client";
+import { updatePassword } from "@/features/auth/authService";
+import {
+  deleteStationLocations,
+  disableStationMapping,
+  enableStationMapping,
+  getProfileSettings,
+  getStationMappingEnabled,
+} from "@/features/profile/profileService";
 import { SupportModal } from "@/components/SupportModals";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -31,31 +38,19 @@ export default function MorePage() {
 
   useEffect(() => {
     if (!user) return;
-    supabase
-      .from("profiles")
-      .select("display_name, avatar_url, role")
-      .eq("user_id", user.id)
-      .single()
-      .then(({ data }) => {
-        if (data) {
-          setProfile((current) => ({ ...current, ...data }));
-        }
-      });
-    // Consulta separada: antes da migration da coluna, a falha aqui
-    // não derruba o restante das Configurações.
-    supabase
-      .from("profiles")
-      .select("station_mapping_enabled")
-      .eq("user_id", user.id)
-      .single()
-      .then(({ data }) => {
-        if (data) {
-          setProfile((current) => ({
-            ...current,
-            station_mapping_enabled: data.station_mapping_enabled,
-          }));
-        }
-      });
+    void getProfileSettings(user.id).then(({ data }) => {
+      if (data) {
+        setProfile((current) => ({ ...current, ...data }));
+      }
+    });
+    void getStationMappingEnabled(user.id).then(({ data }) => {
+      if (data) {
+        setProfile((current) => ({
+          ...current,
+          station_mapping_enabled: data.station_mapping_enabled,
+        }));
+      }
+    });
   }, [user]);
 
   const [stationActionBusy, setStationActionBusy] = useState(false);
@@ -66,15 +61,9 @@ export default function MorePage() {
     setProfile((current) => ({ ...current, station_mapping_enabled: enabled }));
     let error: unknown = null;
     try {
-      // Desligar revoga o compartilhamento no servidor: interrompe
-      // os próximos registros e tira os anteriores da base de
-      // postos. Ligar é só o opt-in no perfil.
       const result = enabled
-        ? await supabase
-          .from("profiles")
-          .update({ station_mapping_enabled: true })
-          .eq("user_id", user.id)
-        : await supabase.rpc("bino_revoke_station_sharing");
+        ? await enableStationMapping(user.id)
+        : await disableStationMapping();
       error = result.error;
     } catch (caught) {
       error = caught;
@@ -103,7 +92,7 @@ export default function MorePage() {
     setStationActionBusy(true);
     let error: unknown = null;
     try {
-      const result = await supabase.rpc("bino_delete_station_locations");
+      const result = await deleteStationLocations();
       error = result.error;
     } catch (caught) {
       error = caught;
@@ -135,7 +124,7 @@ export default function MorePage() {
       return;
     }
     setSubmitting(true);
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    const { error } = await updatePassword(newPassword);
     if (error) {
       toast({ title: "Erro", description: error.message, variant: "destructive" });
     } else {

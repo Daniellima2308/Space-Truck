@@ -1,7 +1,6 @@
 import { logger } from "@/lib/logger";
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import { AppData, MaintenanceService } from "@/types";
-import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/context/auth-context";
 import {
   isOnline,
@@ -15,7 +14,11 @@ import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } fro
 import { isExpenseChange, mergePendingExpenseChanges, pendingTripChanges } from "@/lib/pendingExpenseChanges";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
 import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
-import { fetchAllRows } from "@/lib/pagination";
+import { loadUserTable, type UserDataTable } from "@/lib/appDataService";
+import {
+  getPersonalExpensesEnabled,
+  setPersonalExpensesEnabled as savePersonalExpensesEnabled,
+} from "@/features/profile/profileService";
 
 import { AppContext } from "@/context/app-context";
 import {
@@ -84,18 +87,8 @@ const AccountAppProvider: React.FC<{
 
       const queuedAtStart = pendingTripChanges(getOfflineQueue(userId));
       try {
-        // Paginado: o PostgREST corta em 1.000 linhas em silêncio e o
-        // histórico inteiro do motorista precisa carregar.
-        const loadTable = (table: string, ascending: boolean) =>
-          fetchAllRows<Record<string, unknown>>((from, to) =>
-            supabase
-              .from(table as never)
-              .select("*")
-              .eq("user_id", userId)
-              .order("created_at", { ascending })
-              .order("id", { ascending: true })
-              .range(from, to) as never,
-          );
+        const loadTable = (table: UserDataTable, ascending: boolean) =>
+          loadUserTable(table, userId, ascending);
         const [
           vehiclesRows,
           tripsRows,
@@ -113,11 +106,7 @@ const AccountAppProvider: React.FC<{
           loadTable("expenses", true),
           loadTable("maintenance_services", true),
           loadTable("personal_expenses", true),
-          supabase
-            .from("profiles")
-            .select("personal_expenses_enabled")
-            .eq("user_id", userId)
-            .single(),
+          getPersonalExpensesEnabled(userId),
         ]);
 
         if (profileRes.error && profileRes.error.code !== "PGRST116")
@@ -305,10 +294,7 @@ const AccountAppProvider: React.FC<{
     async (val: boolean) => {
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
       setPersonalExpensesEnabledState(val);
-      await supabase
-        .from("profiles")
-        .update({ personal_expenses_enabled: val })
-        .eq("user_id", user.id);
+      await savePersonalExpensesEnabled(user.id, val);
     },
     [user],
   );

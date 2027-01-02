@@ -1,18 +1,14 @@
 import { useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import {
+  addMuralLike,
+  createMuralPost,
+  removeMuralLike,
+  setMuralPostLikes,
+  type MuralPost,
+} from "@/lib/space-px/mural";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { FontAwesomeIcon, iconHeart, iconTruck, iconPlus, iconSend, iconX, iconLoader2, iconImage } from "@/lib/icons";
-
-interface MuralPost {
-  id: string;
-  user_id: string;
-  display_name: string;
-  image_url: string;
-  caption: string;
-  likes: number;
-  created_at: string;
-}
 
 interface FeedDoTrechoProps {
   posts: MuralPost[];
@@ -45,15 +41,15 @@ const FeedDoTrecho = ({
     if (!userId) return;
     const liked = likedPosts.has(postId);
     if (liked) {
-      await supabase.from("mural_likes").delete().eq("post_id", postId).eq("user_id", userId);
+      await removeMuralLike(postId, userId);
       setLikedPosts((p) => { const n = new Set(p); n.delete(postId); return n; });
       setPosts((p) => p.map((x) => x.id === postId ? { ...x, likes: Math.max(0, x.likes - 1) } : x));
-      await supabase.from("mural_posts").update({ likes: Math.max(0, (posts.find((x) => x.id === postId)?.likes || 1) - 1) }).eq("id", postId);
+      await setMuralPostLikes(postId, Math.max(0, (posts.find((x) => x.id === postId)?.likes || 1) - 1));
     } else {
-      await supabase.from("mural_likes").insert({ post_id: postId, user_id: userId });
+      await addMuralLike(postId, userId);
       setLikedPosts((p) => new Set(p).add(postId));
       setPosts((p) => p.map((x) => x.id === postId ? { ...x, likes: x.likes + 1 } : x));
-      await supabase.from("mural_posts").update({ likes: (posts.find((x) => x.id === postId)?.likes || 0) + 1 }).eq("id", postId);
+      await setMuralPostLikes(postId, (posts.find((x) => x.id === postId)?.likes || 0) + 1);
     }
   };
 
@@ -61,15 +57,8 @@ const FeedDoTrecho = ({
     if (!file || !userId) return;
     setUploading(true);
     try {
-      const fileName = `mural/${userId}/${Date.now()}-${file.name}`;
-      const { error: upErr } = await supabase.storage.from("px-media").upload(fileName, file);
-      if (upErr) throw upErr;
-      const { data: urlData } = supabase.storage.from("px-media").getPublicUrl(fileName);
-      const { data: post, error } = await supabase.from("mural_posts").insert({
-        user_id: userId, display_name: displayName, image_url: urlData.publicUrl, caption,
-      }).select().single();
-      if (error) throw error;
-      if (post) setPosts((p) => [post as MuralPost, ...p]);
+      const post = await createMuralPost({ userId, displayName, caption, file });
+      if (post) setPosts((p) => [post, ...p]);
       setShowNew(false);
       setCaption("");
       setFile(null);
