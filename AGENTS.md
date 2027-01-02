@@ -12,6 +12,13 @@ Toda funcionalidade deve gerar pelo menos uma destas entregas práticas para o c
 - decisão mais fácil sobre rota, frete, manutenção, abastecimento ou cobrança;
 - ação objetiva dentro do fluxo operacional do caminhoneiro.
 
+## Regra comum a todos os agentes e modelos
+
+1. **Toda tarefa começa por uma issue do repositório.** Vale para bug, melhoria, funcionalidade, UX, teste, documentação e infraestrutura. Pesquise antes, reutilize a issue exata ou abra uma para o trabalho novo. Um plano amplo não dispensa a tarefa específica. Registre objetivo, prioridade, responsável, branch isolada, SHA de partida e como provar o resultado antes de editar. Não edite a mesma branch em paralelo.
+2. **Antes do código**, leia o [guia do beta](docs/engineering/beta.md). Defina riscos, recuperação, diagnóstico sem conteúdo pessoal, limites entre camadas e testes de unidade, integração e ponta a ponta proporcionais ao fluxo. Em interface, detalhe primeiro uso, acessibilidade, carregamento sob demanda, skeleton, progresso, entrada, saída e movimento reduzido.
+3. **Toda mudança passa por PR.** Na descrição, escreva em linha própria `Refs #N` para uma entrega parcial ou `Closes #N` apenas se o merge concluir todos os critérios. Substitua N pelo número real. Use uma linha por issue. Uma menção no título, commit ou comentário não basta. Relacione também as PRs de continuação.
+4. **O deploy é rastreado pela PR.** Registre evidências do SHA atual, preview, riscos e rollback. Verifique checks e revisões. Merge e publicação em produção exigem autorização explícita. Depois de uma publicação autorizada, registre ambiente, SHA entregue, versão, teste real e pendências na PR ou issue. Mantenha a issue aberta se ainda faltar validação.
+
 ## Regras de trabalho
 
 - Sempre trabalhe em uma branch. Não altere direto a `main`.

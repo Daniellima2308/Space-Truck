@@ -1,3 +1,7 @@
+## Issue
+
+<!-- Escreva Refs #N em linha própria com o número real da tarefa. Use Closes #N somente se não houver validação pendente após o merge. Repita para as outras issues. -->
+
 ## Objetivo
 
 Descreva em poucas linhas o que esta PR entrega e qual problema ela resolve.
@@ -7,7 +11,7 @@ Descreva em poucas linhas o que esta PR entrega e qual problema ela resolve.
 - [ ] Mudança pequena e focada
 - [ ] Sem alteração fora do objetivo da PR
 - [ ] Sem mudança de Supabase/Auth/Dependências sem necessidade explícita
-- [ ] Título da PR segue o padrão semântico (`feat:`, `fix:`, `ux:`, `ci:`, `docs:`, `chore:` etc.)
+- [ ] Título da PR segue o padrão semântico (`feat:`, `fix:`, `ci:`, `docs:`, `chore:` etc.)
 
 ## Tipo e área
 
@@ -32,6 +36,13 @@ Marque o que foi validado nesta PR:
 - [ ] `npm run test:coverage`
 - [ ] Fluxo visual revisado no preview
 - [ ] Reviews/bots analisados e threads resolvidas
+- [ ] Regressão, integração e fluxo E2E aplicáveis documentados, com dados fictícios
+- [ ] UI conferida com temas claro e escuro, teclado, redução de movimento, rede lenta e falha
+- [ ] Diagnóstico sem dados pessoais e limites entre camadas conferidos
+
+## Publicação e recuperação
+
+Indique SHA testado, ambiente, preview, como detectar falha e como reverter. Registre o SHA publicado e o teste no aparelho após autorização. Marque o que não se aplica.
 
 ## Impacto para o caminhoneiro
 

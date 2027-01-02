@@ -9,6 +9,10 @@ Este é o fluxo oficial para mudanças no Space Truck.
 - O escopo de cada PR deve ser pequeno, revisável e orientado a um objetivo claro.
 - Mudanças de documentação, limpeza, infraestrutura e produto devem ficar em PRs separadas quando possível.
 
+## Da issue à validação
+
+Siga a [regra comum dos agentes](../AGENTS.md#regra-comum-a-todos-os-agentes-e-modelos) e o [guia do beta](engineering/beta.md). A tarefa identifica o problema e o critério de aceite. A descrição de cada PR referencia a tarefa com `Refs #N` ou `Closes #N`. O histórico de publicação precisa identificar a PR, o SHA efetivamente entregue e o resultado da validação.
+
 ## Branches
 
 - Nunca trabalhe direto na `main`.

@@ -11,6 +11,10 @@ Este arquivo é o ponto de entrada para continuidade entre ChatGPT, Muse, Codex 
 - Proteja informações privadas. Este repositório é público; nunca inclua credenciais, dados pessoais, conteúdo de conversas privadas ou identificadores de páginas privadas. Use contexto autorizado no Notion quando acessível.
 - Não amplie autorizações, não faça force push, não altere a main diretamente, não mescle sem validação e não modifique a produção sem autorização aplicável.
 
+## Retomada do beta — 30/12/2026 (Brasília)
+
+ChatGPT (Codex) · base de planejamento `fda2c1d` após #414 · organização #415. O [guia do beta](docs/engineering/beta.md) liga cada frente à sua issue. Consulte as PRs relacionadas e o SHA atual no GitHub. As entradas anteriores permanecem como histórico. Abrir uma issue ou PR não aprova entrega no aparelho nem publicação.
+
 ## Ponto de retomada — 07/12/2026 (Brasília)
 
 | Agente | Entrega ou tarefa | Evidência | Estado |

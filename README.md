@@ -4,6 +4,8 @@ Space Truck é um app de gestão de viagens para caminhoneiros, pensado para apo
 
 O projeto não é tratado como um app genérico de cadastro. As telas, dados e fluxos existem para organizar a operação real: acompanhar viagens, entender custos, registrar eventos importantes, controlar recebíveis e manter a frota pronta para rodar.
 
+Antes de contribuir, siga [AGENTS.md](AGENTS.md) e o [fluxo de desenvolvimento](docs/development-workflow.md). Abra ou localize a issue antes de alterar arquivos e mencione seu número na descrição da PR.
+
 ## Principais áreas do app
 
 - Viagens
