@@ -1,3 +1,4 @@
+import { OptionsField } from "@/components/ui/OptionsField";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { appPath } from "@/lib/routes";
@@ -327,18 +328,15 @@ const SpacePXHomePage = () => {
           <label className="sr-only" htmlFor="space-px-post-community">
             Comunidade do post
           </label>
-          <select
+          <OptionsField
             id="space-px-post-community"
+            label="Comunidade do post"
+            placeholder="Comunidade"
             value={composerCommunityId}
-            onChange={(event) => setComposerCommunityId(event.target.value)}
-            className="min-h-11 flex-1 rounded-xl border border-border bg-background px-3 text-sm"
-          >
-            {communities.map((community) => (
-              <option key={community.id} value={community.id}>
-                {community.name}
-              </option>
-            ))}
-          </select>
+            onChange={setComposerCommunityId}
+            className="flex-1 bg-background text-sm"
+            options={communities.map(community => ({ value: community.id, label: community.name }))}
+          />
           <div className="flex overflow-hidden rounded-xl border border-border" role="group" aria-label="Tipo do post">
             {(["post", "dica"] as const).map((kind) => (
               <button

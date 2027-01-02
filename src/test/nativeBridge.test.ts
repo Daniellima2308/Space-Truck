@@ -97,6 +97,11 @@ describe("nativeBridge no APK", () => {
     listener({ canGoBack: true });
     expect(escape).toHaveBeenCalled();
     expect(back).toHaveBeenCalledTimes(1);
+    dialog.setAttribute("role", "listbox");
+    listener({ canGoBack: false });
+    expect(escape).toHaveBeenCalledTimes(2);
+    expect(escape.mock.calls[1][0].key).toBe("Escape");
+    expect(mocks.exitApp).toHaveBeenCalledTimes(1);
     document.removeEventListener("keydown", escape);
     dialog.remove();
     back.mockRestore();

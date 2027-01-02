@@ -98,8 +98,18 @@ describe("Space PX — feed (Fase 4)", () => {
   });
 
   it("publica post de texto na comunidade escolhida", async () => {
+    HTMLElement.prototype.scrollIntoView ??= vi.fn();
+    communitiesMock.fetchCommunities.mockResolvedValue([
+      community, { ...community, id: "comunidade-2", name: "Estradas" },
+    ]);
     render(<SpacePXHomePage />);
     await screen.findByText("Posto bom no km 10");
+
+    const list = screen.getByRole("combobox", { name: "Comunidade do post" });
+    expect(list).toHaveTextContent("Manutenção");
+    fireEvent.keyDown(list, { key: "Enter" });
+    fireEvent.keyDown(await screen.findByRole("option", { name: "Estradas" }), { key: "Enter" });
+    expect(list).toHaveTextContent("Estradas");
 
     fireEvent.change(screen.getByLabelText("Texto do post"), {
       target: { value: "Fila andando na BR-101" },
@@ -109,7 +119,7 @@ describe("Space PX — feed (Fase 4)", () => {
     await waitFor(() =>
       expect(postsMock.createPost).toHaveBeenCalledWith(
         "eu",
-        { communityId: "comunidade-1", kind: "post", body: "Fila andando na BR-101" },
+        { communityId: "comunidade-2", kind: "post", body: "Fila andando na BR-101" },
         "post-novo",
       ),
     );

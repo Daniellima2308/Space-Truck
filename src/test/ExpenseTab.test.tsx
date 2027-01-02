@@ -11,6 +11,16 @@ vi.mock("@/components/ReceiptUpload", () => ({
   ),
 }));
 
+async function chooseToll() {
+  // O ambiente de teste não simula rolagem do navegador.
+  HTMLElement.prototype.scrollIntoView ??= vi.fn();
+  const trigger = screen.getByRole("combobox", { name: "Categoria da despesa" });
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  const toll = await screen.findByRole("option", { name: "Pedágio" });
+  fireEvent.keyDown(toll, { key: "Enter" });
+  expect(trigger).toHaveTextContent("Pedágio");
+}
+
 const tripBase: Trip = {
   id: "trip-1",
   vehicleId: "vehicle-1",
@@ -38,7 +48,7 @@ describe("ExpenseTab", () => {
       />,
     );
 
-    fireEvent.change(screen.getByLabelText("Categoria da despesa"), { target: { value: "pedagio" } });
+    await chooseToll();
     fireEvent.change(screen.getByPlaceholderText("Valor (R$)"), { target: { value: "12345" } });
     fireEvent.click(screen.getByText("mock-receipt-expense"));
     fireEvent.click(screen.getByRole("button", { name: "Salvar despesa" }));
@@ -146,11 +156,11 @@ describe("ExpenseTab - categoria sem pré-marcação", () => {
   it("não pré-seleciona Pedágio e sugere pela descrição", async () => {
     const addExpense = vi.fn().mockResolvedValue(undefined);
     render(<ExpenseTab trip={tripBase} isOpen showForm setShowForm={vi.fn()} addExpense={addExpense} updateExpense={vi.fn()} deleteExpense={vi.fn()} />);
-    const select = screen.getByLabelText("Categoria da despesa") as HTMLSelectElement;
-    expect(select.value).toBe("");
+    const select = screen.getByLabelText("Categoria da despesa");
+    expect(select).toHaveTextContent("Escolhe a categoria");
     expect(screen.getByRole("button", { name: "Salvar despesa" })).toBeDisabled();
     fireEvent.change(screen.getByPlaceholderText("Descrição (opcional)"), { target: { value: "Almoço na estrada" } });
-    expect(select.value).toBe("alimentacao");
+    expect(select).toHaveTextContent("Alimentação");
     fireEvent.change(screen.getByPlaceholderText("Valor (R$)"), { target: { value: "6000" } });
     fireEvent.click(screen.getByRole("button", { name: "Salvar despesa" }));
     await waitFor(() => expect(addExpense).toHaveBeenCalledWith("trip-1", expect.objectContaining({ category: "alimentacao", value: 60 })));
@@ -181,7 +191,7 @@ describe("ExpenseTab - inclusão offline", () => {
     let finish!: () => void;
     const addExpense = vi.fn(() => new Promise<void>(resolve => {finish=resolve;}));
     render(<ExpenseTab trip={tripBase} isOpen showForm setShowForm={vi.fn()} addExpense={addExpense} updateExpense={vi.fn()} deleteExpense={vi.fn()}/>);
-    fireEvent.change(screen.getByLabelText("Categoria da despesa"),{target:{value:"pedagio"}});
+    await chooseToll();
     fireEvent.change(screen.getByPlaceholderText("Valor (R$)"),{target:{value:"7500"}});
     const form = screen.getByRole("button",{name:"Salvar despesa"}).closest("form")!;
     fireEvent.submit(form);

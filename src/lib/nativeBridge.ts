@@ -108,7 +108,7 @@ export async function saveOrShareFile(
 }
 
 /**
- * Botão voltar do Android: fecha diálogo aberto primeiro, depois volta
+ * Botão voltar do Android fecha primeiro a lista ou diálogo, depois volta
  * na navegação, e só na primeira tela sai do app. Sem ouvinte, voltar
  * com diálogo aberto navegava a rota por baixo dele.
  */
@@ -116,7 +116,7 @@ export async function listenNativeBackButton(): Promise<() => void> {
   if (!isNativeApp()) return () => undefined;
   const handle = await App.addListener("backButton", ({ canGoBack }) => {
     const openDialog = document.querySelector(
-      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]',
+      '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="listbox"][data-state="open"]',
     );
     if (openDialog) {
       document.dispatchEvent(
