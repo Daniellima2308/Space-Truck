@@ -39,7 +39,7 @@ describe("AppContext expense mutations", () => {
     const { app, unmount } = await renderApp();
     const tripsBefore = dbState.trips.length;
     await app.clearHistory();
-    expect(dbState.trips.length).toBe(tripsBefore);
+    expect(dbState.trips).toHaveLength(tripsBefore);
     unmount();
   });
 
@@ -80,7 +80,7 @@ describe("AppContext expense mutations", () => {
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
     );
-    expect(dbState.expenses.length).toBe(beforeCount);
+    expect(dbState.expenses).toHaveLength(beforeCount);
     unmount();
   });
 
@@ -107,7 +107,7 @@ describe("AppContext expense mutations", () => {
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
     );
-    expect(dbState.expenses.length).toBe(beforeCount); // unchanged
+    expect(dbState.expenses).toHaveLength(beforeCount); // unchanged
     unmount();
   });
 });

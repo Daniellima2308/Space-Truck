@@ -79,7 +79,7 @@ describe("AppContext expense mutations", () => {
       date: "2026-03-22",
     });
 
-    expect(dbState.personal_expenses.length).toBe(before);
+    expect(dbState.personal_expenses).toHaveLength(before);
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Não foi possível salvar o gasto pessoal",
@@ -110,7 +110,7 @@ describe("AppContext expense mutations", () => {
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({ variant: "destructive" }),
     );
-    expect(dbState.personal_expenses.length).toBe(before);
+    expect(dbState.personal_expenses).toHaveLength(before);
     unmount();
   });
 
@@ -156,7 +156,7 @@ describe("AppContext expense mutations", () => {
 
     await app.deletePersonalExpense("trip-1", "personal-expense-inexistente");
 
-    expect(dbState.personal_expenses.length).toBe(before);
+    expect(dbState.personal_expenses).toHaveLength(before);
     expect(sharedMocks.toastMock).toHaveBeenCalledWith(
       expect.objectContaining({
         title: "Não foi possível excluir o gasto pessoal",

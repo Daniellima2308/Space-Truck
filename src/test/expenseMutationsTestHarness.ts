@@ -113,7 +113,7 @@ function makeBuilder(table: TableName) {
     updateValues: null as Row | null,
   };
 
-  const executeSelect = async () => {
+  const executeSelect = () => {
     let rows = applyFilters(dbState[table], state.filters);
     if (state.order) {
       const { column, ascending } = state.order;
@@ -123,23 +123,23 @@ function makeBuilder(table: TableName) {
         if (aV == null) return 1;
         if (bV == null) return -1;
         return ascending
-          ? String(aV).localeCompare(String(bV), "pt-BR", { numeric: true })
-          : String(bV).localeCompare(String(aV), "pt-BR", { numeric: true });
+          ? String(aV as string | number).localeCompare(String(bV as string | number), "pt-BR", { numeric: true })
+          : String(bV as string | number).localeCompare(String(aV as string | number), "pt-BR", { numeric: true });
       });
     }
     if (typeof state.limit === "number") rows = rows.slice(0, state.limit);
-    return { data: rows, error: null };
+    return Promise.resolve({ data: rows, error: null });
   };
 
-  const executeMutation = async () => {
+  const executeMutation = () => {
     if (state.mode === "update" && table === "expenses" && dbErrors.expenses_update) {
-      return { data: [], error: { message: dbErrors.expenses_update } };
+      return Promise.resolve({ data: [], error: { message: dbErrors.expenses_update } });
     }
     if (state.mode === "update" && table === "personal_expenses" && dbErrors.personal_expenses_update) {
-      return { data: [], error: { message: dbErrors.personal_expenses_update } };
+      return Promise.resolve({ data: [], error: { message: dbErrors.personal_expenses_update } });
     }
     if (state.mode === "delete" && table === "trips" && dbErrors.trips_delete) {
-      return { data: [], error: { message: dbErrors.trips_delete } };
+      return Promise.resolve({ data: [], error: { message: dbErrors.trips_delete } });
     }
 
     const rows = applyFilters(dbState[table], state.filters);
@@ -149,17 +149,17 @@ function makeBuilder(table: TableName) {
     if (state.mode === "delete") {
       dbState[table] = dbState[table].filter((row) => !rows.includes(row));
     }
-    return { data: rows, error: null };
+    return Promise.resolve({ data: rows, error: null });
   };
 
   const builder = {
     select: vi.fn(() => builder),
-    insert: vi.fn(async (values: Row | Row[]) => {
+    insert: vi.fn((values: Row | Row[]) => {
       if (table === "expenses" && dbErrors.expenses_insert) {
-        return { data: [], error: { message: dbErrors.expenses_insert } };
+        return Promise.resolve({ data: [], error: { message: dbErrors.expenses_insert } });
       }
       if (table === "personal_expenses" && dbErrors.personal_expenses_insert) {
-        return { data: [], error: { message: dbErrors.personal_expenses_insert } };
+        return Promise.resolve({ data: [], error: { message: dbErrors.personal_expenses_insert } });
       }
       const arr = (Array.isArray(values) ? values : [values]).map((v, i) => ({
         id: v.id ?? `${table}-${dbState[table].length + i + 1}`,
@@ -167,7 +167,7 @@ function makeBuilder(table: TableName) {
         ...v,
       }));
       dbState[table].push(...arr);
-      return { data: arr, error: null };
+      return Promise.resolve({ data: arr, error: null });
     }),
     update: vi.fn((values: Row) => {
       state.mode = "update";
@@ -208,15 +208,18 @@ function makeBuilder(table: TableName) {
         ? { data: result.data[0], error: null }
         : { data: null, error: { message: "Not found" } };
     }),
-    then: (
+  };
+
+  let pending: Promise<{ data: Row[]; error: null | { message: string } }> | null = null;
+  Object.defineProperty(builder, "then", {
+    value: (
       resolve: (value: { data: Row[]; error: null | { message: string } }) => unknown,
       reject?: (reason: unknown) => unknown,
     ) => {
-      const promise = state.mode === "select" ? executeSelect() : executeMutation();
-      return promise.then(resolve, reject);
+      pending ??= state.mode === "select" ? executeSelect() : executeMutation();
+      return pending.then(resolve, reject);
     },
-  };
-
+  });
   return builder;
 }
 

@@ -186,28 +186,25 @@ export function getVehicleCurrentKmFromSources(params: {
   };
 }
 
-export async function recalculateVehicleKm(vehicleId: string, preserveRecordedKm = false) {
-  // Snapshot ANTES das fontes: se uma correção mais recente entrar no
-  // meio, a revisão muda e este recálculo perde, em vez de sobrescrever.
-  // Um conflito refaz a leitura uma vez com o estado novo.
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const { data: vehicle, error: vehicleError } = await supabase
-      .from("vehicles")
-      .select("current_km,st245_revision")
-      .eq("id", vehicleId)
-      .maybeSingle();
-    if (vehicleError) throw new Error(vehicleError.message || "Falha ao consultar o veículo.");
-    if (!vehicle) return;
+async function loadVehicleKmSnapshot(vehicleId: string) {
+  const { data: vehicle, error: vehicleError } = await supabase
+    .from("vehicles")
+    .select("current_km,st245_revision")
+    .eq("id", vehicleId)
+    .maybeSingle();
+  if (vehicleError) throw new Error(vehicleError.message || "Falha ao consultar o veículo.");
+  if (!vehicle) return null;
 
-    const { data: vehicleTrips, error: tripsError } = await supabase
-      .from("trips")
-      .select("id")
-      .eq("vehicle_id", vehicleId);
-    if (tripsError) throw new Error(tripsError.message || "Falha ao consultar viagens do veículo.");
-    const tripIds = (vehicleTrips || []).map((t) => t.id);
-    if (tripIds.length === 0) return;
+  const { data: vehicleTrips, error: tripsError } = await supabase
+    .from("trips")
+    .select("id")
+    .eq("vehicle_id", vehicleId);
+  if (tripsError) throw new Error(tripsError.message || "Falha ao consultar viagens do veículo.");
+  const tripIds = (vehicleTrips || []).map((t) => t.id);
+  if (tripIds.length === 0) return null;
 
-    const [{ data: fuelings, error: fuelingsError }, { data: freights, error: freightsError }] = await Promise.all([
+  const [{ data: fuelings, error: fuelingsError }, { data: freights, error: freightsError }] =
+    await Promise.all([
       supabase.from("fuelings").select("km_current").in("trip_id", tripIds),
       supabase
         .from("freights")
@@ -215,14 +212,24 @@ export async function recalculateVehicleKm(vehicleId: string, preserveRecordedKm
         .in("trip_id", tripIds)
         .in("status", ["in_progress", "completed"]),
     ]);
-    if (fuelingsError) throw new Error(fuelingsError.message || "Falha ao consultar abastecimentos.");
-    if (freightsError) throw new Error(freightsError.message || "Falha ao consultar fretes.");
+  if (fuelingsError) throw new Error(fuelingsError.message || "Falha ao consultar abastecimentos.");
+  if (freightsError) throw new Error(freightsError.message || "Falha ao consultar fretes.");
 
-    const { maxKm, hasKmRecords } = getVehicleCurrentKmFromSources({
-      fuelingKms: (fuelings || []).map((fueling) => fueling.km_current),
-      freightKms: (freights || []).map((freight) => freight.km_initial),
-    });
-    if (!hasKmRecords) return;
+  const { maxKm, hasKmRecords } = getVehicleCurrentKmFromSources({
+    fuelingKms: (fuelings || []).map((fueling) => fueling.km_current),
+    freightKms: (freights || []).map((freight) => freight.km_initial),
+  });
+  return hasKmRecords ? { vehicle, maxKm } : null;
+}
+
+export async function recalculateVehicleKm(vehicleId: string, preserveRecordedKm = false) {
+  // Snapshot ANTES das fontes: se uma correção mais recente entrar no
+  // meio, a revisão muda e este recálculo perde, em vez de sobrescrever.
+  // Um conflito refaz a leitura uma vez com o estado novo.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const snapshot = await loadVehicleKmSnapshot(vehicleId);
+    if (!snapshot) return;
+    const { vehicle, maxKm } = snapshot;
     const expectedKm = vehicle.current_km || 0;
     // Retry após conflito nunca reduz: a revisão nova pode ser uma
     // correção manual mais recente que este recálculo antigo.

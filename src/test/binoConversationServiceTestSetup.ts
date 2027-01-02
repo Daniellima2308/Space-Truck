@@ -65,23 +65,29 @@ export function fakeDb(responses: Record<string, unknown[]> = {}) {
         }
         return { data: value, error: null };
       };
-      query.maybeSingle = async () => respond();
-      query.single = async () => respond();
-      query.then = (resolve: (value: unknown) => void) => resolve(respond());
+      query.maybeSingle = () => Promise.resolve(respond());
+      query.single = () => Promise.resolve(respond());
+      let pending: Promise<unknown> | null = null;
+      Object.defineProperty(query, "then", {
+        value: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) => {
+          pending ??= Promise.resolve(respond());
+          return pending.then(resolve, reject);
+        },
+      });
       return query;
     },
-    async rpc(name: string, params: Record<string, unknown>) {
+    rpc(name: string, params: Record<string, unknown>) {
       calls.push({ operation: "rpc", rpc: name, params, filters: [], orders: [] });
       const value = next(`rpc:${name}`) as { __error?: string } | null;
       if (value && typeof value === "object" && "__error" in value) {
-        return { data: null, error: { message: value.__error } };
+        return Promise.resolve({ data: null, error: { message: value.__error } });
       }
-      return { data: value, error: null };
+      return Promise.resolve({ data: value, error: null });
     },
     storage: {
       from(bucket: string) {
         return {
-          async upload(
+          upload(
             path: string,
             bytes: Uint8Array,
             options: Record<string, unknown>,
@@ -97,11 +103,11 @@ export function fakeDb(responses: Record<string, unknown[]> = {}) {
               | { __error?: string }
               | null;
             if (value && typeof value === "object" && "__error" in value) {
-              return { data: null, error: { message: value.__error } };
+              return Promise.resolve({ data: null, error: { message: value.__error } });
             }
-            return { data: { path }, error: null };
+            return Promise.resolve({ data: { path }, error: null });
           },
-          async remove(paths: string[]) {
+          remove(paths: string[]) {
             calls.push({
               operation: "storage.remove",
               table: bucket,
@@ -113,9 +119,9 @@ export function fakeDb(responses: Record<string, unknown[]> = {}) {
               | { __error?: string }
               | null;
             if (value && typeof value === "object" && "__error" in value) {
-              return { data: null, error: { message: value.__error } };
+              return Promise.resolve({ data: null, error: { message: value.__error } });
             }
-            return { data: paths, error: null };
+            return Promise.resolve({ data: paths, error: null });
           },
         };
       },

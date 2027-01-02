@@ -74,7 +74,7 @@ vi.mock("@/lib/offlineQueue", () => ({
     });
     window.dispatchEvent(new CustomEvent("copiloto-offline-queue-enqueued", { detail: "user-1" }));
   },
-  ensureOfflineRecordId: async (action: {payload: Record<string,unknown>}) => String(action.payload.id),
+  ensureOfflineRecordId: (action: {payload: Record<string,unknown>}) => Promise.resolve(String(action.payload.id as string | number)),
   removeFromQueue: (id: string) => {
     offlineState.queue = offlineState.queue.filter((a) => a.id !== id);
   },
