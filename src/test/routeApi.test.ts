@@ -216,6 +216,37 @@ describe("routeApi diagnostics", () => {
     expect(supabase.from).toHaveBeenCalledWith("route_cache");
   });
 
+  it("registra falha de lookup, hit e persistência do cache sem derrubar a rota", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    maybeSingleMock.mockResolvedValue({ data: null, error: { message: "lookup falhou" } });
+    vi.mocked(invokeEdgeFunction).mockResolvedValue({
+      distanceKm: 450, originCoords: { lat: -29.9, lon: -51.1 }, destCoords: { lat: -23.5, lon: -46.6 }, reason: null,
+    });
+    upsertMock.mockResolvedValue({ error: { message: "upsert falhou" } });
+    await expect(getRouteDistanceDiagnosticWithCache({
+      origin: "Canoas - RS", destination: "São Paulo - SP", userId: "user-1",
+    })).resolves.toMatchObject({ distanceKm: 450 });
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[routeApi] Falha no lookup do route_cache", expect.anything(),
+    );
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[routeApi] Falha ao persistir route_cache", expect.anything(),
+    );
+
+    errorSpy.mockClear();
+    maybeSingleMock.mockResolvedValue({
+      data: { id: "cache-1", distance_km: 450, hit_count: 3 }, error: null,
+    });
+    updateEqMock.mockResolvedValue({ error: { message: "hit falhou" } });
+    await expect(getRouteDistanceDiagnosticWithCache({
+      origin: "Canoas - RS", destination: "São Paulo - SP", userId: "user-1",
+    })).resolves.toMatchObject({ distanceKm: 450, source: "cache" });
+    expect(errorSpy).toHaveBeenCalledWith(
+      "[routeApi] Falha ao atualizar hit_count do route_cache", expect.anything(),
+    );
+    errorSpy.mockRestore();
+  });
+
   it("explica o limite diário quando a edge retorna 429", async () => {
     maybeSingleMock.mockResolvedValue({ data: null, error: null });
     vi.mocked(invokeEdgeFunction).mockRejectedValue(
