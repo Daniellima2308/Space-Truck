@@ -57,13 +57,11 @@ function normalizeModulePath(value) {
   return parts.join("/").replace(/\.(?:[cm]?[jt]sx?)$/, "").replace(/\/index$/, "");
 }
 
-function canonicalModule(source, filename) {
-  if (source.startsWith("@/")) return normalizeModulePath(`src/${source.slice(2)}`);
+function canonicalModule(source, filename, cwd) {
+  if (source.startsWith("@/")) return normalizeModulePath(`${cwd ?? ""}/src/${source.slice(2)}`);
   if (source.startsWith("./") || source.startsWith("../")) {
     const dir = filename.split("/").slice(0, -1).join("/");
-    const resolved = normalizeModulePath(`${dir}/${source}`);
-    const srcIndex = resolved.lastIndexOf("/src/");
-    return srcIndex >= 0 ? resolved.slice(srcIndex + 1) : resolved;
+return normalizeModulePath(`${dir}/${source}`);
   }
   return normalizeModulePath(source);
 }
@@ -260,7 +258,7 @@ const noDirectDataAccess = {
   create(context) {
     const options = context.options[0] ?? {};
     const filename = fileName(context);
-    const modules = new Set((options.modules ?? []).map((m) => canonicalModule(m, filename)));
+    const modules = new Set((options.modules ?? []).map((m) => canonicalModule(m, filename, context.cwd)));
     const layers = options.layers ?? [];
     const bindings = new Set(options.bindings ?? ["db"]);
     const extensions = options.extensions ?? [];
@@ -275,7 +273,7 @@ const noDirectDataAccess = {
     if (!guarded) return {};
     const check = (node, source, guardedBinding) => {
       if (!source || !guardedBinding) return;
-      if (!modules.has(canonicalModule(source, filename))) return;
+      if (!modules.has(canonicalModule(source, filename, context.cwd))) return;
       context.report({ node, messageId: "forbidden", data: { module: source } });
     };
     return {
