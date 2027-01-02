@@ -25,7 +25,6 @@
     "build:mobile": "vite build && node scripts/prepare-mobile.mjs && cap sync android",
     "cap:sync": "cap sync android",
     "package:ota": "node scripts/package-ota.mjs",
-    "lint:fix": "eslint . --fix",
     "lint:typed": "eslint --config eslint.typed.config.mjs ."
   },
   "dependencies": {

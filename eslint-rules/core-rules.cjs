@@ -29,6 +29,60 @@ function importsGuardedBinding(node, bindings) {
   });
 }
 
+function staticPropertyName(node) {
+  if (!node.computed && node.property.type === "Identifier") return node.property.name;
+  if (node.computed && node.property.type === "Literal" && typeof node.property.value === "string") {
+    return node.property.value;
+  }
+  return null;
+}
+
+function isConsoleObject(node) {
+  if (node.type === "Identifier") return node.name === "console";
+  return (
+    node.type === "MemberExpression" &&
+    node.object.type === "Identifier" &&
+    ["globalThis", "window", "self"].includes(node.object.name) &&
+    staticPropertyName(node) === "console"
+  );
+}
+
+function normalizeModulePath(value) {
+  const parts = [];
+  for (const part of value.split("/")) {
+    if (!part || part === ".") continue;
+    if (part === "..") parts.pop();
+    else parts.push(part);
+  }
+  return parts.join("/").replace(/\.(?:[cm]?[jt]sx?)$/, "").replace(/\/index$/, "");
+}
+
+function canonicalModule(source, filename) {
+  if (source.startsWith("@/")) return normalizeModulePath(`src/${source.slice(2)}`);
+  if (source.startsWith("./") || source.startsWith("../")) {
+    const dir = filename.split("/").slice(0, -1).join("/");
+    return normalizeModulePath(`${dir}/${source}`);
+  }
+  return normalizeModulePath(source);
+}
+
+function sourceValue(node) {
+  if (!node) return null;
+  if (node.type === "Literal" && typeof node.value === "string") return node.value;
+  if (node.type === "TemplateLiteral" && node.expressions.length === 0) {
+    return node.quasis[0]?.value.cooked ?? null;
+  }
+  return null;
+}
+
+function exportsGuardedBinding(node, bindings) {
+  if (node.type === "ExportAllDeclaration") return true;
+  return node.specifiers.some((specifier) => {
+    const imported = specifier.local;
+    return imported.type === "Identifier" && bindings.has(imported.name);
+  });
+}
+
 const maxLines = {
   meta: {
     type: "suggestion",
@@ -74,15 +128,43 @@ const maxLines = {
     }
     return {
       Program(node) {
-        // Exempt forwarding/type-only modules by syntax, never by basename.
+        // Exempt genuine forwarding/type-only modules by syntax, never by
+        // basename. Side-effect imports execute code, so they still count.
+        const importedNames = new Set();
+        const typeImportedNames = new Set();
+        const exportedNames = new Set();
+        for (const statement of node.body) {
+          if (statement.type === "ImportDeclaration") {
+            for (const specifier of statement.specifiers) {
+              importedNames.add(specifier.local.name);
+              if (statement.importKind === "type" || specifier.importKind === "type") {
+                typeImportedNames.add(specifier.local.name);
+              }
+            }
+          }
+          if (statement.type === "ExportNamedDeclaration" && !statement.source) {
+            for (const specifier of statement.specifiers) {
+              if (specifier.local.type === "Identifier") exportedNames.add(specifier.local.name);
+            }
+          }
+        }
         const declarationOnly = node.body.every((statement) => {
-          if (["ImportDeclaration", "ExportAllDeclaration", "EmptyStatement"].includes(statement.type)) return true;
+          if (["ExportAllDeclaration", "EmptyStatement"].includes(statement.type)) return true;
+          if (statement.type === "ImportDeclaration") {
+            return (
+              statement.importKind === "type" ||
+              (statement.specifiers.length > 0 &&
+                statement.specifiers.every((specifier) => specifier.importKind === "type" || exportedNames.has(specifier.local.name)))
+            );
+          }
           if (["ExportNamedDeclaration", "ExportDefaultDeclaration"].includes(statement.type)) {
             if (!statement.declaration) return true;
             statement = statement.declaration;
           }
           return ["TSTypeAliasDeclaration", "TSInterfaceDeclaration"].includes(statement.type);
-        });
+        }) && [...importedNames].every(
+          (name) => exportedNames.has(name) || typeImportedNames.has(name)
+        );
         if (declarationOnly) return;
         const lines = context.sourceCode.lines.length;
         if (lines > max) {
@@ -128,17 +210,17 @@ const noDirectConsole = {
     if (isTestFile(filename)) return {};
     return {
       MemberExpression(node) {
+        const method = staticPropertyName(node);
         if (
-          node.object.type === "Identifier" &&
-          node.object.name === "console" &&
-          node.property.type === "Identifier" &&
-          BANNED_CONSOLE_METHODS.has(node.property.name) &&
-          !allow.has(node.property.name)
+          isConsoleObject(node.object) &&
+          method &&
+          BANNED_CONSOLE_METHODS.has(method) &&
+          !allow.has(method)
         ) {
           context.report({
             node,
             messageId: "banned",
-            data: { logger, method: node.property.name },
+            data: { logger, method },
           });
         }
       },
@@ -175,11 +257,11 @@ const noDirectDataAccess = {
   },
   create(context) {
     const options = context.options[0] ?? {};
-    const modules = new Set(options.modules ?? []);
+    const filename = fileName(context);
+    const modules = new Set((options.modules ?? []).map((m) => canonicalModule(m, filename)));
     const layers = options.layers ?? [];
     const bindings = new Set(options.bindings ?? ["db"]);
     const extensions = options.extensions ?? [];
-    const filename = fileName(context);
     if (isTestFile(filename)) return {};
     // Two independent ways a file counts as presentation: it sits under one
     // of the guarded paths, or it carries a guarded extension wherever it
@@ -189,12 +271,27 @@ const noDirectDataAccess = {
       layers.some((layer) => filename.includes(layer)) ||
       extensions.some((extension) => filename.endsWith(extension));
     if (!guarded) return {};
+    const check = (node, source, guardedBinding) => {
+      if (!source || !guardedBinding) return;
+      if (!modules.has(canonicalModule(source, filename))) return;
+      context.report({ node, messageId: "forbidden", data: { module: source } });
+    };
     return {
       ImportDeclaration(node) {
-        const source = String(node.source.value);
-        if (!modules.has(source)) return;
-        if (!importsGuardedBinding(node, bindings)) return;
-        context.report({ node, messageId: "forbidden", data: { module: source } });
+        check(
+          node,
+          sourceValue(node.source),
+          node.specifiers.length === 0 || importsGuardedBinding(node, bindings)
+        );
+      },
+      ExportAllDeclaration(node) {
+        check(node, sourceValue(node.source), exportsGuardedBinding(node, bindings));
+      },
+      ExportNamedDeclaration(node) {
+        if (node.source) check(node, sourceValue(node.source), exportsGuardedBinding(node, bindings));
+      },
+      ImportExpression(node) {
+        check(node, sourceValue(node.source), true);
       },
     };
   },

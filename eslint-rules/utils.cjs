@@ -58,7 +58,7 @@ function fileName(context) {
 }
 
 function isTestFile(filename) {
-  return /(^|\/)(__tests__|__mocks__|fixtures|mocks)(\/|$)|[.-](test|spec)\.[cm]?[jt]sx?$/.test(
+  return /(^|\/)(__tests__|__mocks__|fixtures|mocks)(\/|$)|(^|\/)src\/test\//.test(filename) || /[.-](test|spec)\.[cm]?[jt]sx?$/.test(
     filename
   );
 }
