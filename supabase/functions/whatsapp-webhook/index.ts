@@ -348,7 +348,11 @@ function planCanonical(payload:Record<string,unknown>,
   // vai inteiro em mensagens antes, e o botão fecha com o pedido.
   if(full.length<=900)return [{body:full,buttons,hasCard:Boolean(card)}];
   const prompt=card
-    ?"Confere aí em cima. Se tiver certo, confirma que eu lanço."
+    ?full.includes("confirma que eu abro a viagem")
+      ?"Confere aí em cima. Se tiver certo, confirma que eu abro a viagem."
+      :full.includes("confirma que eu fecho a viagem")
+      ?"Confere aí em cima. Se tiver certo, confirma que eu fecho a viagem."
+      :"Confere aí em cima. Se tiver certo, confirma que eu lanço."
     :"Se foi erro, toque em Desfazer.";
   return [...canonicalMessageChunks(full).map(body=>({body})),
     {body:prompt,buttons,hasCard:Boolean(card)}];
@@ -791,7 +795,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         human_until:new Date(Date.now()+24*3600_000).toISOString(),updated_at:new Date().toISOString()});
       await db.from("whatsapp_support_tickets").insert({user_id:ctx?.user_id??null,phone_e164:msg.from,message:msg.text||`[${msg.type}]`});
       const notified=alreadyHuman?true:await notifyHuman(msg.from,msg.text||`[${msg.type}]`);
-      await sendButtons(msg.from,alreadyHuman?"Já passei sua mensagem pro atendimento. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.":notified?"Chamei o atendimento pra você. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.":"Chamei o atendimento pra você. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.",
+      await sendButtons(msg.from,alreadyHuman?"Já passei sua mensagem pro atendimento. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.":notified?"Chamei o atendimento pra você. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.":"Guardei seu pedido de atendimento aqui. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.",
         [{id:"bino",title:"Voltar ao Bino"}]);
       return;
     }

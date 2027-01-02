@@ -289,7 +289,7 @@ export const CANONICAL_UNSUPPORTED_MEDIA_NOTICE =
  * pessoa envia o áudio ou a foto de novo.
  */
 export const CANONICAL_MEDIA_CONSENT_NOTICE =
-  "Space Truck: pra eu ler sua foto ou áudio, o arquivo vai do jeito que você enviou. Você confere tudo antes de salvar. Evita mandar RG, CNH ou cartão, tá? Toca em Entendi, continuar e manda de novo.";
+  "Space Truck: pra eu ler sua foto ou áudio, o arquivo vai do jeito que você enviou pra IA ler e montar o lançamento. Você confere tudo antes de salvar. Evita mandar RG, CNH ou cartão, tá? Toca em Entendi, continuar e manda de novo.";
 
 /** Resposta digitada equivalente ao botão, para quando a Meta
  * recusa o botão e o fallback pede a frase por texto. */
@@ -467,16 +467,29 @@ export function canonicalWhatsAppCardBody(
     "Aquele lançamento segue comigo. Depois que a viagem abrir, eu te mostro ele de novo pra confirmar.",
   ].filter((warning) => reply.includes(warning));
   const held = reply.match(
-    /Segurei (?:esse lançamento|esses \d+ lançamentos) aqui pra você\./,
+    /Segurei (?:esse lançamento|esses \d+ lançamentos) aqui pra você por até 30 minutos\. Pra (?:ele entrar|eles entrarem), só falta abrir a viagem\./,
   )?.[0];
+  const setAside = reply.includes("Deixei aquele lançamento pra depois, tá?")
+    ? "Deixei aquele lançamento pra depois, tá?"
+    : "";
+  const opening = details.includes("Abrir viagem");
+  const closing = details.includes("montei o fechamento");
+  const prompt = held
+    ? "Confere aí. Se tiver certo, confirma que eu abro a viagem. Depois eu te mostro o lançamento de novo pra confirmar."
+    : opening
+    ? "Confere aí. Se tiver certo, confirma que eu abro a viagem."
+    : closing
+    ? "Confere aí. Se tiver certo, confirma que eu fecho a viagem."
+    : "Confere aí. Se tiver certo, confirma que eu lanço.";
   const intro = details.startsWith("-")
     ? "Ó, montei pra você conferir:"
     : "";
   return [
     intro,
     details,
+    setAside,
     held ?? "",
-    "Confere aí. Se tiver certo, confirma que eu lanço.",
+    prompt,
     ...warnings,
   ].filter(Boolean).join("\n\n");
 }

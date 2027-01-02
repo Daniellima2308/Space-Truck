@@ -267,6 +267,20 @@ Deno.test("cartão do WhatsApp mostra os dados uma vez, sem processo interno", (
   assert(body.includes("Confere aí. Se tiver certo, confirma que eu lanço."));
   assert(!body.includes("Confira os detalhes"));
   assert(!body.includes("temporário"));
+  assert(body.includes("VALE REDE DE POSTOS LTDA"));
+  assert(body.includes("181"));
+  assert(body.includes("27/11/2026"));
+});
+
+Deno.test("cartão de abrir viagem com lançamento segurado explica as duas confirmações", () => {
+  const body = canonicalWhatsAppCardBody(
+    "Segurei esse lançamento aqui pra você por até 30 minutos. Pra ele entrar, só falta abrir a viagem. Confere a abertura aí embaixo. Depois eu te mostro esse lançamento de novo pra confirmar, sem lançar nada por conta própria.",
+    "- Abrir viagem no caminhão Scania R450 2021",
+  );
+  assert(body.includes("por até 30 minutos"));
+  assert(body.includes("confirma que eu abro a viagem"));
+  assert(body.includes("te mostro o lançamento de novo pra confirmar"));
+  assert(!body.includes("confirma que eu lanço"));
 });
 
 Deno.test("mensagem longa divide sem descartar trecho", () => {

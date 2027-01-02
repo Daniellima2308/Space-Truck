@@ -9324,7 +9324,7 @@ async function preservedLaunchOffer(
     ? "esse lançamento"
     : `esses ${count} lançamentos`;
   const base =
-    `Segurei ${what} aqui pra você. Pra ${count === 1 ? "ele entrar" : "eles entrarem"}, só falta abrir a viagem.`;
+    `Segurei ${what} aqui pra você por até 30 minutos. Pra ${count === 1 ? "ele entrar" : "eles entrarem"}, só falta abrir a viagem.`;
   try {
     const { vehicles, openTrips } = await fetchVehiclesAndOpenTrips(
       token,
