@@ -14,7 +14,7 @@ import { OFFLINE_QUEUE_ENQUEUED_EVENT, OFFLINE_QUEUE_KEY, scopedOfflineKey } fro
 import { isExpenseChange, mergePendingExpenseChanges, pendingTripChanges } from "@/lib/pendingExpenseChanges";
 import { runOfflineSyncExclusive } from "@/lib/offlineSyncLock";
 import { getOfflineRecalculations } from "@/lib/offlineRecalculations";
-import { loadUserTable } from "@/lib/appDataService";
+import { loadUserTable, type UserDataTable } from "@/lib/appDataService";
 import {
   getPersonalExpensesEnabled,
   setPersonalExpensesEnabled as savePersonalExpensesEnabled,
@@ -87,7 +87,7 @@ const AccountAppProvider: React.FC<{
 
       const queuedAtStart = pendingTripChanges(getOfflineQueue(userId));
       try {
-        const loadTable = (table: string, ascending: boolean) =>
+        const loadTable = (table: UserDataTable, ascending: boolean) =>
           loadUserTable(table, userId, ascending);
         const [
           vehiclesRows,
