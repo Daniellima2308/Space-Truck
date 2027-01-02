@@ -35,7 +35,7 @@ export default tseslint.config(
     files: ["src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"],
     plugins: { quality },
     rules: {
-      "quality/max-lines": ["warn", { max: 350 }], // baseline: 53 violations (burndown opção B: teto 800, 14 gigantes como dívida)
+      "quality/max-lines": ["warn", { max: 350 }], // baseline: 50 violations (burndown opção B: teto 800, 14 gigantes como dívida)
       // Burndown opção B: zerado em 2027-01-02 (30 -> 0) e promovido a
       // "error" como catraca: console direto novo quebra o lint.
       "quality/no-direct-console": [
