@@ -3863,11 +3863,12 @@ Deno.test("notinha handler: abastecimento completo monta cartão pré-preenchido
       reply: string;
       proposal?: Record<string, unknown>;
     };
-    assert(body.reply.includes("Li no comprovante: abastecimento"));
+    assert(body.reply.includes("Ó, li aqui: abastecimento"));
     assert(body.reply.includes("150 litros"));
     assert(body.reply.includes("posto Graal"));
     assert(body.reply.includes("14/12/2026"));
-    assert(body.reply.includes("Nada entra antes do seu toque"));
+    assert(body.reply.includes("confirma que eu lanço"));
+    assert(!body.reply.includes("comprovante temporário"));
     assertEquals(body.proposal?.kind, "abastecimento");
     assertEquals(body.proposal?.value, 700);
     assertEquals(body.proposal?.liters, 150);
@@ -4043,7 +4044,7 @@ Deno.test("notinha: cartão concluído não é semente de lançamento novo", () 
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: despesa · R$ 85,00 · alimentação · Almoço · 14/12/2026.\n\nMontei o cartão com o que li no comprovante. Confira aí embaixo e confirme se estiver certo. Nada entra antes do seu toque. Se algo estiver errado, cancele e me fale o certo.",
+        "Ó, li aqui: despesa · R$ 85,00 · alimentação · Almoço · 14/12/2026.\n\nConfere aí. Se tiver certo, confirma que eu lanço. Se algo tiver errado, me fala o certo.",
     },
     { role: "user" as const, text: "lança uma despesa" },
     {
@@ -4168,7 +4169,7 @@ Deno.test("notinha: negar o valor borrado não confirma o candidato", () => {
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Ó, li aqui: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (const negacao of ["não é esse", "não, esse valor não está certo"]) {
@@ -4192,7 +4193,7 @@ Deno.test("notinha: confirmação com 'não' depois ainda confirma", () => {
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Ó, li aqui: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4250,7 +4251,7 @@ Deno.test("notinha: negação iniciada por 'isso' e repetir negando não confirm
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Ó, li aqui: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4396,7 +4397,7 @@ Deno.test("notinha handler: 'cancela' na legenda e foto nova sem legenda não he
         {
           role: "bino",
           text:
-            "Li no comprovante: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+            "Ó, li aqui: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
         },
       ],
     }));
@@ -4460,7 +4461,7 @@ Deno.test("notinha handler: foto nova com legenda 'hoje' não completa coleta an
         {
           role: "bino",
           text:
-            "Li no comprovante: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+            "Ó, li aqui: despesa · R$ 85,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
         },
       ],
     }));
@@ -4519,7 +4520,7 @@ Deno.test("notinha: correção de valor junto da resposta da data vale", () => {
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+        "Ó, li aqui: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
     },
   ];
   const flow = launchFlow("ontem, mas o valor foi R$ 650", history);
@@ -4540,13 +4541,13 @@ Deno.test("notinha: foto nova em coleta não herda litros nem posto da anterior"
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: abastecimento · R$ 700,00 · 150 litros · posto Graal · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+        "Ó, li aqui: abastecimento · R$ 700,00 · 150 litros · posto Graal · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
     },
     { role: "user" as const, text: "[Foto]" },
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: abastecimento · R$ 900,00 · 14/12/2026.\n\nQuantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
+        "Ó, li aqui: abastecimento · R$ 900,00 · 14/12/2026.\n\nQuantos litros foram? Se não anotou, fala \"não sei\" que eu sigo sem.",
     },
   ];
   const flow = launchFlow("200", history);
@@ -4565,7 +4566,7 @@ Deno.test("notinha: correção de categoria junto da data ou da confirmação va
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
+        "Ó, li aqui: despesa · R$ 700,00 · alimentação · sem data legível.\n\nQue dia foi isso? Fala hoje, ontem ou a data que eu anoto.",
     },
   ];
   const pelaData = launchFlow("ontem, mas foi pedágio", semData);
@@ -4579,7 +4580,7 @@ Deno.test("notinha: correção de categoria junto da data ou da confirmação va
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: despesa · valor borrado, parece R$ 700,00 · alimentação · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Ó, li aqui: despesa · valor borrado, parece R$ 700,00 · alimentação · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   const pelaConfirmacao = launchFlow("sim, mas foi pedágio", borrado);
@@ -4632,7 +4633,7 @@ Deno.test("notinha: correção com duas categorias vale a afirmada, não a negad
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: despesa · valor borrado, parece R$ 700,00 · pedágio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Ó, li aqui: despesa · valor borrado, parece R$ 700,00 · pedágio · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -4684,7 +4685,7 @@ Deno.test("notinha handler: tipo corrigido na legenda manda no cartão", async (
     assertEquals(bodyDespesa.proposal?.kind, "despesa");
     assertEquals(bodyDespesa.proposal?.category, "pedagio");
     assertEquals(bodyDespesa.proposal?.value, 700);
-    assert(bodyDespesa.reply.includes("Li no comprovante: despesa"));
+    assert(bodyDespesa.reply.includes("Ó, li aqui: despesa"));
 
     receipt = {
       kind: "despesa",
@@ -4722,7 +4723,7 @@ Deno.test("notinha: negar o candidato e afirmar outro valor corrige o borrado", 
     {
       role: "bino" as const,
       text:
-        "Li no comprovante: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
+        "Ó, li aqui: abastecimento · valor borrado, parece R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nO valor é R$ 700,00 mesmo? Se não for, me fala o valor certo.",
     },
   ];
   for (
@@ -5672,7 +5673,7 @@ Deno.test("habilidades handler: 'abre uma viagem' durante coleta interrompe com 
     // que o rascunho ficou de lado.
     assertEquals(body.skillProposal?.vehicleId, SKILL_VEHICLE_1.id);
     assertEquals(body.proposal, undefined);
-    assert(body.reply.includes("Deixei aquele lançamento de lado"));
+    assert(body.reply.includes("Deixei aquele lançamento pra depois"));
   } finally {
     restore();
     restoreSupabase();
@@ -8363,7 +8364,7 @@ Deno.test("preservado: lançamento sem viagem aberta fica guardado e oferece abr
     assertEquals(skill.name, "abrir_viagem");
     assertEquals(skill.vehicleId, CLOSE_VEHICLE);
     assertEquals(body.proposal, undefined);
-    assert(String(body.reply).includes("Guardei esse lançamento por até 30 minutos"));
+    assert(String(body.reply).includes("Segurei esse lançamento aqui pra você"));
     const pendingInsert = calls.find((call) =>
       call.url.includes("bino_pending_actions") && call.method === "POST"
     );
@@ -8542,7 +8543,7 @@ Deno.test("comprovante: foto que gera cartão sobe privada e liga à proposta", 
     const body = await response.json() as Record<string, unknown>;
     const proposal = body.proposal as Record<string, unknown>;
     assertEquals(proposal.attachmentId, CLOSE_ATTACHMENT);
-    assert(String(body.reply).includes("comprovante temporário"));
+    assert(!String(body.reply).includes("comprovante temporário"));
     const upload = calls.find((call) =>
       call.url.includes("storage/v1/object/receipts/")
     );
@@ -8582,7 +8583,7 @@ Deno.test("comprovante: falha ao guardar não afirma que guardou", async () => {
     assertEquals(proposal.attachmentId, undefined);
     assert(
       String(body.reply).includes(
-        "Não consegui guardar a foto como comprovante agora",
+        "Só a foto não ficou guardada",
       ),
     );
   } finally {
@@ -9709,14 +9710,14 @@ Deno.test("5.0 texto puro limpa proposta, lote, habilidade e preservado sem mode
   const preserved = preservedFromProposals([proposal as never]);
   assert(preserved);
   const scenarios: Array<[string, ReturnType<typeof pendingAction50>, string]> = [
-    ["proposta", pendingAction50("montar_lancamento", proposal), "cancelei esse lançamento"],
+    ["proposta", pendingAction50("montar_lancamento", proposal), "cancelei. Não lancei nada"],
     ["lote", pendingAction50("montar_lancamentos", {
       idempotencyKey: CLOSE_KEY,
       tripId: CLOSE_TRIP,
       tripLabel: "Osório → São Paulo",
       version: 1,
       items: [proposal, { ...proposal, idempotencyKey: CLOSE_PLANNED }],
-    }), "cancelei esse lote"],
+    }), "cancelei esses lançamentos"],
     ["abrir com preservado", pendingAction50("gerir_viagem", {
       name: "abrir_viagem",
       idempotencyKey: CLOSE_KEY,
@@ -9735,7 +9736,7 @@ Deno.test("5.0 texto puro limpa proposta, lote, habilidade e preservado sem mode
     }), "Não fechei viagem"],
     ["preservado", pendingAction50("lancamento_preservado", {
       preservedLaunch: preserved,
-    }), "descartei o lançamento guardado"],
+    }), "descartei. Não lancei nada"],
   ];
   for (const [name, pending, expected] of scenarios) {
     const { response, body, calls } = await chat50("deixa pra lá", pending);
@@ -9766,7 +9767,7 @@ Deno.test("5.0 texto puro limpa proposta, lote, habilidade e preservado sem mode
 
 Deno.test("5.0 texto puro encerra coleta, escolhas e pergunta estruturada", async () => {
   const scenarios: Array<[string, string, string]> = [
-    ["coleta", "Bora lançar essa despesa. Quanto foi?", "cancelei esse lançamento"],
+    ["coleta", "Bora lançar essa despesa. Quanto foi?", "cancelei. Não lancei nada"],
     [
       "caminhão",
       "Qual caminhão vai nessa viagem?\n1) Scania R450 2021\n2) Volvo FH 2020\nMe fala o número ou o nome dele.",
@@ -9780,7 +9781,7 @@ Deno.test("5.0 texto puro encerra coleta, escolhas e pergunta estruturada", asyn
     [
       "estruturada",
       "Anotado o valor de R$ 45,00. Foi gasto com o quê? Pedágio, comida, hotel, manutenção...?",
-      "cancelei esse lançamento",
+      "cancelei. Não lancei nada",
     ],
   ];
   for (const [name, question, expected] of scenarios) {

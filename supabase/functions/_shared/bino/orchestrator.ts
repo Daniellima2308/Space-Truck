@@ -437,7 +437,7 @@ export function parseStructuredIntent(
 
 export function buildOrchestratorPrompt(input: OrchestratorTurnInput): string {
   const channelRule = input.channel === "whatsapp"
-    ? "Canal WhatsApp: frases curtas, termos de estrada compreensíveis e sem siglas fechadas de rádio, salvo se o motorista usar primeiro. Botões de confirmação são mostrados pelo sistema quando houver escrita."
+    ? "Canal WhatsApp: conversa leve de amigo caminhoneiro, frases curtas e termos de estrada compreensíveis, sem siglas fechadas de rádio salvo se o motorista usar primeiro. Não narre processo interno nem repita dados que o cartão já mostra. Botões de confirmação são mostrados pelo sistema quando houver escrita."
     : "Canal aplicativo: o cartão de confirmação é mostrado pelo sistema quando houver escrita.";
   return [
     formatLiveContext(input.context, input.now ?? new Date()),
@@ -521,7 +521,7 @@ export async function runOrchestratorTurn(
   if (!model.ok || !model.text?.trim()) {
     return {
       ok: false,
-      reason: model.reason ?? "Estou indisponível no momento. Tente de novo em alguns minutos.",
+      reason: model.reason ?? "Dei uma travada aqui. Tenta de novo daqui a pouco.",
       reasonCode: model.reasonCode ?? "ia_indisponivel",
       status: model.status ?? 503,
       allowance,
@@ -535,7 +535,7 @@ export async function runOrchestratorTurn(
   if (!parsed.reply) {
     return {
       ok: false,
-      reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+      reason: "Dei uma travada aqui. Tenta de novo daqui a pouco.",
       reasonCode: "ia_indisponivel",
       status: 503,
       allowance,
@@ -730,7 +730,7 @@ export async function runTechnicalTurn(
     return {
       ok: false,
       reason: model.reason ??
-        "Estou indisponível no momento. Tente de novo em alguns minutos.",
+        "Dei uma travada aqui. Tenta de novo daqui a pouco.",
       reasonCode: model.reasonCode ?? "ia_indisponivel",
       status: model.status ?? 503,
       allowance,
@@ -745,7 +745,7 @@ export async function runTechnicalTurn(
   if (!reply) {
     return {
       ok: false,
-      reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+      reason: "Dei uma travada aqui. Tenta de novo daqui a pouco.",
       reasonCode: "ia_indisponivel",
       status: 503,
       allowance,

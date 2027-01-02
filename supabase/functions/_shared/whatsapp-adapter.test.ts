@@ -14,6 +14,7 @@ import {
   canonicalTypedCardRoute,
   canonicalTypedCommand,
   canonicalUndoButtons,
+  canonicalWhatsAppCardBody,
   decodeCanonicalButtonId,
   deliverCanonicalPlan,
   formatWhatsAppText,
@@ -242,6 +243,30 @@ Deno.test("detalhes do lote e do fechamento listam tudo antes de confirmar", () 
   assert(close?.includes("452.300"));
   assert(close?.includes("Curitiba para São Paulo"));
   assertEquals(canonicalCardDetails({ reply: "oi" }), null);
+});
+
+
+Deno.test("cartão do WhatsApp mostra os dados uma vez, sem processo interno", () => {
+  const details = canonicalCardDetails({
+    proposal: {
+      kind: "abastecimento",
+      value: 1084.19,
+      station: "VALE REDE DE POSTOS LTDA",
+      liters: 181,
+      date: "2026-11-27",
+      tripLabel: "Viagem aberta desde 24/11",
+    },
+  });
+  assert(details);
+  const body = canonicalWhatsAppCardBody(
+    "Ó, li aqui: abastecimento · R$ 1.084,19 · 181 litros · posto VALE REDE DE POSTOS LTDA · 27/11/2026.\n\nConfere aí. Se tiver certo, confirma que eu lanço.",
+    details,
+  );
+  assertEquals(body.split("1.084,19").length - 1, 1);
+  assert(body.includes("Ó, montei pra você conferir:"));
+  assert(body.includes("Confere aí. Se tiver certo, confirma que eu lanço."));
+  assert(!body.includes("Confira os detalhes"));
+  assert(!body.includes("temporário"));
 });
 
 Deno.test("mensagem longa divide sem descartar trecho", () => {

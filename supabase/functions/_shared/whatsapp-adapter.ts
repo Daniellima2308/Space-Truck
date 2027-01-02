@@ -276,10 +276,10 @@ export function canonicalMediaBody(input: {
 }
 
 export const CANONICAL_MEDIA_FAILURE_NOTICE =
-  "Não consegui baixar essa mídia com segurança, então nada foi salvo. Envie de novo ou digite o lançamento que eu monto a proposta para você confirmar.";
+  "Não consegui abrir essa mídia agora, então não lancei nada. Manda de novo ou me fala por texto que eu monto pra você.";
 
 export const CANONICAL_UNSUPPORTED_MEDIA_NOTICE =
-  "Por aqui eu leio texto, áudio e foto. Esse tipo de arquivo eu ainda não consigo abrir, então nada foi salvo. Envie o lançamento por texto, áudio ou foto do comprovante.";
+  "Esse tipo de arquivo eu ainda não abro por aqui, então não lancei nada. Manda por texto, áudio ou foto do comprovante.";
 
 /**
  * Aviso legal de mídia (mesmo texto do aplicativo, legal v1.2):
@@ -289,7 +289,7 @@ export const CANONICAL_UNSUPPORTED_MEDIA_NOTICE =
  * pessoa envia o áudio ou a foto de novo.
  */
 export const CANONICAL_MEDIA_CONSENT_NOTICE =
-  "Antes de mandar foto ou áudio para o Bino: o arquivo vai como você enviou para nossa IA ler e montar o lançamento, e você sempre confere antes de salvar. Evite mandar fotos de documentos pessoais (RG, CNH ou cartão) que não precisem estar no lançamento. Toque em Entendi, continuar e envie a mídia de novo. Nada foi salvo ainda.";
+  "Space Truck: pra eu ler sua foto ou áudio, o arquivo vai do jeito que você enviou. Você confere tudo antes de salvar. Evita mandar RG, CNH ou cartão, tá? Toca em Entendi, continuar e manda de novo.";
 
 /** Resposta digitada equivalente ao botão, para quando a Meta
  * recusa o botão e o fallback pede a frase por texto. */
@@ -393,7 +393,7 @@ export function canonicalCardDetails(
     const line = canonicalProposalLine(proposal);
     if (!line) return null;
     const trip = cleanField(proposal.tripLabel, 120);
-    return `Confira os detalhes:\n- ${line}${trip ? `\n- Viagem: ${trip}` : ""}`;
+    return `- ${line}${trip ? `\n- Viagem: ${trip}` : ""}`;
   }
   const batch = asRecord(payload.batchProposal);
   if (batch && Array.isArray(batch.items)) {
@@ -412,7 +412,7 @@ export function canonicalCardDetails(
         : 0);
     }, 0);
     return [
-      `Confira os detalhes dos ${lines.length} lançamentos:`,
+      `Ó, montei ${lines.length} lançamentos pra você conferir:`,
       ...lines.map((line, index) => `${index + 1}. ${line}`),
       ...(total > 0 ? [`Total: ${moneyField(total)}`] : []),
       ...(trip ? [`Viagem: ${trip}`] : []),
@@ -422,11 +422,11 @@ export function canonicalCardDetails(
   if (skill?.name === "abrir_viagem") {
     const vehicle = cleanField(skill.vehicleLabel, 120);
     return vehicle
-      ? `Confira os detalhes:\n- Abrir viagem no caminhão ${vehicle}`
+      ? `- Abrir viagem no caminhão ${vehicle}`
       : null;
   }
   if (skill?.name === "fechar_viagem") {
-    const lines = ["Confira os detalhes do fechamento:"];
+    const lines = ["Ó, montei o fechamento pra você conferir:"];
     const trip = cleanField(skill.tripLabel, 120);
     if (trip) lines.push(`- Viagem: ${trip}`);
     const vehicle = cleanField(skill.vehicleLabel, 120);
@@ -450,6 +450,35 @@ export function canonicalCardDetails(
     return lines.length > 1 ? lines.join("\n") : null;
   }
   return null;
+}
+
+
+/**
+ * Corpo do cartão no WhatsApp sem repetir a leitura do núcleo:
+ * os dados aparecem uma vez, o Bino pede a conferência em uma
+ * frase leve e só aviso que muda a decisão continua no texto.
+ */
+export function canonicalWhatsAppCardBody(
+  reply: string,
+  details: string,
+): string {
+  const warnings = [
+    "Só a foto não ficou guardada, tá? O lançamento segue normal.",
+    "Aquele lançamento segue comigo. Depois que a viagem abrir, eu te mostro ele de novo pra confirmar.",
+  ].filter((warning) => reply.includes(warning));
+  const held = reply.match(
+    /Segurei (?:esse lançamento|esses \d+ lançamentos) aqui pra você\./,
+  )?.[0];
+  const intro = details.startsWith("-")
+    ? "Ó, montei pra você conferir:"
+    : "";
+  return [
+    intro,
+    details,
+    held ?? "",
+    "Confere aí. Se tiver certo, confirma que eu lanço.",
+    ...warnings,
+  ].filter(Boolean).join("\n\n");
 }
 
 /**
