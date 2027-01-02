@@ -88,6 +88,14 @@ describe("AppProvider: isolamento entre contas", () => {
     await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(
       "Error fetching data:", expect.any(Error),
     ));
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: { request: () => Promise.reject(new Error("lock falhou")) },
+    });
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(
+      "Falha na sincronização offline", expect.any(Error),
+    ));
     errorSpy.mockRestore();
   });
 

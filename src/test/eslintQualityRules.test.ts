@@ -71,6 +71,9 @@ describe("quality/no-direct-console", () => {
     expect(lint("const { error } = console; error('x');", "src/a.ts", consoleRule)).toHaveLength(1);
     expect(lint("const logError = console.error; logError('x');", "src/a.ts", consoleRule)).toHaveLength(2);
     expect(lint("let c; c = globalThis.console; c.warn('x');", "src/a.ts", consoleRule)).toHaveLength(1);
+    expect(
+      lint("const c = console; function check(c: { error(): void }) { c.error(); }", "src/a.ts", consoleRule),
+    ).toHaveLength(0);
   });
 
   it("isenta ajudante em src/test", () => {
