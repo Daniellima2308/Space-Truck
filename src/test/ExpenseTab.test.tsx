@@ -24,6 +24,31 @@ const tripBase: Trip = {
 };
 
 describe("ExpenseTab", () => {
+  it.each([
+    [new Date(2026, 11, 31, 22, 30), "2026-12-31"],
+    [new Date(2027, 0, 1, 0, 5), "2027-01-01"],
+    [new Date(2028, 1, 29, 23, 45), "2028-02-29"],
+  ] as const)("sugere a data local em %s", (now, expected) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(now);
+      render(
+        <ExpenseTab
+          trip={tripBase}
+          isOpen
+          showForm
+          setShowForm={vi.fn()}
+          addExpense={vi.fn()}
+          updateExpense={vi.fn().mockResolvedValue(undefined)}
+          deleteExpense={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+      expect(screen.getByLabelText("Data da despesa")).toHaveValue(expected);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("salva despesa nova com fallback de descrição da categoria", async () => {
     const addExpense = vi.fn().mockResolvedValue(undefined);
     render(
@@ -40,6 +65,7 @@ describe("ExpenseTab", () => {
 
     fireEvent.change(screen.getByLabelText("Categoria da despesa"), { target: { value: "pedagio" } });
     fireEvent.change(screen.getByPlaceholderText("Valor (R$)"), { target: { value: "12345" } });
+    fireEvent.change(screen.getByLabelText("Data da despesa"), { target: { value: "2026-11-30" } });
     fireEvent.click(screen.getByText("mock-receipt-expense"));
     fireEvent.click(screen.getByRole("button", { name: "Salvar despesa" }));
 
@@ -50,6 +76,7 @@ describe("ExpenseTab", () => {
           category: "pedagio",
           description: "Pedágio",
           value: 123.45,
+          date: "2026-11-30",
           receiptUrl: "https://recibo-despesa",
         }),
       );
@@ -124,6 +151,7 @@ describe("ExpenseTab - ações offline pendentes", () => {
     const update = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
     render(<ExpenseTab trip={trip} isOpen showForm={false} setShowForm={vi.fn()} addExpense={vi.fn()} updateExpense={update} deleteExpense={vi.fn()}/>);
     fireEvent.click(screen.getByRole("button",{name:"Editar despesa"}));
+    expect(screen.getByLabelText("Data da despesa")).toHaveValue(expense.date);
     const form = screen.getByRole("button",{name:"Atualizar despesa"}).closest("form")!;
     fireEvent.submit(form);
     fireEvent.submit(form);
