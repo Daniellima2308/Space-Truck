@@ -741,6 +741,41 @@ describe("AppContext route cache flows", () => {
     unmount();
   });
 
+  it("registra falha de recálculo do frete salvo e do veículo na sincronização", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    dbState.vehicles = [{ id: "vehicle-1", user_id: "user-1", current_km: 50 }];
+    dbState.freights[0].status = "in_progress";
+    offlineState.failOdometerUpdate = true;
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (key, value) {
+      if (String(key).includes("offline-recalc")) throw new Error("storage cheio");
+      return setItem.call(this, key, value);
+    });
+    sharedMocks.getRouteDistanceDiagnosticWithCacheMock.mockResolvedValue({
+      distanceKm: 320, reason: null, source: "provider",
+    });
+    const { app, unmount } = await renderApp();
+    await act(async () => {
+      await app.addFreight("trip-1", {
+        origin: "Curitiba", destination: "Joinville", kmInitial: 120,
+        grossValue: 2400, commissionPercent: 10, amountReceived: 0,
+      });
+    });
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Falha ao registrar recálculo do frete já salvo.", expect.any(Error),
+    );
+    unmount();
+    vi.restoreAllMocks();
+
+    const syncErrorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    saveOfflineRecalculation("user-1", "vehicle-recalc", "trip-1");
+    await syncOfflineQueue("user-1", () => false);
+    expect(syncErrorSpy).toHaveBeenCalledWith(
+      "Falha no recálculo do veículo após sincronização offline", expect.anything(),
+    );
+    syncErrorSpy.mockRestore();
+  });
+
   it("retoma inclusão de abastecimento já persistida sem duplicar a linha", async () => {
     offlineState.online = false;
     dbState.fuelings = [{
