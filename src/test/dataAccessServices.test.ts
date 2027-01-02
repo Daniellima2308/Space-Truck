@@ -17,8 +17,9 @@ import {
   getProfileSummary,
   getStationMappingEnabled,
   markTutorialSeen,
+  disableStationMapping,
+  enableStationMapping,
   setPersonalExpensesEnabled,
-  setStationMappingEnabled,
   updateDisplayName,
   updatePhone,
   uploadAvatar,
@@ -153,7 +154,7 @@ describe("profileService", () => {
   });
 
   it("ligar mapeamento grava o opt-in e desligar revoga pela RPC", async () => {
-    await setStationMappingEnabled("user-1", true);
+    await enableStationMapping("user-1");
     expect(mocks.calls).toEqual([
       { op: "from", args: ["profiles"] },
       { op: "update", args: [{ station_mapping_enabled: true }] },
@@ -161,7 +162,7 @@ describe("profileService", () => {
     ]);
 
     mocks.calls.length = 0;
-    await setStationMappingEnabled("user-1", false);
+    await disableStationMapping();
     expect(mocks.calls).toEqual([{ op: "rpc", args: ["bino_revoke_station_sharing"] }]);
 
     await deleteStationLocations();

@@ -48,13 +48,15 @@ export function getStationMappingEnabled(userId: string) {
  * no servidor: interrompe os próximos registros e tira os anteriores
  * da base de postos.
  */
-export function setStationMappingEnabled(userId: string, enabled: boolean) {
-  return enabled
-    ? supabase
-        .from("profiles")
-        .update({ station_mapping_enabled: true })
-        .eq("user_id", userId)
-    : supabase.rpc("bino_revoke_station_sharing");
+export function enableStationMapping(userId: string) {
+  return supabase
+    .from("profiles")
+    .update({ station_mapping_enabled: true })
+    .eq("user_id", userId);
+}
+
+export function disableStationMapping() {
+  return supabase.rpc("bino_revoke_station_sharing");
 }
 
 export function deleteStationLocations() {

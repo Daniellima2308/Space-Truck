@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
   getStationMappingEnabled: vi.fn(async () => ({
     data: { station_mapping_enabled: false },
   })),
-  setStationMappingEnabled: vi.fn(async () => ({ error: null })),
+  enableStationMapping: vi.fn(async () => ({ error: null })),
+  disableStationMapping: vi.fn(async () => ({ error: null })),
   deleteStationLocations: vi.fn(async () => ({ error: null })),
   addMuralLike: vi.fn(async () => ({ error: null })),
   removeMuralLike: vi.fn(async () => ({ error: null })),
@@ -58,7 +59,8 @@ vi.mock("@/features/profile/profileService", () => ({
   uploadAvatar: mocks.uploadAvatar,
   getProfileSettings: mocks.getProfileSettings,
   getStationMappingEnabled: mocks.getStationMappingEnabled,
-  setStationMappingEnabled: mocks.setStationMappingEnabled,
+  enableStationMapping: mocks.enableStationMapping,
+  disableStationMapping: mocks.disableStationMapping,
   deleteStationLocations: mocks.deleteStationLocations,
 }));
 vi.mock("@/lib/space-px/mural", () => ({

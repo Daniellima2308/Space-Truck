@@ -5,9 +5,10 @@ import { useAuth } from "@/context/auth-context";
 import { updatePassword } from "@/features/auth/authService";
 import {
   deleteStationLocations,
+  disableStationMapping,
+  enableStationMapping,
   getProfileSettings,
   getStationMappingEnabled,
-  setStationMappingEnabled,
 } from "@/features/profile/profileService";
 import { SupportModal } from "@/components/SupportModals";
 import { toast } from "@/hooks/use-toast";
@@ -37,12 +38,12 @@ export default function MorePage() {
 
   useEffect(() => {
     if (!user) return;
-    getProfileSettings(user.id).then(({ data }) => {
+    void getProfileSettings(user.id).then(({ data }) => {
       if (data) {
         setProfile((current) => ({ ...current, ...data }));
       }
     });
-    getStationMappingEnabled(user.id).then(({ data }) => {
+    void getStationMappingEnabled(user.id).then(({ data }) => {
       if (data) {
         setProfile((current) => ({
           ...current,
@@ -60,7 +61,9 @@ export default function MorePage() {
     setProfile((current) => ({ ...current, station_mapping_enabled: enabled }));
     let error: unknown = null;
     try {
-      const result = await setStationMappingEnabled(user.id, enabled);
+      const result = enabled
+        ? await enableStationMapping(user.id)
+        : await disableStationMapping();
       error = result.error;
     } catch (caught) {
       error = caught;
