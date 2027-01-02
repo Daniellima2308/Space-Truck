@@ -7,6 +7,7 @@ import {
   urgentAlerts,
   type RoadAlert,
 } from "@/lib/space-px/alerts-data";
+import { SpacePXLoading } from "./SpacePXLoading";
 import { useAuth } from "@/context/auth-context";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { toast } from "@/hooks/use-toast";
@@ -404,9 +405,7 @@ const SpacePXHomePage = () => {
       </div>
 
       {loading ? (
-        <p className="px-4 py-10 text-center text-sm text-muted-foreground">
-          Carregando o feed…
-        </p>
+        <SpacePXLoading list="feed" />
       ) : loadError ? (
         <div className="px-4 py-10 text-center">
           <p className="text-sm text-muted-foreground">
@@ -436,7 +435,7 @@ const SpacePXHomePage = () => {
           next="Os posts aparecem do mais novo para o mais velho."
         />
       ) : (
-        <ul className="mx-4 mt-4 space-y-3">
+        <ul className="mx-4 mt-4 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150">
           {posts.map((post) => (
             <li key={post.id} className="rounded-2xl border border-border bg-card p-4">
               <div className="flex items-start justify-between gap-3">
@@ -506,13 +505,13 @@ const SpacePXHomePage = () => {
               {openCommentsId === post.id && (
                 <div className="mt-4 border-t border-border pt-3">
                   {commentsLoading ? (
-                    <p className="text-sm text-muted-foreground">Carregando comentários…</p>
+                    <SpacePXLoading list="comments" />
                   ) : comments.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                       Nenhum comentário ainda. Puxa a conversa.
                     </p>
                   ) : (
-                    <ul className="space-y-3">
+                    <ul className="space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150">
                       {comments.map((comment) => (
                         <li key={comment.id}>
                           <p className="text-sm font-bold">

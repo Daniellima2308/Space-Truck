@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SpacePXLoading } from "./SpacePXLoading";
 import { useAuth } from "@/context/auth-context";
 import { ConnectionIndicator } from "@/components/ConnectionIndicator";
 import { toast } from "@/hooks/use-toast";
@@ -525,10 +526,7 @@ const SpacePXCommunitiesPage = () => {
         </div>
 
         {loading ? (
-          <div className="text-center py-12 text-muted-foreground" role="status">
-            <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-            <p className="text-sm">Carregando comunidades...</p>
-          </div>
+          <SpacePXLoading list="communities" />
         ) : loadError ? (
           <div className="text-center py-12 text-muted-foreground">
             <FontAwesomeIcon
@@ -576,7 +574,7 @@ const SpacePXCommunitiesPage = () => {
                 <h2 className="text-xs font-semibold text-muted-foreground uppercase tracking-widest mb-3">
                   Comunidades que você segue
                 </h2>
-                <div className="space-y-2">
+                <div className="space-y-2 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150">
                   {followedVisible.map(communityCard)}
                 </div>
               </section>
@@ -592,7 +590,7 @@ const SpacePXCommunitiesPage = () => {
                     ? "Outras comunidades"
                     : "Todas as comunidades"}
                 </h2>
-                <div className="space-y-2">{otherVisible.map(communityCard)}</div>
+                <div className="space-y-2 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-150">{otherVisible.map(communityCard)}</div>
               </section>
             )}
           </>

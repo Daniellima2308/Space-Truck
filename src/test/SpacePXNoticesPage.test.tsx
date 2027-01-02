@@ -38,6 +38,7 @@ describe("SpacePXNoticesPage", () => {
 
   it("lista aviso, confirma e apaga o próprio", async () => {
     render(<SpacePXNoticesPage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando os avisos…");
     expect(await screen.findByText(/BR-101/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Ainda tá lá/ }));
     await waitFor(() => expect(setAlertVerdict).toHaveBeenCalled());

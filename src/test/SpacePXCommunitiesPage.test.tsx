@@ -345,7 +345,8 @@ describe("SpacePXCommunitiesPage — Fase 3 (Comunidades)", () => {
     seedFollow("user-3", avisos.id as string);
 
     render(<SpacePXCommunitiesPage />);
-    expect(screen.getByText("Carregando comunidades...")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando comunidades...");
+    expect(screen.getByRole("status").querySelector('[aria-hidden="true"]')).not.toBeNull();
 
     expect(await screen.findByText("Avisos")).toBeInTheDocument();
     expect(screen.getByText("Manutenção")).toBeInTheDocument();

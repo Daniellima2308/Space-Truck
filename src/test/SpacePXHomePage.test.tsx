@@ -83,7 +83,9 @@ beforeEach(() => {
 describe("Space PX — feed (Fase 4)", () => {
   it("mostra post com botão inteligente Útil e reage", async () => {
     render(<SpacePXHomePage />);
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando o feed…");
     expect(await screen.findByText("Posto bom no km 10")).toBeInTheDocument();
+    expect(screen.queryByText("Carregando o feed…")).not.toBeInTheDocument();
     expect(screen.getByText(/Beicinho/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Útil · 2/ }));
@@ -120,7 +122,9 @@ describe("Space PX — feed (Fase 4)", () => {
     await screen.findByText("Posto bom no km 10");
 
     fireEvent.click(screen.getByRole("button", { name: /Comentários · 0/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando comentários…");
     expect(await screen.findByText(/Nenhum comentário ainda/)).toBeInTheDocument();
+    expect(screen.queryByText("Carregando comentários…")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Escrever comentário"), {
       target: { value: "Boa dica" },
