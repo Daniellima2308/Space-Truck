@@ -106,6 +106,13 @@ Nenhum passo de produção foi executado: não houve alteração de banco, bucke
 - **Riscos:** R-1 exige migration antes de publicar o cliente novo (sem fallback); R-2 permanece como lacuna de recuperação sem autoatendimento; R-3 corrigido; R-4 preflight passou, repetir antes de aplicar; R-5 recibos sem TTL. Risco adicional: workflow de migrations usa Supabase CLI `latest` e `db push --linked` sem `--yes`; CLI v3 exige `--yes` para mudanças hospedadas em CI e depreca `--linked`. Ajustar em mudança operacional separada antes de depender de deploy automático futuro.
 - **Próximo passo:** concluir revisão documental, atualizar o corpo da PR #263 e reavaliar os gates; preparar, mas não executar, o plano de migration. Não aplicar em produção, não fazer merge e não avançar para a fatia 3 sem autorização específica.
 
+## Registro para qualquer IA — teste exploratório mobile no lançamento
+
+- Quando o aplicativo estiver perto de lançar, com as telas estáveis, avaliar e rodar uma rodada pequena do [mobile-agent-testers](https://github.com/pierridotite/mobile-agent-testers): testadores de IA em celulares virtuais Android/iOS usando o aplicativo como usuário novo e relatando fluxo quebrado, botão escondido, fonte grande quebrando tela, tradução e acessibilidade, com prints. A ferramenta é gratuita e aberta (MIT) e aceita Capacitor; o custo é o modelo de IA, medido pelo projeto em cerca de US$ 0,14 a US$ 0,27 por celular testado, ou consumo da assinatura do modelo. Claude é o caminho original, mas modelos compatíveis também servem; a qualidade depende de o modelo ler bem os prints.
+- Personas obrigatórias do Space-Truck: caminhoneiro entrando pela primeira vez, fonte grande, celular simples de tela pequena e internet ruim/intermitente. Começar com 2 a 4 celulares para medir valor antes de escalar.
+- Usar somente conta de teste descartável e dados sintéticos. Nunca conta real, dado financeiro real, segredo ou produção com escrita livre.
+- Não substitui testes determinísticos de dinheiro, login, isolamento entre contas, offline e integridade: rodada de IA é exploratória, não bloqueante, e achado pode estar errado. Confirmar cada achado antes de virar correção ou teste permanente.
+
 ## Modelo de registro para qualquer agente
 
 Copie para a issue/PR correspondente:
