@@ -21,6 +21,8 @@ export interface StartFreightResult {
   activeFreightId?: string;
 }
 
+export type PersonalExpenseSaveResult = "saved" | "queued" | "invalid" | "unconfirmed";
+
 export interface AppContextType {
   data: AppData;
   pendingExpenseChanges?: readonly PendingExpenseChange[];
@@ -98,7 +100,7 @@ export interface AppContextType {
   addPersonalExpense: (
     tripId: string,
     e: Omit<PersonalExpense, "id" | "tripId">,
-  ) => Promise<void>;
+  ) => Promise<PersonalExpenseSaveResult>;
   updatePersonalExpense: (
     tripId: string,
     id: string,
@@ -106,7 +108,7 @@ export interface AppContextType {
   ) => Promise<void>;
   deletePersonalExpense: (tripId: string, id: string) => Promise<void>;
   clearHistory: () => Promise<void>;
-  refreshData: () => Promise<void>;
+  refreshData: (options?: { throwOnError?: boolean }) => Promise<void>;
   addMaintenanceService: (
     s: Omit<MaintenanceService, "id" | "createdAt">,
   ) => Promise<void>;

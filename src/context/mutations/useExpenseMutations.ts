@@ -1,3 +1,4 @@
+import type { PersonalExpenseSaveResult } from "@/context/app-context";
 import { persistReceipt } from "@/lib/receiptStorage";
 import { isExpenseChange, PendingExpenseChangeError } from "@/lib/pendingExpenseChanges";
 import { useCallback } from "react";
@@ -225,10 +226,10 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
   );
 
   const addPersonalExpense = useCallback(
-    async (tripId: string, e: Omit<PersonalExpense, "id" | "tripId">) => {
+    async (tripId: string, e: Omit<PersonalExpense, "id" | "tripId">): Promise<PersonalExpenseSaveResult> => {
       if (!user) throw new Error("Usuário não autenticado. Faça login novamente.");
 
-      if (!validateExpenseValue(e.value, "Valor do gasto pessoal")) return;
+      if (!validateExpenseValue(e.value, "Valor do gasto pessoal")) return "invalid";
       showWarnings(getNumericWarnings({ totalValue: e.value }));
 
       if (!isOnline()) {
@@ -243,7 +244,7 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
           },
         }, user?.id);
         showOfflineSaved("Gasto pessoal salvo");
-        return;
+        return "queued";
       }
 
       const { error: addPersonalExpenseError } = await supabase.from("personal_expenses").insert({
@@ -254,12 +255,11 @@ export function useExpenseMutations({ user, data, fetchData }: ExpenseMutationsP
         value: e.value,
         date: e.date,
       });
-      if (addPersonalExpenseError) {
-        showOperationalFailure("Não foi possível salvar o gasto pessoal");
-        return;
-      }
+      // O diário mantém o aviso e o acesso ao suporte junto do rascunho.
+      if (addPersonalExpenseError) return "unconfirmed";
       await fetchData();
       showActionSuccess("Gasto pessoal salvo");
+      return "saved";
     },
     [user, fetchData],
   );
