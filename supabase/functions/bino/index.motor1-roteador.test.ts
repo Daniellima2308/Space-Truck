@@ -132,7 +132,7 @@ Deno.test("motor1 web: dado vivo com kill-switch ligado busca, cita fonte do met
   assertEquals(response.status, 200);
   assert(String(body.reply).includes("Fontes: ANTT oficial (gov.br)"));
   const webCall = calls.find((call) =>
-    call.url.includes("generativelanguage") &&
+    new URL(call.url).hostname === "generativelanguage.googleapis.com" &&
     (call.body as { tools?: unknown }).tools
   );
   assert(webCall, "chamada com google_search");
@@ -304,7 +304,7 @@ Deno.test("5.0 texto puro limpa proposta, lote, habilidade e preservado sem mode
       `${name}: nenhum pendente novo`,
     );
     assert(
-      !calls.some((call) => call.url.includes("generativelanguage")),
+      !calls.some((call) => new URL(call.url).hostname === "generativelanguage.googleapis.com"),
       `${name}: sem modelo`,
     );
   }

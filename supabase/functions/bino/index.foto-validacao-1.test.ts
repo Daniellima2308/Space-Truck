@@ -267,7 +267,7 @@ Deno.test("foto: Gemini fora é imagem_indisponivel honesto, sem fallback de tex
       assertEquals(result.definitive, undefined);
       // Só o Gemini foi chamado: nenhuma reserva de texto inventa a análise.
       assertEquals(calls.length, 1);
-      assert(calls[0].url.includes("generativelanguage.googleapis.com"));
+      assert(new URL(calls[0].url).hostname === "generativelanguage.googleapis.com");
     }
   } finally {
     restoreEnv();

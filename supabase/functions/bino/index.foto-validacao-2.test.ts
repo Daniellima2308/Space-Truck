@@ -186,7 +186,7 @@ Deno.test("foto handler: resposta no formato do chat, sem ecoar imagem, legenda 
     assert(!reply.includes("tô aqui"));
     // A legenda chegou ao Gemini já sanitizada.
     const geminiCall = calls.find((call) =>
-      call.url.includes("generativelanguage.googleapis.com")
+      new URL(call.url).hostname === "generativelanguage.googleapis.com"
     );
     assert(geminiCall !== undefined);
     const promptText = JSON.stringify(geminiCall.body);
@@ -239,7 +239,7 @@ Deno.test("foto handler: legenda de lançamento gera proposta e dados reais entr
     assertEquals(body.proposal?.value, 85);
     assertEquals(body.proposal?.category, "alimentacao");
     const geminiCall = calls.find((call) =>
-      call.url.includes("generativelanguage.googleapis.com")
+      new URL(call.url).hostname === "generativelanguage.googleapis.com"
     );
     assert(geminiCall !== undefined);
     const promptText = JSON.stringify(geminiCall.body);

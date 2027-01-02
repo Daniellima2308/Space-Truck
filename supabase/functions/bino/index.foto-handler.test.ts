@@ -171,7 +171,7 @@ Deno.test("regressão handler: texto e áudio continuam respondendo como antes",
     assertEquals(typeof corpoAudio.reply, "string");
     // Texto: 1 chamada. Áudio: transcrição + resposta + voz falada.
     const geminiCalls = calls.filter((call) =>
-      call.url.includes("generativelanguage.googleapis.com")
+      new URL(call.url).hostname === "generativelanguage.googleapis.com"
     );
     assertEquals(geminiCalls.length, 3);
   } finally {
@@ -211,7 +211,7 @@ Deno.test("foto handler: legenda incompleta analisa a foto e anexa a pergunta da
     );
     assertEquals(body.proposal, undefined);
     const geminiCalls = calls.filter((call) =>
-      call.url.includes("generativelanguage.googleapis.com")
+      new URL(call.url).hostname === "generativelanguage.googleapis.com"
     );
     assertEquals(geminiCalls.length, 1);
 

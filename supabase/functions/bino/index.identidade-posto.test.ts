@@ -213,7 +213,7 @@ Deno.test("motor1: dúvida técnica responde pela biblioteca, sem contexto finan
     assertEquals(body.proposal, undefined);
     // Prompt técnico sem contexto financeiro e com a ficha.
     const geminiCall = calls.find((call) =>
-      call.url.includes("generativelanguage")
+      new URL(call.url).hostname === "generativelanguage.googleapis.com"
     );
     const promptText = JSON.stringify(geminiCall?.body ?? {});
     assert(promptText.includes("arla-32"));
