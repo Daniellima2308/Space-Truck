@@ -7,6 +7,7 @@ import {
   canonicalCardButtons,
   canonicalCardDetails,
   canonicalCardFromPayload,
+  canonicalMediaBody,
   canonicalMessageChunks,
   canonicalReprocessTripIds,
   canonicalStoredResultAllowed,
@@ -20,6 +21,7 @@ import {
   canonicalWhatsAppEntry,
   legacyHandoffFinishesExisting,
   isCanonicalWhatsAppConfirmed,
+  isMediaConsentText,
 } from "./whatsapp-adapter.ts";
 
 const KEY = "11111111-2222-4333-8444-555555555555";
@@ -37,10 +39,45 @@ Deno.test("Command vinculado entra no núcleo sem lista de ambiente", () => {
   assert(!canonicalWhatsAppEntry({ ...base, wantsHuman: true, text: "atendimento" }));
   assert(!canonicalWhatsAppEntry({ ...base, wantsSupport: true, text: "qual o preço?" }));
   assert(!canonicalWhatsAppEntry({ ...base, text: " bino " }));
+  // Legenda de foto "bino" é mídia, não retorno digitado: entra
+  // no núcleo em vez de cair no legado.
+  assert(canonicalWhatsAppEntry({ ...base, text: "bino", type: "image" }));
+  assert(canonicalWhatsAppEntry({ ...base, text: "bino", type: "audio" }));
   // Transição: pendência legada válida e desfazer legado drenam
   // no fluxo antigo; sem estado legado, tudo é canônico.
   assert(!canonicalWhatsAppEntry({ ...base, text: "confirmar", legacyHandoff: true }));
   assert(canonicalWhatsAppEntry({ ...base, text: "confirmar", legacyHandoff: false }));
+});
+
+Deno.test("áudio e foto viram contrato do núcleo sem GPS nem histórico", () => {
+  assertEquals(
+    canonicalMediaBody({
+      kind: "audio",
+      media: { data: "abc", mimeType: "audio/ogg" },
+      caption: "ignora",
+    }),
+    { role: "chat", history: [], audio: { data: "abc", mimeType: "audio/ogg" } },
+  );
+  assertEquals(
+    canonicalMediaBody({
+      kind: "image",
+      media: { data: "xyz", mimeType: "image/jpeg" },
+      caption: "  comprovante do diesel  ",
+    }),
+    {
+      role: "chat",
+      history: [],
+      image: { data: "xyz", mimeType: "image/jpeg" },
+      message: "comprovante do diesel",
+    },
+  );
+  const noCaption = canonicalMediaBody({
+    kind: "image",
+    media: { data: "xyz", mimeType: "image/jpeg" },
+    caption: "   ",
+  });
+  assert(!("message" in noCaption));
+  assert(!JSON.stringify(noCaption).includes("stationLocation"));
 });
 
 Deno.test("drenagem legada só termina trabalho existente", () => {
@@ -405,4 +442,11 @@ Deno.test("entrega retoma do progresso e para em falha de envio", async () => {
     Error,
     "whatsapp_send_failed",
   );
+});
+
+Deno.test("frase digitada de consentimento só casa a frase exata", () => {
+  assert(isMediaConsentText("Entendi, continuar"));
+  assert(isMediaConsentText("  entendi,   continuar "));
+  assertEquals(isMediaConsentText("entendi"), false);
+  assertEquals(isMediaConsentText("continuar"), false);
 });

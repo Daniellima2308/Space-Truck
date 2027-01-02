@@ -69,6 +69,8 @@ export function canonicalWhatsAppEntry(input: {
   wantsHuman: boolean;
   wantsSupport: boolean;
   text: string;
+  /** Tipo da mensagem: legenda de mídia nunca é retorno "bino". */
+  type?: string;
   /**
    * Transição segura: proposta/coleta legada ainda válida, ou
    * DESFAZER do último lançamento legado dentro de 24 horas,
@@ -78,9 +80,10 @@ export function canonicalWhatsAppEntry(input: {
    */
   legacyHandoff?: boolean;
 }): boolean {
+  const typedBinoReturn = (input.type ?? "text") === "text" &&
+    input.text.trim().toLowerCase() === "bino";
   return input.linkedCommand && !input.wantsHuman &&
-    !input.wantsSupport && !input.legacyHandoff &&
-    input.text.trim().toLowerCase() !== "bino";
+    !input.wantsSupport && !input.legacyHandoff && !typedBinoReturn;
 }
 
 /**
@@ -249,12 +252,56 @@ export function decodeCanonicalButtonId(
 }
 
 /**
- * Texto público do adaptador quando a mídia chega de quem já
- * está na lista fechada: nesta fatia mídia não baixa, não passa
- * por IA e não cai no legado. O aviso é honesto e curto.
+ * Mídia do Command vinculado entra no mesmo núcleo do aplicativo:
+ * o adaptador só traduz o arquivo baixado da Meta para o contrato
+ * canônico. Transcrição, leitura do comprovante, teto de mídia,
+ * anexo privado, CNPJ sem GPS e proposta continuam sendo do
+ * núcleo, sem regra paralela no webhook.
  */
-export const CANONICAL_MEDIA_NOTICE =
-  "Recebi sua mídia. Nesta etapa eu ainda não leio áudio nem foto por aqui, então nada foi salvo. Envie o lançamento por texto que eu monto a proposta para você confirmar.";
+export function canonicalMediaBody(input: {
+  kind: "audio" | "image";
+  media: { data: string; mimeType: string };
+  caption?: string;
+}): Record<string, unknown> {
+  if (input.kind === "audio") {
+    return { role: "chat", history: [], audio: input.media };
+  }
+  const caption = (input.caption ?? "").trim().slice(0, 4000);
+  return {
+    role: "chat",
+    history: [],
+    image: input.media,
+    ...(caption ? { message: caption } : {}),
+  };
+}
+
+export const CANONICAL_MEDIA_FAILURE_NOTICE =
+  "Não consegui baixar essa mídia com segurança, então nada foi salvo. Envie de novo ou digite o lançamento que eu monto a proposta para você confirmar.";
+
+export const CANONICAL_UNSUPPORTED_MEDIA_NOTICE =
+  "Por aqui eu leio texto, áudio e foto. Esse tipo de arquivo eu ainda não consigo abrir, então nada foi salvo. Envie o lançamento por texto, áudio ou foto do comprovante.";
+
+/**
+ * Aviso legal de mídia (mesmo texto do aplicativo, legal v1.2):
+ * o arquivo bruto vai para a IA ler antes de qualquer limpeza.
+ * No WhatsApp o consentimento é explícito e fica registrado;
+ * sem ele a mídia nem baixa. Depois de tocar em continuar, a
+ * pessoa envia o áudio ou a foto de novo.
+ */
+export const CANONICAL_MEDIA_CONSENT_NOTICE =
+  "Antes de mandar foto ou áudio para o Bino: o arquivo vai como você enviou para nossa IA ler e montar o lançamento, e você sempre confere antes de salvar. Evite mandar fotos de documentos pessoais (RG, CNH ou cartão) que não precisem estar no lançamento. Toque em Entendi, continuar e envie a mídia de novo. Nada foi salvo ainda.";
+
+/** Resposta digitada equivalente ao botão, para quando a Meta
+ * recusa o botão e o fallback pede a frase por texto. */
+export function isMediaConsentText(text: string): boolean {
+  return text.trim().toLowerCase().replace(/\s+/g, " ") ===
+    "entendi, continuar";
+}
+
+export const CANONICAL_MEDIA_CONSENT_BUTTON: WhatsAppButton = {
+  id: "media_consent",
+  title: "Entendi, continuar",
+};
 
 // ---------------------------------------------------------------------------
 // Detalhes do cartão, divisão de mensagem longa e comando digitado.

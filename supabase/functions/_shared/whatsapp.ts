@@ -14,7 +14,7 @@ export interface WhatsAppInbound {
   /** Botão antigo sem identidade nunca age como texto digitado. */
   source?: "text" | "button" | "media";
   buttonId?: string;
-  mediaId?: string; mediaMimeType?: string;
+  mediaId?: string; mediaMimeType?: string; mediaSha256?: string;
   /** Epoch em segundos da Meta, para a janela de 24h. */
   timestampSec?: number;
 }
@@ -83,6 +83,29 @@ export function isCancel(text: string): boolean {
     normalizeText(text) === "nao";
 }
 export function isUndo(text: string): boolean { return /^(desfazer|desfaz|apaga o ultimo|remove o ultimo)$/.test(normalizeText(text)); }
+/**
+ * Hash SHA-256 como a Meta entrega: base64 padrão de 32 bytes.
+ * Hex de 64 caracteres também é aceito por compatibilidade.
+ * Qualquer outro formato vira undefined e nunca é comparado.
+ */
+export function normalizeMetaSha256(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (/^[0-9a-f]{64}$/i.test(trimmed)) return trimmed.toLowerCase();
+  if (/^[A-Za-z0-9+/]{43}=$/.test(trimmed)) {
+    try {
+      const raw = atob(trimmed);
+      if (raw.length !== 32) return undefined;
+      return [...raw]
+        .map((char) => char.charCodeAt(0).toString(16).padStart(2, "0"))
+        .join("");
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
 export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
   const out: WhatsAppInbound[] = [];
   const entries = (payload as {entry?: unknown[]})?.entry ?? [];
@@ -99,7 +122,7 @@ export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
         const interactive = m.interactive as {button_reply?: {title?: unknown; id?: unknown}; list_reply?: {title?: unknown; id?: unknown}} | undefined;
         const type = String(m.type ?? "unknown");
         const media = (type === "audio" || type === "image")
-          ? m[type] as { id?: unknown; mime_type?: unknown; caption?: unknown } | undefined
+          ? m[type] as { id?: unknown; mime_type?: unknown; caption?: unknown; sha256?: unknown } | undefined
           : undefined;
         const buttonIdRaw = button?.payload ?? interactive?.button_reply?.id ??
           interactive?.list_reply?.id;
@@ -122,6 +145,7 @@ export function parseMetaWebhook(payload: unknown): WhatsAppInbound[] {
             : {}),
           mediaId: typeof media?.id === "string" ? media.id : undefined,
           mediaMimeType: typeof media?.mime_type === "string" ? media.mime_type : undefined,
+          mediaSha256: normalizeMetaSha256(media?.sha256),
         });
       }
     }

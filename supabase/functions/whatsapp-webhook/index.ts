@@ -4,8 +4,9 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
-import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,MAX_WHATSAPP_MEDIA_BYTES,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,validateMediaMeta,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
+import { CANONICAL_MEDIA_CONSENT_BUTTON,CANONICAL_MEDIA_CONSENT_NOTICE,CANONICAL_MEDIA_FAILURE_NOTICE,CANONICAL_UNSUPPORTED_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMediaBody,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,isMediaConsentText,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { downloadWhatsAppMedia } from "../_shared/whatsapp-media.ts";
+import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
 // WhatsApp oficial, um número, dois modos. Desligado por padrão:
 // WHATSAPP_ROBOT_ENABLED=true só depois de número/token/templates
@@ -30,36 +31,11 @@ async function sendButtons(to:string,body:string,buttons:WhatsAppButton[],hasCar
   const labels=buttons.map(b=>b.title.toUpperCase());
   return send(to,body+"\n\nResponda: "+labels.join(" ou ")+".",hasCard);
 }
-const MAX_MEDIA_BYTES=MAX_WHATSAPP_MEDIA_BYTES;
-async function downloadMedia(mediaId:string,kind:"audio"|"image"):Promise<{data:string;mimeType:string}|null>{
-  const token=env("WHATSAPP_ACCESS_TOKEN"); if(!token||!/^[A-Za-z0-9_-]{1,128}$/.test(mediaId))return null;
-  const metaRes=await fetch(`https://graph.facebook.com/v23.0/${encodeURIComponent(mediaId)}`,
-    {headers:{Authorization:`Bearer ${token}`}}).catch(()=>null);
-  if(!metaRes?.ok)return null;
-  const meta=await metaRes.json().catch(()=>null) as {url?:unknown;mime_type?:unknown;file_size?:unknown}|null;
-  const mimeType=validateMediaMeta(kind,meta?.mime_type,meta?.file_size);
-  if(!mimeType||typeof meta?.url!=="string")return null;
-  let mediaUrl:URL; try{mediaUrl=new URL(meta.url);}catch{return null;}
-  if(mediaUrl.protocol!=="https:")return null;
-  const fileRes=await fetch(mediaUrl,{headers:{Authorization:`Bearer ${token}`}}).catch(()=>null);
-  if(!fileRes?.ok)return null;
-  const declared=Number(fileRes.headers.get("content-length")??0);
-  if(declared>MAX_MEDIA_BYTES||!fileRes.body)return null;
-  const reader=fileRes.body.getReader(); const chunks:Uint8Array[]=[]; let total=0;
-  for(;;){
-    let chunk:ReadableStreamReadResult<Uint8Array>;
-    try{chunk=await reader.read();}catch{return null;}
-    const {done,value}=chunk;
-    if(done)break;
-    total+=value.byteLength;
-    if(total>MAX_MEDIA_BYTES){await reader.cancel().catch(()=>undefined);return null;}
-    chunks.push(value);
-  }
-  if(!total)return null;
-  const bytes=new Uint8Array(total); let offset=0;
-  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
-  let binary=""; for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-  return {data:btoa(binary),mimeType};
+async function downloadMedia(mediaId:string,kind:"audio"|"image",expectedSha256?:string):Promise<{data:string;mimeType:string}|null>{
+  return downloadWhatsAppMedia(mediaId,kind,expectedSha256,{
+    token:env("WHATSAPP_ACCESS_TOKEN"),
+    phoneNumberId:env("WHATSAPP_PHONE_NUMBER_ID"),
+  });
 }
 async function notifyHuman(phone:string,message:string):Promise<boolean>{
   const key=env("RESEND_API_KEY"),from=env("WAITLIST_EMAIL_FROM");
@@ -217,7 +193,7 @@ interface WhatsAppContext{
   pending_ambiguous_text:string|null;pending_ambiguous_expires_at:string|null;
   last_record_table:string|null;last_record_id:string|null;
   last_record_at:string|null;
-  human_until:string|null;session_updated_at:string;
+  human_until:string|null;session_updated_at:string;media_consent_at?:string|null;
 }
 const pendingClearFields=()=>({pending_proposal:null,pending_expires_at:null,
   pending_ambiguous_text:null,pending_ambiguous_expires_at:null,
@@ -505,9 +481,36 @@ async function typedUndo(db:Db,msg:WhatsAppInbound,userId:string):Promise<Outbou
   if(!data)return notFound;
   return undoSingle(db,msg,userId,table,key);
 }
-async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string):Promise<Outbound[]>{
-  if(msg.type==="audio"||msg.type==="image"||msg.source==="media")
-    return [{body:CANONICAL_MEDIA_NOTICE}];
+async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string,
+  options:{mediaConsent?:boolean;retireLegacy?:()=>Promise<boolean>}={}):Promise<Outbound[]>{
+  if(msg.type==="audio"||msg.type==="image"){
+    // Só chega aqui Command vinculado: visitante, suporte e
+    // humano foram desviados antes, sem download. Sem o
+    // consentimento explícito registrado, a mídia nem baixa:
+    // o arquivo bruto vai para a IA ler, como no aplicativo.
+    if(!options.mediaConsent)
+      return [{body:CANONICAL_MEDIA_CONSENT_NOTICE,
+        buttons:[CANONICAL_MEDIA_CONSENT_BUTTON]}];
+    if(!msg.mediaId)return [{body:CANONICAL_MEDIA_FAILURE_NOTICE}];
+    const media=await downloadMedia(msg.mediaId,msg.type,msg.mediaSha256);
+    if(!media)return [{body:CANONICAL_MEDIA_FAILURE_NOTICE}];
+    // Download deu certo: aposenta a pendência legada antes de o
+    // núcleo criar a proposta nova, senão o próximo CONFIRMAR
+    // digitado salvaria o lançamento antigo. Se a limpeza não
+    // confirmar, não cria proposta canônica por cima.
+    if(options.retireLegacy&&!(await options.retireLegacy()))
+      return [{body:CANONICAL_MEDIA_FAILURE_NOTICE}];
+    // Legenda original: o núcleo extrai CNPJ/chave antes de
+    // mascarar; sanitizar aqui apagava o dado informado.
+    const result=await canonicalTurn(userId,msg,canonicalMediaBody({
+      kind:msg.type,media,
+      caption:msg.type==="image"?msg.text:undefined,
+    }));
+    return planCanonical(result.payload,null,
+      "Não consegui ler essa mídia agora. Tenta de novo em alguns minutos ou digite o lançamento.");
+  }
+  if(msg.type!=="text"&&msg.source!=="button")
+    return [{body:CANONICAL_UNSUPPORTED_MEDIA_NOTICE}];
   const button=msg.source==="button"?decodeCanonicalButtonId(msg.buttonId):null;
   if(msg.source==="button"&&!button)
     return [{body:"Esse botão já saiu de cena, então não mexi em nada. Envie o lançamento de novo se ainda quiser lançar."}];
@@ -598,12 +601,46 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
       legacyHandoff=!canonical?.updated_at||
         new Date(ctx.last_record_at)>new Date(canonical.updated_at);
     }
-    if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,text:msg.text,legacyHandoff})){
-      if(legacyPendingValid&&msg.type==="text")await clearPendingAtomic(db,msg,ctx).catch(()=>false);
-      // A conta dona do plano vai junto: a reentrega só reenvia
-      // se o telefone continuar vinculado a ela.
-      return {messages:await processCanonical(db,msg,ctx.user_id),
+    if(linkedCommand&&((msg.source==="button"&&msg.buttonId==="media_consent")||(!ctx?.media_consent_at&&msg.type==="text"&&isMediaConsentText(msg.text)))){
+      const {data:consented,error:consentErr}=await db.rpc(
+        "whatsapp_set_media_consent",{p_phone:msg.from});
+      if(consentErr)throw consentErr;
+      return {messages:[{body:consented
+        ?"Pronto, registrei. Envie o áudio ou a foto de novo que eu leio e monto a proposta para você confirmar."
+        :"Não consegui registrar agora. Envie a mídia de novo em alguns minutos."}],
         userId:ctx.user_id};
+    }
+    if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,
+      text:msg.text,type:msg.type,legacyHandoff})){
+      // Serializa o turno do número: CANCELAR digitado enquanto a
+      // mídia processa espera a reentrega e enxerga a proposta
+      // criada, em vez de responder que não há nada e a proposta
+      // nascer depois do cancelamento.
+      const {data:turn,error:turnErr}=await db.rpc("whatsapp_claim_turn",
+        {p_phone_hash:phoneHash,p_lease_seconds:300});
+      if(turnErr)throw turnErr;
+      if(turn?.outcome!=="claimed")throw new Error("whatsapp_turn_busy");
+      const turnToken=turn.lease_token as string;
+      const renew=setInterval(()=>{void db.rpc("whatsapp_renew_turn",
+        {p_phone_hash:phoneHash,p_lease_token:turnToken,
+         p_lease_seconds:300});},60_000);
+      try{
+        if(legacyPendingValid&&msg.type==="text"&&
+          !(await clearPendingAtomic(db,msg,ctx)))
+          throw new Error("legacy_pending_changed");
+        // A conta dona do plano vai junto: a reentrega só reenvia
+        // se o telefone continuar vinculado a ela.
+        return {messages:await processCanonical(db,msg,ctx.user_id,{
+          mediaConsent:Boolean(ctx?.media_consent_at),
+          retireLegacy:legacyPendingValid
+            ?()=>clearPendingAtomic(db,msg,ctx):undefined,
+        }),userId:ctx.user_id};
+      }finally{
+        clearInterval(renew);
+        await db.rpc("whatsapp_release_turn",
+          {p_phone_hash:phoneHash,p_lease_token:turnToken})
+          .then(()=>undefined,()=>undefined);
+      }
     }
     let cancelGate=await cancellationGate(db,msg,ctx,linkedCommand);
     if(cancelGate.handled)return;
