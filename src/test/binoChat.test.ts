@@ -1745,6 +1745,26 @@ describe("habilidades do Bino: abrir viagem e resumo da viagem", () => {
     }
   });
 
+  it("habilidade e resumo sem texto ganham fala leve do Bino", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, skillProposal: skill },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Abre uma viagem", [])).resolves.toEqual({
+      reply: "Ó, montei a abertura da viagem pra você. Confere aí e confirma se tiver certo.",
+      skillProposal: skill,
+    });
+
+    invokeMock.mockResolvedValue({
+      data: { ok: true, summary },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Resumo?", [])).resolves.toEqual({
+      reply: "Ó, montei o resumo da viagem pra você. Confere aí.",
+      summary,
+    });
+  });
+
   it("resumo válido passa com média e sem média; torto some inteiro", async () => {
     expect(parseBinoTripSummary({ ...summary, extra: 1 })).toEqual(summary);
     expect(
@@ -2589,6 +2609,17 @@ describe("lote de lançamentos com confirmação do Bino (PR4A)", () => {
         },
       ],
     })).toBeUndefined();
+  });
+
+  it("cartão sem texto ganha fala leve do Bino", async () => {
+    invokeMock.mockResolvedValue({
+      data: { ok: true, batchProposal: batch },
+      error: null,
+    });
+    await expect(callBinoChatWithProposal("Lança tudo", [])).resolves.toEqual({
+      reply: "Ó, montei os lançamentos pra você. Confere aí e confirma se tiver certo.",
+      batchProposal: batch,
+    });
   });
 
   it("resposta traz o lote; com cartão único ou habilidade, o lote sai", async () => {
