@@ -284,7 +284,7 @@ describe("orquestrador estruturado do Bino", () => {
   });
 });
 
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import {
   addDaysToDateKey,
   saoPauloDateKey,
@@ -347,6 +347,11 @@ describe("correções do núcleo do Bino", () => {
       "supabase/functions/whatsapp-webhook/index.ts",
       "src/lib/binoChat.ts",
       "src/components/BinoChat.tsx",
+      // Cartões/ações extraídos do BinoChat continuam na varredura:
+      // mover o texto de arquivo não pode esconder vazamento.
+      ...readdirSync("src/components/bino-chat")
+        .filter((name) => /\.(ts|tsx)$/.test(name))
+        .map((name) => `src/components/bino-chat/${name}`),
     ];
     const forbidden = /\b(tu|teu|tua|teus|tuas|contigo)\b|\b(?:pra|para) ti\b/i;
     for (const file of files) {
