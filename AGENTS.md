@@ -104,6 +104,13 @@ Toda entrega deve incluir:
 - Revise o diff, execute validações proporcionais ao risco e analise revisores disponíveis sem aceitar sugestões automaticamente. O Gitar permanece sob demanda, sem correções autônomas. Diferencie falhas externas de problemas do código; não dispense verificações essenciais nem contorne checks obrigatórios.
 - Na entrega, diferencie implementação, validação, aprovação para merge, merge e produção; apresente evidências, arquivos, testes, cobertura disponível, estado de PRs, riscos, revisões e pendências. Encerre com o próximo comando contextualizado e pronto para copiar.
 
+## Teste exploratório mobile no lançamento
+
+- Quando o aplicativo estiver perto de lançar, com as telas estáveis, avaliar e rodar uma rodada pequena do [mobile-agent-testers](https://github.com/pierridotite/mobile-agent-testers): testadores de IA em celulares virtuais Android/iOS usando o aplicativo como usuário novo e relatando fluxo quebrado, botão escondido, fonte grande quebrando tela, tradução e acessibilidade, com prints. A ferramenta é gratuita e aberta (MIT) e aceita Capacitor; o custo é o modelo de IA, medido pelo projeto em cerca de US$ 0,14 a US$ 0,27 por celular testado, ou consumo da assinatura do modelo. Claude é o caminho original, mas modelos compatíveis também servem; a qualidade depende de o modelo ler bem os prints.
+- Personas obrigatórias do Space-Truck: caminhoneiro entrando pela primeira vez, fonte grande, celular simples de tela pequena e internet ruim/intermitente. Começar com 2 a 4 celulares para medir valor antes de escalar.
+- Usar somente conta de teste descartável e dados sintéticos. Nunca conta real, dado financeiro real, segredo ou produção com escrita livre.
+- Não substitui testes determinísticos de dinheiro, login, isolamento entre contas, offline e integridade: rodada de IA é exploratória, não bloqueante, e achado pode estar errado. Confirmar cada achado antes de virar correção ou teste permanente.
+
 ## Continuidade entre agentes
 
 - Consulte [AGENT-HANDOFF.md](AGENT-HANDOFF.md) ao iniciar ou retomar tarefas com outros agentes. Confirme o estado real, identifique seu trabalho nas issues/PRs e preserve registros de outros agentes. O arquivo não amplia autorizações nem substitui checks e evidências.
