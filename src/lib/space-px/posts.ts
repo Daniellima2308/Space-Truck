@@ -11,6 +11,7 @@
  * "Útil"; sem voto negativo. Mídia (foto/vídeo/áudio) fica para quando
  * existir bucket de mídia no Supabase: nesta fase o post é texto.
  */
+import { logger } from "@/lib/logger";
 import { supabase } from "@/integrations/supabase/client";
 import type { SpacePxDb } from "./communities";
 import type {
@@ -24,7 +25,7 @@ import type {
 const defaultDb = supabase as unknown as SpacePxDb;
 
 function fail(context: string, error: unknown): never {
-  console.error(context, error);
+  logger.error(context, error);
   throw new Error(context);
 }
 
@@ -131,7 +132,7 @@ export async function fetchFeedPosts(
   // Nome/contagem são enfeite do cartão: se uma dessas leituras falha, o
   // feed continua com nome genérico e contagem zero em vez de sumir.
   for (const part of [profiles, reactions, comments, saves]) {
-    if (part.error) console.error("Falha parcial ao montar o feed do Space PX", part.error);
+    if (part.error) logger.error("Falha parcial ao montar o feed do Space PX", part.error);
   }
 
   const nameByAuthor = new Map<string, string>();
@@ -305,7 +306,7 @@ export async function fetchComments(
     .select("user_id, display_name, nickname, truck, route, avatar_url, created_at, updated_at")
     .in("user_id", authorIds);
   if (profiles.error) {
-    console.error("Falha ao carregar nomes dos comentários do Space PX", profiles.error);
+    logger.error("Falha ao carregar nomes dos comentários do Space PX", profiles.error);
   }
   const nameByAuthor = new Map<string, string>();
   for (const profile of profiles.data ?? []) {

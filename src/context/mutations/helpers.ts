@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { addToOfflineQueue } from "@/lib/offlineQueue";
@@ -587,7 +588,7 @@ export async function recalculateAfterConfirmedWrite(params: {
       }, params.userId);
       persisted = true;
     } catch (storageError) {
-      console.error("Falha ao preservar recálculo de gravação confirmada.", storageError);
+      logger.error("Falha ao preservar recálculo de gravação confirmada.", storageError);
     }
     showActionNotice(
       "Registro salvo, atualização pendente",
@@ -619,7 +620,7 @@ export async function reprocessFuelingsForTrip(params: {
     try {
       saveOfflineRecalculation(params.userId, `bino-${params.tripId}`, params.tripId);
     } catch (storageError) {
-      console.error("Falha ao preservar recálculo do Bino.", storageError);
+      logger.error("Falha ao preservar recálculo do Bino.", storageError);
     }
     showActionNotice(
       "Registro salvo, atualização pendente",

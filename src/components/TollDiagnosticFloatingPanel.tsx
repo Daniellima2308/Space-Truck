@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { TollRouteDiagnostic } from "@/lib/tollApi";
@@ -339,7 +340,7 @@ export function TollDiagnosticFloatingPanel() {
 
     window.dispatchEvent(new CustomEvent("space-truck:toll-issue-report", { detail: reportPayload }));
     if (import.meta.env.DEV) {
-      console.info("[Space Truck] Toll issue report payload", reportPayload);
+      logger.info("[Space Truck] Toll issue report payload", reportPayload);
     }
     setReportSent(true);
   };

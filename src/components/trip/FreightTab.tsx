@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useToast } from "@/components/ui/use-toast";
 import { Trip, Freight, Vehicle, FREIGHT_STATUS_LABELS, ReceivablePlanType } from "@/types";
@@ -1087,7 +1088,7 @@ export function FreightTab({
         variant: "destructive",
       });
     } catch (error) {
-      console.error("Falha inesperada ao revisar rota do frete", error);
+      logger.error("Falha inesperada ao revisar rota do frete", error);
       toast({
         title: "Não foi possível revisar a rota agora",
         description:

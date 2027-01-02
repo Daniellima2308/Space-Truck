@@ -13,6 +13,7 @@
  * aviso expirado não aparece na lista nem na faixa urgente, mesmo
  * que o status gravado ainda seja "ativo".
  */
+import { logger } from "@/lib/logger";
 import { supabase } from "@/integrations/supabase/client";
 import { isAlertExpired } from "./alerts";
 import type { SpacePxDb } from "./communities";
@@ -27,7 +28,7 @@ import type {
 const defaultDb = supabase as unknown as SpacePxDb;
 
 function fail(context: string, error: unknown): never {
-  console.error(context, error);
+  logger.error(context, error);
   throw new Error(context);
 }
 
@@ -118,7 +119,7 @@ export async function fetchActiveAlerts(
       .in("alert_id", alertIds),
   ]);
   for (const part of [profiles, confirmations]) {
-    if (part.error) console.error("Falha parcial ao montar os avisos do Space PX", part.error);
+    if (part.error) logger.error("Falha parcial ao montar os avisos do Space PX", part.error);
   }
 
   const nameByAuthor = new Map<string, string>();

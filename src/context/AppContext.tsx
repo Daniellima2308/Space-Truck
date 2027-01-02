@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import React, { useState, useCallback, useEffect, useRef } from "react";
 import { AppData, MaintenanceService } from "@/types";
 import { supabase } from "@/integrations/supabase/client";
@@ -163,10 +164,10 @@ const AccountAppProvider: React.FC<{
         try {
           setCachedData(appData, userId);
         } catch (cacheError) {
-          console.error("Falha ao gravar cache local:", cacheError);
+          logger.error("Falha ao gravar cache local:", cacheError);
         }
       } catch (err) {
-        console.error("Error fetching data:", err);
+        logger.error("Error fetching data:", err);
         const cached = getCachedData<AppData>(userId);
         if (requestId === latestRefresh.current && cached) setData(cached);
         if (options?.throwOnError) {
@@ -255,7 +256,7 @@ const AccountAppProvider: React.FC<{
         });
       } catch (error) {
         if (!cancelled) {
-          console.error("Falha na sincronização offline", error);
+          logger.error("Falha na sincronização offline", error);
           showActionNotice("Sincronização interrompida", "Os registros pendentes serão mantidos para nova tentativa.");
         }
       } finally {

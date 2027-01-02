@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { persistReceipt } from "@/lib/receiptStorage";
 import {
   completeFreightViaRpc,
@@ -111,7 +112,7 @@ function recordRouteFailure(
   const { origin, destination, tripId, trip_id, freightId } = action.payload;
   const { reason, originQueryUsed, destinationQueryUsed } = diagnostic;
   failures.push(buildRouteFailureDetails({ reason, originQueryUsed, destinationQueryUsed }));
-  console.error("Falha ao resolver rota durante sincronização offline de frete", {
+  logger.error("Falha ao resolver rota durante sincronização offline de frete", {
     action: action.type,
     tripId: tripId ?? trip_id,
     freightId,
@@ -643,7 +644,7 @@ async function replayQueue(queue: OfflineAction[], context: SyncContext) {
       // Preserva a ordem do registro sem impedir o avanço dos demais.
       orderKeys.forEach((key) => blockedRecords.add(key));
       // Never log receipt contents or queued personal data.
-      console.error("Failed to sync action:", action.type, error instanceof Error ? error.name : "Error");
+      logger.error("Failed to sync action:", action.type, error instanceof Error ? error.name : "Error");
       errors++;
     }
   });
@@ -683,7 +684,7 @@ async function recalculatePendingTrips(
       const vehicleRecalculations = pendingByVehicle.get(trip.vehicle_id) ?? [];
       pendingByVehicle.set(trip.vehicle_id, [...vehicleRecalculations, ...recalculations]);
     } catch (error) {
-      console.error("Falha no recálculo da viagem após sincronização offline", error);
+      logger.error("Falha no recálculo da viagem após sincronização offline", error);
       errors++;
     }
   });
@@ -704,7 +705,7 @@ async function recalculatePendingVehicles(
       if (isCancelled()) return;
       recalculations.forEach(({ key }) => removeOfflineRecalculation(userId, key));
     } catch (error) {
-      console.error("Falha no recálculo do veículo após sincronização offline", error);
+      logger.error("Falha no recálculo do veículo após sincronização offline", error);
       errors++;
     }
   });

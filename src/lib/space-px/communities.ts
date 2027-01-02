@@ -13,6 +13,7 @@
  * falha de rede/banco vira exceção aqui (com o erro original só no
  * console) e mensagem simples em pt-BR na tela.
  */
+import { logger } from "@/lib/logger";
 import { supabase } from "@/integrations/supabase/client";
 import type {
   SpacePxCommunity,
@@ -88,7 +89,7 @@ const defaultDb = supabase as unknown as SpacePxDb;
 
 function fail(context: string, error: DbError | null): never {
   // O erro cru (SQL/RLS) fica só no console; a tela mostra texto simples.
-  console.error(context, error);
+  logger.error(context, error);
   throw new Error(context);
 }
 
@@ -170,7 +171,7 @@ export async function fetchCommunityFollowerCounts(
           .eq("target_type", "comunidade")
           .eq("target_id", communityId);
         if (error || count === null) {
-          console.error(
+          logger.error(
             "Falha ao contar seguidores de comunidade do Space PX",
             error,
           );
@@ -178,7 +179,7 @@ export async function fetchCommunityFollowerCounts(
         }
         return [communityId, count] as const;
       } catch (error) {
-        console.error(
+        logger.error(
           "Falha ao contar seguidores de comunidade do Space PX",
           error,
         );
