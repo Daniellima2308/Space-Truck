@@ -2532,16 +2532,16 @@ function resolveBinoReplyText(
   const reply = typeof data.reply === "string" ? data.reply.trim() : "";
   if (reply) return reply;
   if (cards.proposal) {
-    return "Montei o lançamento para você. Confere aí embaixo e confirma se tiver certo.";
+    return "Ó, montei pra você. Confere aí e confirma se tiver certo.";
   }
   if (cards.skillProposal) {
-    return "Montei a abertura da viagem para você. Confere aí embaixo e confirma se tiver certo.";
+    return "Ó, montei a abertura da viagem pra você. Confere aí e confirma se tiver certo.";
   }
   if (cards.batchProposal) {
-    return "Montei os lançamentos para você. Confere aí embaixo e confirma se tiver certo.";
+    return "Ó, montei os lançamentos pra você. Confere aí e confirma se tiver certo.";
   }
   if (cards.summary) {
-    return "Montei o resumo da viagem para você. Confere aí embaixo.";
+    return "Ó, montei o resumo da viagem pra você. Confere aí.";
   }
   throw new BinoChatError(mapBinoChatError());
 }

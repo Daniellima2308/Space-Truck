@@ -1501,7 +1501,7 @@ describe("foto do Bino (função bino)", () => {
       "Lança isso pra mim",
       [],
     );
-    expect(comCartao.reply).toContain("Montei o lançamento para você");
+    expect(comCartao.reply).toContain("Ó, montei pra você");
     expect(comCartao.proposal).toEqual(proposal);
 
     invokeMock.mockResolvedValueOnce({ data: { ok: true, reply: "   " }, error: null });
