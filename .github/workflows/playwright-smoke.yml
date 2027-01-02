@@ -48,8 +48,8 @@ jobs:
       - name: Build app
         run: npm run build
 
-      - name: Run smoke test
-        run: npm run test:e2e:smoke
+      - name: Run full Playwright suite including smoke and accessibility
+        run: npm run test:e2e
 
       - name: Upload Playwright report
         if: always()

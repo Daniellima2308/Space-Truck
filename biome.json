@@ -1,0 +1,29 @@
+{
+  "formatter": {
+    "enabled": false
+  },
+  "assist": {
+    "enabled": false
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "noUnreachable": "error",
+        "noUnsafeFinally": "error",
+        "noSelfAssign": "error",
+        "noConstAssign": "error"
+      },
+      "a11y": {
+        "noAccessKey": "error",
+        "noPositiveTabindex": "error"
+      }
+    }
+  },
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
+}

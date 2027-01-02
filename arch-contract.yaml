@@ -1,0 +1,25 @@
+version: 1
+project:
+  name: space-truck
+  tsconfig: tsconfig.app.json
+paths:
+  include: [src]
+  exclude: ['src/test/**', '**/*.test.*', '**/*.stories.*', '**/*.d.ts']
+layers:
+  - name: operacao
+    match: ['src/domain/operation/**/*.ts', 'src/domain/operation/**/*.tsx']
+  - name: interface
+    match: ['src/pages/**', 'src/components/**']
+  - name: estado
+    match: ['src/context/**', 'src/hooks/**']
+  - name: persistencia
+    match: ['src/integrations/**']
+ruleset:
+  operacao:
+    mayDependOn: []
+expectations:
+  - name: operacao-sem-framework
+    expect:
+      layer: operacao
+    to:
+      notDependOnPackages: [react, react-dom, '@supabase/*', '@capacitor/*']
