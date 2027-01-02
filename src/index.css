@@ -179,6 +179,15 @@
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 
+  .space-px-tabs {
+    bottom: calc(4rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Só reservar a segunda barra enquanto as cinco abas estiverem visíveis. */
+  body:has(.space-px-tabs) {
+    --bino-min-bottom: calc(84px + 68px + env(safe-area-inset-bottom, 0px));
+  }
+
   .surface-1 {
     background-color: hsl(var(--surface-1));
   }

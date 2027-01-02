@@ -520,7 +520,7 @@ const SpacePXCommunitiesPage = () => {
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Buscar comunidade..."
             aria-label="Buscar comunidade"
-            className="input-field w-full pl-9 min-h-[48px] text-sm"
+            className="input-field w-full !pl-10 min-h-[48px] text-sm"
           />
         </div>
 

@@ -6700,7 +6700,10 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
           data-side={medallionOnLeft ? "left" : "right"}
           className={`bino-motion-scope fixed z-40 flex flex-col gap-2 ${medallionPos && medallionPos.x < window.innerWidth / 2 ? "items-start" : "items-end"}`}
           style={{
-            ...(medallionPos ? { right: Math.max(8, window.innerWidth - medallionPos.x - MEDALLION_SIZE), bottom: Math.max(84, window.innerHeight - medallionPos.y - MEDALLION_SIZE) } : { right: 16, bottom: 84 }),
+            right: medallionPos ? Math.max(8, window.innerWidth - medallionPos.x - MEDALLION_SIZE) : 16,
+            bottom: medallionPos
+              ? `max(var(--bino-min-bottom, 84px), ${window.innerHeight - medallionPos.y - MEDALLION_SIZE}px)`
+              : "var(--bino-min-bottom, 84px)",
             willChange: "transform",
           }}
         >
@@ -7042,11 +7045,11 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
               const delta = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key];
               if (!delta) return;
               event.preventDefault();
-              const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-              const base = medallionPos ?? { x: rect.left, y: rect.top };
+              // A barra do PX pode elevar o botão sem alterar a posição salva.
+              const rect = event.currentTarget.getBoundingClientRect();
               const next = {
-                x: Math.min(Math.max(8, base.x + delta[0]), window.innerWidth - MEDALLION_SIZE - 8),
-                y: Math.min(Math.max(8, base.y + delta[1]), window.innerHeight - MEDALLION_SIZE - 84),
+                x: Math.min(Math.max(8, rect.left + delta[0]), window.innerWidth - MEDALLION_SIZE - 8),
+                y: Math.min(Math.max(8, rect.top + delta[1]), window.innerHeight - MEDALLION_SIZE - 84),
               };
               setMedallionPos(next);
               try { window.localStorage.setItem("bino-medallion-pos", JSON.stringify(next)); } catch { /* sem salvar */ }
