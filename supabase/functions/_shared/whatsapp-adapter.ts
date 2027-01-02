@@ -291,6 +291,13 @@ export const CANONICAL_UNSUPPORTED_MEDIA_NOTICE =
 export const CANONICAL_MEDIA_CONSENT_NOTICE =
   "Antes de mandar foto ou áudio para o Bino: o arquivo vai como você enviou para nossa IA ler e montar o lançamento, e você sempre confere antes de salvar. Evite mandar fotos de documentos pessoais (RG, CNH ou cartão) que não precisem estar no lançamento. Toque em Entendi, continuar e envie a mídia de novo. Nada foi salvo ainda.";
 
+/** Resposta digitada equivalente ao botão, para quando a Meta
+ * recusa o botão e o fallback pede a frase por texto. */
+export function isMediaConsentText(text: string): boolean {
+  return text.trim().toLowerCase().replace(/\s+/g, " ") ===
+    "entendi, continuar";
+}
+
 export const CANONICAL_MEDIA_CONSENT_BUTTON: WhatsAppButton = {
   id: "media_consent",
   title: "Entendi, continuar",

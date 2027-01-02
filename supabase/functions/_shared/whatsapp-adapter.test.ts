@@ -21,6 +21,7 @@ import {
   canonicalWhatsAppEntry,
   legacyHandoffFinishesExisting,
   isCanonicalWhatsAppConfirmed,
+  isMediaConsentText,
 } from "./whatsapp-adapter.ts";
 
 const KEY = "11111111-2222-4333-8444-555555555555";
@@ -441,4 +442,11 @@ Deno.test("entrega retoma do progresso e para em falha de envio", async () => {
     Error,
     "whatsapp_send_failed",
   );
+});
+
+Deno.test("frase digitada de consentimento só casa a frase exata", () => {
+  assert(isMediaConsentText("Entendi, continuar"));
+  assert(isMediaConsentText("  entendi,   continuar "));
+  assertEquals(isMediaConsentText("entendi"), false);
+  assertEquals(isMediaConsentText("continuar"), false);
 });

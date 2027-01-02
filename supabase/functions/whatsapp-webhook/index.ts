@@ -4,7 +4,7 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_CONSENT_BUTTON,CANONICAL_MEDIA_CONSENT_NOTICE,CANONICAL_MEDIA_FAILURE_NOTICE,CANONICAL_UNSUPPORTED_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMediaBody,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { CANONICAL_MEDIA_CONSENT_BUTTON,CANONICAL_MEDIA_CONSENT_NOTICE,CANONICAL_MEDIA_FAILURE_NOTICE,CANONICAL_UNSUPPORTED_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMediaBody,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,isMediaConsentText,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { downloadWhatsAppMedia } from "../_shared/whatsapp-media.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
@@ -601,7 +601,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
       legacyHandoff=!canonical?.updated_at||
         new Date(ctx.last_record_at)>new Date(canonical.updated_at);
     }
-    if(linkedCommand&&msg.source==="button"&&msg.buttonId==="media_consent"){
+    if(linkedCommand&&((msg.source==="button"&&msg.buttonId==="media_consent")||(!ctx?.media_consent_at&&msg.type==="text"&&isMediaConsentText(msg.text)))){
       const {data:consented,error:consentErr}=await db.rpc(
         "whatsapp_set_media_consent",{p_phone:msg.from});
       if(consentErr)throw consentErr;

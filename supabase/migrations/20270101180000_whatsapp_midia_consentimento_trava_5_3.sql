@@ -16,7 +16,8 @@
 -- whatsapp_context sem a coluna nova. Nenhum lançamento é tocado.
 
 ALTER TABLE public.whatsapp_sessions
-  ADD COLUMN IF NOT EXISTS media_consent_at timestamptz;
+  ADD COLUMN IF NOT EXISTS media_consent_at timestamptz,
+  ADD COLUMN IF NOT EXISTS media_consent_user_id uuid;
 
 CREATE TABLE IF NOT EXISTS public.whatsapp_turn_locks (
   phone_hash text PRIMARY KEY
@@ -48,7 +49,9 @@ LANGUAGE sql SECURITY DEFINER SET search_path = '' AS $$
     COALESCE(s.mode, 'support'), s.pending_proposal, s.pending_expires_at,
     s.pending_ambiguous_text, s.pending_ambiguous_expires_at,
     s.last_record_table, s.last_record_id, s.last_record_at,
-    s.human_until, s.updated_at, s.media_consent_at
+    s.human_until, s.updated_at,
+    CASE WHEN s.media_consent_user_id = l.user_id
+      THEN s.media_consent_at END
   FROM (SELECT p_phone AS phone) p
   LEFT JOIN public.whatsapp_links l
     ON l.phone_e164 = p.phone AND l.revoked_at IS NULL
@@ -74,11 +77,16 @@ BEGIN
          AND g.starts_at <= pg_catalog.now()
          AND g.ends_at > pg_catalog.now());
   IF v_user IS NULL THEN RETURN false; END IF;
-  INSERT INTO public.whatsapp_sessions (phone_e164, user_id, mode, media_consent_at)
-  VALUES (p_phone, v_user, 'bino', pg_catalog.now())
+  INSERT INTO public.whatsapp_sessions (
+    phone_e164, user_id, mode, media_consent_at, media_consent_user_id)
+  VALUES (p_phone, v_user, 'bino', pg_catalog.now(), v_user)
   ON CONFLICT (phone_e164) DO UPDATE
-    SET media_consent_at = COALESCE(
-          public.whatsapp_sessions.media_consent_at, pg_catalog.now()),
+    SET media_consent_at = CASE
+          WHEN public.whatsapp_sessions.media_consent_user_id = v_user
+            THEN COALESCE(public.whatsapp_sessions.media_consent_at,
+                          pg_catalog.now())
+          ELSE pg_catalog.now() END,
+        media_consent_user_id = v_user,
         updated_at = pg_catalog.now();
   RETURN true;
 END;
