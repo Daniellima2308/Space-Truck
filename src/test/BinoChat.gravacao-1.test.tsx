@@ -247,7 +247,10 @@ describe("cobertura do chat do Bino", () => {
     });
 
     it("segurar o microfone da caixinha grava e soltar envia", async () => {
+      const debugSpy = vi.spyOn(console, "debug").mockImplementation(() => undefined);
       vi.useFakeTimers();
+      let now = 100;
+      const performanceSpy = vi.spyOn(performance, "now").mockImplementation(() => now += 10);
       try {
         const getUserMedia = vi.fn().mockResolvedValue({
           getTracks: () => [{ stop: vi.fn() }],
@@ -267,8 +270,11 @@ describe("cobertura do chat do Bino", () => {
         fireEvent.pointerUp(window, { pointerId: 1 });
         await act(async () => { await Promise.resolve(); });
         expect(callBinoAudioMock).toHaveBeenCalledTimes(1);
+        expect(debugSpy).toHaveBeenCalledWith("[bino] mic press->recording ms", expect.any(Number));
         expect(screen.queryByRole("dialog", { name: /Chat do Bino/i })).toBeNull();
       } finally {
+        debugSpy.mockRestore();
+        performanceSpy.mockRestore();
         vi.useRealTimers();
       }
     });

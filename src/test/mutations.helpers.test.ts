@@ -16,6 +16,8 @@ import {
   showWarnings,
   ensureMutation,
   getTripVehicleId,
+  recalculateAfterConfirmedWrite,
+  reprocessFuelingsForTrip,
 } from "@/context/mutations/helpers";
 
 const toastMock = vi.hoisted(() => vi.fn());
@@ -43,6 +45,17 @@ const supabaseMock = vi.hoisted(() => {
 
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { from: supabaseMock.from },
+}));
+
+const storageMocks = vi.hoisted(() => ({
+  addToOfflineQueue: vi.fn(),
+  saveOfflineRecalculation: vi.fn(),
+}));
+vi.mock("@/lib/offlineQueue", () => ({
+  addToOfflineQueue: storageMocks.addToOfflineQueue,
+}));
+vi.mock("@/lib/offlineRecalculations", () => ({
+  saveOfflineRecalculation: storageMocks.saveOfflineRecalculation,
 }));
 
 vi.mock("@/lib/fieldValidation", () => ({
@@ -433,5 +446,34 @@ describe("getTripVehicleId", () => {
     it("retorna 'open' como fallback para valor desconhecido", () => {
       expect(asTripStatus("unknown_status")).toBe("open");
     });
+  });
+});
+
+
+describe("falha ao preservar recálculo", () => {
+  it("registra quando nem a fila nem o marcador conseguem guardar", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    supabaseMock.chainBuilder.maybeSingle.mockResolvedValue({
+      data: null,
+      error: { message: "banco fora" },
+    });
+    storageMocks.addToOfflineQueue.mockRejectedValue(new Error("storage cheio"));
+    await expect(
+      recalculateAfterConfirmedWrite({ userId: "u1", vehicleId: "v1" }),
+    ).resolves.toBe(false);
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Falha ao preservar recálculo de gravação confirmada.",
+      expect.any(Error),
+    );
+
+    storageMocks.saveOfflineRecalculation.mockImplementation(() => {
+      throw new Error("storage cheio");
+    });
+    await reprocessFuelingsForTrip({ userId: "u1", tripId: "t1" });
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Falha ao preservar recálculo do Bino.",
+      expect.any(Error),
+    );
+    errorSpy.mockRestore();
   });
 });

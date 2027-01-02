@@ -128,6 +128,33 @@ describe("feed", () => {
     });
   });
 
+  it("falha parcial de nomes não derruba feed nem comentários", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const feedDb = fakeDb({
+      space_px_posts: { data: [post] },
+      space_px_profiles: { error: { message: "profiles falhou" } },
+    });
+    await expect(fetchFeedPosts("eu", null, new Map(), feedDb.db)).resolves.toHaveLength(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Falha parcial ao montar o feed do Space PX", expect.anything(),
+    );
+
+    const { fetchComments } = await import("./posts");
+    const comment = {
+      id: "c1", post_id: "post-1", author_id: "autor-1", body: "boa",
+      audio_url: null, created_at: "2026-12-14T10:00:00.000Z", deleted_at: null,
+    };
+    const commentsDb = fakeDb({
+      space_px_comments: { data: [comment] },
+      space_px_profiles: { error: { message: "profiles falhou" } },
+    });
+    await expect(fetchComments("post-1", commentsDb.db)).resolves.toHaveLength(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Falha ao carregar nomes dos comentários do Space PX", expect.anything(),
+    );
+    errorSpy.mockRestore();
+  });
+
   it("filtro de seguidas sem nenhuma comunidade não busca nada", async () => {
     const { db, calls } = fakeDb({});
     await expect(fetchFeedPosts("eu", [], new Map(), db)).resolves.toEqual([]);

@@ -208,20 +208,76 @@ const noDirectConsole = {
     // rule in this plugin treats them the same way.
     const filename = fileName(context);
     if (isTestFile(filename)) return {};
+    const consoleAliases = new Set();
+    const methodAliases = new Map();
+    const resolveVariable = (node, name) => {
+      let scope = context.sourceCode.getScope(node);
+      while (scope) {
+        if (scope.set.has(name)) return scope.set.get(name);
+        scope = scope.upper;
+      }
+      return null;
+    };
+    const report = (node, method) => {
+      if (!allow.has(method)) {
+        context.report({ node, messageId: "banned", data: { logger, method } });
+      }
+    };
+    const isConsole = (node) =>
+      isConsoleObject(node) ||
+      (node.type === "Identifier" && consoleAliases.has(resolveVariable(node, node.name)));
     return {
-      MemberExpression(node) {
-        const method = staticPropertyName(node);
+      VariableDeclarator(node) {
+        if (!node.init) return;
+        if (node.id.type === "Identifier" && isConsole(node.init)) {
+          consoleAliases.add(resolveVariable(node, node.id.name));
+        }
+        if (node.id.type === "ObjectPattern" && isConsole(node.init)) {
+          for (const property of node.id.properties) {
+            if (property.type !== "Property") continue;
+            const method = staticPropertyName({ computed: property.computed, property: property.key });
+            if (method && BANNED_CONSOLE_METHODS.has(method) && property.value.type === "Identifier") {
+              methodAliases.set(resolveVariable(property.value, property.value.name), method);
+            }
+          }
+        }
         if (
-          isConsoleObject(node.object) &&
-          method &&
-          BANNED_CONSOLE_METHODS.has(method) &&
-          !allow.has(method)
+          node.id.type === "Identifier" &&
+          node.init.type === "MemberExpression" &&
+          isConsole(node.init.object)
         ) {
-          context.report({
-            node,
-            messageId: "banned",
-            data: { logger, method },
-          });
+          const method = staticPropertyName(node.init);
+          if (method && BANNED_CONSOLE_METHODS.has(method)) {
+            methodAliases.set(resolveVariable(node, node.id.name), method);
+          }
+        }
+      },
+      AssignmentExpression(node) {
+        if (node.left.type === "Identifier" && isConsole(node.right)) {
+          consoleAliases.add(resolveVariable(node, node.left.name));
+        }
+        if (
+          node.left.type === "Identifier" &&
+          node.right.type === "MemberExpression" &&
+          isConsole(node.right.object)
+        ) {
+          const method = staticPropertyName(node.right);
+          if (method && BANNED_CONSOLE_METHODS.has(method)) {
+            methodAliases.set(resolveVariable(node, node.left.name), method);
+          }
+        }
+      },
+      MemberExpression(node) {
+        if (!isConsole(node.object)) return;
+        const method = staticPropertyName(node);
+        // Método computado não dá para verificar: rejeita em vez de deixar passar.
+        if (!method) report(node, "[computed]");
+        else if (BANNED_CONSOLE_METHODS.has(method)) report(node, method);
+      },
+      CallExpression(node) {
+        if (node.callee.type === "Identifier") {
+          const variable = resolveVariable(node.callee, node.callee.name);
+          if (methodAliases.has(variable)) report(node, methodAliases.get(variable));
         }
       },
     };

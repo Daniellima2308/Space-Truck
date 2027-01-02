@@ -62,11 +62,18 @@ describe("quality/max-lines", () => {
 });
 
 describe("quality/no-direct-console", () => {
-  it("pega ponto, colchete e globalThis, sem pegar variável computada", () => {
+  it("pega ponto, colchete, globalThis, computado e apelidos", () => {
     expect(lint("console.error('x');", "src/a.ts", consoleRule)).toHaveLength(1);
     expect(lint("console['error']('x');", "src/a.ts", consoleRule)).toHaveLength(1);
     expect(lint("globalThis.console.warn('x');", "src/a.ts", consoleRule)).toHaveLength(1);
-    expect(lint("const m = 'error'; console[m]('x');", "src/a.ts", consoleRule)).toHaveLength(0);
+    expect(lint("const m = 'error'; console[m]('x');", "src/a.ts", consoleRule)).toHaveLength(1);
+    expect(lint("const c = console; c.error('x');", "src/a.ts", consoleRule)).toHaveLength(1);
+    expect(lint("const { error } = console; error('x');", "src/a.ts", consoleRule)).toHaveLength(1);
+    expect(lint("const logError = console.error; logError('x');", "src/a.ts", consoleRule)).toHaveLength(2);
+    expect(lint("let c; c = globalThis.console; c.warn('x');", "src/a.ts", consoleRule)).toHaveLength(1);
+    expect(
+      lint("const c = console; function check(c: { error(): void }) { c.error(); }", "src/a.ts", consoleRule),
+    ).toHaveLength(0);
   });
 
   it("isenta ajudante em src/test", () => {

@@ -151,6 +151,20 @@ describe("avisos da estrada (Fase 5)", () => {
     expect(alertTypeLabel("outro")).toMatch(/Outro/);
   });
 
+  it("falha parcial de nomes/confirmações não derruba os avisos", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { db } = fakeDb({
+      space_px_alerts: { data: [alert] },
+      space_px_profiles: { error: { message: "profiles falhou" } },
+      space_px_alert_confirmations: { error: { message: "confirmations falhou" } },
+    });
+    await expect(fetchActiveAlerts("eu", db, now)).resolves.toHaveLength(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      "Falha parcial ao montar os avisos do Space PX", expect.anything(),
+    );
+    errorSpy.mockRestore();
+  });
+
   it("falha de carga vira erro tratado", async () => {
     const { db } = fakeDb({ space_px_alerts: { data: null, error: { message: "x" } } });
     await expect(fetchActiveAlerts("eu", db, now)).rejects.toThrow(/Falha ao carregar/);

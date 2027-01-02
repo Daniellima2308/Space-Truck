@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { useCallback } from "react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
@@ -58,7 +59,7 @@ function assertFreightUpdateSucceeded(
   contextMessage: string,
 ) {
   if (!result.error) return;
-  console.error(contextMessage, result.error);
+  logger.error(contextMessage, result.error);
   throw new Error(result.error.message || "Falha ao atualizar frete.");
 }
 
@@ -148,7 +149,7 @@ function normalizeReceivableInput(params: {
     Array.isArray(params.balanceAdjustments) &&
     balanceAdjustments.length !== params.balanceAdjustments.length
   ) {
-    console.warn(
+    logger.warn(
       "[freight-receivable] balanceAdjustments inválidos foram descartados durante a normalização.",
       {
         received: params.balanceAdjustments,
@@ -447,7 +448,7 @@ export function useFreightMutations({ user, data, fetchData }: FreightMutationsP
             new CustomEvent(OFFLINE_QUEUE_ENQUEUED_EVENT, { detail: user.id }),
           );
         } catch (error) {
-          console.error("Falha ao registrar recálculo do frete já salvo.", error);
+          logger.error("Falha ao registrar recálculo do frete já salvo.", error);
         }
       }
 

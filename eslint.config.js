@@ -35,10 +35,12 @@ export default tseslint.config(
     files: ["src/**/*.{js,jsx,ts,tsx,mjs,cjs,mts,cts}"],
     plugins: { quality },
     rules: {
-      "quality/max-lines": ["warn", { max: 350 }], // baseline: 55 violations
+      "quality/max-lines": ["warn", { max: 350 }], // baseline: 53 violations (burndown opção B: teto 800, 14 gigantes como dívida)
+      // Burndown opção B: zerado em 2027-01-02 (30 -> 0) e promovido a
+      // "error" como catraca: console direto novo quebra o lint.
       "quality/no-direct-console": [
-        "warn", // baseline: 30 violations
-        { logger: "the project logging helper" },
+        "error",
+        { logger: "logger de @/lib/logger" },
       ],
       "quality/no-direct-data-access": [
         "warn", // baseline: 12 violations
@@ -49,6 +51,14 @@ export default tseslint.config(
           extensions: [".tsx"],
         },
       ],
+    },
+  },
+  {
+    // O adaptador de log é o único arquivo autorizado a usar console.
+    files: ["src/lib/logger.ts"],
+    plugins: { quality },
+    rules: {
+      "quality/no-direct-console": "off",
     },
   },
   {

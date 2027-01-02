@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import { supabase } from "@/integrations/supabase/client";
 import { invokeEdgeFunction } from "./supabaseClient";
 
@@ -96,7 +97,7 @@ function mapRouteInvokeErrorToUserReason(errorMessage: string): string {
 }
 
 function logRouteDebug(event: string, details: Record<string, unknown>) {
-  console.info(`[routeApi] ${event}`, details);
+  logger.info(`[routeApi] ${event}`, details);
 }
 
 function normalizeCoordKeyPart(value: number): string {
@@ -317,7 +318,7 @@ async function resolveRoute(
           ? error
           : JSON.stringify(error);
 
-    console.error("[routeApi] Falha ao chamar calculate-route", {
+    logger.error("[routeApi] Falha ao chamar calculate-route", {
       origin,
       destination,
       error,
@@ -385,7 +386,7 @@ export async function getRouteDistanceDiagnosticWithCache(params: {
     cachedRoute = data;
 
     if (cacheLookupError) {
-      console.error("[routeApi] Falha no lookup do route_cache", {
+      logger.error("[routeApi] Falha no lookup do route_cache", {
         origin: params.origin,
         destination: params.destination,
         originNormalized,
@@ -419,7 +420,7 @@ export async function getRouteDistanceDiagnosticWithCache(params: {
         .eq("id", cachedRoute.id);
 
       if (cacheHitError) {
-        console.error(
+        logger.error(
           "[routeApi] Falha ao atualizar hit_count do route_cache",
           {
             routeCacheId: cachedRoute.id,
@@ -468,7 +469,7 @@ export async function getRouteDistanceDiagnosticWithCache(params: {
     );
 
     if (upsertError) {
-      console.error("[routeApi] Falha ao persistir route_cache", {
+      logger.error("[routeApi] Falha ao persistir route_cache", {
         origin: params.origin,
         destination: params.destination,
         forceRefresh: Boolean(params.forceRefresh),

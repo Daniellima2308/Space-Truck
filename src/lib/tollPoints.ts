@@ -1,3 +1,4 @@
+import { logger } from "@/lib/logger";
 import activeTollPointsData from "../../data/tolls/app_ready_toll_points_active.json";
 import {
   FEDERAL_ANTT_OFFICIAL_EXCLUDED_IDS,
@@ -318,7 +319,7 @@ function createManualBarueriPoints(points: TollPoint[]): TollPoint[] {
 
   if (!barueriBase) {
     if (typeof console !== "undefined") {
-      console.warn("[tollPoints] base de Barueri (SP-021/Castello Branco) não encontrada; pontos manuais não foram criados.");
+      logger.warn("[tollPoints] base de Barueri (SP-021/Castello Branco) não encontrada; pontos manuais não foram criados.");
     }
     return [];
   }

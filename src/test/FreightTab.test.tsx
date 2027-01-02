@@ -608,6 +608,34 @@ describe("FreightTab", () => {
     });
   });
 
+  it("registra falha inesperada ao revisar rota e avisa sem travar", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const updateFreight = vi.fn().mockRejectedValue(new Error("rede caiu"));
+    render(
+      <FreightTab
+        trip={{
+          ...tripBase,
+          freights: [{ ...makeFreight("f-1", "in_progress", new Date().toISOString()), estimatedDistance: 0 }],
+        }}
+        vehicle={driverOwnerVehicle}
+        isOpen
+        showForm={false}
+        setShowForm={vi.fn()}
+        addFreight={vi.fn().mockResolvedValue(undefined)}
+        updateFreight={updateFreight}
+        deleteFreight={vi.fn().mockResolvedValue(undefined)}
+        startFreight={vi.fn().mockResolvedValue({ status: "started" })}
+        completeFreight={vi.fn().mockResolvedValue({ promotedFreightId: null })}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Revisar origem e destino" }));
+    fireEvent.click(screen.getByRole("button", { name: "Salvar e tentar liberar previsão" }));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(
+      "Falha inesperada ao revisar rota do frete", expect.any(Error),
+    ));
+    errorSpy.mockRestore();
+  });
+
   it("mostra feedback único quando a rota continua sem previsão após revisão", async () => {
     const updateFreight = vi.fn().mockResolvedValue({
       status: "saved_without_route",

@@ -58,6 +58,47 @@ describe("AppProvider: isolamento entre contas", () => {
     expect(mocks.from).not.toHaveBeenCalled();
   });
 
+  it("registra falha ao gravar cache e falha ao buscar dados sem derrubar a tela", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const read = {
+      select: () => read,
+      eq: () => read,
+      order: () => read,
+      range: async () => ({ data: [], error: null }),
+      single: async () => ({ data: null, error: null }),
+    };
+    mocks.from.mockReturnValue(read);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const setItem = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (key, value) {
+      if (String(key).includes("cache")) throw new Error("storage cheio");
+      return setItem.call(this, key, value);
+    });
+    const view = render(app("user-a"));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(
+      "Falha ao gravar cache local:", expect.any(Error),
+    ));
+    view.unmount();
+
+    mocks.from.mockImplementation((table: string) => {
+      if (table === "vehicles") throw new Error("banco fora");
+      return read;
+    });
+    render(app("user-a"));
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(
+      "Error fetching data:", expect.any(Error),
+    ));
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: { request: () => Promise.reject(new Error("lock falhou")) },
+    });
+    await act(async () => { window.dispatchEvent(new Event("online")); });
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(
+      "Falha na sincronização offline", expect.any(Error),
+    ));
+    errorSpy.mockRestore();
+  });
+
   it("restaura pendências de despesa na reabertura e não as expõe a outra conta", async () => {
     await addToOfflineQueue({type:"updateExpense",payload:{id:"expense-a",category:"pedagio",description:"Editada",value:12,date:"2026-12-09",receipt_url:"data:image/png;base64,AAAA"}},"user-a");
     const view = render(app("user-a"));

@@ -16,6 +16,7 @@
 // pesquisa — lupa, pequena e cinza — e nunca se confunde com o campo
 // de pergunta, que é grande e verde.
 
+import { logger } from "@/lib/logger";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/context/auth-context";
 import { AppContext } from "@/context/app-context";
@@ -3811,7 +3812,7 @@ function BinoChatInner({ pathname, onOpenTrip }: { pathname: string; onOpenTrip?
       setPending(false);
       setRecording(true);
       if (micPressAtRef.current) {
-        console.debug("[bino] mic press->recording ms", Math.round(performance.now() - micPressAtRef.current));
+        logger.debug("[bino] mic press->recording ms", Math.round(performance.now() - micPressAtRef.current));
         micPressAtRef.current = 0;
       }
       // Onda ligada ao microfone de verdade: sem isso a barrinha
