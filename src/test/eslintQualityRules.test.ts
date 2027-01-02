@@ -76,7 +76,7 @@ describe("quality/no-direct-console", () => {
 
 describe("quality/no-direct-data-access", () => {
   it("pega alias, relativo, dinâmico e reexportação na tela", () => {
-    const file = "src/pages/Home.tsx";
+    const file = "/home/user/repo/src/pages/Home.tsx";
     expect(lint("import { supabase } from '@/integrations/supabase/client';", file, dataRule)).toHaveLength(1);
     expect(lint("import { supabase } from '../integrations/supabase/client';", file, dataRule)).toHaveLength(1);
     expect(lint("await import('@/integrations/supabase/client');", file, dataRule)).toHaveLength(1);

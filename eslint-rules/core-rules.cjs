@@ -61,7 +61,9 @@ function canonicalModule(source, filename) {
   if (source.startsWith("@/")) return normalizeModulePath(`src/${source.slice(2)}`);
   if (source.startsWith("./") || source.startsWith("../")) {
     const dir = filename.split("/").slice(0, -1).join("/");
-    return normalizeModulePath(`${dir}/${source}`);
+    const resolved = normalizeModulePath(`${dir}/${source}`);
+    const srcIndex = resolved.indexOf("src/");
+    return srcIndex >= 0 ? resolved.slice(srcIndex) : resolved;
   }
   return normalizeModulePath(source);
 }
