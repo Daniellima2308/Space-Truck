@@ -6,7 +6,7 @@ import type { BinoChatMessage } from "@/lib/binoChat";
 const baseMessage: BinoChatMessage = {
   id: "story-cartao-1",
   role: "bino",
-  text: "Montei a despesa pra ti. Confere aí embaixo e confirma se tiver certo.",
+  text: "Ó, montei a despesa pra você. Confere aí e confirma se tiver certo.",
   createdAt: new Date().toISOString(),
   proposal: {
     kind: "despesa",
@@ -183,7 +183,7 @@ export const NotinhaAbastecimento: Story = {
       ...baseMessage,
       id: "story-cartao-8",
       text:
-        "Li no comprovante: abastecimento · R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nMontei o cartão com o que li no comprovante. Confira aí embaixo e confirme se estiver certo. Nada entra antes do seu toque. Se algo estiver errado, cancele e me fale o certo.",
+        "Ó, li aqui: abastecimento · R$ 700,00 · 150 litros · posto Graal · tanque cheio · km 100.900 · 14/12/2026.\n\nConfere aí. Se tiver certo, confirma que eu lanço. Se algo tiver errado, me fala o certo.",
       proposal: {
         kind: "abastecimento",
         idempotencyKey: "55555555-5555-4555-8555-555555555555",
@@ -203,7 +203,7 @@ export const NotinhaAbastecimento: Story = {
 const batchMessage: BinoChatMessage = {
   id: "story-lote-1",
   role: "bino",
-  text: "Montei os lançamentos para você. Confere aí embaixo e confirma se tiver certo.",
+  text: "Ó, montei os lançamentos pra você. Confere aí e confirma se tiver certo.",
   createdAt: new Date().toISOString(),
   batchProposal: {
     idempotencyKey: "66666666-6666-4666-8666-666666666666",

@@ -4,7 +4,7 @@ import { analyzeImage,collectionQuestion,draftFromReceipt,launchFlow,receiptSumm
 import { buildFuelingFinancialPlan,buildTripStartKmMap,getFuelingOriginalTotalValue } from "../_shared/fueling.ts";
 import { addDaysToDateKey,enforceBinoCopy,saoPauloDayStartIso,todaySaoPaulo } from "../_shared/bino/index.ts";
 import { processBinoTurn } from "../_shared/bino/core.ts";
-import { CANONICAL_MEDIA_CONSENT_BUTTON,CANONICAL_MEDIA_CONSENT_NOTICE,CANONICAL_MEDIA_FAILURE_NOTICE,CANONICAL_UNSUPPORTED_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalCardFromPayload,canonicalMediaBody,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,isMediaConsentText,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
+import { CANONICAL_MEDIA_CONSENT_BUTTON,CANONICAL_MEDIA_CONSENT_NOTICE,CANONICAL_MEDIA_FAILURE_NOTICE,CANONICAL_UNSUPPORTED_MEDIA_NOTICE,canonicalCardButtons,canonicalCardDetails,canonicalWhatsAppCardBody,canonicalCardFromPayload,canonicalMediaBody,canonicalMessageChunks,canonicalReprocessTripIds,canonicalStoredResultAllowed,canonicalTypedCardRoute,canonicalTypedCommand,canonicalUndoButtons,canonicalWhatsAppEntry,decodeCanonicalButtonId,legacyHandoffFinishesExisting,deliverCanonicalPlan,formatWhatsAppText,isCanonicalWhatsAppConfirmed,isMediaConsentText,type CanonicalCardRef } from "../_shared/whatsapp-adapter.ts";
 import { downloadWhatsAppMedia } from "../_shared/whatsapp-media.ts";
 import { applyProposalCorrection,buildButtonsPayload,classifyCancellationText,extractLinkCode,mediaGate,parseWhatsAppProposal,proposalButtons,proposalPayloadVersion,proposalSummary,isConfirm,isUndo,parseMetaWebhook,routeIntent,supportReply,verifyMetaSignature,VISITOR_DAILY_LIMIT,whatsappCancellationDecision,type WhatsAppButton,type WhatsAppInbound,type WhatsAppProposal } from "../_shared/whatsapp.ts";
 
@@ -216,11 +216,11 @@ async function confirmPending(db:Db,msg:WhatsAppInbound,ctx:WhatsAppContext,pend
   });
   if(data?.outcome==="inserted"&&data?.table==="fuelings"&&pending.tripId&&ctx.user_id)
     await reprocessFuel(db,ctx.user_id,pending.tripId);
-  if(data?.outcome==="inserted")await sendButtons(msg.from,"Salvo na viagem. Se foi erro, toque em Desfazer.",
+  if(data?.outcome==="inserted")await sendButtons(msg.from,"Pronto, lancei na viagem. Se foi erro, toca em Desfazer.",
     [{id:"desfazer",title:"Desfazer"},{id:"atendimento",title:"Atendimento"}]);
   else if(data?.outcome==="stale"||data?.outcome==="no_pending")
-    await send(msg.from,"Esse cartão já saiu de cena, então não salvei nada por ele. Envie o lançamento de novo se ainda quiser lançar.");
-  else await send(msg.from,"Não salvei. A confirmação venceu ou a viagem fechou. Envie o lançamento de novo.");
+    await send(msg.from,"Esse cartão já era, então não lancei nada por ele. Manda de novo se ainda quiser.");
+  else await send(msg.from,"Não lancei. Esse cartão venceu ou a viagem fechou. Manda de novo pra mim.");
 }
 /**
  * Portão de cancelamento do WhatsApp (PR 5.0), sem virar o cérebro
@@ -243,15 +243,15 @@ async function cancellationGate(db:Db,msg:WhatsAppInbound,ctx:WhatsAppContext|nu
     case "cancel-typed": {
       const cleared=await clearPendingAtomic(db,msg,ctx);
       await send(msg.from,cleared
-        ?"Cancelado. Nada foi salvo."
-        :"O pendente mudou agora há pouco, então não limpei o cartão novo. Confira o cartão atual e responda CANCELAR se quiser descartar.");
+        ?"Beleza, cancelei. Não lancei nada."
+        :"O cartão mudou agora há pouco, então não mexi no novo. Confere ele aí. Se quiser descartar, responde CANCELAR.");
       return {handled:true};
     }
     case "stale-button":
       if(decision.clearExpired)await clearPendingAtomic(db,msg,ctx).catch(()=>false);
       await send(msg.from,pendingValid
-        ?"Esse botão é de um cartão antigo, então não mexi em nada. Se o cartão atual estiver certo, responda CONFIRMAR. Para descartar o atual, responda CANCELAR."
-        :"Esse cartão já saiu de cena, então não salvei nem cancelei nada por ele.");
+        ?"Esse botão é de um cartão antigo, então não mexi em nada. Confere o cartão atual aí pra confirmar ou cancelar."
+        :"Esse cartão já era, então não lancei nem cancelei nada por ele.");
       return {handled:true};
     case "preserve-negated":
       if(pending&&pendingValid){
@@ -259,11 +259,11 @@ async function cancellationGate(db:Db,msg:WhatsAppInbound,ctx:WhatsAppContext|nu
       }else if(ambiguous&&ambiguousValid&&ambiguous.startsWith("WA_COLETA:")){
         await send(msg.from,`Beleza, não cancelei nada. ${cleanCopy(ambiguous.slice(10))}`);
       }else if(ambiguous&&ambiguousValid){
-        await sendButtons(msg.from,"Beleza, não cancelei nada. Você quer lançar na viagem ou tirar uma dúvida? Nada foi salvo.",
+        await sendButtons(msg.from,"Beleza, não cancelei nada. Você quer lançar ou tirar uma dúvida?",
           [{id:"lancamento",title:"Lançamento"},{id:"duvida",title:"Dúvida"},{id:"atendimento",title:"Atendimento"}]);
       }else if(hasState){
         await clearPendingAtomic(db,msg,ctx).catch(()=>false);
-        await send(msg.from,"Beleza, não tinha cartão válido pendente para cancelar.");
+        await send(msg.from,"Beleza, não tinha nada pra cancelar aqui.");
       }else{
         await send(msg.from,"Beleza, não cancelei nada.");
       }
@@ -271,18 +271,18 @@ async function cancellationGate(db:Db,msg:WhatsAppInbound,ctx:WhatsAppContext|nu
     case "clear-all":{
       const cleared=hasState?await clearPendingAtomic(db,msg,ctx):true;
       await send(msg.from,!cleared
-        ?"O pendente mudou agora há pouco, então não limpei o cartão novo. Confira o cartão atual e responda CANCELAR se quiser descartar."
-        :hasState?"Cancelado. Nada foi salvo.":"Beleza, não tinha nada pendente para cancelar aqui.");
+        ?"O cartão mudou agora há pouco, então não mexi no novo. Confere ele aí. Se quiser descartar, responde CANCELAR."
+        :hasState?"Beleza, cancelei. Não lancei nada.":"Beleza, não tinha nada pra cancelar aqui.");
       return {handled:true};
     }
     case "confirm-expired":
       if(ambiguousValid){
         // Coleta/ambiguidade válida coexiste com a proposta
         // vencida: não limpa o estado válido junto.
-        await send(msg.from,"Esse cartão já venceu, então não salvei nada por ele. O que você estava montando continua aí.");
+        await send(msg.from,"Esse cartão venceu, então não lancei nada por ele. O que você tava montando continua aí.");
       }else{
         await clearPendingAtomic(db,msg,ctx).catch(()=>false);
-        await send(msg.from,"Esse cartão já venceu, então não salvei nada por ele. Envie o lançamento de novo se ainda quiser lançar.");
+        await send(msg.from,"Esse cartão venceu, então não lancei nada por ele. Manda de novo se ainda quiser.");
       }
       return {handled:true};
     case "bypass-collection":
@@ -339,7 +339,7 @@ function planCanonical(payload:Record<string,unknown>,
     ?payload.reason:fallbackText;
   const details=card?canonicalCardDetails(payload):null;
   const full=formatWhatsAppText(cleanCopy(
-    details?`${reply}\n\n${details}`:reply,Boolean(card)));
+    details?canonicalWhatsAppCardBody(reply,details):reply,Boolean(card)));
   const buttons=card?canonicalCardButtons(card)
     :canonicalUndoButtons(payload,confirmedCard);
   if(!buttons.length)
@@ -348,7 +348,11 @@ function planCanonical(payload:Record<string,unknown>,
   // vai inteiro em mensagens antes, e o botão fecha com o pedido.
   if(full.length<=900)return [{body:full,buttons,hasCard:Boolean(card)}];
   const prompt=card
-    ?"Confira os detalhes acima. Se estiver tudo certo, toque em Confirmar. Para descartar, toque em Cancelar."
+    ?full.includes("confirma que eu abro a viagem")
+      ?"Confere aí em cima. Se tiver certo, confirma que eu abro a viagem."
+      :full.includes("confirma que eu fecho a viagem")
+      ?"Confere aí em cima. Se tiver certo, confirma que eu fecho a viagem."
+      :"Confere aí em cima. Se tiver certo, confirma que eu lanço."
     :"Se foi erro, toque em Desfazer.";
   return [...canonicalMessageChunks(full).map(body=>({body})),
     {body:prompt,buttons,hasCard:Boolean(card)}];
@@ -376,7 +380,7 @@ async function latestPendingCard(db:Db,userId:string,status:string,
     .order("updated_at",{ascending:false}).limit(1).maybeSingle();
   return data as PendingRow|null;
 }
-const STALE_CARD:Outbound[]=[{body:"Esse cartão já saiu de cena, então não salvei nada por ele. Envie o lançamento de novo se ainda quiser lançar."}];
+const STALE_CARD:Outbound[]=[{body:"Esse cartão já era, então não lancei nada por ele. Manda de novo se ainda quiser."}];
 async function executeCardAction(db:Db,msg:WhatsAppInbound,userId:string,
   action:"confirm"|"undobatch"|"undoskill",key:string,
   version:number|null):Promise<Outbound[]>{
@@ -428,9 +432,9 @@ async function executeCardAction(db:Db,msg:WhatsAppInbound,userId:string,
     ?"Não consegui concluir agora. Tenta de novo em alguns minutos."
     :action==="confirm"
     ?(canonicalCardFromPayload(result.payload)
-      ?"Salvo. Montei o próximo cartão para você conferir e confirmar."
-      :"Salvo na viagem. Se foi erro, toque em Desfazer.")
-    :"Desfeito. Apaguei esse lançamento.";
+      ?"Pronto, lancei. Montei o próximo pra você conferir."
+      :"Pronto, lancei na viagem. Se foi erro, toca em Desfazer.")
+    :"Pronto, desfiz. Tirei esse lançamento.";
   return planCanonical(result.payload,card,fallback);
 }
 async function undoSingle(db:Db,msg:WhatsAppInbound,userId:string,
@@ -448,8 +452,8 @@ async function undoSingle(db:Db,msg:WhatsAppInbound,userId:string,
   if(result.payload.ok===true&&tripId)
     await reprocessFuel(db,userId,tripId);
   return planCanonical(result.payload,null,result.payload.ok
-    ?"Desfeito. Apaguei esse lançamento."
-    :"Não consegui desfazer agora. Tenta de novo em alguns minutos.");
+    ?"Pronto, desfiz. Tirei esse lançamento."
+    :"Não consegui desfazer agora. Tenta de novo daqui a pouco.");
 }
 async function typedUndo(db:Db,msg:WhatsAppInbound,userId:string):Promise<Outbound[]>{
   // Só o último lançamento do WhatsApp: cartão confirmado criado
@@ -457,7 +461,7 @@ async function typedUndo(db:Db,msg:WhatsAppInbound,userId:string):Promise<Outbou
   const pending=await latestPendingCard(db,userId,"confirmed",24,"whatsapp");
   const payload=pending?.payload??{};
   const key=pending?.idempotency_key??"";
-  const notFound:Outbound[]=[{body:"Não achei lançamento recente para desfazer."}];
+  const notFound:Outbound[]=[{body:"Não achei lançamento recente pra desfazer."}];
   if(!pending||!isCanonicalWhatsAppConfirmed(pending)||
     !/^[0-9a-f-]{36}$/i.test(key))return notFound;
   if(Array.isArray(payload.items)){
@@ -507,19 +511,19 @@ async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string,
       caption:msg.type==="image"?msg.text:undefined,
     }));
     return planCanonical(result.payload,null,
-      "Não consegui ler essa mídia agora. Tenta de novo em alguns minutos ou digite o lançamento.");
+      "Não consegui ler essa mídia agora. Manda de novo daqui a pouco ou me fala por texto.");
   }
   if(msg.type!=="text"&&msg.source!=="button")
     return [{body:CANONICAL_UNSUPPORTED_MEDIA_NOTICE}];
   const button=msg.source==="button"?decodeCanonicalButtonId(msg.buttonId):null;
   if(msg.source==="button"&&!button)
-    return [{body:"Esse botão já saiu de cena, então não mexi em nada. Envie o lançamento de novo se ainda quiser lançar."}];
+    return [{body:"Esse botão já era, então não mexi em nada. Manda de novo se ainda quiser."}];
   if(button?.kind==="cancel"){
     const result=await canonicalTurn(userId,msg,
       {action:"cancelar_proposta",idempotencyKey:button.idempotencyKey,version:button.version});
     return [{body:result.payload.cancelled
-      ?"Cancelado. Nada foi salvo."
-      :"Esse cartão já saiu de cena, então não cancelei nada por ele."}];
+      ?"Beleza, cancelei. Não lancei nada."
+      :"Esse cartão já era, então não cancelei nada por ele."}];
   }
   if(button?.kind==="undo")
     return undoSingle(db,msg,userId,button.table,button.id);
@@ -535,7 +539,7 @@ async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string,
     const pending=await latestPendingCard(db,userId,"pending");
     const route=canonicalTypedCardRoute(pending);
     if(route==="missing")
-      return [{body:"Não achei cartão pendente para confirmar ou cancelar. Envie o lançamento de novo se ainda quiser lançar."}];
+      return [{body:"Não achei cartão esperando você. Manda o lançamento de novo se ainda quiser."}];
     if(route==="card"&&pending&&typed==="cancel"){
       const version=typeof pending.payload.version==="number"
         ?pending.payload.version:1;
@@ -543,8 +547,8 @@ async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string,
         {action:"cancelar_proposta",
          idempotencyKey:pending.idempotency_key,version});
       return [{body:result.payload.cancelled
-        ?"Cancelado. Nada foi salvo."
-        :"Esse cartão já saiu de cena, então não cancelei nada por ele."}];
+        ?"Beleza, cancelei. Não lancei nada."
+        :"Esse cartão já era, então não cancelei nada por ele."}];
     }
     if(route==="card"&&pending)
       return executeCardAction(db,msg,userId,"confirm",
@@ -556,13 +560,13 @@ async function processCanonical(db:Db,msg:WhatsAppInbound,userId:string,
   const result=await canonicalTurn(userId,msg,
     {role:"chat",text:msg.text.slice(0,4000),history:[]});
   return planCanonical(result.payload,null,
-    "Não consegui responder agora. Tenta de novo em alguns minutos.");
+    "Não consegui responder agora. Tenta de novo daqui a pouco.");
 }
 async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promise<{messages:Outbound[];userId:string}|undefined>{
     const code=extractLinkCode(msg.text);
     if(code){
       const {data}=await db.rpc("claim_whatsapp_link",{p_phone:msg.from,p_code:code});
-      await send(msg.from,data?"Telefone vinculado. Agora você pode mandar o lançamento, por exemplo: gastei 200 de pedágio. Eu mostro a proposta e só salvo depois da sua confirmação.":"Esse código não vale mais. Gere outro no aplicativo e envie de novo.");
+      await send(msg.from,data?"Pronto, telefone vinculado. Agora pode mandar, tipo: gastei 200 de pedágio. Eu monto e você confirma.":"Esse código já era. Gera outro no aplicativo e manda de novo.");
       return;
     }
     const {data:ctxRows}=await db.rpc("whatsapp_context",{p_phone:msg.from});
@@ -606,8 +610,8 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         "whatsapp_set_media_consent",{p_phone:msg.from});
       if(consentErr)throw consentErr;
       return {messages:[{body:consented
-        ?"Pronto, registrei. Envie o áudio ou a foto de novo que eu leio e monto a proposta para você confirmar."
-        :"Não consegui registrar agora. Envie a mídia de novo em alguns minutos."}],
+        ?"Pronto. Manda o áudio ou a foto de novo que eu leio e monto pra você."
+        :"Não consegui guardar seu aceite agora. Manda a mídia de novo daqui a pouco."}],
         userId:ctx.user_id};
     }
     if(canonicalWhatsAppEntry({linkedCommand,wantsHuman,wantsSupport,
@@ -651,7 +655,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         .eq("phone_hash",phoneHash).gte("created_at",dayStart);
       if(countErr)return; if((count??0)>VISITOR_DAILY_LIMIT+1)return;
       if((count??0)===VISITOR_DAILY_LIMIT+1){
-        await sendButtons(msg.from,"Você já usou o limite de respostas de hoje por aqui. Para continuar agora, toque em Atendimento.",
+        await sendButtons(msg.from,"Space Truck: você bateu o limite de respostas de hoje por aqui. Pra continuar agora, toca em Atendimento.",
           [{id:"atendimento",title:"Atendimento"}]);
         return;
       }
@@ -661,14 +665,14 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
       if(gate==="human"){
         msg={...msg,type:"text",text:msg.text||`[${msg.type}]`};
       }else if(gate==="support"){
-        await sendButtons(msg.from,"Recebi sua mídia. Áudio e foto para lançamento são do Command vinculado. Sem vínculo, eu não baixo nem leio a mídia. Para dúvida, envie texto. Para falar com uma pessoa, toque em Atendimento.",
+        await sendButtons(msg.from,"Space Truck: áudio e foto pra lançar são do Command vinculado, então não li essa mídia. Pra dúvida, manda texto. Pra falar com uma pessoa, toca em Atendimento.",
           [{id:"atendimento",title:"Atendimento"},{id:"duvida",title:"Dúvida"}]);
         return;
       }else if(msg.type==="audio"){
         const media=await downloadMedia(msg.mediaId,"audio");
         const heard=media?await transcribeAudio(media):null;
         if(!heard?.ok||!heard.text||heard.text.trim()==="[sem fala]"){
-          await send(msg.from,"Não consegui ouvir esse áudio com segurança. Envie de novo, mais curto, ou digite o lançamento. Nada foi salvo.");
+          await send(msg.from,"Não consegui ouvir esse áudio direito, então não lancei nada. Manda mais curto ou me fala por texto.");
           return;
         }
         msg={...msg,type:"text",source:"text",text:sanitizeText(heard.text).text.slice(0,4000)};
@@ -679,7 +683,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         const media=await downloadMedia(msg.mediaId,"image");
         const seen=media?await analyzeImage(media,{caption:sanitizeText(msg.text).text||undefined}):null;
         if(!seen?.ok){
-          await send(msg.from,"Não consegui ler essa foto com segurança. Envie uma foto nítida do comprovante ou digite o valor e o tipo. Nada foi salvo.");
+          await send(msg.from,"Não consegui ler essa foto direito, então não lancei nada. Manda uma mais nítida ou me fala o valor e o tipo.");
           return;
         }
         if(!seen.receipt){
@@ -689,7 +693,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
             updated_at:new Date().toISOString()}).eq("phone_e164",msg.from)
             .eq("updated_at",ctx.session_updated_at);
           if(clearErr)throw clearErr;
-          await sendButtons(msg.from,cleanCopy(sanitizeText(seen.text||"Olhei a foto, mas não achei comprovante de despesa ou abastecimento.").text).slice(0,900),
+          await sendButtons(msg.from,cleanCopy(sanitizeText(seen.text||"Olhei a foto, mas não achei um comprovante aí.").text).slice(0,900),
             [{id:"atendimento",title:"Atendimento"},{id:"bino",title:"Lançar no Bino"}]);
           return;
         }
@@ -702,12 +706,12 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
             updated_at:new Date().toISOString()}).eq("phone_e164",msg.from)
             .eq("updated_at",ctx.session_updated_at);
           if(clearErr)throw clearErr;
-          await send(msg.from,"Li o comprovante, mas não achei viagem aberta. Abra a viagem no aplicativo e envie a foto de novo.");return;
+          await send(msg.from,"Li aqui, mas não achei viagem aberta. Abre a viagem e manda a foto de novo.");return;
         }
         const draft=draftFromReceipt(seen.receipt);
         const proposal=proposalFromOptionalDraft(draft,trip.id);
         if(!proposal){
-          const question=cleanCopy(collectionQuestion(draft)??"Confira os dados e envie o lançamento completo por texto.");
+          const question=cleanCopy(collectionQuestion(draft)??"Me fala o lançamento completo por texto.");
           const seed=`WA_COLETA:${receiptSummary(draft)}\n\n${question}`;
           const {error:seedErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
             pending_proposal:null,pending_expires_at:null,
@@ -715,7 +719,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
             pending_ambiguous_expires_at:new Date(Date.now()+10*60_000).toISOString(),
             updated_at:new Date().toISOString()});
           if(seedErr)throw seedErr;
-          await send(msg.from,`Li o comprovante. ${cleanCopy(receiptSummary(draft))} ${question} Nada foi salvo ainda.`);
+          await send(msg.from,`${cleanCopy(receiptSummary(draft))} ${question}`);
           return;
         }
         await protectFuelingKm(db,ctx.user_id,null,proposal);
@@ -740,13 +744,13 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         const seed=`WA_COLETA:${receiptSummary(flow.draft)}\n\n${flow.reply}`;
         await db.from("whatsapp_sessions").update({pending_proposal:null,pending_expires_at:null,pending_ambiguous_text:seed,
           pending_ambiguous_expires_at:new Date(Date.now()+10*60_000).toISOString()}).eq("phone_e164",msg.from);
-        await send(msg.from,`${cleanCopy(receiptSummary(flow.draft))} ${cleanCopy(flow.reply)} Nada foi salvo ainda.`); return;
+        await send(msg.from,`${cleanCopy(receiptSummary(flow.draft))} ${cleanCopy(flow.reply)}`); return;
       }
       if(flow.kind==="complete"){
         const {data:trip}=await db.from("trips").select("id").eq("user_id",ctx.user_id).eq("status","open")
           .order("created_at",{ascending:false}).limit(1).maybeSingle();
         const proposal=trip?proposalFromOptionalDraft(flow.draft,trip.id):null;
-        if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Abra a viagem no aplicativo e envie de novo.");return;}
+        if(!proposal){await send(msg.from,"Não fechei esse lançamento. Abre a viagem e manda de novo pra mim.");return;}
         await protectFuelingKm(db,ctx.user_id,null,proposal);
         const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
           pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),
@@ -771,14 +775,14 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
     }
     if(linkedCommand&&isUndo(msg.text)){
       const {data}=await db.rpc("whatsapp_undo_last",{p_phone:msg.from});
-      await send(msg.from,data?.outcome==="undone"?"Desfeito. Apaguei o último lançamento feito pelo WhatsApp.":"Não achei lançamento recente para desfazer.");
+      await send(msg.from,data?.outcome==="undone"?"Pronto, desfiz o último lançamento daqui.":"Não achei lançamento recente pra desfazer.");
       return;
     }
     if(msg.text.trim().toLowerCase()==="bino"){
       await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx?.user_id??null,mode:linkedCommand?"bino":"support",human_until:null,
         ...(ctx?.pending_proposal||ctx?.pending_ambiguous_text?{}:{pending_ambiguous_text:null,pending_ambiguous_expires_at:null}),
         updated_at:new Date().toISOString()});
-      await send(msg.from,linkedCommand?"Voltei. Pode mandar o lançamento da viagem.":"Voltei. Posso explicar a fila, ajudar você a vincular sua conta ou chamar atendimento.");
+      await send(msg.from,linkedCommand?"Voltei. Pode mandar o lançamento.":"Voltei. Quer saber da fila, vincular sua conta ou falar com atendimento?");
       return;
     }
     const humanActive=ctx?.human_until&&new Date(ctx.human_until)>new Date();
@@ -791,7 +795,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
         human_until:new Date(Date.now()+24*3600_000).toISOString(),updated_at:new Date().toISOString()});
       await db.from("whatsapp_support_tickets").insert({user_id:ctx?.user_id??null,phone_e164:msg.from,message:msg.text||`[${msg.type}]`});
       const notified=alreadyHuman?true:await notifyHuman(msg.from,msg.text||`[${msg.type}]`);
-      await sendButtons(msg.from,alreadyHuman?"Sua mensagem ficou registrada para o atendimento. Quando quiser voltar para mim, toque em Voltar ao Bino ou responda BINO.":notified?"Chamei atendimento humano e registrei sua mensagem. Quando quiser voltar para mim, toque em Voltar ao Bino ou responda BINO.":"Registrei seu pedido de atendimento. Quando quiser voltar para mim, toque em Voltar ao Bino ou responda BINO.",
+      await sendButtons(msg.from,alreadyHuman?"Já passei sua mensagem pro atendimento. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.":notified?"Chamei o atendimento pra você. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.":"Guardei seu pedido de atendimento aqui. Pra voltar pra mim, toca em Voltar ao Bino ou responde BINO.",
         [{id:"bino",title:"Voltar ao Bino"}]);
       return;
     }
@@ -806,7 +810,7 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
       await send(msg.from,supportReply(ctx.pending_ambiguous_text??"")); return;
     } else if(mode==="ambiguous"){
       await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx?.user_id??null,mode:"ambiguous",pending_proposal:null,pending_expires_at:null,pending_ambiguous_text:msg.text,pending_ambiguous_expires_at:new Date(Date.now()+10*60_000).toISOString(),updated_at:new Date().toISOString()});
-      await sendButtons(msg.from,"Você quer lançar na viagem ou tirar uma dúvida? Nada foi salvo.",
+      await sendButtons(msg.from,"Você quer lançar ou tirar uma dúvida?",
         [{id:"lancamento",title:"Lançamento"},{id:"duvida",title:"Dúvida"},{id:"atendimento",title:"Atendimento"}]);
       return;
     }
@@ -814,9 +818,9 @@ async function processMessage(db:Db,msg:WhatsAppInbound,phoneHash:string):Promis
     if(effectiveMode==="bino"){
       const {data:trip}=await db.from("trips").select("id").eq("user_id",ctx.user_id).eq("status","open")
         .order("created_at",{ascending:false}).limit(1).maybeSingle();
-      if(!trip){await send(msg.from,"Não achei viagem aberta. Abra a viagem no aplicativo e envie de novo.");return;}
+      if(!trip){await send(msg.from,"Não achei viagem aberta. Abre a viagem e manda de novo pra mim.");return;}
       const proposal=parseWhatsAppProposal(msg.text,trip.id,todaySaoPaulo());
-      if(!proposal){await send(msg.from,"Não fechei esse lançamento com segurança. Envie o tipo e o valor, por exemplo: gastei 200 de pedágio.");return;}
+      if(!proposal){await send(msg.from,"Não fechei esse lançamento. Me fala o tipo e o valor, tipo: gastei 200 de pedágio.");return;}
       await protectFuelingKm(db,ctx.user_id,trip,proposal);
       const {error:upErr}=await db.from("whatsapp_sessions").upsert({phone_e164:msg.from,user_id:ctx.user_id,mode:"bino",
         pending_proposal:proposal,pending_expires_at:new Date(Date.now()+10*60_000).toISOString(),

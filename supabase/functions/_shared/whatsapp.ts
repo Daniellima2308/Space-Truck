@@ -167,12 +167,12 @@ export function supportReply(text: string): string {
 }
 function supportReplyInner(text: string): string {
   const n = normalizeText(text);
-  if (isGreetingOnly(text)) return "Opa, e aí? Sou o Bino, seu copiloto aqui no Space Truck. Posso explicar a fila do acesso antecipado, ajudar você a vincular sua conta ou chamar atendimento. O que você precisa agora?";
-  if (/\b(fila|acesso|entrar|liberacao|lote|cadastro|baixar|download)\b/.test(n)) return "Opa. O Space Truck está em acesso antecipado, com liberação em lotes por ordem de chegada. Você entra na fila pelo cadastro em spacetruckapp.com e recebe o aviso quando chegar a sua vez.";
-  if (/\b(plano|command|orbit|preco|valor|custa|custo|pagar|assinatura)\b/.test(n)) return "Opa. Nessa fase de acesso antecipado, você não paga para entrar na fila. Os planos pagos ainda não estão à venda, e nenhum preço será cobrado sem aviso antes.";
-  if (/\b(vincular|telefone|whatsapp|codigo)\b/.test(n)) return "Opa. Para vincular, abra Configurações no aplicativo, entre em Bino no WhatsApp e gere o código. Depois envie aqui a mensagem pronta com esse código. Nunca envie senha, CPF, placa ou código de login.";
-  if (/\b(o que|como funciona|serve|faz|ajuda|duvida)\b/.test(n)) return "Opa. O Space Truck ajuda você a controlar a viagem, os fretes, o diesel e as despesas para enxergar quanto sobrou no fim do trecho. Se quiser, eu explico como entrar na fila do acesso antecipado.";
-  return "Opa. Posso explicar a fila do acesso antecipado, ajudar você a vincular sua conta ou chamar atendimento. Se preferir uma pessoa, responda ATENDIMENTO.";
+  if (isGreetingOnly(text)) return "Opa, e aí? Sou o Bino, seu copiloto aqui no Space Truck. Quer saber da fila, vincular sua conta ou falar com atendimento?";
+  if (/\b(fila|acesso|entrar|liberacao|lote|cadastro|baixar|download)\b/.test(n)) return "Opa. A gente está liberando aos poucos, por ordem de chegada. Você entra na fila em spacetruckapp.com e eu te aviso quando chegar sua vez.";
+  if (/\b(plano|command|orbit|preco|valor|custa|custo|pagar|assinatura)\b/.test(n)) return "Opa. Entrar na fila não custa nada. Os planos ainda não estão à venda, e ninguém cobra você sem aviso antes.";
+  if (/\b(vincular|telefone|whatsapp|codigo)\b/.test(n)) return "Opa. No aplicativo, vai em Configurações → Bino no WhatsApp, gera o código e manda a mensagem pronta aqui. Nunca manda senha, CPF, placa ou código de login, tá?";
+  if (/\b(o que|como funciona|serve|faz|ajuda|duvida)\b/.test(n)) return "Opa. Eu te ajudo a cuidar da viagem, do frete, do diesel e das despesas pra você enxergar quanto sobrou no trecho. Quer que eu explique a fila?";
+  return "Opa. Posso explicar a fila, ajudar a vincular sua conta ou chamar atendimento. É só me falar o que você precisa.";
 }
 
 export const MAX_WHATSAPP_MEDIA_BYTES = 2_000_000;

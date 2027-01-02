@@ -1809,7 +1809,7 @@ export function launchFlow(
   if (collecting && isCollectionCancel(text)) {
     return {
       kind: "cancelled",
-      reply: "Beleza, cancelei esse lançamento. Nada foi lançado.",
+      reply: "Beleza, cancelei. Não lancei nada.",
     };
   }
 
@@ -2158,7 +2158,7 @@ export function receiptSummary(draft: BinoLaunchDraft): string {
     const resolved = addDaysToDateKey(todaySaoPaulo(), draft.dateOffsetDays);
     parts.push(formatDateBR(resolved));
   }
-  return `Li no comprovante: ${parts.join(" · ")}.`;
+  return `Ó, li aqui: ${parts.join(" · ")}.`;
 }
 
 /** Lê de volta o resumo do comprovante (semente da coleta no histórico). */
@@ -2167,11 +2167,12 @@ export function parseReceiptSummary(text: string): BinoLaunchDraft | null {
     const trimmed = part.trim();
     // O prefixo antigo continua aceito somente para reler históricos
     // já salvos. Respostas novas usam sempre "comprovante".
-    return trimmed.startsWith("Li no comprovante:") ||
+    return trimmed.startsWith("Ó, li aqui:") ||
+      trimmed.startsWith("Li no comprovante:") ||
       trimmed.startsWith("Li na notinha:");
   });
   if (!line) return null;
-  const parts = line.trim().replace(/^Li (?:no comprovante|na notinha):\s*/, "")
+  const parts = line.trim().replace(/^(?:Ó, li aqui|Li (?:no comprovante|na notinha)):\s*/, "")
     .replace(/\.$/, "").split(" · ").map((part) => part.trim());
   const kind = parts[0] === "abastecimento"
     ? "abastecimento"
@@ -3485,7 +3486,7 @@ async function checkProposalAttachment(
       response: coreResult(
         {
           ok: false,
-          reason: "Não consegui conferir o comprovante agora. Tenta de novo em alguns minutos.",
+          reason: "Não consegui conferir o comprovante agora. Tenta de novo daqui a pouco.",
           reasonCode: "falha_ao_salvar",
         },
         502,
@@ -3526,7 +3527,7 @@ async function checkProposalAttachment(
       response: coreResult(
         {
           ok: false,
-          reason: "Não consegui conferir o comprovante agora. Tenta de novo em alguns minutos.",
+          reason: "Não consegui conferir o comprovante agora. Tenta de novo daqui a pouco.",
           reasonCode: "falha_ao_salvar",
         },
         502,
@@ -4036,7 +4037,7 @@ export async function handleConfirmLaunch(
           ok: false,
           reason: clientError
             ? "Não consegui salvar esse lançamento com esses dados. Confere e tenta de novo."
-            : "Não consegui salvar agora. Tenta de novo em alguns minutos.",
+            : "Não consegui salvar agora. Tenta de novo daqui a pouco.",
           reasonCode: clientError ? "dados_invalidos" : "falha_ao_salvar",
         },
         clientError ? 422 : 502,
@@ -4088,7 +4089,7 @@ export async function handleConfirmLaunch(
     return coreResult(
       {
         ok: false,
-        reason: "Não consegui salvar agora. Tenta de novo em alguns minutos.",
+        reason: "Não consegui salvar agora. Tenta de novo daqui a pouco.",
         reasonCode: "falha_ao_salvar",
       },
       502,
@@ -4156,7 +4157,7 @@ export async function handleUndoLaunch(
       return coreResult(
         {
           ok: false,
-          reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+          reason: "Não consegui desfazer agora. Tenta de novo daqui a pouco.",
           reasonCode: "falha_ao_desfazer",
         },
         502,
@@ -4201,7 +4202,7 @@ export async function handleUndoLaunch(
     return coreResult(
       {
         ok: false,
-        reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+        reason: "Não consegui desfazer agora. Tenta de novo daqui a pouco.",
         reasonCode: "falha_ao_desfazer",
       },
       502,
@@ -4365,7 +4366,7 @@ export async function handleConfirmBatch(
           ok: false,
           reason: clientError
             ? "Não consegui salvar esses lançamentos com esses dados. Confere e tenta de novo."
-            : "Não consegui salvar agora. Tenta de novo em alguns minutos.",
+            : "Não consegui salvar agora. Tenta de novo daqui a pouco.",
           reasonCode: clientError ? "dados_invalidos" : "falha_ao_salvar",
         },
         clientError ? 422 : 502,
@@ -4401,7 +4402,7 @@ export async function handleConfirmBatch(
     return coreResult(
       {
         ok: false,
-        reason: "Não consegui salvar agora. Tenta de novo em alguns minutos.",
+        reason: "Não consegui salvar agora. Tenta de novo daqui a pouco.",
         reasonCode: "falha_ao_salvar",
       },
       502,
@@ -4454,7 +4455,7 @@ export async function handleUndoBatch(
           ok: false,
           reason: clientError
             ? "Registro inválido pra desfazer."
-            : "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+            : "Não consegui desfazer agora. Tenta de novo daqui a pouco.",
           reasonCode: clientError ? "registro_invalido" : "falha_ao_desfazer",
         },
         clientError ? 400 : 502,
@@ -4522,7 +4523,7 @@ export async function handleUndoBatch(
     return coreResult(
       {
         ok: false,
-        reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+        reason: "Não consegui desfazer agora. Tenta de novo daqui a pouco.",
         reasonCode: "falha_ao_desfazer",
       },
       502,
@@ -5427,7 +5428,7 @@ export function closeTripFlow(
     return {
       kind: "info",
       reply:
-        "Não consegui montar o resumo final dessa viagem agora. Tenta de novo em alguns minutos que eu fecho com você.",
+        "Não consegui montar o resumo final dessa viagem agora. Tenta de novo daqui a pouco que eu fecho com você.",
     };
   }
   const plannedFreights = data.freights
@@ -6006,7 +6007,7 @@ async function handleConfirmCloseTrip(
     return coreResult(
       {
         ok: false,
-        reason: "Não consegui preparar o fechamento com desfazer agora. Tenta de novo em alguns minutos.",
+        reason: "Não consegui preparar o fechamento com desfazer agora. Tenta de novo daqui a pouco.",
         reasonCode: "falha_ao_salvar",
       },
       502,
@@ -6422,7 +6423,7 @@ export async function handleConfirmSkill(
           ok: false,
           reason: clientError
             ? "Não consegui abrir essa viagem com esses dados. Confere e tenta de novo."
-            : "Não consegui abrir a viagem agora. Tenta de novo em alguns minutos.",
+            : "Não consegui abrir a viagem agora. Tenta de novo daqui a pouco.",
           reasonCode: clientError ? "dados_invalidos" : "falha_ao_salvar",
         },
         clientError ? 422 : 502,
@@ -6521,7 +6522,7 @@ export async function handleConfirmSkill(
         ok: false,
         reason: proposal.name === "fechar_viagem"
           ? "Não consegui fechar a viagem agora. Toca em tentar de novo que eu confiro sem fechar em dobro."
-          : "Não consegui abrir a viagem agora. Tenta de novo em alguns minutos.",
+          : "Não consegui abrir a viagem agora. Tenta de novo daqui a pouco.",
         reasonCode: "falha_ao_salvar",
       },
       502,
@@ -6627,7 +6628,7 @@ export async function handleUndoSkill(
         return coreResult(
           {
             ok: false,
-            reason: "Não consegui desfazer o fechamento agora. Tenta de novo em alguns minutos.",
+            reason: "Não consegui desfazer o fechamento agora. Tenta de novo daqui a pouco.",
             reasonCode: "falha_ao_desfazer",
           },
           502,
@@ -6698,7 +6699,7 @@ export async function handleUndoSkill(
       return coreResult(
         {
           ok: false,
-          reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+          reason: "Não consegui desfazer agora. Tenta de novo daqui a pouco.",
           reasonCode: "falha_ao_desfazer",
         },
         502,
@@ -6728,7 +6729,7 @@ export async function handleUndoSkill(
     return coreResult(
       {
         ok: false,
-        reason: "Não consegui desfazer agora. Tenta de novo em alguns minutos.",
+        reason: "Não consegui desfazer agora. Tenta de novo daqui a pouco.",
         reasonCode: "falha_ao_desfazer",
       },
       502,
@@ -6834,7 +6835,7 @@ export async function transcribeAudio(
       status: 503,
       reasonCode: "audio_indisponivel",
       reason:
-        "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
+        "Não consegui ouvir seu áudio agora. Tenta de novo daqui a pouco.",
     };
   }
 
@@ -6921,7 +6922,7 @@ export async function transcribeAudio(
       status: 503,
       reasonCode: "audio_indisponivel",
       reason:
-        "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
+        "Não consegui ouvir seu áudio agora. Tenta de novo daqui a pouco.",
     };
   }
 
@@ -6943,7 +6944,7 @@ export async function transcribeAudio(
       status: 503,
       reasonCode: "audio_indisponivel",
       reason:
-        "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
+        "Não consegui ouvir seu áudio agora. Tenta de novo daqui a pouco.",
     };
   }
   const text = geminiResponseText(data);
@@ -7006,7 +7007,7 @@ export async function transcribeAudio(
       status: 503,
       reasonCode: "audio_indisponivel",
       reason:
-        "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
+        "Não consegui ouvir seu áudio agora. Tenta de novo daqui a pouco.",
     };
   }
 
@@ -7228,7 +7229,7 @@ export async function analyzeImage(
       status: 503,
       reasonCode: "imagem_indisponivel",
       reason:
-        "Não consegui olhar sua foto agora. Tenta de novo em alguns minutos.",
+        "Não consegui olhar sua foto agora. Tenta de novo daqui a pouco.",
     };
   }
 
@@ -7327,7 +7328,7 @@ export async function analyzeImage(
       status: 503,
       reasonCode: "imagem_indisponivel",
       reason:
-        "Não consegui olhar sua foto agora. Tenta de novo em alguns minutos.",
+        "Não consegui olhar sua foto agora. Tenta de novo daqui a pouco.",
     };
   }
 
@@ -7349,7 +7350,7 @@ export async function analyzeImage(
       status: 503,
       reasonCode: "imagem_indisponivel",
       reason:
-        "Não consegui olhar sua foto agora. Tenta de novo em alguns minutos.",
+        "Não consegui olhar sua foto agora. Tenta de novo daqui a pouco.",
     };
   }
   const text = geminiResponseText(data);
@@ -7365,7 +7366,7 @@ export async function analyzeImage(
       status: 503,
       reasonCode: "imagem_indisponivel",
       reason:
-        "Não consegui olhar sua foto direito agora. Tenta de novo em alguns minutos.",
+        "Não consegui olhar sua foto direito agora. Tenta de novo daqui a pouco.",
     };
   }
 
@@ -7395,7 +7396,7 @@ export async function analyzeImage(
       status: 503,
       reasonCode: "imagem_indisponivel",
       reason:
-        "Não consegui olhar sua foto agora. Tenta de novo em alguns minutos.",
+        "Não consegui olhar sua foto agora. Tenta de novo daqui a pouco.",
     };
   }
 
@@ -9323,7 +9324,7 @@ async function preservedLaunchOffer(
     ? "esse lançamento"
     : `esses ${count} lançamentos`;
   const base =
-    `Guardei ${what} por até 30 minutos. Pra ${count === 1 ? "ele entrar" : "eles entrarem"}, precisa ter uma viagem aberta.`;
+    `Segurei ${what} aqui pra você por até 30 minutos. Pra ${count === 1 ? "ele entrar" : "eles entrarem"}, só falta abrir a viagem.`;
   try {
     const { vehicles, openTrips } = await fetchVehiclesAndOpenTrips(
       token,
@@ -9333,14 +9334,14 @@ async function preservedLaunchOffer(
     if (flow.kind === "proposal") {
       return {
         reply:
-          `${base} Confere o cartão de abertura aí embaixo: depois que a viagem abrir, eu te mostro ${what} de novo pra você confirmar. Nada entra antes dos seus dois toques. Se cancelar a abertura, ${count === 1 ? "o lançamento continua guardado" : "os lançamentos continuam guardados"} até vencer.`,
+          `${base} Confere a abertura aí embaixo. Depois eu te mostro ${what} de novo pra confirmar, sem lançar nada por conta própria.`,
         skillProposal: flow.skillProposal,
       };
     }
     if (flow.kind === "question") {
       return {
         reply:
-          `${base}\n\n${flow.reply}\n\nDepois que a viagem abrir, eu te mostro ${what} de novo pra você confirmar.`,
+          `${base}\n\n${flow.reply}\n\nDepois eu te mostro ${what} de novo pra confirmar.`,
       };
     }
     if (flow.kind === "info" || flow.kind === "cancelled") {
@@ -9467,7 +9468,7 @@ export async function processBinoTurn(
         return coreResult(
           {
             ok: false,
-            reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+            reason: "Dei uma travada aqui. Tenta de novo daqui a pouco.",
             reasonCode: "ia_indisponivel",
           },
           503,
@@ -9664,7 +9665,7 @@ export async function processBinoTurn(
       return coreResult(
         {
           ok: false,
-          reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+          reason: "Dei uma travada aqui. Tenta de novo daqui a pouco.",
           reasonCode: "ia_indisponivel",
         },
         503,
@@ -9758,7 +9759,7 @@ export async function processBinoTurn(
         return coreResult(
           {
             ok: false,
-            reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+            reason: "Dei uma travada aqui. Tenta de novo daqui a pouco.",
             reasonCode: "ia_indisponivel",
           },
           503,
@@ -9807,7 +9808,7 @@ export async function processBinoTurn(
         {
           ok: false,
           reason: heard.reason ??
-            "Não consegui ouvir seu áudio agora. Tenta de novo em alguns minutos.",
+            "Não consegui ouvir seu áudio agora. Tenta de novo daqui a pouco.",
           reasonCode: heard.reasonCode ?? "audio_indisponivel",
         },
         heard.status ?? 503,
@@ -10274,7 +10275,7 @@ export async function processBinoTurn(
         // Não guardou, não promete: o cartão de abertura continua
         // válido, mas o lançamento precisa ser pedido de novo.
         reply = enforceBinoCopy(
-          "Não consegui guardar esse lançamento agora. Abre a viagem pelo cartão aí embaixo, se ele estiver aí, e me pede o lançamento de novo que eu monto o cartão dele.",
+          "Não consegui segurar esse lançamento agora. Abre a viagem aí embaixo e me pede de novo que eu monto pra você.",
           { hasCard: Boolean(extra.skillProposal) },
         );
       }
@@ -10347,12 +10348,12 @@ export async function processBinoTurn(
             error: error instanceof Error ? error.name : "unknown",
           });
           return await deterministic(
-            "Não consegui cancelar agora. Tenta de novo em alguns minutos que eu limpo isso para você.",
+            "Não consegui cancelar agora. Tenta de novo daqui a pouco que eu limpo isso para você.",
           );
         }
         const reply = pending?.action_type === "gerir_viagem" &&
             skillName === "abrir_viagem" && preserved
-          ? "Beleza, cancelei tudo: não abri viagem e descartei o lançamento guardado. Nada foi lançado."
+          ? "Beleza, cancelei tudo. Não abri viagem nem lancei nada."
           : pending?.action_type === "gerir_viagem" &&
               skillName === "abrir_viagem"
           ? "Beleza, cancelei. Não abri viagem nenhuma."
@@ -10360,17 +10361,17 @@ export async function processBinoTurn(
               skillName === "fechar_viagem"
           ? "Beleza, cancelei. Não fechei viagem nenhuma."
           : pending?.action_type === "montar_lancamentos"
-          ? "Beleza, cancelei esse lote. Nada foi lançado."
+          ? "Beleza, cancelei esses lançamentos. Não lancei nada."
           : pending?.action_type === "lancamento_preservado"
-          ? "Beleza, descartei o lançamento guardado. Nada foi lançado."
+          ? "Beleza, descartei. Não lancei nada."
           : pending
-          ? "Beleza, cancelei esse lançamento. Nada foi lançado."
+          ? "Beleza, cancelei. Não lancei nada."
           : vehicleChoiceForCancel
           ? "Beleza, não abri viagem nenhuma. Quando quiser, me fala que eu abro com você."
           : closeChoiceForCancel
           ? "Beleza, não fechei viagem nenhuma. Quando quiser, me fala que eu fecho com você."
           : collectingForCancel
-          ? "Beleza, cancelei esse lançamento. Nada foi lançado."
+          ? "Beleza, cancelei. Não lancei nada."
           : "Beleza, não tinha nada pendente para cancelar aqui.";
         return await deterministic(reply);
       }
@@ -10382,8 +10383,8 @@ export async function processBinoTurn(
           : "";
         return await deterministic(
           (hasPendingState
-            ? "Entendi, você está falando da assinatura, não do que está pendente aqui. Não cancelei nada. Para eu te ajudar pelo caminho certo, me fala se a dúvida é cobrança, plano ou acesso."
-            : "Entendi, você está falando da assinatura. Para eu te ajudar pelo caminho certo, me fala se a dúvida é cobrança, plano ou acesso.") +
+            ? "Entendi, é da assinatura que você tá falando. Não cancelei nada aqui. Sua dúvida é cobrança, plano ou acesso?"
+            : "Entendi, é da assinatura. Sua dúvida é cobrança, plano ou acesso?") +
             repeatQuestion,
         );
       }
@@ -10542,7 +10543,7 @@ export async function processBinoTurn(
         );
         if (closeFlow.kind !== "none") {
           const prefix = collectingLaunch
-            ? "Deixei aquele lançamento de lado por agora — você me pede de novo depois que eu monto o cartão dele.\n\n"
+            ? "Deixei aquele lançamento pra depois, tá?\n\n"
             : "";
           return deterministic(
             prefix + closeFlow.reply,
@@ -10563,7 +10564,7 @@ export async function processBinoTurn(
           error: error instanceof Error ? error.name : "unknown",
         });
         return deterministic(
-          "Não consegui ver sua viagem agora pra fechar. Tenta de novo em alguns minutos que eu fecho com você.",
+          "Não consegui ver sua viagem agora pra fechar. Tenta de novo daqui a pouco que eu fecho com você.",
         );
       }
     }
@@ -10581,7 +10582,7 @@ export async function processBinoTurn(
         );
         if (skillFlow.kind !== "none") {
           const prefix = collectingLaunch
-            ? "Deixei aquele lançamento de lado por agora — quando a viagem estiver aberta, você me pede de novo que eu monto o cartão dele.\n\n"
+            ? "Deixei aquele lançamento pra depois, tá?\n\n"
             : "";
           const pendingPreserved = canonical?.pendingAction
             ? readPreservedLaunch(canonical.pendingAction.payload)
@@ -10617,7 +10618,7 @@ export async function processBinoTurn(
           }
           const preservedNote = skillFlow.kind === "proposal" &&
               pendingPreserved
-            ? " Aquele lançamento que você tinha pedido continua guardado: depois que a viagem abrir, eu te mostro ele de novo pra confirmar."
+            ? " Aquele lançamento segue comigo. Depois que a viagem abrir, eu te mostro ele de novo pra confirmar."
             : "";
           return deterministic(
             prefix + skillFlow.reply + preservedNote,
@@ -10635,7 +10636,7 @@ export async function processBinoTurn(
           error: error instanceof Error ? error.name : "unknown",
         });
         return deterministic(
-          "Não consegui ver seus caminhões agora pra abrir a viagem. Tenta de novo em alguns minutos que eu abro com você.",
+          "Não consegui ver seus caminhões agora pra abrir a viagem. Tenta de novo daqui a pouco que eu abro com você.",
         );
       }
     }
@@ -10700,13 +10701,13 @@ export async function processBinoTurn(
       }
       if (summaryIntent) {
         const prefix = collectingLaunch
-          ? "Deixei aquele lançamento de lado por agora — você me pede de novo depois que eu monto o cartão dele.\n\n"
+          ? "Deixei aquele lançamento pra depois, tá?\n\n"
           : "";
         const tripSummary = buildTripSummary(userData);
         if (!tripSummary) {
           return deterministic(
             prefix +
-              "Não achei viagem aberta pra resumir. Quer que eu abra uma para você? Me fala \"abre uma viagem\" aqui mesmo que eu monto o cartão — ou abre em Operação → Nova Viagem.",
+              "Não achei viagem aberta pra resumir. Quer que eu abra uma pra você? É só me falar \"abre uma viagem\".",
           );
         }
         return deterministic(prefix + tripSummaryReply(tripSummary), {
@@ -10745,7 +10746,7 @@ export async function processBinoTurn(
             deterministicSuffix = offer.reply;
           } else {
             const reply =
-              "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+              "Pra lançar, só falta uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo. Depois me pede de novo.";
             if (!image) return await deterministic(reply);
             deterministicSuffix = reply;
           }
@@ -10760,7 +10761,7 @@ export async function processBinoTurn(
           // junto da resposta, para confirmar no cartão.
           if (proposal && !image) {
             return await deterministic(
-              "Montei o lançamento para você. Confere o cartão aí embaixo e confirma se tiver certo — nada entra antes do seu toque.",
+              "Ó, montei pra você. Confere aí e confirma se tiver certo.",
               { proposal },
             );
           }
@@ -10801,12 +10802,12 @@ export async function processBinoTurn(
       if (summaryIntent) {
         // Falha de leitura não vira resumo zerado nem número inventado.
         return deterministic(
-          "Não consegui ler os dados da sua viagem agora pra montar o resumo. Tenta de novo em alguns minutos que eu te mostro.",
+          "Não consegui ler os dados da sua viagem agora pra montar o resumo. Tenta de novo daqui a pouco que eu te mostro.",
         );
       }
       if (flow.kind === "complete") {
         const reply =
-          "Não consegui ver sua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos que eu lanço com você.";
+          "Não consegui ver sua viagem agora pra montar o lançamento. Tenta de novo daqui a pouco que eu lanço com você.";
         if (!image) return await deterministic(reply);
         deterministicSuffix = reply;
       }
@@ -10843,7 +10844,7 @@ export async function processBinoTurn(
         return coreResult(
           {
             ok: false,
-            reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+            reason: "Dei uma travada aqui. Tenta de novo daqui a pouco.",
             reasonCode: "ia_indisponivel",
           },
           503,
@@ -10897,7 +10898,7 @@ export async function processBinoTurn(
         {
           ok: false,
           reason: seen.reason ??
-            "Não consegui olhar sua foto agora. Tenta de novo em alguns minutos.",
+            "Não consegui olhar sua foto agora. Tenta de novo daqui a pouco.",
           reasonCode: seen.reasonCode ?? "imagem_indisponivel",
         },
         seen.status ?? 503,
@@ -10988,7 +10989,7 @@ export async function processBinoTurn(
       const question = collectionQuestion(draft);
       if (tripReadFailed) {
         deterministicSuffix =
-          "Não consegui ver sua viagem agora pra montar o lançamento. Tenta de novo em alguns minutos e me manda a foto de novo que eu monto o cartão.";
+          "Não consegui ver sua viagem agora pra montar o lançamento. Tenta de novo daqui a pouco e me manda a foto de novo que eu monto o cartão.";
         brain.text = summary;
       } else if (!tripContext && !question && canonical) {
         // Comprovante lido e lançamento completo, mas sem viagem
@@ -11012,17 +11013,17 @@ export async function processBinoTurn(
           const offer = await preservedLaunchOffer(token, userId, preserved);
           skillProposal = offer.skillProposal ?? null;
           deterministicSuffix = offer.reply + (savedReceipt
-            ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão dele."
-            : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
+            ? ""
+            : " Só a foto não ficou guardada, tá? O lançamento segue normal.");
           brain.text = summary;
         } else {
           deterministicSuffix =
-            "Pra eu lançar isso, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" por texto ou áudio que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me manda a foto de novo que eu monto o cartão.";
+            "Pra lançar isso, só falta uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo. Depois manda a foto de novo.";
           brain.text = summary;
         }
       } else if (!tripContext) {
         deterministicSuffix =
-          "Pra eu lançar isso, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" por texto ou áudio que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me manda a foto de novo que eu monto o cartão.";
+          "Pra lançar isso, só falta uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo. Depois manda a foto de novo.";
         brain.text = summary;
       } else if (question) {
         deterministicSuffix = question;
@@ -11037,10 +11038,10 @@ export async function processBinoTurn(
             image,
           );
           deterministicSuffix =
-            "Montei o cartão com o que li no comprovante. Confira aí embaixo e confirme se estiver certo. Nada entra antes do seu toque. Se algo estiver errado, cancele e me fale o certo." +
+            "Confere aí. Se tiver certo, confirma que eu lanço. Se algo tiver errado, me fala o certo." +
             (savedReceipt
-              ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão. Se cancelar, a foto guardada é removida."
-              : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
+              ? ""
+              : " Só a foto não ficou guardada, tá? O lançamento segue normal.");
           brain.text = summary;
         }
       }
@@ -11055,10 +11056,10 @@ export async function processBinoTurn(
         image,
       );
       deterministicSuffix = (deterministicSuffix ??
-        "Montei o lançamento para você. Confere o cartão aí embaixo e confirma se tiver certo — nada entra antes do seu toque.") +
+        "Ó, montei pra você. Confere aí e confirma se tiver certo.") +
         (savedReceipt
-          ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão. Se cancelar, a foto guardada é removida."
-          : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
+          ? ""
+          : " Só a foto não ficou guardada, tá? O lançamento segue normal.");
     } else if (preservedLaunch?.proposal && !preservedLaunch.proposal.attachmentId) {
       const savedReceipt = await attachReceiptToProposal(
         canonical,
@@ -11068,8 +11069,8 @@ export async function processBinoTurn(
       );
       deterministicSuffix = (deterministicSuffix ?? "") +
         (savedReceipt
-          ? " Guardei a foto como comprovante temporário: ela só fica vinculada ao lançamento se você confirmar o cartão dele."
-          : " Não consegui guardar a foto como comprovante agora, então o cartão confirma só o lançamento, sem a foto guardada.");
+          ? ""
+          : " Só a foto não ficou guardada, tá? O lançamento segue normal.");
     }
   } else if (role === "chat" && canonical) {
     const context = liveContext ?? buildLiveContextSnapshot({
@@ -11137,7 +11138,7 @@ export async function processBinoTurn(
               });
               if (batchProposal) {
                 turn.reply =
-                  `Montei ${batchProposal.items.length} lançamentos para você. Confere o lote aí embaixo e confirma se estiver certo — nada entra antes do seu toque.`;
+                  `Ó, montei ${batchProposal.items.length} lançamentos pra você. Confere aí e confirma se tiver certo.`;
               }
             }
           } else {
@@ -11164,7 +11165,7 @@ export async function processBinoTurn(
               turn.reply = offer.reply;
             } else {
               deterministicSuffix =
-                "Pra eu lançar, precisa ter uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo — ou abre em Operação → Nova Viagem. Depois me pede o lançamento de novo que eu monto o cartão.";
+                "Pra lançar, só falta uma viagem aberta. Me fala \"abre uma viagem\" que eu abro com você aqui mesmo. Depois me pede de novo.";
             }
           }
         }
@@ -11211,7 +11212,7 @@ export async function processBinoTurn(
       return coreResult(
         {
           ok: false,
-          reason: "Estou indisponível no momento. Tente de novo em alguns minutos.",
+          reason: "Dei uma travada aqui. Tenta de novo daqui a pouco.",
           reasonCode: "ia_indisponivel",
         },
         503,
@@ -11267,8 +11268,8 @@ export async function processBinoTurn(
       {
         ok: false,
         reason: image
-          ? "Não consegui olhar sua foto direito agora. Tenta de novo em alguns minutos."
-          : "Tô indisponível no momento. Tenta de novo em alguns minutos.",
+          ? "Não consegui olhar sua foto direito agora. Tenta de novo daqui a pouco."
+          : "Tô indisponível no momento. Tenta de novo daqui a pouco.",
         reasonCode: image ? "imagem_indisponivel" : "ia_indisponivel",
       },
       503,
@@ -11374,7 +11375,7 @@ export async function processBinoTurn(
     );
     if (preservedLaunch && !registered) {
       finalReply = enforceBinoCopy(
-        "Não consegui guardar esse lançamento agora. Abre a viagem pelo cartão aí embaixo, se ele estiver aí, e me pede o lançamento de novo que eu monto o cartão dele.",
+        "Não consegui segurar esse lançamento agora. Abre a viagem aí embaixo e me pede de novo que eu monto pra você.",
         { hasCard: Boolean(skillProposal) },
       );
     }

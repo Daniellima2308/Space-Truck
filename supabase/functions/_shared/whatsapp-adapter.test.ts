@@ -14,6 +14,7 @@ import {
   canonicalTypedCardRoute,
   canonicalTypedCommand,
   canonicalUndoButtons,
+  canonicalWhatsAppCardBody,
   decodeCanonicalButtonId,
   deliverCanonicalPlan,
   formatWhatsAppText,
@@ -242,6 +243,44 @@ Deno.test("detalhes do lote e do fechamento listam tudo antes de confirmar", () 
   assert(close?.includes("452.300"));
   assert(close?.includes("Curitiba para São Paulo"));
   assertEquals(canonicalCardDetails({ reply: "oi" }), null);
+});
+
+
+Deno.test("cartão do WhatsApp mostra os dados uma vez, sem processo interno", () => {
+  const details = canonicalCardDetails({
+    proposal: {
+      kind: "abastecimento",
+      value: 1084.19,
+      station: "VALE REDE DE POSTOS LTDA",
+      liters: 181,
+      date: "2026-11-27",
+      tripLabel: "Viagem aberta desde 24/11",
+    },
+  });
+  assert(details);
+  const body = canonicalWhatsAppCardBody(
+    "Ó, li aqui: abastecimento · R$ 1.084,19 · 181 litros · posto VALE REDE DE POSTOS LTDA · 27/11/2026.\n\nConfere aí. Se tiver certo, confirma que eu lanço.",
+    details,
+  );
+  assertEquals(body.split("1.084,19").length - 1, 1);
+  assert(body.includes("Ó, montei pra você conferir:"));
+  assert(body.includes("Confere aí. Se tiver certo, confirma que eu lanço."));
+  assert(!body.includes("Confira os detalhes"));
+  assert(!body.includes("temporário"));
+  assert(body.includes("VALE REDE DE POSTOS LTDA"));
+  assert(body.includes("181"));
+  assert(body.includes("27/11/2026"));
+});
+
+Deno.test("cartão de abrir viagem com lançamento segurado explica as duas confirmações", () => {
+  const body = canonicalWhatsAppCardBody(
+    "Segurei esse lançamento aqui pra você por até 30 minutos. Pra ele entrar, só falta abrir a viagem. Confere a abertura aí embaixo. Depois eu te mostro esse lançamento de novo pra confirmar, sem lançar nada por conta própria.",
+    "- Abrir viagem no caminhão Scania R450 2021",
+  );
+  assert(body.includes("por até 30 minutos"));
+  assert(body.includes("confirma que eu abro a viagem"));
+  assert(body.includes("te mostro o lançamento de novo pra confirmar"));
+  assert(!body.includes("confirma que eu lanço"));
 });
 
 Deno.test("mensagem longa divide sem descartar trecho", () => {

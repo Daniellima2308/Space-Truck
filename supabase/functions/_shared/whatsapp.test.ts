@@ -58,9 +58,9 @@ Deno.test("mídia: tipo, tamanho string e portão por vínculo",()=>{
 import { applyProposalCorrection, isGreetingOnly, parseWhatsAppProposal, proposalSummary, supportReply } from "./whatsapp.ts";
 Deno.test("visitante: saudação abre menu e pergunta clara responde direto",()=>{
   assert(isGreetingOnly("Bom dia"));
-  assert(supportReply("oi").includes("O que você precisa agora?"));
-  assert(supportReply("como entro na fila?").includes("acesso antecipado"));
-  assert(!supportReply("quanto custa?").includes("O que você precisa agora?"));
+  assert(supportReply("oi").includes("Quer saber da fila"));
+  assert(supportReply("como entro na fila?").includes("ordem de chegada"));
+  assert(supportReply("quanto custa?").includes("não custa nada"));
 });
 Deno.test("motorista: campos opcionais não bloqueiam e correção natural altera campo",()=>{
   const fuel=parseWhatsAppProposal("abasteci 300 de diesel","trip","2026-12-22");
